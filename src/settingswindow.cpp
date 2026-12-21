@@ -349,14 +349,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(search_,&QLineEdit::textChanged,this,&SettingsWindow::filterPages);connect(categories_,&QListWidget::currentRowChanged,this,[this]{filterPages();});
     connect(pages_,&QListWidget::currentRowChanged,this,&SettingsWindow::selectPage);setSettings({},"Ctrl+Shift+Space");
 }
-void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
+void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& hotkey)
 {
     auto displayPanel=panel;
     if(displayPanel.quickCaptureTrigger.contains(QLatin1Char('+'))){
         if(displayPanel.quickCaptureLegacyHotkey.isEmpty())displayPanel.quickCaptureLegacyHotkey=displayPanel.quickCaptureTrigger;
         displayPanel.quickCaptureTrigger=QStringLiteral("none");
     }
-    loading_=true;saved_=displayPanel;savedHotkey_=hotkey;middle_->setChecked(displayPanel.middleButton);ctrl_->setChecked(displayPanel.ctrlTap);cursor_->setChecked(displayPanel.keyboardAtCursor);hotkey_->setText(hotkey);
+    saved_=displayPanel;savedHotkey_=hotkey;middle_->setChecked(displayPanel.middleButton);ctrl_->setChecked(displayPanel.ctrlTap);cursor_->setChecked(displayPanel.keyboardAtCursor);hotkey_->setText(hotkey);
     tileWidth_->setValue(panel.tileWidth);tileHeight_->setValue(panel.tileHeight);fontSize_->setValue(panel.fontSize);opacity_->setValue(panel.opacity);
     background_->setText(displayPanel.backgroundColor);textColor_->setText(displayPanel.textColor);shrink_->setChecked(displayPanel.shrinkText);hideNames_->setChecked(displayPanel.hideNames);
     buttonColor_->setText(displayPanel.buttonColor);emptyButtonColor_->setText(displayPanel.emptyButtonColor);toolbarColor_->setText(displayPanel.toolbarColor);
@@ -369,7 +369,15 @@ void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotke
     quickCapturePinImage_->setChecked(displayPanel.quickCapturePinImage);quickCaptureAutoShowMenu_->setChecked(displayPanel.quickCaptureAutoShowMenu);
     quickCaptureAutoRunAction_->setChecked(displayPanel.quickCaptureAutoRunAction);quickCaptureAdornKey_->setText(displayPanel.quickCaptureAdornKey);
     quickCaptureAction_->setCurrentIndex(qMax(0,quickCaptureAction_->findData(displayPanel.quickCaptureActionId)));
+}
+void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
+{
+    loading_=true;populateSettings(panel,hotkey);
     categories_->setCurrentRow(0);search_->clear();pages_->setCurrentRow(0);currentPage_=0;content_->setCurrentIndex(0);heading_->setText(QString::fromUtf8(pageInfo[0].title));headingSub_->setText(QString::fromUtf8(pageInfo[0].subtitle));loading_=false;filterPages();
+}
+void SettingsWindow::refreshSettings(const PanelSettings& panel,const QString& hotkey)
+{
+    loading_=true;populateSettings(panel,hotkey);loading_=false;
 }
 void SettingsWindow::setCircleSettings(const CircleSettings& settings)
 {
@@ -577,18 +585,23 @@ bool SettingsWindow::eventFilter(QObject* watched,QEvent* event)
 void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
 {
     QSignalBlocker b1(textCommandsTable_),b2(extendedHotkeysTable_),b3(autoTriggersTable_);
+    savedTextCommands_.clear();savedExtendedHotkeys_.clear();savedAutoTriggers_.clear();
     textCommandsTable_->setRowCount(0);
     for(const auto& tc:config.textCommands){
+        const QString id=tc.id.isEmpty()?newId():tc.id;
+        auto copy=tc;copy.id=id;savedTextCommands_.insert(id,copy);
         const int r=textCommandsTable_->rowCount();textCommandsTable_->insertRow(r);
         textCommandsTable_->setItem(r,0,new QTableWidgetItem(tc.keyword));
         textCommandsTable_->setItem(r,1,new QTableWidgetItem(tc.actionId));
         textCommandsTable_->setItem(r,2,new QTableWidgetItem(tc.replacementText));
         textCommandsTable_->setItem(r,3,new QTableWidgetItem(tc.processFilter));
         auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(tc.enabled?Qt::Checked:Qt::Unchecked);textCommandsTable_->setItem(r,4,en);
-        textCommandsTable_->item(r,0)->setData(Qt::UserRole,tc.id.isEmpty()?newId():tc.id);
+        textCommandsTable_->item(r,0)->setData(Qt::UserRole,id);
     }
     extendedHotkeysTable_->setRowCount(0);
     for(const auto& hk:config.extendedHotkeys){
+        const QString id=hk.id.isEmpty()?newId():hk.id;
+        auto copy=hk;copy.id=id;savedExtendedHotkeys_.insert(id,copy);
         const int r=extendedHotkeysTable_->rowCount();extendedHotkeysTable_->insertRow(r);
         const QString kind=hk.kind==ExtendedHotkeyKind::HoldKey?QStringLiteral("holdKey"):(hk.kind==ExtendedHotkeyKind::KeySequence?QStringLiteral("keySequence"):QStringLiteral("doubleTap"));
         extendedHotkeysTable_->setItem(r,0,new QTableWidgetItem(kind));
@@ -597,10 +610,12 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
         extendedHotkeysTable_->setItem(r,3,new QTableWidgetItem(QString::number(hk.thresholdMs)));
         extendedHotkeysTable_->setItem(r,4,new QTableWidgetItem(hk.actionId));
         auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(hk.enabled?Qt::Checked:Qt::Unchecked);extendedHotkeysTable_->setItem(r,5,en);
-        extendedHotkeysTable_->item(r,0)->setData(Qt::UserRole,hk.id.isEmpty()?newId():hk.id);
+        extendedHotkeysTable_->item(r,0)->setData(Qt::UserRole,id);
     }
     autoTriggersTable_->setRowCount(0);
     for(const auto& at:config.autoTriggers){
+        const QString id=at.id.isEmpty()?newId():at.id;
+        auto copy=at;copy.id=id;savedAutoTriggers_.insert(id,copy);
         const int r=autoTriggersTable_->rowCount();autoTriggersTable_->insertRow(r);
         QString kind=QStringLiteral("interval");
         switch(at.kind){
@@ -618,7 +633,7 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
         autoTriggersTable_->setItem(r,4,new QTableWidgetItem(at.matchTarget));
         autoTriggersTable_->setItem(r,5,new QTableWidgetItem(at.actionId));
         auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(at.enabled?Qt::Checked:Qt::Unchecked);autoTriggersTable_->setItem(r,6,en);
-        autoTriggersTable_->item(r,0)->setData(Qt::UserRole,at.id.isEmpty()?newId():at.id);
+        autoTriggersTable_->item(r,0)->setData(Qt::UserRole,id);
     }
 }
 AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
@@ -627,30 +642,31 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
     const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
     for(int r=0;r<textCommandsTable_->rowCount();++r){
         const QString kw=cell(textCommandsTable_,r,0);if(kw.isEmpty())continue;
-        TextCommandRule tc;
-        tc.id=textCommandsTable_->item(r,0)->data(Qt::UserRole).toString();if(tc.id.isEmpty())tc.id=newId();
-        tc.keyword=kw;tc.actionId=cell(textCommandsTable_,r,1);tc.replacementText=cell(textCommandsTable_,r,2);
+        QString id=textCommandsTable_->item(r,0)->data(Qt::UserRole).toString();if(id.isEmpty())id=newId();
+        TextCommandRule tc=savedTextCommands_.value(id);
+        tc.id=id;tc.keyword=kw;tc.actionId=cell(textCommandsTable_,r,1);tc.replacementText=cell(textCommandsTable_,r,2);
         tc.processFilter=cell(textCommandsTable_,r,3);tc.enabled=!textCommandsTable_->item(r,4)||textCommandsTable_->item(r,4)->checkState()==Qt::Checked;
         cfg.textCommands.append(tc);
     }
     for(int r=0;r<extendedHotkeysTable_->rowCount();++r){
         const QString key=cell(extendedHotkeysTable_,r,1);if(key.isEmpty())continue;
-        ExtendedHotkeyRule hk;
-        hk.id=extendedHotkeysTable_->item(r,0)->data(Qt::UserRole).toString();if(hk.id.isEmpty())hk.id=newId();
+        QString id=extendedHotkeysTable_->item(r,0)->data(Qt::UserRole).toString();if(id.isEmpty())id=newId();
+        ExtendedHotkeyRule hk=savedExtendedHotkeys_.value(id);
+        hk.id=id;
         const QString kind=cell(extendedHotkeysTable_,r,0);
         if(kind=="holdKey")hk.kind=ExtendedHotkeyKind::HoldKey;
         else if(kind=="keySequence")hk.kind=ExtendedHotkeyKind::KeySequence;
         else hk.kind=ExtendedHotkeyKind::DoubleTap;
         hk.key=key;hk.secondaryKey=cell(extendedHotkeysTable_,r,2);
-        hk.thresholdMs=std::clamp(cell(extendedHotkeysTable_,r,3).toInt(),50,5000);
+        hk.thresholdMs=std::clamp(cell(extendedHotkeysTable_,r,3).toInt(),80,3000);
         hk.actionId=cell(extendedHotkeysTable_,r,4);hk.enabled=!extendedHotkeysTable_->item(r,5)||extendedHotkeysTable_->item(r,5)->checkState()==Qt::Checked;
         cfg.extendedHotkeys.append(hk);
     }
     for(int r=0;r<autoTriggersTable_->rowCount();++r){
         const QString act=cell(autoTriggersTable_,r,5);if(act.isEmpty())continue;
-        AutoTriggerRule at;
-        at.id=autoTriggersTable_->item(r,0)->data(Qt::UserRole).toString();if(at.id.isEmpty())at.id=newId();
-        at.name=cell(autoTriggersTable_,r,0);
+        QString id=autoTriggersTable_->item(r,0)->data(Qt::UserRole).toString();if(id.isEmpty())id=newId();
+        AutoTriggerRule at=savedAutoTriggers_.value(id);
+        at.id=id;at.name=cell(autoTriggersTable_,r,0);
         const QString kind=cell(autoTriggersTable_,r,1);
         if(kind=="startup")at.kind=AutoTriggerKind::Startup;
         else if(kind=="dailyTime")at.kind=AutoTriggerKind::DailyTime;
@@ -668,8 +684,11 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
 void SettingsWindow::setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs)
 {
     QSignalBlocker b(floatingTable_);
+    savedFloatingConfigs_.clear();
     floatingTable_->setRowCount(0);
     for(const auto& f:configs){
+        const QString id=f.id.isEmpty()?newId():f.id;
+        auto copy=f;copy.id=id;savedFloatingConfigs_.insert(id,copy);
         const int r=floatingTable_->rowCount();floatingTable_->insertRow(r);
         const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote"):(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb"):QStringLiteral("actionButton"));
         floatingTable_->setItem(r,0,new QTableWidgetItem(f.title));
@@ -680,7 +699,7 @@ void SettingsWindow::setFloatingConfigs(const QVector<FloatingWidgetConfig>& con
         floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.size.width()).arg(f.size.height())));
         floatingTable_->setItem(r,6,new QTableWidgetItem(QString::number(f.opacity)));
         auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(f.topmost?Qt::Checked:Qt::Unchecked);floatingTable_->setItem(r,7,top);
-        floatingTable_->item(r,0)->setData(Qt::UserRole,f.id.isEmpty()?newId():f.id);
+        floatingTable_->item(r,0)->setData(Qt::UserRole,id);
     }
 }
 QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
@@ -688,8 +707,9 @@ QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
     QVector<FloatingWidgetConfig> list;
     const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
     for(int r=0;r<floatingTable_->rowCount();++r){
-        FloatingWidgetConfig f;
-        f.id=floatingTable_->item(r,0)->data(Qt::UserRole).toString();if(f.id.isEmpty())f.id=newId();
+        QString id=floatingTable_->item(r,0)->data(Qt::UserRole).toString();if(id.isEmpty())id=newId();
+        FloatingWidgetConfig f=savedFloatingConfigs_.value(id);
+        f.id=id;
         f.title=cell(floatingTable_,r,0);
         const QString kind=cell(floatingTable_,r,1);
         if(kind=="textNote")f.kind=FloatingKind::TextNote;

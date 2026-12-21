@@ -612,6 +612,7 @@ Controller::Controller(QString configPath, QObject* parent)
             return;
         }
         updateDocument(reloaded, nullptr, true);
+        settings_.refreshSettings(reloaded.panel, reloaded.hotkey);
         refreshMaintenanceViews();
         settings_.setMaintenanceStatus(QStringLiteral("已恢复配置备份：%1").arg(QFileInfo(backupPath).fileName()));
         log(QStringLiteral("BACKUP_RESTORE %1").arg(backupPath));
@@ -1251,6 +1252,15 @@ void Controller::rebuildFloatingWindows()
         });
         connect(win, &FloatingWindow::closeRequested, this, [this](const QString& id) {
             floatingConfigs_.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
+            for (int i = floatingWindows_.size() - 1; i >= 0; --i) {
+                if (!floatingWindows_[i] || floatingWindows_[i]->config().id == id) {
+                    if (floatingWindows_[i]) {
+                        floatingWindows_[i]->hide();
+                        floatingWindows_[i]->deleteLater();
+                    }
+                    floatingWindows_.removeAt(i);
+                }
+            }
             saveFloatingConfigs();
             settings_.setFloatingConfigs(floatingConfigs_);
         });

@@ -993,7 +993,7 @@ bool executeSystemModule(const Step& step, ExecutionContext& context, QString& e
                     FindCloseChangeNotification(hChange);
                     return op.fail(QStringLiteral("目录监视已取消。"));
                 }
-                const DWORD waitSlice = static_cast<DWORD>(std::min<qint64>(50, std::max<qint64>(1, timeoutMs - timer.elapsed())));
+                const DWORD waitSlice = static_cast<DWORD>(std::min<qint64>(30, std::max<qint64>(1, timeoutMs - timer.elapsed())));
                 const DWORD waitRes = WaitForSingleObject(hChange, waitSlice);
                 if (waitRes == WAIT_OBJECT_0) {
                     changed = true;
@@ -1001,6 +1001,7 @@ bool executeSystemModule(const Step& step, ExecutionContext& context, QString& e
                 }
                 if (waitRes != WAIT_TIMEOUT)
                     break;
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
             }
             FindCloseChangeNotification(hChange);
             if (!changed)

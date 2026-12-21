@@ -2910,6 +2910,83 @@ private slots:
 
         controller.shutdown();
     }
+    void settingsPreservesHiddenAutomationAndFloatingFieldsAndRefreshesSettings()
+    {
+        ap::SettingsWindow settings;
+
+        ap::AutomationTriggerConfig autoCfg;
+        ap::TextCommandRule tc;
+        tc.id = QStringLiteral("tc-1");
+        tc.keyword = QStringLiteral(";sig");
+        tc.actionId = QStringLiteral("act-1");
+        tc.parameters = QStringLiteral("mode=full");
+        tc.replacementText = QStringLiteral("Best regards");
+        tc.processFilter = QStringLiteral("notepad.exe");
+        tc.caseSensitive = true;
+        tc.enabled = true;
+        autoCfg.textCommands.append(tc);
+
+        ap::ExtendedHotkeyRule hk;
+        hk.id = QStringLiteral("hk-1");
+        hk.kind = ap::ExtendedHotkeyKind::DoubleTap;
+        hk.key = QStringLiteral("Ctrl");
+        hk.thresholdMs = 320;
+        hk.actionId = QStringLiteral("act-2");
+        hk.parameters = QStringLiteral("from=doubletap");
+        hk.processFilter = QStringLiteral("code.exe");
+        hk.enabled = true;
+        autoCfg.extendedHotkeys.append(hk);
+
+        ap::AutoTriggerRule at;
+        at.id = QStringLiteral("at-1");
+        at.name = QStringLiteral("Daily");
+        at.kind = ap::AutoTriggerKind::DailyTime;
+        at.timeOfDay = QStringLiteral("09:00");
+        at.actionId = QStringLiteral("act-3");
+        at.parameters = QStringLiteral("silent=1");
+        at.enabled = true;
+        autoCfg.autoTriggers.append(at);
+
+        settings.setAutomationConfig(autoCfg);
+        const auto roundTripAuto = settings.pendingAutomationConfig();
+        QCOMPARE(roundTripAuto.textCommands.size(), 1);
+        QCOMPARE(roundTripAuto.textCommands[0].parameters, QStringLiteral("mode=full"));
+        QCOMPARE(roundTripAuto.textCommands[0].caseSensitive, true);
+        QCOMPARE(roundTripAuto.extendedHotkeys.size(), 1);
+        QCOMPARE(roundTripAuto.extendedHotkeys[0].parameters, QStringLiteral("from=doubletap"));
+        QCOMPARE(roundTripAuto.extendedHotkeys[0].processFilter, QStringLiteral("code.exe"));
+        QCOMPARE(roundTripAuto.autoTriggers.size(), 1);
+        QCOMPARE(roundTripAuto.autoTriggers[0].parameters, QStringLiteral("silent=1"));
+
+        ap::FloatingWidgetConfig fw;
+        fw.id = QStringLiteral("fw-1");
+        fw.kind = ap::FloatingKind::TextNote;
+        fw.title = QStringLiteral("Memo");
+        fw.text = QStringLiteral("Remember v0.51.0");
+        fw.actionId = QStringLiteral("act-1");
+        fw.parameters = QStringLiteral("note=1");
+        fw.boundProcess = QStringLiteral("notepad.exe");
+        fw.backgroundColor = QStringLiteral("#1e293b");
+        fw.textColor = QStringLiteral("#38bdf8");
+        settings.setFloatingConfigs({fw});
+        const auto roundTripFloat = settings.pendingFloatingConfigs();
+        QCOMPARE(roundTripFloat.size(), 1);
+        QCOMPARE(roundTripFloat[0].text, QStringLiteral("Remember v0.51.0"));
+        QCOMPARE(roundTripFloat[0].parameters, QStringLiteral("note=1"));
+        QCOMPARE(roundTripFloat[0].backgroundColor, QStringLiteral("#1e293b"));
+        QCOMPARE(roundTripFloat[0].textColor, QStringLiteral("#38bdf8"));
+
+        // refreshSettings updates fields without switching away from the active page
+        settings.showGuidePage();
+        auto* content = settings.findChild<QStackedWidget*>("settingsContent");
+        QCOMPARE(content->currentIndex(), 11);
+        ap::PanelSettings restored;
+        restored.backgroundColor = QStringLiteral("#123456");
+        settings.refreshSettings(restored, QStringLiteral("Ctrl+Alt+P"));
+        QCOMPARE(content->currentIndex(), 11);
+        QCOMPARE(settings.findChild<QLineEdit*>("settingsBackground")->text(), QStringLiteral("#123456"));
+        QCOMPARE(settings.findChild<QLineEdit*>("settingsHotkey")->text(), QStringLiteral("Ctrl+Alt+P"));
+    }
 };
 
 QTEST_MAIN(UiTests)

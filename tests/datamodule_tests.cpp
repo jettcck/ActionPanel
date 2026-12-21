@@ -2315,7 +2315,14 @@ private slots:
             QByteArray req;
             QElapsedTimer t; t.start();
             while (!req.contains("\r\n\r\n") && t.elapsed() < 3000) {
-                if (client->waitForReadyRead(200)) req.append(client->readAll());
+                if (client->bytesAvailable() > 0 || client->waitForReadyRead(200))
+                    req.append(client->readAll());
+                else if (client->state() == QAbstractSocket::UnconnectedState)
+                    break;
+            }
+            if (!req.contains("\r\n\r\n")) {
+                client->close();
+                return;
             }
             const QString header = QString::fromUtf8(req);
             QString wsKey;
@@ -2329,10 +2336,16 @@ private slots:
             client->write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
                           + accept + "\r\n\r\n");
             client->flush();
-            client->waitForBytesWritten(1000);
+            if (client->bytesToWrite() > 0)
+                client->waitForBytesWritten(1000);
             // Wait for client's text frame
-            if (client->waitForReadyRead(3000)) {
-                (void)client->readAll();
+            QByteArray incoming;
+            QElapsedTimer frameTimer; frameTimer.start();
+            while (incoming.isEmpty() && frameTimer.elapsed() < 3000) {
+                if (client->bytesAvailable() > 0 || client->waitForReadyRead(200))
+                    incoming.append(client->readAll());
+                else if (client->state() == QAbstractSocket::UnconnectedState)
+                    break;
             }
             const QByteArray replyPayload = "retried-ok";
             QByteArray frame;
@@ -2341,8 +2354,10 @@ private slots:
             frame.append(replyPayload);
             client->write(frame);
             client->flush();
-            client->waitForBytesWritten(1000);
-            client->waitForDisconnected(1500);
+            if (client->bytesToWrite() > 0)
+                client->waitForBytesWritten(1000);
+            if (client->state() != QAbstractSocket::UnconnectedState)
+                client->waitForDisconnected(1500);
             client->close();
         });
         serverThread->start();

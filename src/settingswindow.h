@@ -25,6 +25,7 @@ class SettingsWindow : public QDialog {
 public:
     explicit SettingsWindow(QWidget* parent = nullptr);
     void setSettings(const PanelSettings& panel, const QString& hotkey);
+    void refreshSettings(const PanelSettings& panel, const QString& hotkey);
     void setCircleSettings(const CircleSettings& settings);
     void setGestureSettings(const GestureSettings& settings);
     void refreshGestureSettings(const GestureSettings& settings);
@@ -67,6 +68,7 @@ protected:
 private:
     void filterPages();
     void selectPage(int row);
+    void populateSettings(const PanelSettings& panel, const QString& hotkey);
     PanelSettings pending() const;
     PanelSettings saved_;
     CircleSettings savedCircle_;
@@ -104,6 +106,10 @@ private:
     QComboBox *quickCaptureAction_;
     QSpinBox *tileWidth_, *tileHeight_, *fontSize_, *opacity_, *buttonSpacing_, *frameWidth_, *cornerRadius_, *fontWeight_, *backgroundImageOpacity_;
     QTableWidget *textCommandsTable_, *extendedHotkeysTable_, *autoTriggersTable_, *floatingTable_;
+    QMap<QString, TextCommandRule> savedTextCommands_;
+    QMap<QString, ExtendedHotkeyRule> savedExtendedHotkeys_;
+    QMap<QString, AutoTriggerRule> savedAutoTriggers_;
+    QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
     QCheckBox *autoStart_;
     QListWidget *backupList_, *recycleList_;
 };

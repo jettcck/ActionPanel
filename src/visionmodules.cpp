@@ -1329,6 +1329,8 @@ bool runWinRtOcr(const QImage& source, const QString& languageTag, QString& outT
         const uint32_t maxDim = OcrEngine::MaxImageDimension();
         if (static_cast<uint32_t>(rgba.width()) > maxDim || static_cast<uint32_t>(rgba.height()) > maxDim)
             rgba = rgba.scaled(static_cast<int>(maxDim), static_cast<int>(maxDim), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        const double scaleX = rgba.width() > 0 ? static_cast<double>(source.width()) / rgba.width() : 1.0;
+        const double scaleY = rgba.height() > 0 ? static_cast<double>(source.height()) / rgba.height() : 1.0;
 
         const uint32_t byteSize = static_cast<uint32_t>(rgba.width() * rgba.height() * 4);
         DataWriter writer;
@@ -1358,16 +1360,20 @@ bool runWinRtOcr(const QImage& source, const QString& languageTag, QString& outT
             QVariantList wordsList;
             for (const auto& word : line.Words()) {
                 const auto r = word.BoundingRect();
-                minX = std::min<double>(minX, r.X);
-                minY = std::min<double>(minY, r.Y);
-                maxX = std::max<double>(maxX, r.X + r.Width);
-                maxY = std::max<double>(maxY, r.Y + r.Height);
+                const double wx = r.X * scaleX;
+                const double wy = r.Y * scaleY;
+                const double ww = r.Width * scaleX;
+                const double wh = r.Height * scaleY;
+                minX = std::min<double>(minX, wx);
+                minY = std::min<double>(minY, wy);
+                maxX = std::max<double>(maxX, wx + ww);
+                maxY = std::max<double>(maxY, wy + wh);
                 wordsList.append(QVariantMap{
                     {"text", QString::fromStdWString(word.Text().c_str())},
-                    {"x", qRound(r.X)},
-                    {"y", qRound(r.Y)},
-                    {"width", qRound(r.Width)},
-                    {"height", qRound(r.Height)}});
+                    {"x", qRound(wx)},
+                    {"y", qRound(wy)},
+                    {"width", qRound(ww)},
+                    {"height", qRound(wh)}});
             }
             if (minX > maxX) {
                 minX = minY = maxX = maxY = 0;

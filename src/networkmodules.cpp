@@ -331,6 +331,7 @@ bool connectSocketWithTls(QSslSocket& socket, const QString& host, quint16 port,
 {
     wasCancelled = false;
     if (ignoreSslErrors) {
+        QObject::disconnect(&socket, &QSslSocket::sslErrors, nullptr, nullptr);
         QObject::connect(&socket, &QSslSocket::sslErrors, &socket,
                          [&socket](const QList<QSslError>&) { socket.ignoreSslErrors(); });
     }
@@ -1156,8 +1157,14 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
         bool wasCancelled = false;
         bool connected = false;
         for (int attempt = 0; attempt <= maxRetries; ++attempt) {
+            const qint64 remainingBudget = timeoutMs - timer.elapsed();
+            if (remainingBudget <= 0) {
+                if (sockErr.isEmpty())
+                    sockErr = QStringLiteral("连接超时。");
+                break;
+            }
             socket.abort();
-            const int rem = static_cast<int>(std::max<qint64>(100, timeoutMs - timer.elapsed()));
+            const int rem = static_cast<int>(remainingBudget);
             if (connectSocketWithTls(socket, url.host(), port, useTls, ignoreSsl, rem,
                                      services.cancelled, sockErr, wasCancelled)) {
                 connected = true;
@@ -1166,9 +1173,12 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
             if (wasCancelled)
                 return op.fail(sockErr);
             if (attempt < maxRetries) {
+                const qint64 sleepBudget = std::min<qint64>(retryDelayMs, std::max<qint64>(0, timeoutMs - timer.elapsed()));
+                if (sleepBudget <= 0)
+                    break;
                 QElapsedTimer delayTimer;
                 delayTimer.start();
-                while (delayTimer.elapsed() < retryDelayMs) {
+                while (delayTimer.elapsed() < sleepBudget) {
                     if (services.cancelled && services.cancelled())
                         return op.fail(QStringLiteral("WebSocket 连接已取消。"));
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -1401,13 +1411,29 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 return op.failOrRecover(sockErr, stopIfFail, {{"serverResponse", replyText}, {"elapsedMs", timer.elapsed()}});
             }
             if (ignoreSsl) {
+                QObject::disconnect(&socket, &QSslSocket::sslErrors, nullptr, nullptr);
                 QObject::connect(&socket, &QSslSocket::sslErrors, &socket,
                                  [&socket](const QList<QSslError>&) { socket.ignoreSslErrors(); });
             }
             socket.startClientEncryption();
-            if (!socket.waitForEncrypted(timeoutMs))
-                return op.failOrRecover(QStringLiteral("STARTTLS 加密握手失败：%1").arg(socket.errorString()),
-                                        stopIfFail, {{"elapsedMs", timer.elapsed()}});
+            while (!socket.isEncrypted()) {
+                if (services.cancelled && services.cancelled()) {
+                    socket.abort();
+                    return op.fail(QStringLiteral("邮件发送已取消。"));
+                }
+                if (socket.state() == QAbstractSocket::UnconnectedState) {
+                    return op.failOrRecover(QStringLiteral("STARTTLS 加密握手失败：%1").arg(socket.errorString()),
+                                            stopIfFail, {{"elapsedMs", timer.elapsed()}});
+                }
+                const qint64 rem = timeoutMs - timer.elapsed();
+                if (rem <= 0) {
+                    socket.abort();
+                    return op.failOrRecover(QStringLiteral("STARTTLS 加密握手超时。"),
+                                            stopIfFail, {{"elapsedMs", timer.elapsed()}});
+                }
+                socket.waitForEncrypted(static_cast<int>(std::min<qint64>(40, rem)));
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            }
             if (!sendCmd("EHLO actionpanel.local", 2)) {
                 if (wasCancelled) return op.fail(sockErr);
                 return op.failOrRecover(sockErr, stopIfFail, {{"serverResponse", replyText}, {"elapsedMs", timer.elapsed()}});
