@@ -20,6 +20,7 @@
 #include "uipicker.h"
 #include <QImage>
 #include <QMimeData>
+#include <QTcpServer>
 #include <QTcpSocket>
 
 #include <QApplication>
@@ -1240,6 +1241,114 @@ private slots:
         QVERIFY(!cmdHits.isEmpty());
         QCOMPARE(cmdHits.first().kind, ap::SearchResultKind::SystemCommand);
         QCOMPARE(cmdHits.first().payload, QStringLiteral("vault"));
+    }
+
+    void mirrorAutoUpdaterEndToEnd()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString error;
+
+        // 1. PanelSettings mirror & autoCheckUpdates round-trip
+        ap::Document doc = ap::starterDocument();
+        doc.panel.autoCheckUpdates = false;
+        doc.panel.updateMirrorMode = QStringLiteral("custom");
+        doc.panel.updateCustomMirror = QStringLiteral("https://mirror.example.com");
+        ap::Document loaded;
+        QVERIFY2(ap::deserialize(ap::serialize(doc), loaded, error), qPrintable(error));
+        QCOMPARE(loaded.panel.autoCheckUpdates, false);
+        QCOMPARE(loaded.panel.updateMirrorMode, QStringLiteral("custom"));
+        QCOMPARE(loaded.panel.updateCustomMirror, QStringLiteral("https://mirror.example.com"));
+
+        // 2. Release JSON parsing with .zip + SHA256SUMS.txt
+        const QByteArray releaseJson =
+            "{\"tag_name\":\"v0.71.0\",\"html_url\":\"https://github.com/jettcck/ActionPanel/releases/tag/v0.71.0\","
+            "\"body\":\"Mirror updater\","
+            "\"assets\":["
+            "{\"name\":\"ActionPanel-0.71.0-win-x64.zip\",\"size\":12345,\"browser_download_url\":\"https://github.com/jettcck/ActionPanel/releases/download/v0.71.0/ActionPanel-0.71.0-win-x64.zip\"},"
+            "{\"name\":\"SHA256SUMS.txt\",\"size\":180,\"browser_download_url\":\"https://github.com/jettcck/ActionPanel/releases/download/v0.71.0/SHA256SUMS.txt\"}"
+            "]}";
+        ap::UpdateInfo info;
+        QVERIFY2(ap::UpdateChecker::parseGitHubReleaseJson(releaseJson, QStringLiteral("0.70.0"), info, error), qPrintable(error));
+        QVERIFY(info.updateAvailable);
+        QCOMPARE(info.latestVersion, QStringLiteral("v0.71.0"));
+        QCOMPARE(info.assetName, QStringLiteral("ActionPanel-0.71.0-win-x64.zip"));
+        QCOMPARE(info.assetSize, 12345);
+        QVERIFY(info.checksumUrl.endsWith(QStringLiteral("SHA256SUMS.txt")));
+
+        // 3. Mirror candidate generation
+        const auto autoMirrors = ap::UpdateChecker::buildMirrorCandidates(info.downloadUrl, QStringLiteral("auto"), {});
+        QVERIFY(autoMirrors.size() >= 4);
+        QVERIFY(autoMirrors.first().startsWith(QStringLiteral("https://ghfast.top/")));
+        QCOMPARE(autoMirrors.last(), info.downloadUrl);
+
+        const auto customMirrors = ap::UpdateChecker::buildMirrorCandidates(info.downloadUrl, QStringLiteral("custom"), QStringLiteral("https://my.mirror.cn"));
+        QCOMPARE(customMirrors.size(), 2);
+        QCOMPARE(customMirrors.first(), QStringLiteral("https://my.mirror.cn/") + info.downloadUrl);
+        QCOMPARE(customMirrors.last(), info.downloadUrl);
+
+        const auto directMirrors = ap::UpdateChecker::buildMirrorCandidates(info.downloadUrl, QStringLiteral("direct"), {});
+        QCOMPARE(directMirrors, QStringList{info.downloadUrl});
+
+        // 4. SHA-256 parsing & Updater script generation
+        const QByteArray fakeZip = QByteArray("PK\x03\x04", 4) + QByteArray("ActionPanelMockZipPayload");
+        const QString fakeZipPath = dir.filePath(QStringLiteral("sample.zip"));
+        {
+            QFile zf(fakeZipPath);
+            QVERIFY(zf.open(QIODevice::WriteOnly));
+            zf.write(fakeZip);
+        }
+        const QString computedHash = ap::UpdateChecker::computeFileSha256(fakeZipPath);
+        QCOMPARE(computedHash.size(), 64);
+        const QString sumsText = computedHash + QStringLiteral("  ActionPanel-0.71.0-win-x64.zip\n0000000000000000000000000000000000000000000000000000000000000000  ActionPanel.exe\n");
+        QCOMPARE(ap::UpdateChecker::parseExpectedSha256(sumsText, QStringLiteral("ActionPanel-0.71.0-win-x64.zip")), computedHash);
+
+        const QString script = ap::UpdateChecker::buildUpdaterScriptContent(fakeZipPath, dir.path(), dir.filePath(QStringLiteral("ActionPanel.exe")), 4242);
+        QVERIFY(script.contains(QStringLiteral("$targetPid = 4242")));
+        QVERIFY(script.contains(QStringLiteral("Expand-Archive")));
+        QVERIFY(script.contains(QStringLiteral("Start-Process")));
+
+        // 5. Loopback HTTP download + SHA-256 verification (pass & tampered fail-closed)
+        QTcpServer srv;
+        QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+        bool serveTampered = false;
+        QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&] {
+            while (auto* sock = srv.nextPendingConnection()) {
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [&, sock] {
+                    const QByteArray req = sock->readAll();
+                    QByteArray body;
+                    if (req.contains("SHA256SUMS.txt")) {
+                        body = sumsText.toUtf8();
+                    } else {
+                        body = serveTampered ? (QByteArray("PK\x03\x04", 4) + QByteArray("TAMPERED")) : fakeZip;
+                    }
+                    const QByteArray resp = "HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                    sock->write(resp);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+            }
+        });
+
+        ap::UpdateInfo localInfo;
+        localInfo.assetName = QStringLiteral("ActionPanel-0.71.0-win-x64.zip");
+        localInfo.downloadUrl = QStringLiteral("http://127.0.0.1:%1/ActionPanel-0.71.0-win-x64.zip").arg(srv.serverPort());
+        localInfo.checksumUrl = QStringLiteral("http://127.0.0.1:%1/SHA256SUMS.txt").arg(srv.serverPort());
+
+        ap::UpdateChecker checker;
+        QSignalSpy doneSpy(&checker, &ap::UpdateChecker::downloadFinished);
+        checker.downloadAndVerifyAsync(localInfo, QStringLiteral("direct"), {}, dir.filePath(QStringLiteral("stage_ok")));
+        QVERIFY(doneSpy.wait(5000));
+        QCOMPARE(doneSpy.first().at(0).toBool(), true);
+        QVERIFY(QFileInfo::exists(doneSpy.first().at(1).toString()));
+
+        // Tampered zip must fail closed and delete downloaded file
+        serveTampered = true;
+        doneSpy.clear();
+        checker.downloadAndVerifyAsync(localInfo, QStringLiteral("direct"), {}, dir.filePath(QStringLiteral("stage_bad")));
+        QVERIFY(doneSpy.wait(5000));
+        QCOMPARE(doneSpy.first().at(0).toBool(), false);
+        QVERIFY(doneSpy.first().at(3).toString().contains(QStringLiteral("SHA-256")));
     }
 };
 

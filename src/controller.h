@@ -28,6 +28,7 @@
 #include <QPointer>
 
 class QMenu;
+class QProgressDialog;
 
 namespace ap {
 class Controller : public QObject {
@@ -50,6 +51,8 @@ public:
     bool startRemoteDashboard(quint16 port, const QString& token, QString& error);
     void stopRemoteDashboard();
     void checkUpdatesNow();
+    void checkUpdatesSilent();
+    void startMirrorAutoUpdate(const UpdateInfo& info);
     bool importActionFromShareCode(const QString& code, QString& outActionId, QString& error);
     QString exportActionToShareCode(const QString& actionId, QString& error) const;
     SyncResult syncWithFolder(const QString& folder, QString& error);
@@ -146,6 +149,8 @@ private:
     SuperSearchWindow superSearch_;
     RemoteDashboardServer remoteDashboard_;
     UpdateChecker updateChecker_;
+    QPointer<QProgressDialog> updateProgress_;
+    bool silentUpdateCheck_ = false;
     QVector<FloatingWidgetConfig> floatingConfigs_;
     QVector<QPointer<FloatingWindow>> floatingWindows_;
     QString lastActiveProcess_;

@@ -568,7 +568,10 @@ QJsonObject serialize(const Document& document)
             {"remoteDashboardPort",document.panel.remoteDashboardPort},
             {"remoteDashboardToken",document.panel.remoteDashboardToken},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
-            {"superSearchHotkey",document.panel.superSearchHotkey}}}};
+            {"superSearchHotkey",document.panel.superSearchHotkey},
+            {"autoCheckUpdates",document.panel.autoCheckUpdates},
+            {"updateMirrorMode",document.panel.updateMirrorMode},
+            {"updateCustomMirror",document.panel.updateCustomMirror}}}};
 }
 
 bool deserialize(const QJsonObject& json, Document& document, QString& error)
@@ -756,12 +759,13 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         }
         if(!next.panel.quickCaptureActionId.isEmpty()&&!ids.contains(next.panel.quickCaptureActionId))
             return fail(QStringLiteral("快速截图引用的动作不存在。"));
-        for(const auto& key:{QString("selectionAssistEnabled"),QString("sideButtonTrigger"),QString("edgeHotCorner"),QString("remoteDashboardEnabled")})if(panel.contains(key)){
+        for(const auto& key:{QString("selectionAssistEnabled"),QString("sideButtonTrigger"),QString("edgeHotCorner"),QString("remoteDashboardEnabled"),QString("autoCheckUpdates")})if(panel.contains(key)){
             if(!panel.value(key).isBool())return fail(QStringLiteral("扩展设置 %1 必须为布尔值。").arg(key));
             if(key=="selectionAssistEnabled")next.panel.selectionAssistEnabled=panel.value(key).toBool();
             else if(key=="sideButtonTrigger")next.panel.sideButtonTrigger=panel.value(key).toBool();
             else if(key=="edgeHotCorner")next.panel.edgeHotCorner=panel.value(key).toBool();
-            else next.panel.remoteDashboardEnabled=panel.value(key).toBool();
+            else if(key=="remoteDashboardEnabled")next.panel.remoteDashboardEnabled=panel.value(key).toBool();
+            else next.panel.autoCheckUpdates=panel.value(key).toBool();
         }
         if(panel.contains("remoteDashboardPort")){
             const double p=panel.value("remoteDashboardPort").toDouble(-1);
@@ -769,12 +773,14 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                 return fail(QStringLiteral("局域网遥控端口必须为 1024–65535 的整数。"));
             next.panel.remoteDashboardPort=static_cast<int>(p);
         }
-        for(const auto& key:{QString("syncFolder"),QString("remoteDashboardToken"),QString("clipboardExcludedProcesses"),QString("superSearchHotkey")})if(panel.contains(key)){
+        for(const auto& key:{QString("syncFolder"),QString("remoteDashboardToken"),QString("clipboardExcludedProcesses"),QString("superSearchHotkey"),QString("updateMirrorMode"),QString("updateCustomMirror")})if(panel.contains(key)){
             if(!panel.value(key).isString()||panel.value(key).toString().size()>4096)return fail(QStringLiteral("扩展设置 %1 无效。").arg(key));
             if(key=="syncFolder")next.panel.syncFolder=panel.value(key).toString();
             else if(key=="remoteDashboardToken")next.panel.remoteDashboardToken=panel.value(key).toString();
             else if(key=="clipboardExcludedProcesses")next.panel.clipboardExcludedProcesses=panel.value(key).toString();
-            else next.panel.superSearchHotkey=panel.value(key).toString();
+            else if(key=="superSearchHotkey")next.panel.superSearchHotkey=panel.value(key).toString();
+            else if(key=="updateMirrorMode")next.panel.updateMirrorMode=panel.value(key).toString();
+            else next.panel.updateCustomMirror=panel.value(key).toString();
         }
     }
     if (!deserializeCircleSettings(json.value("circle"), next.circle, error)) return false;

@@ -26,7 +26,10 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPixmap>
+#include <QProgressDialog>
+#include <QPushButton>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QTextStream>
 #include <QTemporaryFile>
 #include <QMimeData>
@@ -777,20 +780,74 @@ Controller::Controller(QString configPath, QObject* parent)
         return true;
     });
     connect(&updateChecker_, &UpdateChecker::checkFinished, this, [this](bool ok, const UpdateInfo& info, const QString& err) {
+        const bool silent = silentUpdateCheck_;
+        silentUpdateCheck_ = false;
         if (!ok) {
-            status(QStringLiteral("检查更新失败：%1").arg(err));
+            if (!silent) {
+                status(QStringLiteral("检查更新失败：%1").arg(err));
+                QMessageBox::warning(&settings_, QStringLiteral("检查更新失败"), err);
+            }
             return;
         }
         if (info.updateAvailable) {
             status(QStringLiteral("发现新版本 %1（当前 %2）").arg(info.latestVersion, info.currentVersion));
-            const auto btn = QMessageBox::information(&settings_, QStringLiteral("发现新版本"),
-                QStringLiteral("当前版本：%1\n最新版本：%2\n\n是否前往下载？").arg(info.currentVersion, info.latestVersion),
-                QMessageBox::Yes | QMessageBox::No);
-            if (btn == QMessageBox::Yes && !info.releaseUrl.isEmpty())
+            QMessageBox box(QMessageBox::Information, QStringLiteral("发现新版本 %1").arg(info.latestVersion),
+                QStringLiteral("当前版本：%1\n最新版本：%2\n\n%3\n\n是否通过镜像源自动下载、校验 SHA-256 并覆盖重启更新？")
+                    .arg(info.currentVersion, info.latestVersion, info.releaseNotes.left(400)),
+                QMessageBox::NoButton, &settings_);
+            auto* autoBtn = box.addButton(QStringLiteral("🚀 镜像下载并自动更新"), QMessageBox::AcceptRole);
+            auto* webBtn = box.addButton(QStringLiteral("前往发布页"), QMessageBox::ActionRole);
+            box.addButton(QStringLiteral("稍后再说"), QMessageBox::RejectRole);
+            box.exec();
+            if (box.clickedButton() == autoBtn) {
+                startMirrorAutoUpdate(info);
+            } else if (box.clickedButton() == webBtn && !info.releaseUrl.isEmpty()) {
                 QDesktopServices::openUrl(QUrl(info.releaseUrl));
-        } else {
+            }
+        } else if (!silent) {
             status(QStringLiteral("当前已是最新版本（%1）").arg(info.currentVersion));
+            QMessageBox::information(&settings_, QStringLiteral("检查更新"),
+                QStringLiteral("当前已是最新版本（%1）。").arg(info.currentVersion));
         }
+    });
+    connect(&updateChecker_, &UpdateChecker::downloadProgress, this, [this](qint64 received, qint64 total, const QString& source) {
+        if (!updateProgress_) return;
+        if (total > 0) {
+            updateProgress_->setMaximum(100);
+            updateProgress_->setValue(static_cast<int>(std::clamp<qint64>(received * 100 / total, 0, 100)));
+            updateProgress_->setLabelText(QStringLiteral("正在通过镜像 [%1] 下载更新包… %2 / %3 MB")
+                .arg(source)
+                .arg(QString::number(received / 1048576.0, 'f', 2))
+                .arg(QString::number(total / 1048576.0, 'f', 2)));
+        } else {
+            updateProgress_->setMaximum(0);
+            updateProgress_->setLabelText(QStringLiteral("正在通过镜像 [%1] 下载更新包… %2 KB")
+                .arg(source)
+                .arg(received / 1024));
+        }
+    });
+    connect(&updateChecker_, &UpdateChecker::downloadFinished, this, [this](bool ok, const QString& zipPath, const QString& usedUrl, const QString& err) {
+        if (updateProgress_) {
+            updateProgress_->hide();
+            updateProgress_->deleteLater();
+            updateProgress_.clear();
+        }
+        if (!ok) {
+            status(QStringLiteral("自动更新失败：%1").arg(err));
+            QMessageBox::warning(&settings_, QStringLiteral("自动更新失败"), err);
+            return;
+        }
+        status(QStringLiteral("更新包下载并校验通过（源：%1），正在准备替换并重启…").arg(QUrl(usedUrl).host()));
+        if (dirty_) save();
+        QString scriptPath, launchErr;
+        const QString exePath = QCoreApplication::applicationFilePath();
+        const QString installDir = QCoreApplication::applicationDirPath();
+        if (!UpdateChecker::createAndLaunchUpdaterScript(zipPath, installDir, exePath, QCoreApplication::applicationPid(), scriptPath, launchErr)) {
+            QMessageBox::warning(&settings_, QStringLiteral("启动更新器失败"), launchErr);
+            return;
+        }
+        log("AUTO_UPDATE_LAUNCH " + scriptPath);
+        shutdown();
     });
 }
 
@@ -882,6 +939,11 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     }
     if (!startHidden || (!tray_.isVisible() && !hotkeys_.bindings().contains(QString()))) {
         activate(editorFirst,settingsFirst);
+    }
+    if (document_.panel.autoCheckUpdates && QGuiApplication::platformName() != QStringLiteral("offscreen")) {
+        QTimer::singleShot(4000, this, [this] {
+            if (!quitting_) checkUpdatesSilent();
+        });
     }
     log(QStringLiteral("START %1 · %2").arg(QCoreApplication::applicationVersion(), document_.hotkey));
     return true;
@@ -1564,8 +1626,37 @@ void Controller::stopRemoteDashboard()
 
 void Controller::checkUpdatesNow()
 {
-    status(QStringLiteral("正在检查 GitHub 最新版本…"));
-    updateChecker_.checkLatestAsync(QStringLiteral("jettcck/ActionPanel"), QCoreApplication::applicationVersion());
+    silentUpdateCheck_ = false;
+    status(QStringLiteral("正在检查最新版本…"));
+    updateChecker_.checkLatestAsync(QStringLiteral("jettcck/ActionPanel"), QCoreApplication::applicationVersion(),
+                                    document_.panel.updateMirrorMode, document_.panel.updateCustomMirror);
+}
+
+void Controller::checkUpdatesSilent()
+{
+    silentUpdateCheck_ = true;
+    updateChecker_.checkLatestAsync(QStringLiteral("jettcck/ActionPanel"), QCoreApplication::applicationVersion(),
+                                    document_.panel.updateMirrorMode, document_.panel.updateCustomMirror);
+}
+
+void Controller::startMirrorAutoUpdate(const UpdateInfo& info)
+{
+    if (updateProgress_) {
+        updateProgress_->deleteLater();
+    }
+    updateProgress_ = new QProgressDialog(QStringLiteral("正在连接镜像源下载更新…"), QStringLiteral("取消"), 0, 100, &settings_);
+    updateProgress_->setWindowTitle(QStringLiteral("ActionPanel 自动更新 (%1)").arg(info.latestVersion));
+    updateProgress_->setWindowModality(Qt::NonModal);
+    updateProgress_->setAutoClose(false);
+    updateProgress_->setAutoReset(false);
+    updateProgress_->setMinimumDuration(0);
+    connect(updateProgress_, &QProgressDialog::canceled, &updateChecker_, &UpdateChecker::cancelDownload);
+    updateProgress_->show();
+
+    const QString stagingDir = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+        .filePath(QStringLiteral("ActionPanelUpdate"));
+    updateChecker_.downloadAndVerifyAsync(info, document_.panel.updateMirrorMode,
+                                          document_.panel.updateCustomMirror, stagingDir);
 }
 
 bool Controller::importActionFromShareCode(const QString& code, QString& outActionId, QString& error)

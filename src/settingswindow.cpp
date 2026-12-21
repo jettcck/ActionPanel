@@ -375,10 +375,24 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     remoteDashboardToken_=new QLineEdit;remoteDashboardToken_->setObjectName("settingsRemoteToken");remoteDashboardToken_->setPlaceholderText(QStringLiteral("可选访问令牌 Token（留空免鉴权）"));
     remoteLayout->addWidget(remoteDashboardToken_,1);
     ecoPage->addRow(QStringLiteral("局域网遥控参数"),remoteRow);
+    autoCheckUpdates_=new QCheckBox(QStringLiteral("启动时自动检测新版本（发现新版本后提示一键镜像下载并自动更新）"));
+    autoCheckUpdates_->setObjectName("settingsAutoCheckUpdates");ecoPage->addRow(autoCheckUpdates_);
+    auto* mirrorRow=new QWidget;auto* mirrorLayout=new QHBoxLayout(mirrorRow);mirrorLayout->setContentsMargins(0,0,0,0);
+    updateMirrorMode_=new QComboBox;updateMirrorMode_->setObjectName("settingsUpdateMirrorMode");
+    updateMirrorMode_->addItem(QStringLiteral("智能镜像加速（自动故障转移至直连）"),QStringLiteral("auto"));
+    updateMirrorMode_->addItem(QStringLiteral("ghfast.top 镜像优先"),QStringLiteral("ghfast"));
+    updateMirrorMode_->addItem(QStringLiteral("gh-proxy.com 镜像优先"),QStringLiteral("ghproxy"));
+    updateMirrorMode_->addItem(QStringLiteral("GitHub 官方直连"),QStringLiteral("direct"));
+    updateMirrorMode_->addItem(QStringLiteral("自定义镜像前缀"),QStringLiteral("custom"));
+    mirrorLayout->addWidget(updateMirrorMode_);
+    updateCustomMirror_=new QLineEdit;updateCustomMirror_->setObjectName("settingsUpdateCustomMirror");
+    updateCustomMirror_->setPlaceholderText(QStringLiteral("自定义镜像前缀，如 https://mirror.example.com/"));
+    mirrorLayout->addWidget(updateCustomMirror_,1);
+    ecoPage->addRow(QStringLiteral("自动更新镜像源"),mirrorRow);
     auto* ecoTools=new QWidget;auto* ecoToolLayout=new QHBoxLayout(ecoTools);ecoToolLayout->setContentsMargins(0,0,0,0);
     auto* openVault=new QPushButton(QStringLiteral("🔐 凭据加密保险箱…"));openVault->setObjectName("settingsOpenVault");ecoToolLayout->addWidget(openVault);
     auto* openSuper=new QPushButton(QStringLiteral("🔎 打开超级搜索框"));openSuper->setObjectName("settingsOpenSuperSearch");ecoToolLayout->addWidget(openSuper);
-    auto* checkUpd=new QPushButton(QStringLiteral("🔄 检查 GitHub 更新"));checkUpd->setObjectName("settingsCheckUpdates");ecoToolLayout->addWidget(checkUpd);
+    auto* checkUpd=new QPushButton(QStringLiteral("🔄 检查并自动更新"));checkUpd->setObjectName("settingsCheckUpdates");checkUpd->setProperty("accentRole","primary");ecoToolLayout->addWidget(checkUpd);
     ecoToolLayout->addStretch();
     ecoPage->addRow(QStringLiteral("快捷工具"),ecoTools);
     connect(openVault,&QPushButton::clicked,this,&SettingsWindow::openVaultRequested);
@@ -422,6 +436,9 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     remoteDashboardToken_->setText(displayPanel.remoteDashboardToken);
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
+    autoCheckUpdates_->setChecked(displayPanel.autoCheckUpdates);
+    updateMirrorMode_->setCurrentIndex(qMax(0,updateMirrorMode_->findData(displayPanel.updateMirrorMode)));
+    updateCustomMirror_->setText(displayPanel.updateCustomMirror);
 }
 void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
 {
@@ -474,6 +491,9 @@ PanelSettings SettingsWindow::pending()const
     panel.remoteDashboardToken=remoteDashboardToken_->text().trimmed();
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
+    panel.autoCheckUpdates=autoCheckUpdates_->isChecked();
+    panel.updateMirrorMode=updateMirrorMode_->currentData().toString();
+    panel.updateCustomMirror=updateCustomMirror_->text().trimmed();
     return panel;
 }
 HotkeyBinding SettingsWindow::rowBinding(int row)const

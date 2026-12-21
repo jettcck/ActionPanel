@@ -1,5 +1,6 @@
 #include "ecosystem.h"
 #include "maintenance.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,8 +10,10 @@
 #include <QNetworkInterface>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QTcpSocket>
 #include <QUrl>
 #include <QUrlQuery>
@@ -220,13 +223,21 @@ bool UpdateChecker::parseGitHubReleaseJson(const QByteArray& jsonBytes, const QS
     outInfo.currentVersion = currentVersion;
     outInfo.latestVersion = tag;
     outInfo.releaseUrl = obj.value(QStringLiteral("html_url")).toString();
-    outInfo.releaseNotes = obj.value(QStringLiteral("body")).toString().left(600);
+    outInfo.releaseNotes = obj.value(QStringLiteral("body")).toString().left(1200);
     outInfo.downloadUrl = outInfo.releaseUrl;
+    outInfo.checksumUrl.clear();
+    outInfo.assetName.clear();
+    outInfo.assetSize = 0;
     for (const auto& v : obj.value(QStringLiteral("assets")).toArray()) {
         const auto a = v.toObject();
-        if (a.value(QStringLiteral("name")).toString().endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
-            outInfo.downloadUrl = a.value(QStringLiteral("browser_download_url")).toString();
-            break;
+        const QString name = a.value(QStringLiteral("name")).toString();
+        const QString dl = a.value(QStringLiteral("browser_download_url")).toString();
+        if (name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive) && outInfo.assetName.isEmpty()) {
+            outInfo.downloadUrl = dl;
+            outInfo.assetName = name;
+            outInfo.assetSize = static_cast<qint64>(a.value(QStringLiteral("size")).toDouble(0));
+        } else if (name.compare(QStringLiteral("SHA256SUMS.txt"), Qt::CaseInsensitive) == 0) {
+            outInfo.checksumUrl = dl;
         }
     }
     outInfo.updateAvailable = compareSemVer(currentVersion, tag) < 0;
@@ -234,27 +245,386 @@ bool UpdateChecker::parseGitHubReleaseJson(const QByteArray& jsonBytes, const QS
     return true;
 }
 
-void UpdateChecker::checkLatestAsync(const QString& repoSlug, const QString& currentVersion)
+QStringList UpdateChecker::buildMirrorCandidates(const QString& originalUrl,
+                                                 const QString& mirrorMode,
+                                                 const QString& customMirrorPrefix)
 {
-    const QUrl url(QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repoSlug));
+    const QString orig = originalUrl.trimmed();
+    if (orig.isEmpty()) return {};
+
+    auto normalizePrefix = [](QString p) -> QString {
+        p = p.trimmed();
+        if (p.isEmpty()) return {};
+        if (!p.endsWith(QLatin1Char('/'))) p.append(QLatin1Char('/'));
+        return p;
+    };
+
+    const bool isGitHubHost = orig.startsWith(QStringLiteral("https://github.com/"), Qt::CaseInsensitive)
+                           || orig.startsWith(QStringLiteral("https://raw.githubusercontent.com/"), Qt::CaseInsensitive)
+                           || orig.startsWith(QStringLiteral("https://objects.githubusercontent.com/"), Qt::CaseInsensitive);
+    const QString mode = mirrorMode.trimmed().toLower();
+
+    QStringList out;
+    auto addUnique = [&out](const QString& url) {
+        if (!url.isEmpty() && !out.contains(url)) out.append(url);
+    };
+
+    const QString custom = normalizePrefix(customMirrorPrefix);
+    const QString ghfast = QStringLiteral("https://ghfast.top/");
+    const QString ghproxy = QStringLiteral("https://gh-proxy.com/");
+    const QString ghproxyAlt = QStringLiteral("https://mirror.ghproxy.com/");
+
+    if (mode == QStringLiteral("direct") || !isGitHubHost) {
+        if (mode == QStringLiteral("custom") && !custom.isEmpty()) {
+            addUnique(custom + orig);
+        }
+        addUnique(orig);
+        return out;
+    }
+
+    if (mode == QStringLiteral("custom")) {
+        if (!custom.isEmpty()) addUnique(custom + orig);
+        addUnique(orig);
+        return out;
+    }
+    if (mode == QStringLiteral("ghfast")) {
+        addUnique(ghfast + orig);
+        addUnique(orig);
+        return out;
+    }
+    if (mode == QStringLiteral("ghproxy")) {
+        addUnique(ghproxy + orig);
+        addUnique(ghproxyAlt + orig);
+        addUnique(orig);
+        return out;
+    }
+
+    // Default "auto": try custom first if provided, then domestic mirrors, then direct GitHub
+    if (!custom.isEmpty()) addUnique(custom + orig);
+    addUnique(ghfast + orig);
+    addUnique(ghproxy + orig);
+    addUnique(ghproxyAlt + orig);
+    addUnique(orig);
+    return out;
+}
+
+QString UpdateChecker::parseExpectedSha256(const QString& checksumsText, const QString& assetName)
+{
+    if (checksumsText.trimmed().isEmpty() || assetName.trimmed().isEmpty()) return {};
+    static const QRegularExpression re(QStringLiteral("^\\s*([0-9a-fA-F]{64})\\s+\\*?(.+?)\\s*$"));
+    for (const auto& line : checksumsText.split(QLatin1Char('\n'))) {
+        const auto m = re.match(line);
+        if (!m.hasMatch()) continue;
+        const QString file = QFileInfo(m.captured(2).trimmed()).fileName();
+        if (file.compare(assetName.trimmed(), Qt::CaseInsensitive) == 0) {
+            return m.captured(1).toUpper();
+        }
+    }
+    return {};
+}
+
+QString UpdateChecker::computeFileSha256(const QString& filePath)
+{
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    while (!f.atEnd()) {
+        const QByteArray chunk = f.read(1024 * 1024);
+        if (chunk.isEmpty()) break;
+        h.addData(chunk);
+    }
+    return QString::fromLatin1(h.result().toHex()).toUpper();
+}
+
+QString UpdateChecker::buildUpdaterScriptContent(const QString& zipPath, const QString& installDir,
+                                                 const QString& exePath, qint64 pid)
+{
+    auto psEscape = [](QString s) -> QString {
+        return s.replace(QLatin1Char('\''), QStringLiteral("''"));
+    };
+    return QStringLiteral(
+        "$ErrorActionPreference = 'Stop'\n"
+        "$targetPid = %1\n"
+        "$zipPath = '%2'\n"
+        "$installDir = '%3'\n"
+        "$exePath = '%4'\n"
+        "$stageDir = Join-Path $env:TEMP ('ActionPanelStage_' + [Guid]::NewGuid().ToString('N'))\n"
+        "try {\n"
+        "    for ($i = 0; $i -lt 60; $i++) {\n"
+        "        $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue\n"
+        "        if (-not $proc) { break }\n"
+        "        Start-Sleep -Milliseconds 300\n"
+        "    }\n"
+        "    Start-Sleep -Milliseconds 400\n"
+        "    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null\n"
+        "    Expand-Archive -LiteralPath $zipPath -DestinationPath $stageDir -Force\n"
+        "    $sourceRoot = $stageDir\n"
+        "    if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot 'ActionPanel.exe'))) {\n"
+        "        $nested = Get-ChildItem -LiteralPath $stageDir -Directory | Select-Object -First 1\n"
+        "        if ($nested -and (Test-Path -LiteralPath (Join-Path $nested.FullName 'ActionPanel.exe'))) {\n"
+        "            $sourceRoot = $nested.FullName\n"
+        "        }\n"
+        "    }\n"
+        "    Copy-Item -Path (Join-Path $sourceRoot '*') -Destination $installDir -Recurse -Force\n"
+        "    if (Test-Path -LiteralPath $exePath) {\n"
+        "        Start-Process -FilePath $exePath\n"
+        "    }\n"
+        "} finally {\n"
+        "    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue\n"
+        "}\n"
+    ).arg(pid).arg(psEscape(QDir::toNativeSeparators(zipPath)),
+                   psEscape(QDir::toNativeSeparators(installDir)),
+                   psEscape(QDir::toNativeSeparators(exePath)));
+}
+
+bool UpdateChecker::createAndLaunchUpdaterScript(const QString& zipPath, const QString& installDir,
+                                                 const QString& exePath, qint64 pid,
+                                                 QString& outScriptPath, QString& error)
+{
+    if (!QFileInfo::exists(zipPath)) {
+        error = QStringLiteral("更新包文件不存在：%1").arg(zipPath);
+        return false;
+    }
+    const QString tempRoot = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+        .filePath(QStringLiteral("ActionPanelUpdate"));
+    if (!QDir().mkpath(tempRoot)) {
+        error = QStringLiteral("无法创建更新临时目录：%1").arg(tempRoot);
+        return false;
+    }
+    outScriptPath = QDir(tempRoot).filePath(QStringLiteral("apply-update.ps1"));
+    QSaveFile f(outScriptPath);
+    if (!f.open(QIODevice::WriteOnly)) {
+        error = QStringLiteral("无法写入更新脚本：%1").arg(f.errorString());
+        return false;
+    }
+    // Write UTF-8 with BOM so Windows PowerShell 5.1 reads Chinese paths cleanly
+    const QByteArray bom("\xEF\xBB\xBF", 3);
+    f.write(bom);
+    f.write(buildUpdaterScriptContent(zipPath, installDir, exePath, pid).toUtf8());
+    if (!f.commit()) {
+        error = QStringLiteral("保存更新脚本失败：%1").arg(f.errorString());
+        return false;
+    }
+    const QStringList args{
+        QStringLiteral("-NoProfile"),
+        QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+        QStringLiteral("-WindowStyle"), QStringLiteral("Hidden"),
+        QStringLiteral("-File"), QDir::toNativeSeparators(outScriptPath)
+    };
+    if (!QProcess::startDetached(QStringLiteral("powershell.exe"), args)) {
+        error = QStringLiteral("启动 PowerShell 自动更新进程失败。");
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+void UpdateChecker::checkLatestAsync(const QString& repoSlug, const QString& currentVersion,
+                                     const QString& mirrorMode, const QString& customMirrorPrefix)
+{
+    const QString apiUrl = QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repoSlug);
+    QStringList candidates;
+    // Try direct GitHub API first (fast & lightweight JSON), or custom mirror if specified
+    if (mirrorMode.compare(QStringLiteral("custom"), Qt::CaseInsensitive) == 0 && !customMirrorPrefix.trimmed().isEmpty()) {
+        QString prefix = customMirrorPrefix.trimmed();
+        if (!prefix.endsWith(QLatin1Char('/'))) prefix.append(QLatin1Char('/'));
+        candidates.append(prefix + apiUrl);
+    }
+    candidates.append(apiUrl);
+    tryCheckCandidate(candidates, 0, currentVersion);
+}
+
+void UpdateChecker::tryCheckCandidate(const QStringList& candidates, int index, const QString& currentVersion)
+{
+    if (index >= candidates.size()) {
+        emit checkFinished(false, {}, QStringLiteral("所有更新检测源均不可用，请检查网络连接或切换镜像。"));
+        return;
+    }
+    const QUrl url(candidates.at(index));
     QNetworkRequest req(url);
     req.setRawHeader("Accept", "application/vnd.github+json");
     req.setRawHeader("User-Agent", "ActionPanel-Updater");
-    req.setTransferTimeout(10000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(12000);
     auto* reply = nam_.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, currentVersion] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, candidates, index, currentVersion] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
+            if (index + 1 < candidates.size()) {
+                tryCheckCandidate(candidates, index + 1, currentVersion);
+                return;
+            }
             emit checkFinished(false, {}, QStringLiteral("网络请求失败：%1").arg(reply->errorString()));
             return;
         }
         UpdateInfo info;
         QString err;
         if (!parseGitHubReleaseJson(reply->readAll(), currentVersion, info, err)) {
+            if (index + 1 < candidates.size()) {
+                tryCheckCandidate(candidates, index + 1, currentVersion);
+                return;
+            }
             emit checkFinished(false, {}, err);
             return;
         }
+        info.usedMirror = QUrl(candidates.at(index)).host();
         emit checkFinished(true, info, {});
+    });
+}
+
+void UpdateChecker::cancelDownload()
+{
+    downloadCancelled_ = true;
+    if (activeDownload_) {
+        activeDownload_->abort();
+    }
+}
+
+void UpdateChecker::downloadAndVerifyAsync(const UpdateInfo& info, const QString& mirrorMode,
+                                           const QString& customMirrorPrefix, const QString& stagingDir)
+{
+    downloadCancelled_ = false;
+    if (info.downloadUrl.isEmpty() || !info.downloadUrl.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
+        emit downloadFinished(false, {}, {}, QStringLiteral("发布页未提供可自动安装的 .zip 安装包。"));
+        return;
+    }
+    if (!QDir().mkpath(stagingDir)) {
+        emit downloadFinished(false, {}, {}, QStringLiteral("无法创建下载目录：%1").arg(stagingDir));
+        return;
+    }
+    const QStringList candidates = buildMirrorCandidates(info.downloadUrl, mirrorMode, customMirrorPrefix);
+    tryDownloadZipCandidate(info, candidates, 0, stagingDir, mirrorMode, customMirrorPrefix);
+}
+
+void UpdateChecker::tryDownloadZipCandidate(const UpdateInfo& info, const QStringList& zipCandidates, int index,
+                                            const QString& stagingDir, const QString& mirrorMode,
+                                            const QString& customMirrorPrefix)
+{
+    if (downloadCancelled_) {
+        emit downloadFinished(false, {}, {}, QStringLiteral("已取消下载。"));
+        return;
+    }
+    if (index >= zipCandidates.size()) {
+        emit downloadFinished(false, {}, {}, QStringLiteral("所有镜像源与直连均下载失败，请稍后重试或手动下载。"));
+        return;
+    }
+    const QString urlStr = zipCandidates.at(index);
+    const QUrl url(urlStr);
+    const QString hostLabel = url.host().isEmpty() ? urlStr : url.host();
+    QNetworkRequest req(url);
+    req.setRawHeader("User-Agent", "ActionPanel-Updater");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(60000);
+
+    const QString zipFileName = info.assetName.isEmpty() ? QStringLiteral("ActionPanel-update.zip") : info.assetName;
+    const QString zipPath = QDir(stagingDir).filePath(zipFileName);
+    auto* outFile = new QSaveFile(zipPath, this);
+    if (!outFile->open(QIODevice::WriteOnly)) {
+        const QString err = outFile->errorString();
+        outFile->deleteLater();
+        emit downloadFinished(false, {}, {}, QStringLiteral("无法创建下载文件：%1").arg(err));
+        return;
+    }
+
+    auto* reply = nam_.get(req);
+    activeDownload_ = reply;
+    connect(reply, &QNetworkReply::readyRead, this, [reply, outFile] {
+        outFile->write(reply->readAll());
+    });
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, hostLabel](qint64 rec, qint64 tot) {
+        emit downloadProgress(rec, tot, hostLabel);
+    });
+    connect(reply, &QNetworkReply::finished, this, [=] {
+        reply->deleteLater();
+        if (activeDownload_ == reply) activeDownload_.clear();
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = !downloadCancelled_ && reply->error() == QNetworkReply::NoError && (httpStatus == 0 || (httpStatus >= 200 && httpStatus < 300));
+        if (ok) {
+            outFile->write(reply->readAll());
+        }
+        const bool committed = ok && outFile->commit();
+        outFile->deleteLater();
+
+        if (downloadCancelled_) {
+            QFile::remove(zipPath);
+            emit downloadFinished(false, {}, {}, QStringLiteral("已取消更新下载。"));
+            return;
+        }
+        // Verify zip magic header PK\x03\x04 so an HTML error page from a mirror triggers failover
+        bool looksLikeZip = false;
+        if (committed) {
+            QFile probe(zipPath);
+            if (probe.open(QIODevice::ReadOnly)) {
+                const QByteArray hdr = probe.read(4);
+                looksLikeZip = (hdr.size() == 4 && hdr[0] == 'P' && hdr[1] == 'K');
+            }
+        }
+        if (!looksLikeZip) {
+            QFile::remove(zipPath);
+            if (index + 1 < zipCandidates.size()) {
+                tryDownloadZipCandidate(info, zipCandidates, index + 1, stagingDir, mirrorMode, customMirrorPrefix);
+                return;
+            }
+            emit downloadFinished(false, {}, urlStr, QStringLiteral("下载失败或安装包损坏（%1）。").arg(reply->errorString()));
+            return;
+        }
+
+        if (!info.checksumUrl.isEmpty() && !info.assetName.isEmpty()) {
+            const QStringList sumCandidates = buildMirrorCandidates(info.checksumUrl, mirrorMode, customMirrorPrefix);
+            tryVerifyChecksumCandidate(info, zipPath, urlStr, sumCandidates, 0);
+        } else {
+            emit downloadFinished(true, zipPath, urlStr, {});
+        }
+    });
+}
+
+void UpdateChecker::tryVerifyChecksumCandidate(const UpdateInfo& info, const QString& zipPath, const QString& usedZipUrl,
+                                               const QStringList& sumCandidates, int index)
+{
+    if (downloadCancelled_) {
+        QFile::remove(zipPath);
+        emit downloadFinished(false, {}, {}, QStringLiteral("已取消更新下载。"));
+        return;
+    }
+    if (index >= sumCandidates.size()) {
+        // If checksum file couldn't be fetched from any mirror, fail closed to protect integrity
+        QFile::remove(zipPath);
+        emit downloadFinished(false, {}, usedZipUrl, QStringLiteral("无法获取 SHA256SUMS.txt 校验文件，已中止自动更新以保障安全。"));
+        return;
+    }
+    QNetworkRequest req(QUrl(sumCandidates.at(index)));
+    req.setRawHeader("User-Agent", "ActionPanel-Updater");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(15000);
+    auto* reply = nam_.get(req);
+    activeDownload_ = reply;
+    connect(reply, &QNetworkReply::finished, this, [=] {
+        reply->deleteLater();
+        if (activeDownload_ == reply) activeDownload_.clear();
+        if (downloadCancelled_) {
+            QFile::remove(zipPath);
+            emit downloadFinished(false, {}, {}, QStringLiteral("已取消更新下载。"));
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError) {
+            tryVerifyChecksumCandidate(info, zipPath, usedZipUrl, sumCandidates, index + 1);
+            return;
+        }
+        const QString text = QString::fromUtf8(reply->readAll());
+        const QString expected = parseExpectedSha256(text, info.assetName);
+        if (expected.isEmpty()) {
+            tryVerifyChecksumCandidate(info, zipPath, usedZipUrl, sumCandidates, index + 1);
+            return;
+        }
+        const QString actual = computeFileSha256(zipPath);
+        if (actual.compare(expected, Qt::CaseInsensitive) != 0) {
+            QFile::remove(zipPath);
+            emit downloadFinished(false, {}, usedZipUrl,
+                QStringLiteral("安装包 SHA-256 校验不匹配（期望 %1，实际 %2），已删除损坏文件。").arg(expected.left(12), actual.left(12)));
+            return;
+        }
+        emit downloadFinished(true, zipPath, usedZipUrl, {});
     });
 }
 

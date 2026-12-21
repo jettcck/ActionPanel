@@ -116,8 +116,9 @@ private:
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
     QCheckBox *autoStart_;
     QListWidget *backupList_, *recycleList_;
-    QCheckBox *selectionAssistEnabled_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_;
-    QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_;
+    QCheckBox *selectionAssistEnabled_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
+    QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
+    QComboBox *updateMirrorMode_;
     QSpinBox *remoteDashboardPort_;
 };
 }

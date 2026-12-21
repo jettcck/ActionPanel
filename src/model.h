@@ -239,6 +239,9 @@ struct PanelSettings {
     QString remoteDashboardToken;
     QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");
     QString superSearchHotkey;
+    bool autoCheckUpdates = true;
+    QString updateMirrorMode = QStringLiteral("auto");
+    QString updateCustomMirror;
     bool operator==(const PanelSettings&) const = default;
 };
 

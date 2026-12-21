@@ -5,10 +5,14 @@
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTcpServer>
 #include <QVector>
 #include <functional>
+
+class QNetworkReply;
 
 namespace ap {
 
@@ -31,14 +35,18 @@ public:
     static SyncResult syncBidirectional(const QString& localConfigPath, const QString& syncFolder, QString& error);
 };
 
-// 3. GitHub Release Update Checker
+// 3. GitHub Release Update Checker & Mirror Auto-Updater
 struct UpdateInfo {
     bool updateAvailable = false;
     QString currentVersion;
     QString latestVersion;
     QString releaseUrl;
     QString downloadUrl;
+    QString checksumUrl;
+    QString assetName;
+    qint64 assetSize = 0;
     QString releaseNotes;
+    QString usedMirror;
 };
 
 class UpdateChecker : public QObject {
@@ -49,14 +57,40 @@ public:
     static int compareSemVer(const QString& a, const QString& b);
     static bool parseGitHubReleaseJson(const QByteArray& jsonBytes, const QString& currentVersion,
                                        UpdateInfo& outInfo, QString& error);
+    static QStringList buildMirrorCandidates(const QString& originalUrl,
+                                             const QString& mirrorMode = QStringLiteral("auto"),
+                                             const QString& customMirrorPrefix = {});
+    static QString parseExpectedSha256(const QString& checksumsText, const QString& assetName);
+    static QString computeFileSha256(const QString& filePath);
+    static QString buildUpdaterScriptContent(const QString& zipPath, const QString& installDir,
+                                             const QString& exePath, qint64 pid);
+    static bool createAndLaunchUpdaterScript(const QString& zipPath, const QString& installDir,
+                                             const QString& exePath, qint64 pid,
+                                             QString& outScriptPath, QString& error);
 
-    void checkLatestAsync(const QString& repoSlug, const QString& currentVersion);
+    void checkLatestAsync(const QString& repoSlug, const QString& currentVersion,
+                          const QString& mirrorMode = QStringLiteral("auto"),
+                          const QString& customMirrorPrefix = {});
+    void downloadAndVerifyAsync(const UpdateInfo& info, const QString& mirrorMode,
+                                const QString& customMirrorPrefix, const QString& stagingDir);
+    void cancelDownload();
 
 signals:
     void checkFinished(bool ok, const UpdateInfo& info, const QString& error);
+    void downloadProgress(qint64 receivedBytes, qint64 totalBytes, const QString& sourceLabel);
+    void downloadFinished(bool ok, const QString& zipPath, const QString& usedUrl, const QString& error);
 
 private:
+    void tryCheckCandidate(const QStringList& candidates, int index, const QString& currentVersion);
+    void tryDownloadZipCandidate(const UpdateInfo& info, const QStringList& zipCandidates, int index,
+                                 const QString& stagingDir, const QString& mirrorMode,
+                                 const QString& customMirrorPrefix);
+    void tryVerifyChecksumCandidate(const UpdateInfo& info, const QString& zipPath, const QString& usedZipUrl,
+                                    const QStringList& sumCandidates, int index);
+
     QNetworkAccessManager nam_;
+    QPointer<QNetworkReply> activeDownload_;
+    bool downloadCancelled_ = false;
 };
 
 // 4. Built-in LAN Mobile/Web Remote Control Dashboard (HTTP + JSON API)
