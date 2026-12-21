@@ -17,6 +17,9 @@
 #include "automationtriggers.h"
 #include "floatingwindow.h"
 #include "maintenance.h"
+#include "selectionassist.h"
+#include "ecosystem.h"
+#include "clipboardhistory.h"
 #include <QObject>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -34,7 +37,16 @@ public:
     PaletteWindow& palette() { return palette_; }
     SettingsWindow& settingsWindow() { return settings_; }
     AutomationTriggerEngine& automationEngine() { return automation_; }
+    ClipboardHistoryModel& clipboardHistory() { return clipboardHistory_; }
+    RemoteDashboardServer& remoteDashboard() { return remoteDashboard_; }
     const QVector<QPointer<FloatingWindow>>& floatingWindows() const { return floatingWindows_; }
+    void showClipboardHistory();
+    bool startRemoteDashboard(quint16 port, const QString& token, QString& error);
+    void stopRemoteDashboard();
+    void checkUpdatesNow();
+    bool importActionFromShareCode(const QString& code, QString& outActionId, QString& error);
+    QString exportActionToShareCode(const QString& actionId, QString& error) const;
+    SyncResult syncWithFolder(const QString& folder, QString& error);
     void setStartupRegSubKey(const QString& subKey) { startupRegSubKey_ = subKey; }
     bool exportActionsToPackage(const QString& packagePath, QString& error);
     bool importActionsFromPackage(const QString& packagePath, PackageConflictPolicy policy, QStringList& importedIds, QString& error);
@@ -118,6 +130,11 @@ private:
     QString autoDebugActionId_;
     LocalCommandServer::Completion externalCompletion_;
     AutomationTriggerEngine automation_;
+    SelectionAssistPopup selectionAssist_;
+    ClipboardHistoryModel clipboardHistory_;
+    QPointer<ClipboardHistoryWindow> clipboardHistoryWindow_;
+    RemoteDashboardServer remoteDashboard_;
+    UpdateChecker updateChecker_;
     QVector<FloatingWidgetConfig> floatingConfigs_;
     QVector<QPointer<FloatingWindow>> floatingWindows_;
     QString lastActiveProcess_;

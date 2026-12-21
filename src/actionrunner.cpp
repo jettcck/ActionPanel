@@ -13,7 +13,10 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QSet>
+#include <QThread>
 #include <QUrl>
+#include <future>
+#include <vector>
 #include <windows.h>
 #include <cmath>
 #include <algorithm>
@@ -89,6 +92,7 @@ bool ActionRunner::startPrepared(const Action& action,platform::Window target,co
     debugLog_.beginRun(action_,debugMode_);traceStep_=-1;
     calls_.clear();frames_.clear(); frames_.append(Frame{&action_.steps,0,nullptr,0,0,{},false,scope.isEmpty()?QStringLiteral("主程序"):QStringLiteral("子程序/")+scope});
     source_=nullptr;nextDelayMs_=0; paused_=false;debugPermit_=false;continuous_=!debugMode_||!pauseBeforeFirst_;
+    stepTargetDepth_=-1;runToTarget_.clear();
     target_ = target;
     index_ = 0;
     busy_ = true;
@@ -177,7 +181,19 @@ void ActionRunner::executeNext()
 {
     if (!busy_) return;
     if(!source_ && !selectNext())return;
-    if(debugMode_ && !continuous_ && !debugPermit_){paused_=true;emit debugPaused(location_,context_.values());return;}
+    if(debugMode_ && !debugPermit_){
+        const bool hitBreakpoint = !breakpoints_.isEmpty() && breakpoints_.contains(location_);
+        const bool hitRunTo = !runToTarget_.isEmpty() && location_ == runToTarget_;
+        const bool hitStepDepth = stepTargetDepth_ >= 0 && static_cast<int>(calls_.size()) <= stepTargetDepth_;
+        if (hitBreakpoint || hitRunTo || hitStepDepth || !continuous_) {
+            continuous_ = false;
+            stepTargetDepth_ = -1;
+            if (hitRunTo) runToTarget_.clear();
+            paused_ = true;
+            emit debugPaused(location_, context_.values());
+            return;
+        }
+    }
     debugPermit_=false;paused_=false;
     const bool skipDebug=std::any_of(frames_.cbegin(),frames_.cend(),[](const Frame& frame){return frame.skipDebugOutput;});
     traceStep_=skipDebug?-1:debugLog_.beginStep(*source_,context_,location_,activeScope(),static_cast<int>(frames_.size()-1));
@@ -255,8 +271,100 @@ void ActionRunner::executeNext()
         if(!context_.resolve(source_->value,value,error)||!ExecutionContext::boolean(value,condition)){fail(error.isEmpty()?QStringLiteral("如果条件需要布尔值。"):error);return;}
         frames_.append(Frame{condition?&source_->children:&source_->otherwise,0,nullptr,0,0,{},false,location_+(condition?QStringLiteral("/如果"):QStringLiteral("/否则")),false,step.postDelayMs,traceStep_});traceStep_=-1;nextDelayMs_=0;break;
     }
-    case StepType::Group:
+    case StepType::Group: {
+        const QString mode = step.parameters.value(QStringLiteral("executionMode"), QStringLiteral("sequential"));
+        if ((mode == QStringLiteral("parallel") || mode == QStringLiteral("waitAny")) && !source_->children.isEmpty()) {
+            const bool waitAny = (mode == QStringLiteral("waitAny"));
+            const bool ignoreErrors = step.parameters.value(QStringLiteral("ignoreErrors"), QStringLiteral("false")) == QStringLiteral("true");
+            // Execute independent child steps concurrently via std::async (for data modules / waits / comments)
+            // and merge outputs deterministically on completion.
+            struct BranchOutcome {
+                bool ok = true;
+                QString error;
+                QVariantMap assigned;
+            };
+            const auto run = runId_;
+            std::vector<std::future<BranchOutcome>> futures;
+            futures.reserve(static_cast<size_t>(source_->children.size()));
+            const ExecutionContext baseCtx = context_;
+            const auto baseTarget = target_;
+            const auto baseExtra = extraContext_;
+            const QString stateDir = stateDirectory_;
+            const QString actId = action_.id;
+            for (const auto& child : source_->children) {
+                if (!child.enabled) continue;
+                futures.push_back(std::async(std::launch::async, [child, baseCtx, baseTarget, baseExtra, stateDir, actId]() -> BranchOutcome {
+                    BranchOutcome out;
+                    ExecutionContext ctx = baseCtx;
+                    ctx.clearAssignments();
+                    if (child.type == StepType::Wait) {
+                        QThread::msleep(static_cast<unsigned long>(std::clamp(child.value.toInt(), 0, 60000)));
+                        return out;
+                    }
+                    if (child.type == StepType::Assign) {
+                        QVariant val;
+                        if (!ctx.resolve(child.value, val, out.error) || !ctx.assign(child.output, val, out.error)) {
+                            out.ok = false;
+                            return out;
+                        }
+                        for (const auto& k : ctx.assignedVariables())
+                            out.assigned.insert(k, ctx.values().value(k));
+                        return out;
+                    }
+                    if (isDataModule(child.type)) {
+                        ModuleServices svc;
+                        svc.actionId = actId;
+                        svc.targetWindow = baseTarget;
+                        svc.extraContext = &baseExtra;
+                        if (!executeDataModule(child, ctx, out.error, svc)) {
+                            out.ok = false;
+                            return out;
+                        }
+                        for (const auto& k : ctx.assignedVariables())
+                            out.assigned.insert(k, ctx.values().value(k));
+                        return out;
+                    }
+                    return out;
+                }));
+            }
+            // Wait for all or any while pumping Qt events and checking cancellation
+            std::vector<bool> done(futures.size(), false);
+            size_t finishedCount = 0;
+            while (finishedCount < futures.size()) {
+                if (!busy_ || runId_ != run) return;
+                for (size_t i = 0; i < futures.size(); ++i) {
+                    if (!done[i] && futures[i].wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+                        done[i] = true;
+                        ++finishedCount;
+                    }
+                }
+                if (waitAny && finishedCount > 0)
+                    break;
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
+                if (finishedCount < futures.size())
+                    QThread::msleep(5);
+            }
+            auto merged = context_;
+            QString firstErr;
+            for (size_t i = 0; i < futures.size(); ++i) {
+                if (!done[i]) continue;
+                const auto res = futures[i].get();
+                if (!res.ok) {
+                    if (firstErr.isEmpty()) firstErr = res.error;
+                    continue;
+                }
+                for (auto it = res.assigned.cbegin(); it != res.assigned.cend(); ++it) {
+                    QString assignErr;
+                    if (!merged.assign(it.key(), it.value(), assignErr) && firstErr.isEmpty())
+                        firstErr = assignErr;
+                }
+            }
+            if (!firstErr.isEmpty() && !ignoreErrors) { fail(firstErr); return; }
+            if (!commitOutputs(std::move(merged), error, calls_.isEmpty())) { fail(error); return; }
+            break;
+        }
         frames_.append(Frame{&source_->children,0,nullptr,0,0,{},false,location_,step.parameters.value("ignoreErrors","false")=="true",step.postDelayMs,traceStep_,step.parameters.value("skipDebugOutput","false")=="true"});traceStep_=-1;nextDelayMs_=0;break;
+    }
     case StepType::Repeat:
     case StepType::Each: {
         QVariant value;if(!context_.resolve(source_->value,value,error)){fail(error);return;}
@@ -320,8 +428,19 @@ void ActionRunner::scheduleNext(int delayMs)
 {
     timer_.disconnect(this);connect(&timer_,&QTimer::timeout,this,&ActionRunner::executeNext);timer_.start(delayMs);
 }
-void ActionRunner::resume(){if(!busy_||!paused_)return;continuous_=true;paused_=false;timer_.start(0);}
-void ActionRunner::stepOnce(){if(!busy_||!paused_)return;continuous_=false;debugPermit_=true;paused_=false;timer_.start(0);}
+void ActionRunner::resume(){if(!busy_||!paused_)return;continuous_=true;stepTargetDepth_=-1;debugPermit_=true;paused_=false;timer_.start(0);}
+void ActionRunner::stepOnce(){if(!busy_||!paused_)return;continuous_=false;stepTargetDepth_=-1;debugPermit_=true;paused_=false;timer_.start(0);}
+void ActionRunner::stepOver(){if(!busy_||!paused_)return;continuous_=true;stepTargetDepth_=static_cast<int>(calls_.size());debugPermit_=true;paused_=false;timer_.start(0);}
+void ActionRunner::stepOut(){if(!busy_||!paused_)return;continuous_=true;stepTargetDepth_=std::max(0,static_cast<int>(calls_.size())-1);debugPermit_=true;paused_=false;timer_.start(0);}
+void ActionRunner::runToLocation(const QString& location){if(!busy_||!paused_)return;runToTarget_=location;continuous_=true;stepTargetDepth_=-1;debugPermit_=true;paused_=false;timer_.start(0);}
+QStringList ActionRunner::callStack() const
+{
+    QStringList stack;
+    stack.append(rootScope_.isEmpty() ? QStringLiteral("主程序") : QStringLiteral("子程序/") + rootScope_);
+    for (const auto& call : calls_)
+        stack.append(QStringLiteral("子程序/") + call.scope);
+    return stack;
+}
 QString ActionRunner::activeScope()const{return calls_.isEmpty()?rootScope_:calls_.last().scope;}
 bool ActionRunner::returnFromSubprogram()
 {

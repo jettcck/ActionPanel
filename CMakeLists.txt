@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 0.51.0 LANGUAGES CXX)
+project(ActionPanel VERSION 0.60.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,10 @@ add_library(actionpanel_core STATIC
     src/networkmodules.cpp src/networkmodules.h
     src/visionmodules.cpp src/visionmodules.h
     src/hostmodules.cpp src/hostmodules.h
+    src/uiamodules.cpp src/uiamodules.h
+    src/selectionassist.cpp src/selectionassist.h
+    src/ecosystem.cpp src/ecosystem.h
+    src/clipboardhistory.cpp src/clipboardhistory.h
     src/pinyinsearch.cpp src/pinyinsearch.h
     src/floatingwindow.cpp src/floatingwindow.h
     src/automationtriggers.cpp src/automationtriggers.h

@@ -1,6 +1,7 @@
 #include "floatingwindow.h"
 
 #include <QContextMenuEvent>
+#include <QJsonArray>
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMouseEvent>
@@ -17,6 +18,7 @@ QString kindToString(FloatingKind k)
     case FloatingKind::ActionButton: return QStringLiteral("actionButton");
     case FloatingKind::TextNote: return QStringLiteral("textNote");
     case FloatingKind::TriggerOrb: return QStringLiteral("triggerOrb");
+    case FloatingKind::ActionGrid: return QStringLiteral("actionGrid");
     }
     return QStringLiteral("actionButton");
 }
@@ -26,18 +28,23 @@ bool kindFromString(const QString& s, FloatingKind& out)
     if (s == "actionButton") { out = FloatingKind::ActionButton; return true; }
     if (s == "textNote") { out = FloatingKind::TextNote; return true; }
     if (s == "triggerOrb") { out = FloatingKind::TriggerOrb; return true; }
+    if (s == "actionGrid") { out = FloatingKind::ActionGrid; return true; }
     return false;
 }
 } // namespace
 
 QJsonObject serializeFloatingConfig(const FloatingWidgetConfig& c)
 {
+    QJsonArray ids;
+    for (const auto& aid : c.actionIds) ids.append(aid);
     return QJsonObject{
         {"id", c.id},
         {"kind", kindToString(c.kind)},
         {"title", c.title},
         {"text", c.text},
         {"actionId", c.actionId},
+        {"actionIds", ids},
+        {"columns", c.columns},
         {"parameters", c.parameters},
         {"boundProcess", c.boundProcess},
         {"x", c.position.x()},
@@ -65,6 +72,11 @@ bool deserializeFloatingConfig(const QJsonObject& obj, FloatingWidgetConfig& c, 
     next.title = obj.value("title").toString();
     next.text = obj.value("text").toString();
     next.actionId = obj.value("actionId").toString();
+    for (const auto& v : obj.value("actionIds").toArray()) {
+        const auto s = v.toString().trimmed();
+        if (!s.isEmpty()) next.actionIds.append(s);
+    }
+    next.columns = std::clamp(obj.value("columns").toInt(3), 1, 6);
     next.parameters = obj.value("parameters").toString();
     next.boundProcess = obj.value("boundProcess").toString();
     next.position = QPoint(obj.value("x").toInt(120), obj.value("y").toInt(120));
@@ -105,6 +117,37 @@ void FloatingWindow::setTextContent(const QString& text)
 {
     config_.text = text;
     update();
+}
+
+void FloatingWindow::setActionTitles(const QMap<QString, QString>& titles)
+{
+    actionTitles_ = titles;
+    update();
+}
+
+QRectF FloatingWindow::gridCellRect(int index) const
+{
+    const int cols = std::clamp(config_.columns, 1, 6);
+    const int count = std::max(1, static_cast<int>(config_.actionIds.size()));
+    const int rows = (count + cols - 1) / cols;
+    const QRectF inner = QRectF(rect()).adjusted(8, 26, -8, -8);
+    const qreal gap = 6.0;
+    const qreal cellW = (inner.width() - gap * (cols - 1)) / cols;
+    const qreal cellH = (inner.height() - gap * (rows - 1)) / rows;
+    const int r = index / cols;
+    const int c = index % cols;
+    return QRectF(inner.left() + c * (cellW + gap), inner.top() + r * (cellH + gap), cellW, cellH);
+}
+
+int FloatingWindow::hitTestGridCell(const QPoint& localPos) const
+{
+    if (config_.kind != FloatingKind::ActionGrid)
+        return -1;
+    for (int i = 0; i < config_.actionIds.size(); ++i) {
+        if (gridCellRect(i).contains(localPos))
+            return i;
+    }
+    return -1;
 }
 
 void FloatingWindow::moveToPosition(const QPoint& pos)
@@ -151,7 +194,28 @@ void FloatingWindow::paintEvent(QPaintEvent*)
     p.setPen(fg);
     const QString label = !config_.text.isEmpty() ? config_.text
         : (!config_.title.isEmpty() ? config_.title : QStringLiteral("✦"));
-    if (config_.kind == FloatingKind::TextNote) {
+    if (config_.kind == FloatingKind::ActionGrid) {
+        QFont hdrFont = p.font();
+        hdrFont.setBold(true);
+        hdrFont.setPointSize(9);
+        p.setFont(hdrFont);
+        p.drawText(QRectF(r.left() + 10, r.top() + 4, r.width() - 20, 18), Qt::AlignLeft | Qt::AlignVCenter, label);
+        QFont cellFont = p.font();
+        cellFont.setBold(false);
+        p.setFont(cellFont);
+        for (int i = 0; i < config_.actionIds.size(); ++i) {
+            const QRectF cell = gridCellRect(i);
+            QPainterPath cp;
+            cp.addRoundedRect(cell, 7.0, 7.0);
+            p.fillPath(cp, QColor(255, 255, 255, 34));
+            p.setPen(QPen(QColor(255, 255, 255, 70), 1.0));
+            p.drawPath(cp);
+            p.setPen(fg);
+            const QString aid = config_.actionIds[i];
+            const QString caption = actionTitles_.value(aid, aid.left(8));
+            p.drawText(cell.adjusted(4, 2, -4, -2), Qt::AlignCenter | Qt::TextWordWrap, caption);
+        }
+    } else if (config_.kind == FloatingKind::TextNote) {
         p.drawText(r.adjusted(10, 8, -10, -8), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, label);
     } else {
         p.drawText(r.adjusted(6, 4, -6, -4), Qt::AlignCenter | Qt::TextWordWrap, label);
@@ -191,6 +255,10 @@ void FloatingWindow::mouseReleaseEvent(QMouseEvent* event)
         if (moved_) {
             config_.position = pos();
             emit configChanged(config_);
+        } else if (config_.kind == FloatingKind::ActionGrid) {
+            const int idx = hitTestGridCell(event->position().toPoint());
+            if (idx >= 0 && idx < config_.actionIds.size())
+                emit actionTriggered(config_.actionIds[idx], config_.parameters);
         } else if (!config_.actionId.isEmpty()) {
             emit actionTriggered(config_.actionId, config_.parameters);
         }

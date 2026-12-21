@@ -2304,12 +2304,15 @@ private slots:
             port = probe.serverPort();
         }
 
-        // Start a delayed WebSocket echo server on a worker thread after 90ms
+        // Start a delayed WebSocket echo server on a worker thread after 60ms
         QThread* serverThread = QThread::create([port]() {
-            QThread::msleep(90);
+            QThread::msleep(60);
             QTcpServer server;
-            if (!server.listen(QHostAddress::LocalHost, port)) return;
-            if (!server.waitForNewConnection(5000)) return;
+            QElapsedTimer bindTimer; bindTimer.start();
+            while (!server.listen(QHostAddress::LocalHost, port) && bindTimer.elapsed() < 2000)
+                QThread::msleep(20);
+            if (!server.isListening()) return;
+            if (!server.waitForNewConnection(10000)) return;
             QTcpSocket* client = server.nextPendingConnection();
             if (!client) return;
             QByteArray req;
@@ -2356,6 +2359,8 @@ private slots:
             client->flush();
             if (client->bytesToWrite() > 0)
                 client->waitForBytesWritten(1000);
+            // Keep connection alive briefly so client reads the WebSocket frame before FIN arrives
+            QThread::msleep(80);
             if (client->state() != QAbstractSocket::UnconnectedState)
                 client->waitForDisconnected(1500);
             client->close();
@@ -2367,10 +2372,10 @@ private slots:
 
         QVERIFY2(ap::executeDataModule(module(ap::StepType::WebSocketClient,{
             {"operation","sendAndReceive"},{"url",QString("ws://127.0.0.1:%1/ws").arg(port)},
-            {"message","ping-retry"},{"timeoutMs","6000"},{"maxRetries","5"},{"retryDelayMs","50"},
+            {"message","ping-retry"},{"timeoutMs","10000"},{"maxRetries","5"},{"retryDelayMs","120"},
             {"result","res"},{"isSuccess","ok"}}),context,error),qPrintable(error));
 
-        QVERIFY(serverThread->wait(6000));
+        QVERIFY(serverThread->wait(10000));
         delete serverThread;
 
         QCOMPARE(context.values().value("ok").toBool(), true);

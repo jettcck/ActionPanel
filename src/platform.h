@@ -1,5 +1,8 @@
 #pragma once
 
+#include <QPoint>
+#include <QRect>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
@@ -27,5 +30,8 @@ bool setWindowGlass(Window window, bool enabled, QString& error);
 Window createGlassBackdrop(Window panel, QString& error);
 void positionGlassBackdrop(Window backdrop, Window panel);
 void destroyGlassBackdrop(Window backdrop);
+QPoint clampWindowToScreen(const QPoint& desiredTopLeft, const QSize& windowSize, const QRect& screenAvailable);
+QRect virtualDesktopPhysicalRect();
+double monitorDpiScaleAt(const QPoint& logicalPoint);
 
 } // namespace ap::platform

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QFileSystemWatcher>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -93,9 +94,10 @@ public:
     QVector<AutoTriggerRule> evaluateFileModified(const QString& filePath);
     QVector<AutoTriggerRule> evaluateScheduledTick(const QDateTime& now);
 
-    // Start/stop internal 1-second timer for Interval/DailyTime triggers
+    // Start/stop internal 1-second timer for Interval/DailyTime triggers and live file watcher
     void startScheduler();
     void stopScheduler();
+    void rebuildFileWatchers();
 
 signals:
     void actionTriggered(const QString& actionId, const QString& parameters, const QString& reason);
@@ -110,6 +112,7 @@ private:
     QMap<QString, qint64> lastIntervalFireMs_;
     QMap<QString, QString> lastDailyFireDate_;
     QTimer schedulerTimer_;
+    QFileSystemWatcher fileWatcher_;
 };
 
 } // namespace ap

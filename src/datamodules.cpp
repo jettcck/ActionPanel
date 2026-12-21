@@ -4,6 +4,7 @@
 #include "networkmodules.h"
 #include "visionmodules.h"
 #include "hostmodules.h"
+#include "uiamodules.h"
 #include "datetimevalue.h"
 #include "inputrecord.h"
 #include "variablestate.h"
@@ -537,7 +538,7 @@ bool isDataModule(StepType type)
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
     case StepType::GetClipboardFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
     case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:return true;
-    default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type);
+    default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
     }
 }
 QVector<ModuleField> dataModuleFields(StepType type)
@@ -547,6 +548,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
     if(isNetworkModule(type))return networkModuleFields(type);
     if(isVisionModule(type))return visionModuleFields(type);
     if(isHostModule(type))return hostModuleFields(type);
+    if(isUiAutomationModule(type))return uiAutomationModuleFields(type);
     const auto input=field("input",QStringLiteral("输入"),Kind::Multiline);
     const auto result=field("result",QStringLiteral("结果"),Kind::Output);
     if(type==StepType::WriteClipboard)return {
@@ -728,6 +730,7 @@ QString validateDataModule(const Step& step)
     if(isNetworkModule(step.type))return validateNetworkModule(step);
     if(isVisionModule(step.type))return validateVisionModule(step);
     if(isHostModule(step.type))return validateHostModule(step);
+    if(isUiAutomationModule(step.type))return validateUiAutomationModule(step);
     if(step.type==StepType::ScreenCapture){
         const auto source=step.parameters.value("source","screen");
         if(!QStringList{"screen","window","region","captureContext"}.contains(source))return QStringLiteral("截图来源无效。");
@@ -948,6 +951,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     if(isNetworkModule(step.type))return executeNetworkModule(step,context,error,services);
     if(isVisionModule(step.type))return executeVisionModule(step,context,error,services);
     if(isHostModule(step.type))return executeHostModule(step,context,error,services);
+    if(isUiAutomationModule(step.type))return executeUiAutomationModule(step,context,error,services);
     error.clear();Operation op(step,context,error);QVariant result;const auto kind=step.type;
     if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);

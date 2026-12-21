@@ -34,6 +34,6 @@ if ($Package) {
     if (Test-Path -LiteralPath $licenseSource) { Copy-Item -LiteralPath $licenseSource -Destination $destination -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'ALIGNMENT.md') -Destination $destination -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination $destination -Recurse -Force
-    Compress-Archive -Path (Join-Path $destination '*') -DestinationPath (Join-Path $projectRoot 'dist\ActionPanel-0.51.0-win-x64.zip') -Force
+    Compress-Archive -Path (Join-Path $destination '*') -DestinationPath (Join-Path $projectRoot 'dist\ActionPanel-0.60.0-win-x64.zip') -Force
     Write-Output "Package: $destination"
 }

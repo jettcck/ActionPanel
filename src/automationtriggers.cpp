@@ -137,11 +137,37 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
     connect(&schedulerTimer_, &QTimer::timeout, this, [this] {
         evaluateScheduledTick(QDateTime::currentDateTime());
     });
+    connect(&fileWatcher_, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
+        evaluateFileModified(path);
+        if (QFileInfo::exists(path) && !fileWatcher_.files().contains(path))
+            fileWatcher_.addPath(path);
+    });
+    connect(&fileWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& path) {
+        evaluateFileModified(path);
+    });
 }
 
 void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
 {
     config_ = config;
+    rebuildFileWatchers();
+}
+
+void AutomationTriggerEngine::rebuildFileWatchers()
+{
+    if (!fileWatcher_.files().isEmpty())
+        fileWatcher_.removePaths(fileWatcher_.files());
+    if (!fileWatcher_.directories().isEmpty())
+        fileWatcher_.removePaths(fileWatcher_.directories());
+    for (const auto& rule : config_.autoTriggers) {
+        if (!rule.enabled || rule.kind != AutoTriggerKind::FileModified)
+            continue;
+        const QString target = rule.matchTarget.trimmed();
+        if (target.isEmpty())
+            continue;
+        if (QFileInfo::exists(target))
+            fileWatcher_.addPath(target);
+    }
 }
 
 bool AutomationTriggerEngine::processMatches(const QString& filter, const QString& activeProcess)
@@ -346,6 +372,7 @@ QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateScheduledTick(const QD
 
 void AutomationTriggerEngine::startScheduler()
 {
+    rebuildFileWatchers();
     if (!schedulerTimer_.isActive())
         schedulerTimer_.start();
 }
@@ -353,6 +380,10 @@ void AutomationTriggerEngine::startScheduler()
 void AutomationTriggerEngine::stopScheduler()
 {
     schedulerTimer_.stop();
+    if (!fileWatcher_.files().isEmpty())
+        fileWatcher_.removePaths(fileWatcher_.files());
+    if (!fileWatcher_.directories().isEmpty())
+        fileWatcher_.removePaths(fileWatcher_.directories());
 }
 
 } // namespace ap

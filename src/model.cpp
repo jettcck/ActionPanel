@@ -45,7 +45,8 @@ const QVector<StepType>& stepTypes()
         StepType::FileOperation, StepType::WindowOperation, StepType::SystemInfo, StepType::ClipboardWait,
         StepType::HttpRequest, StepType::FileTransfer, StepType::WebSocketClient, StepType::SendEmail,
         StepType::QrCode, StepType::OcrRecognize, StepType::ScreenFind,
-        StepType::ScriptExecute, StepType::BrowserControl, StepType::OfficeAutomation};
+        StepType::ScriptExecute, StepType::BrowserControl, StepType::OfficeAutomation,
+        StepType::UiAutomation, StepType::CustomForm};
     return types;
 }
 
@@ -100,6 +101,8 @@ QString stepTypeKey(StepType type)
     case StepType::ScriptExecute:return "scriptExecute";
     case StepType::BrowserControl:return "browserControl";
     case StepType::OfficeAutomation:return "officeAutomation";
+    case StepType::UiAutomation:return "uiAutomation";
+    case StepType::CustomForm:return "customForm";
     case StepType::OpenProgram: return QStringLiteral("openProgram");
     case StepType::OpenFolder: return QStringLiteral("openFolder");
     case StepType::OpenUrl: return QStringLiteral("openUrl");
@@ -186,6 +189,8 @@ QString stepTypeLabel(StepType type)
     case StepType::ScriptExecute:return QStringLiteral("多语言脚本与 C# 执行");
     case StepType::BrowserControl:return QStringLiteral("浏览器控制 (CDP)");
     case StepType::OfficeAutomation:return QStringLiteral("表格与 Office/COM 自动化");
+    case StepType::UiAutomation:return QStringLiteral("界面控件自动化 (UI Automation)");
+    case StepType::CustomForm:return QStringLiteral("自定义交互表单");
     case StepType::OpenProgram: return QStringLiteral("启动程序");
     case StepType::OpenFolder: return QStringLiteral("打开文件夹");
     case StepType::OpenUrl: return QStringLiteral("打开网页");
@@ -222,7 +227,8 @@ QString stepTypeCategory(StepType type)
         return QStringLiteral("网络与服务");
     if(type==StepType::ScreenCapture||type==StepType::GetImageInfo||type==StepType::WriteImageFile||type==StepType::ImageBase64||type==StepType::ImageProcess
         ||type==StepType::QrCode||type==StepType::OcrRecognize||type==StepType::ScreenFind)return QStringLiteral("图片与系统");
-    if(type==StepType::RecordInput||type==StepType::PlayInput)return QStringLiteral("输入与自动化");
+    if(type==StepType::RecordInput||type==StepType::PlayInput||type==StepType::UiAutomation)return QStringLiteral("输入与自动化");
+    if(type==StepType::CustomForm)return QStringLiteral("常用模块");
     if(type==StepType::CheckPathExists||type==StepType::CheckProcessExists||type==StepType::GetActiveProcessInfo||type==StepType::GetExplorerPath||type==StepType::GetWindowTitle
         ||type==StepType::WindowOperation||type==StepType::SystemInfo)
         return QStringLiteral("图片与系统");
@@ -360,7 +366,7 @@ const Profile* findProfile(const Document& doc, const QString& id)
     for (const auto& profile : doc.profiles) if (profile.id == id) return &profile;
     return nullptr;
 }
-QString profileForContext(const Document& doc, const QString& process, const QString& surface)
+QString profileForContext(const Document& doc, const QString& process, const QString& surface, const QString& browserUrl)
 {
     if ((surface == "desktop" || surface == "taskbar")) {
         if (const auto* profile = findProfile(doc, surface); profile && !profile->pageIds.isEmpty()) return surface;
@@ -368,9 +374,33 @@ QString profileForContext(const Document& doc, const QString& process, const QSt
     }
     auto name = QFileInfo(process).fileName();
     if (name.endsWith(".exe", Qt::CaseInsensitive)) name.chop(4);
+    const QString urlTrimmed = browserUrl.trimmed();
+    // 1. Prefer URL-specific profile when browserUrl matches urlPattern (and process matches if specified)
+    if (!urlTrimmed.isEmpty()) {
+        for (const auto& profile : doc.profiles) {
+            if (profile.id == "global" || profile.id == "generic" || profile.id == "desktop" || profile.id == "taskbar"
+                || profile.pageIds.isEmpty() || profile.urlPattern.trimmed().isEmpty())
+                continue;
+            bool procOk = profile.processes.trimmed().isEmpty();
+            if (!procOk && !name.isEmpty()) {
+                for (auto alias : profile.processes.split(';', Qt::SkipEmptyParts)) {
+                    alias = alias.trimmed();
+                    if (alias.endsWith(".exe", Qt::CaseInsensitive)) alias.chop(4);
+                    if (alias.compare(name, Qt::CaseInsensitive) == 0) { procOk = true; break; }
+                }
+            }
+            if (!procOk) continue;
+            for (auto pat : profile.urlPattern.split(';', Qt::SkipEmptyParts)) {
+                pat = pat.trimmed();
+                if (!pat.isEmpty() && urlTrimmed.contains(pat, Qt::CaseInsensitive))
+                    return profile.id;
+            }
+        }
+    }
+    // 2. Fall back to process-only profiles (skipping URL-restricted ones)
     if (!name.isEmpty()) for (const auto& profile : doc.profiles) {
         if (profile.id == "global" || profile.id == "generic" || profile.id == "desktop" || profile.id == "taskbar"
-            || profile.pageIds.isEmpty()) continue;
+            || profile.pageIds.isEmpty() || !profile.urlPattern.trimmed().isEmpty()) continue;
         for (auto alias : profile.processes.split(';', Qt::SkipEmptyParts)) {
             alias = alias.trimmed();
             if (alias.endsWith(".exe", Qt::CaseInsensitive)) alias.chop(4);
@@ -504,10 +534,13 @@ QJsonObject serialize(const Document& document)
         for (const auto& id : page.actionIds) cells.append(id);
         pages.append(QJsonObject{{"id", page.id}, {"title", page.title}, {"slots", cells}});
     }
-    for (const auto& profile : document.profiles)
-        profiles.append(QJsonObject{{"id", profile.id}, {"title", profile.title}, {"processes", profile.processes},
+    for (const auto& profile : document.profiles) {
+        QJsonObject po{{"id", profile.id}, {"title", profile.title}, {"processes", profile.processes},
             {"pageIds", QJsonArray::fromStringList(profile.pageIds)}, {"returnToFirst", profile.returnToFirst},
-            {"circle", serializeCircleLayout(profile.circle)}, {"gestures", serializeGestureLayout(profile.gestures)}});
+            {"circle", serializeCircleLayout(profile.circle)}, {"gestures", serializeGestureLayout(profile.gestures)}};
+        if (!profile.urlPattern.isEmpty()) po.insert(QStringLiteral("urlPattern"), profile.urlPattern);
+        profiles.append(po);
+    }
     return {{"version", 4}, {"hotkey", document.hotkey}, {"actions", actions}, {"pages", pages}, {"profiles", profiles},
         {"circle", serializeCircleSettings(document.circle)},
         {"gestureSettings", serializeGestureSettings(document.gestureSettings)}, {"gestures", serializeGestureTraces(document.gestures)},
@@ -638,6 +671,7 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                 || !obj.value("title").isString() || !obj.value("processes").isString() || !obj.value("pageIds").isArray()
                 || !obj.value("returnToFirst").isBool()) return fail(QStringLiteral("场景格式无效或 ID 重复。"));
             Profile profile{obj.value("id").toString(), obj.value("title").toString(), obj.value("processes").toString(), {}, obj.value("returnToFirst").toBool()};
+            profile.urlPattern = obj.value("urlPattern").toString();
             if (!deserializeCircleLayout(obj.value("circle"), ids, profile.circle, error)) return false;
             if (!deserializeGestureLayout(obj.value("gestures"), traceIds, ids, profile.gestures, error)) return false;
             profileIds.insert(profile.id);

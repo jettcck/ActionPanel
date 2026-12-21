@@ -17,6 +17,10 @@ public:
     bool apply(const PanelSettings& settings, const CircleSettings& circle, QString& error);
     bool apply(const PanelSettings& settings, const CircleSettings& circle, const GestureSettings& gesture, QString& error);
     void setPaused(bool paused);
+    void setGlobalKeyboardTriggersEnabled(bool enabled);
+    void setSelectionAssistEnabled(bool enabled);
+    void setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled);
+    void setEdgeTriggerEnabled(bool enabled);
     void setCircleEligibility(std::function<bool(quintptr,const QString&)> eligible) { circleEligible_=std::move(eligible); }
     void setGestureEligibility(std::function<bool(quintptr,const QString&)> eligible) { gestureEligible_=std::move(eligible); }
     void setGestureProfileResolver(std::function<QString(quintptr,const QString&)> resolver) { gestureProfileResolver_=std::move(resolver); }
@@ -37,6 +41,10 @@ signals:
     void gestureInput(const QString& input);
     void gestureConfirmed(const QString& input);
     void gestureCancelled();
+    void globalCharTyped(QChar ch, quintptr target);
+    void globalKeyTapped(const QString& keyName, qint64 timestampMs, quintptr target);
+    void globalKeyHeld(const QString& keyName, int heldMs, quintptr target);
+    void selectionGestureFinished(const QPoint& globalPos, quintptr target);
 private:
     friend class ::CircleTests;
     static LRESULT CALLBACK mouseProc(int code, WPARAM message, LPARAM data);
@@ -101,5 +109,20 @@ private:
     bool ctrlCandidate_ = false;
     DWORD ctrlKey_ = 0;
     ULONGLONG ctrlTime_ = 0;
+    bool globalKbEnabled_ = false;
+    bool selectionAssistEnabled_ = false;
+    bool x1PanelEnabled_ = false;
+    bool x2PanelEnabled_ = false;
+    bool edgeTriggerEnabled_ = false;
+    ULONGLONG lastEdgeTriggerMs_ = 0;
+    bool leftDragTracking_ = false;
+    POINT leftDownPt_{};
+    ULONGLONG leftDownMs_ = 0;
+    ULONGLONG lastLeftUpMs_ = 0;
+    POINT lastLeftUpPt_{};
+    DWORD trackedKeyVk_ = 0;
+    ULONGLONG trackedKeyDownMs_ = 0;
+    bool trackedKeyClean_ = false;
+    void refreshHookInstallation();
 };
 } // namespace ap

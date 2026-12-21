@@ -48,6 +48,39 @@ bool keyPressed(const QString& input)
     }
     return true;
 }
+QString canonicalVirtualKeyName(DWORD vk)
+{
+    switch (vk) {
+    case VK_LCONTROL: case VK_RCONTROL: case VK_CONTROL: return QStringLiteral("Ctrl");
+    case VK_LSHIFT: case VK_RSHIFT: case VK_SHIFT: return QStringLiteral("Shift");
+    case VK_LMENU: case VK_RMENU: case VK_MENU: return QStringLiteral("Alt");
+    case VK_LWIN: case VK_RWIN: return QStringLiteral("Win");
+    case VK_CAPITAL: return QStringLiteral("CapsLock");
+    case VK_SPACE: return QStringLiteral("Space");
+    case VK_TAB: return QStringLiteral("Tab");
+    case VK_RETURN: return QStringLiteral("Enter");
+    case VK_ESCAPE: return QStringLiteral("Esc");
+    default: return circleVirtualKeyName(vk);
+    }
+}
+
+QChar translateVirtualKeyToChar(DWORD vk, DWORD scanCode)
+{
+    if (vk == VK_BACK) return QChar(QLatin1Char('\b'));
+    if (vk == VK_RETURN) return QChar(QLatin1Char('\n'));
+    if (vk == VK_TAB) return QChar(QLatin1Char('\t'));
+    if (vk == VK_SPACE) return QChar(QLatin1Char(' '));
+    BYTE keyState[256]{};
+    if (!GetKeyboardState(keyState)) return {};
+    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) keyState[VK_SHIFT] |= 0x80;
+    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) return {}; // ignore Ctrl+key chords
+    if (GetAsyncKeyState(VK_MENU) & 0x8000) return {};    // ignore Alt+key chords
+    wchar_t buf[4]{};
+    const int n = ToUnicode(vk, scanCode, keyState, buf, 4, 0);
+    if (n == 1 && buf[0] >= 0x20 && buf[0] != 0x7F)
+        return QChar(buf[0]);
+    return {};
+}
 }
 PanelTrigger* PanelTrigger::instance_ = nullptr;
 PanelTrigger::PanelTrigger(QObject* parent):QObject(parent)
@@ -105,8 +138,8 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     const bool advancedEnabled=std::any_of(gesture.advancedRules.cbegin(),gesture.advancedRules.cend(),[](const GestureTriggerRule& rule){return rule.enabled;});
     const auto quickButton=normalizeQuickCaptureTrigger(settings.quickCaptureTrigger);
     const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
-    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty();
-    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty();
+    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_;
+    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_;
     if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
     if(needsKeyboard && !keyboard_)keyboard_=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
     if(!needsMouse && mouse_){UnhookWindowsHookEx(mouse_);mouse_=nullptr;}
@@ -115,6 +148,36 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
         error=QStringLiteral("鼠标/键盘触发安装失败（Windows %1）。").arg(GetLastError());return false;
     }
     error.clear();return true;
+}
+void PanelTrigger::refreshHookInstallation()
+{
+    QString ignored;
+    apply(settings_, circleSettings_, gestureSettings_, ignored);
+}
+void PanelTrigger::setGlobalKeyboardTriggersEnabled(bool enabled)
+{
+    if (globalKbEnabled_ == enabled) return;
+    globalKbEnabled_ = enabled;
+    refreshHookInstallation();
+}
+void PanelTrigger::setSelectionAssistEnabled(bool enabled)
+{
+    if (selectionAssistEnabled_ == enabled) return;
+    selectionAssistEnabled_ = enabled;
+    refreshHookInstallation();
+}
+void PanelTrigger::setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled)
+{
+    if (x1PanelEnabled_ == x1Enabled && x2PanelEnabled_ == x2Enabled) return;
+    x1PanelEnabled_ = x1Enabled;
+    x2PanelEnabled_ = x2Enabled;
+    refreshHookInstallation();
+}
+void PanelTrigger::setEdgeTriggerEnabled(bool enabled)
+{
+    if (edgeTriggerEnabled_ == enabled) return;
+    edgeTriggerEnabled_ = enabled;
+    refreshHookInstallation();
 }
 void PanelTrigger::finishCircle()
 {
@@ -370,6 +433,49 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         if(!self->paused_ && self->settings_.middleButton && button!="middle" && message==WM_MBUTTONDOWN){
             self->middleCaptured_=true;self->activate(true,data->pt);return 1;
         }
+        // Side-button (X1 / X2) direct panel activation when not claimed by circle/gesture
+        if(!self->paused_ && message==WM_XBUTTONDOWN){
+            const auto xb = HIWORD(data->mouseData);
+            if ((xb == XBUTTON1 && self->x1PanelEnabled_ && button != "x1" && gestureButton != "x1")
+                || (xb == XBUTTON2 && self->x2PanelEnabled_ && button != "x2" && gestureButton != "x2")) {
+                self->activate(true, data->pt);
+                return 1;
+            }
+        }
+        // Left-edge hot-corner trigger (x <= virtualLeft + 1) with 900ms cooldown
+        if(!self->paused_ && self->edgeTriggerEnabled_ && message==WM_MOUSEMOVE) {
+            const int vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            const ULONGLONG now = GetTickCount64();
+            if (data->pt.x <= vLeft + 1 && now - self->lastEdgeTriggerMs_ > 900) {
+                self->lastEdgeTriggerMs_ = now;
+                self->activate(true, data->pt);
+            }
+        }
+        // Selection-assist (划词/拖选/双击选词) detection
+        if(!self->paused_ && self->selectionAssistEnabled_) {
+            if (message == WM_LBUTTONDOWN) {
+                self->leftDragTracking_ = true;
+                self->leftDownPt_ = data->pt;
+                self->leftDownMs_ = GetTickCount64();
+            } else if (message == WM_LBUTTONUP && self->leftDragTracking_) {
+                self->leftDragTracking_ = false;
+                const ULONGLONG now = GetTickCount64();
+                const double dragDist = std::hypot(data->pt.x - self->leftDownPt_.x, data->pt.y - self->leftDownPt_.y);
+                const bool isDoubleClick = (now - self->lastLeftUpMs_ <= 420)
+                    && std::hypot(data->pt.x - self->lastLeftUpPt_.x, data->pt.y - self->lastLeftUpPt_.y) <= 8.0;
+                self->lastLeftUpMs_ = now;
+                self->lastLeftUpPt_ = data->pt;
+                if (dragDist >= 18.0 || isDoubleClick) {
+                    const auto target = platform::foregroundWindow();
+                    if (platform::isExternalWindow(target)) {
+                        const QPoint pos = QCursor::pos();
+                        QMetaObject::invokeMethod(self, [self, pos, target] {
+                            emit self->selectionGestureFinished(pos, target);
+                        }, Qt::QueuedConnection);
+                    }
+                }
+            }
+        }
     }
     return CallNextHookEx(nullptr,code,message,raw);
 }
@@ -400,6 +506,46 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
             if(!modifier&&down){
                 QStringList parts;if(GetAsyncKeyState(VK_CONTROL)&0x8000)parts<<"Ctrl";if(GetAsyncKeyState(VK_MENU)&0x8000)parts<<"Alt";if(GetAsyncKeyState(VK_SHIFT)&0x8000)parts<<"Shift";if((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)parts<<"Win";if(!name.isEmpty())parts<<name;
                 const auto input=data->vkCode==VK_ESCAPE?QString("ESCAPE"):parts.join('+');self->consumedKeys_.insert(data->vkCode);self->queueCircleEvent([self,input]{emit self->gestureInput(input);});return 1;
+            }
+        }
+        // Global Text-Command & Extended-Hotkey (DoubleTap / HoldKey / KeySequence) observation
+        if(!self->paused_ && self->globalKbEnabled_) {
+            const auto target = platform::foregroundWindow();
+            const ULONGLONG now = GetTickCount64();
+            if (down) {
+                if (self->trackedKeyVk_ == 0) {
+                    self->trackedKeyVk_ = data->vkCode;
+                    self->trackedKeyDownMs_ = now;
+                    self->trackedKeyClean_ = true;
+                } else if (self->trackedKeyVk_ != data->vkCode) {
+                    self->trackedKeyClean_ = false;
+                }
+                const QChar ch = translateVirtualKeyToChar(data->vkCode, data->scanCode);
+                if (!ch.isNull()) {
+                    QMetaObject::invokeMethod(self, [self, ch, target] {
+                        emit self->globalCharTyped(ch, target);
+                    }, Qt::QueuedConnection);
+                }
+            } else {
+                if (self->trackedKeyVk_ == data->vkCode) {
+                    const int heldMs = static_cast<int>(now - self->trackedKeyDownMs_);
+                    const bool clean = self->trackedKeyClean_;
+                    const QString keyName = canonicalVirtualKeyName(data->vkCode);
+                    self->trackedKeyVk_ = 0;
+                    self->trackedKeyClean_ = false;
+                    if (clean && !keyName.isEmpty()) {
+                        if (heldMs >= 260) {
+                            QMetaObject::invokeMethod(self, [self, keyName, heldMs, target] {
+                                emit self->globalKeyHeld(keyName, heldMs, target);
+                            }, Qt::QueuedConnection);
+                        } else {
+                            const qint64 ts = static_cast<qint64>(now);
+                            QMetaObject::invokeMethod(self, [self, keyName, ts, target] {
+                                emit self->globalKeyTapped(keyName, ts, target);
+                            }, Qt::QueuedConnection);
+                        }
+                    }
+                }
             }
         }
         if(self->paused_||!self->settings_.ctrlTap)return CallNextHookEx(nullptr,code,message,raw);

@@ -566,9 +566,11 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&settings_, &SettingsWindow::automationConfigChanged, this, [this](const AutomationTriggerConfig& cfg) {
         automation_.setConfig(cfg);
         saveAutomationConfig();
+        const bool hasKb = !cfg.textCommands.isEmpty() || !cfg.extendedHotkeys.isEmpty();
+        trigger_.setGlobalKeyboardTriggersEnabled(hasKb);
         bool needSched = false;
         for (const auto& t : cfg.autoTriggers)
-            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime)) { needSched = true; break; }
+            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime || t.kind == AutoTriggerKind::FileModified)) { needSched = true; break; }
         if (needSched) automation_.startScheduler(); else automation_.stopScheduler();
         status(QStringLiteral("自动化触发规则已更新"));
     });
@@ -661,6 +663,77 @@ Controller::Controller(QString configPath, QObject* parent)
             settings_.setMaintenanceStatus(QStringLiteral("清空回收站失败：%1").arg(err));
         }
     });
+    // Phase 1-4 live integrations: global text commands, extended hotkeys, selection assist, clipboard history, LAN dashboard
+    connect(&trigger_, &PanelTrigger::globalCharTyped, this, [this](QChar ch, quintptr target) {
+        if (quitting_) return;
+        const QString proc = platform::processName(target);
+        TextCommandMatch match;
+        if (automation_.feedTypedChar(ch, proc, match) && !match.rule.replacementText.isEmpty()) {
+            // Erase typed keyword via Backspace and paste replacement text
+            QString ignored;
+            for (int i = 0; i < match.eraseLength; ++i)
+                platform::sendKeys(target, QStringLiteral("Backspace"), ignored);
+            QApplication::clipboard()->setText(match.rule.replacementText);
+            platform::paste(target, ignored);
+        }
+    });
+    connect(&trigger_, &PanelTrigger::globalKeyTapped, this, [this](const QString& key, qint64 ts, quintptr target) {
+        if (quitting_) return;
+        ExtendedHotkeyRule rule;
+        automation_.feedKeyTap(key, ts, platform::processName(target), rule);
+    });
+    connect(&trigger_, &PanelTrigger::globalKeyHeld, this, [this](const QString& key, int heldMs, quintptr target) {
+        if (quitting_) return;
+        ExtendedHotkeyRule rule;
+        automation_.feedKeyHold(key, heldMs, platform::processName(target), rule);
+    });
+    connect(&trigger_, &PanelTrigger::selectionGestureFinished, this, [this](const QPoint& pos, quintptr target) {
+        if (quitting_ || busy()) return;
+        const QString currentClip = QApplication::clipboard()->text().trimmed();
+        if (!currentClip.isEmpty() && currentClip.size() <= 4096) {
+            target_ = target;
+            selectionAssist_.showForSelection(currentClip, pos);
+        }
+    });
+    connect(&selectionAssist_, &SelectionAssistPopup::openTargetRequested, this, [this](const QString& t) {
+        QString err;
+        if (!platform::openTarget(t, err)) status(err);
+    });
+    connect(&selectionAssist_, &SelectionAssistPopup::runPanelRequested, this, &Controller::showPalette);
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+        if (quitting_) return;
+        const QString txt = QApplication::clipboard()->text();
+        if (!txt.isEmpty()) {
+            clipboardHistory_.record(txt, platform::processName(platform::foregroundWindow()));
+            if (clipboardHistoryWindow_ && clipboardHistoryWindow_->isVisible())
+                clipboardHistoryWindow_->refreshList();
+        }
+    });
+    remoteDashboard_.setActionsProvider([this] { return document_.actions; });
+    remoteDashboard_.setTriggerCallback([this](const QString& id, const QString& params, QString& err) -> bool {
+        if (quitting_ || !findAction(document_, id)) {
+            err = QStringLiteral("动作不存在。");
+            return false;
+        }
+        runWithParameters(id, params, false, false);
+        return true;
+    });
+    connect(&updateChecker_, &UpdateChecker::checkFinished, this, [this](bool ok, const UpdateInfo& info, const QString& err) {
+        if (!ok) {
+            status(QStringLiteral("检查更新失败：%1").arg(err));
+            return;
+        }
+        if (info.updateAvailable) {
+            status(QStringLiteral("发现新版本 %1（当前 %2）").arg(info.latestVersion, info.currentVersion));
+            const auto btn = QMessageBox::information(&settings_, QStringLiteral("发现新版本"),
+                QStringLiteral("当前版本：%1\n最新版本：%2\n\n是否前往下载？").arg(info.currentVersion, info.latestVersion),
+                QMessageBox::Yes | QMessageBox::No);
+            if (btn == QMessageBox::Yes && !info.releaseUrl.isEmpty())
+                QDesktopServices::openUrl(QUrl(info.releaseUrl));
+        } else {
+            status(QStringLiteral("当前已是最新版本（%1）").arg(info.currentVersion));
+        }
+    });
 }
 
 bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFirst)
@@ -691,6 +764,27 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     menu->addAction(QStringLiteral("场景与动作管理"), this, &Controller::showManager);
     menu->addAction(QStringLiteral("轮盘动作管理"), this, &Controller::showCircleManager);
     menu->addAction(QStringLiteral("快速截图"), this, [this]{startQuickCapture(platform::foregroundWindow());});
+    menu->addAction(QStringLiteral("📋 剪贴板历史"), this, &Controller::showClipboardHistory);
+    auto* selAssistAct = menu->addAction(QStringLiteral("✨ 划词浮动菜单")); selAssistAct->setCheckable(true);
+    connect(selAssistAct, &QAction::toggled, &trigger_, &PanelTrigger::setSelectionAssistEnabled);
+    auto* remoteAct = menu->addAction(QStringLiteral("📱 局域网遥控仪表盘 (18688)")); remoteAct->setCheckable(true);
+    connect(remoteAct, &QAction::toggled, this, [this, remoteAct](bool on) {
+        if (on) {
+            QString err;
+            if (!startRemoteDashboard(18688, {}, err)) {
+                remoteAct->setChecked(false);
+                status(err);
+            } else {
+                const QString url = remoteDashboard_.accessUrl();
+                QApplication::clipboard()->setText(url);
+                status(QStringLiteral("遥控仪表盘已启动，地址已复制：%1").arg(url));
+            }
+        } else {
+            stopRemoteDashboard();
+            status(QStringLiteral("局域网遥控仪表盘已停止"));
+        }
+    });
+    menu->addAction(QStringLiteral("🔄 检查更新"), this, &Controller::checkUpdatesNow);
     menu->addAction(QStringLiteral("📖 使用与配置指南"), this, &Controller::showGuide);
     menu->addAction(QStringLiteral("设置"), this, &Controller::showSettings);
     auto* pause = menu->addAction(QStringLiteral("暂停鼠标与轻按 Ctrl 触发")); pause->setCheckable(true);pauseAction_=pause;
@@ -709,17 +803,15 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     if (!trigger_.apply(document_.panel, document_.circle, document_.gestureSettings, error)) { status(error); log("TRIGGER_ERROR " + error); }
     contextTimer_.start();
     loadSidecarConfigs();
+    clipboardHistory_.loadFromFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
+    const bool hasKbAuto = !automation_.config().textCommands.isEmpty() || !automation_.config().extendedHotkeys.isEmpty();
+    trigger_.setGlobalKeyboardTriggersEnabled(hasKbAuto);
     settings_.setDataFolderPath(QFileInfo(store_.filePath()).absolutePath());
     rebuildFloatingWindows();
     refreshMaintenanceViews();
     if (!automation_.config().autoTriggers.isEmpty()) {
         automation_.fireStartupTriggers();
-        for (const auto& t : automation_.config().autoTriggers) {
-            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime)) {
-                automation_.startScheduler();
-                break;
-            }
-        }
+        automation_.startScheduler();
     }
     if (!startHidden || (!tray_.isVisible() && !hotkeys_.bindings().contains(QString()))) {
         activate(editorFirst,settingsFirst);
@@ -1172,6 +1264,9 @@ void Controller::shutdown()
     if (dirty_ && !save()) { showEditor(); return; }
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
+    selectionAssist_.hide();
+    remoteDashboard_.stop();
+    clipboardHistory_.saveToFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
     for (auto& fw : floatingWindows_) if (fw) { fw->hide(); fw->deleteLater(); }
     floatingWindows_.clear();
     cleanupAutoTempPaths();
@@ -1239,6 +1334,9 @@ void Controller::rebuildFloatingWindows()
     const QString activeProc = platform::processName(platform::foregroundWindow());
     for (const auto& cfg : floatingConfigs_) {
         auto* win = new FloatingWindow(cfg);
+        QMap<QString, QString> titles;
+        for (const auto& a : document_.actions) titles.insert(a.id, a.title);
+        win->setActionTitles(titles);
         connect(win, &FloatingWindow::actionTriggered, this, [this](const QString& actionId, const QString& params) {
             if (!quitting_ && findAction(document_, actionId))
                 runWithParameters(actionId, params, false, false);
@@ -1308,6 +1406,77 @@ bool Controller::importActionsFromPackage(const QString& packagePath, PackageCon
         placeInGlobal(next, id);
     updateDocument(next, nullptr);
     return true;
+}
+
+void Controller::showClipboardHistory()
+{
+    if (!clipboardHistoryWindow_) {
+        clipboardHistoryWindow_ = new ClipboardHistoryWindow(&clipboardHistory_, &editor_);
+        connect(clipboardHistoryWindow_, &ClipboardHistoryWindow::modelChanged, this, [this] {
+            clipboardHistory_.saveToFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
+        });
+    }
+    clipboardHistoryWindow_->refreshList();
+    clipboardHistoryWindow_->show();
+    clipboardHistoryWindow_->raise();
+    clipboardHistoryWindow_->activateWindow();
+}
+
+bool Controller::startRemoteDashboard(quint16 port, const QString& token, QString& error)
+{
+    return remoteDashboard_.start(port, token, error);
+}
+
+void Controller::stopRemoteDashboard()
+{
+    remoteDashboard_.stop();
+}
+
+void Controller::checkUpdatesNow()
+{
+    status(QStringLiteral("正在检查 GitHub 最新版本…"));
+    updateChecker_.checkLatestAsync(QStringLiteral("jettcck/ActionPanel"), QCoreApplication::applicationVersion());
+}
+
+bool Controller::importActionFromShareCode(const QString& code, QString& outActionId, QString& error)
+{
+    Action decoded;
+    if (!ActionShareCodec::decodeAction(code, decoded, error))
+        return false;
+    decoded.id = newId();
+    auto next = document_;
+    next.actions.append(decoded);
+    placeInGlobal(next, decoded.id);
+    updateDocument(next, nullptr);
+    outActionId = decoded.id;
+    return true;
+}
+
+QString Controller::exportActionToShareCode(const QString& actionId, QString& error) const
+{
+    const auto* act = findAction(document_, actionId);
+    if (!act) {
+        error = QStringLiteral("未找到指定动作。");
+        return {};
+    }
+    return ActionShareCodec::encodeAction(*act, error);
+}
+
+SyncResult Controller::syncWithFolder(const QString& folder, QString& error)
+{
+    if (dirty_ && !save()) {
+        SyncResult r; r.ok = false; r.message = QStringLiteral("保存当前配置失败。");
+        return r;
+    }
+    const auto res = FolderSyncManager::syncBidirectional(store_.filePath(), folder, error);
+    if (res.ok && res.direction == QStringLiteral("pulled")) {
+        Document reloaded;
+        if (store_.load(reloaded, error)) {
+            updateDocument(reloaded, nullptr, true);
+            settings_.refreshSettings(reloaded.panel, reloaded.hotkey);
+        }
+    }
+    return res;
 }
 
 } // namespace ap

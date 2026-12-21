@@ -22,7 +22,8 @@ enum class StepType { OpenProgram, OpenFolder, OpenUrl, CopyText, PasteText, Wai
     FileOperation, WindowOperation, SystemInfo, ClipboardWait,
     HttpRequest, FileTransfer, WebSocketClient, SendEmail,
     QrCode, OcrRecognize, ScreenFind,
-    ScriptExecute, BrowserControl, OfficeAutomation };
+    ScriptExecute, BrowserControl, OfficeAutomation,
+    UiAutomation, CustomForm };
 const QVector<StepType>& stepTypes();
 QString stepTypeKey(StepType type);
 bool stepTypeFromKey(const QString& key, StepType& type);
@@ -185,6 +186,7 @@ struct Profile {
     bool returnToFirst = false;
     CircleLayout circle;
     GestureLayout gestures;
+    QString urlPattern; // Optional semicolon-separated URL/domain substrings for browser URL-aware profiles
     bool operator==(const Profile&) const = default;
 };
 
@@ -281,7 +283,7 @@ Page* findPage(Document& document, const QString& id);
 const Page* findPage(const Document& document, const QString& id);
 Profile* findProfile(Document& document, const QString& id);
 const Profile* findProfile(const Document& document, const QString& id);
-QString profileForContext(const Document& document, const QString& process, const QString& surface = {});
+QString profileForContext(const Document& document, const QString& process, const QString& surface = {}, const QString& browserUrl = {});
 void initializeLayout(Document& document);
 void placeInGlobal(Document& document, const QString& actionId);
 void removePlacements(Document& document, const QString& actionId);

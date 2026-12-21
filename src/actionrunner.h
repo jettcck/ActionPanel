@@ -33,8 +33,14 @@ public:
     QString activeScope() const;
     const DebugLog& debugLog() const { return debugLog_; }
     void setDebugMode(bool enabled, bool pauseBeforeFirst = true) { debugMode_=enabled;pauseBeforeFirst_=pauseBeforeFirst; }
+    void setBreakpoints(const QSet<QString>& locations) { breakpoints_ = locations; }
+    const QSet<QString>& breakpoints() const { return breakpoints_; }
+    QStringList callStack() const;
     void resume();
     void stepOnce();
+    void stepOver();
+    void stepOut();
+    void runToLocation(const QString& location);
     void cancel();
     void setPageLoader(std::function<bool(const QString&, QString&)> loader) { pageLoader_ = std::move(loader); }
     bool setStateDirectory(const QString& directory);
@@ -110,6 +116,9 @@ private:
     bool paused_ = false;
     bool debugPermit_ = false;
     bool continuous_ = false;
+    QSet<QString> breakpoints_;
+    int stepTargetDepth_ = -1; // >=0 for stepOver/stepOut depth gate
+    QString runToTarget_;
     int nextDelayMs_ = 0;
     Action action_;
     qsizetype index_ = 0;

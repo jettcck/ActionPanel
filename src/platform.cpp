@@ -6,7 +6,10 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QUrl>
+#include <algorithm>
 #include <string>
 #include <QKeySequence>
 #include <QHash>
@@ -318,6 +321,35 @@ bool sendKeys(Window window,const QString& text,QString& error)
         error=QStringLiteral("Windows 未接受完整按键输入（%1/%2）。").arg(sent).arg(input.size());return false;
     }
     error.clear();return true;
+}
+
+QPoint clampWindowToScreen(const QPoint& desiredTopLeft, const QSize& windowSize, const QRect& screenAvailable)
+{
+    if (!screenAvailable.isValid() || screenAvailable.isEmpty())
+        return desiredTopLeft;
+    const int minX = screenAvailable.left();
+    const int maxX = std::max(minX, screenAvailable.right() - windowSize.width() + 1);
+    const int minY = screenAvailable.top();
+    const int maxY = std::max(minY, screenAvailable.bottom() - windowSize.height() + 1);
+    return QPoint(std::clamp(desiredTopLeft.x(), minX, maxX),
+                  std::clamp(desiredTopLeft.y(), minY, maxY));
+}
+
+QRect virtualDesktopPhysicalRect()
+{
+    return QRect(GetSystemMetrics(SM_XVIRTUALSCREEN),
+                 GetSystemMetrics(SM_YVIRTUALSCREEN),
+                 GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                 GetSystemMetrics(SM_CYVIRTUALSCREEN));
+}
+
+double monitorDpiScaleAt(const QPoint& logicalPoint)
+{
+    if (auto* screen = QGuiApplication::screenAt(logicalPoint))
+        return screen->devicePixelRatio();
+    if (auto* primary = QGuiApplication::primaryScreen())
+        return primary->devicePixelRatio();
+    return 1.0;
 }
 
 } // namespace ap::platform

@@ -11,6 +11,11 @@
 #include "pinyinsearch.h"
 #include "automationtriggers.h"
 #include "maintenance.h"
+#include "ecosystem.h"
+#include "clipboardhistory.h"
+#include "floatingwindow.h"
+#include "uiamodules.h"
+#include <QTcpSocket>
 
 #include <QApplication>
 #include <QClipboard>
@@ -908,6 +913,196 @@ private slots:
         QVERIFY2(ap::StartupManager::setAutoStartEnabled(testApp, QStringLiteral("C:\\ActionPanel\\ActionPanel.exe"), false, error, testSubKey), qPrintable(error));
         QVERIFY(!ap::StartupManager::isAutoStartEnabled(testApp, testSubKey));
         RegDeleteKeyW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(testSubKey.utf16()));
+    }
+
+    void phase1To5EcosystemDebuggerUiaClipboardGridUrlAndDpiWorkEndToEnd()
+    {
+        QString error;
+        // 1. Share code round-trip
+        ap::Action act;
+        act.id = ap::newId();
+        act.title = QStringLiteral("分享测试动作");
+        act.icon = QStringLiteral("⚡");
+        act.steps = {ap::Step{ap::StepType::Comment, QStringLiteral("hello"), {}, {}}};
+        const QString code = ap::ActionShareCodec::encodeAction(act, error);
+        QVERIFY2(code.startsWith(QStringLiteral("apshare://v1/")), qPrintable(error));
+        ap::Action decoded;
+        QVERIFY2(ap::ActionShareCodec::decodeAction(code, decoded, error), qPrintable(error));
+        QCOMPARE(decoded.title, act.title);
+        QCOMPARE(decoded.steps.size(), 1);
+        QVERIFY(!ap::ActionShareCodec::decodeAction(QStringLiteral("apshare://v1/INVALID"), decoded, error));
+
+        // 2. Folder bidirectional sync
+        QTemporaryDir syncRoot;
+        QVERIFY(syncRoot.isValid());
+        const QString localCfg = syncRoot.filePath(QStringLiteral("local/actions.json"));
+        const QString syncDir = syncRoot.filePath(QStringLiteral("cloud"));
+        QDir().mkpath(QFileInfo(localCfg).absolutePath());
+        {
+            QFile f(localCfg); QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({"version":4,"actions":[]})");
+        }
+        auto sr = ap::FolderSyncManager::syncBidirectional(localCfg, syncDir, error);
+        QVERIFY2(sr.ok && sr.direction == QStringLiteral("pushed"), qPrintable(error));
+        auto sr2 = ap::FolderSyncManager::syncBidirectional(localCfg, syncDir, error);
+        QVERIFY2(sr2.ok && sr2.direction == QStringLiteral("upToDate"), qPrintable(error));
+
+        // 3. GitHub UpdateChecker SemVer & JSON parsing
+        QCOMPARE(ap::UpdateChecker::compareSemVer(QStringLiteral("0.51.0"), QStringLiteral("v0.60.0")), -1);
+        QCOMPARE(ap::UpdateChecker::compareSemVer(QStringLiteral("0.60.0"), QStringLiteral("v0.60.0")), 0);
+        ap::UpdateInfo uinfo;
+        const QByteArray fakeRelease = R"({"tag_name":"v0.60.0","html_url":"https://github.com/jettcck/ActionPanel/releases/tag/v0.60.0","body":"notes","assets":[{"name":"ActionPanel-0.60.0-win-x64.zip","browser_download_url":"https://example.com/app.zip"}]})";
+        QVERIFY2(ap::UpdateChecker::parseGitHubReleaseJson(fakeRelease, QStringLiteral("0.51.0"), uinfo, error), qPrintable(error));
+        QVERIFY(uinfo.updateAvailable);
+        QCOMPARE(uinfo.downloadUrl, QStringLiteral("https://example.com/app.zip"));
+
+        // 4. RemoteDashboardServer HTTP API + token auth
+        ap::RemoteDashboardServer dash;
+        QString triggeredId;
+        dash.setActionsProvider([&] { return QVector<ap::Action>{act}; });
+        dash.setTriggerCallback([&](const QString& id, const QString&, QString&) { triggeredId = id; return true; });
+        QVERIFY2(dash.start(0, QStringLiteral("sec123"), error, QHostAddress::LocalHost), qPrintable(error));
+        {
+            QTcpSocket client;
+            client.connectToHost(QHostAddress::LocalHost, dash.port());
+            QElapsedTimer ct; ct.start();
+            while (client.state() != QAbstractSocket::ConnectedState && ct.elapsed() < 2000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
+            client.write("GET /api/actions?token=sec123 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            client.flush();
+            QByteArray resp;
+            QElapsedTimer t; t.start();
+            while (t.elapsed() < 2000 && !resp.contains("分享测试动作")) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                if (client.bytesAvailable() > 0) resp.append(client.readAll());
+            }
+            QVERIFY(resp.contains("200 OK"));
+            QVERIFY(resp.contains("分享测试动作"));
+        }
+        {
+            QTcpSocket client;
+            client.connectToHost(QHostAddress::LocalHost, dash.port());
+            QElapsedTimer ct; ct.start();
+            while (client.state() != QAbstractSocket::ConnectedState && ct.elapsed() < 2000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
+            const QByteArray body = QStringLiteral(R"({"actionId":"%1"})").arg(act.id).toUtf8();
+            client.write("POST /api/trigger?token=sec123 HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            client.flush();
+            QByteArray resp;
+            QElapsedTimer t; t.start();
+            while (t.elapsed() < 2000 && !resp.contains("\"ok\":true")) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                if (client.bytesAvailable() > 0) resp.append(client.readAll());
+            }
+            QCOMPARE(triggeredId, act.id);
+        }
+        dash.stop();
+
+        // 5. CustomForm headless + Parallel Group execution + Breakpoints
+        ap::ExecutionContext ctx;
+        QVERIFY(ctx.initialize({{"formDict", ap::VariableType::Dictionary, {}, {}}, {"ok", ap::VariableType::Boolean, "false", {}}}, error));
+        ap::Step formStep;
+        formStep.type = ap::StepType::CustomForm;
+        formStep.parameters = {
+            {"title", "TestForm"},
+            {"fieldsJson", R"([{"name":"user","type":"text","default":"alice"},{"name":"age","type":"number","default":28},{"name":"agree","type":"checkbox","default":true}])"},
+            {"headlessDefaults", "true"},
+            {"dictResult", "formDict"},
+            {"isSuccess", "ok"}
+        };
+        QVERIFY2(ap::executeDataModule(formStep, ctx, error), qPrintable(error));
+        QCOMPARE(ctx.values().value("ok").toBool(), true);
+        QCOMPARE(ctx.values().value("formDict").toMap().value("user").toString(), QStringLiteral("alice"));
+        QCOMPARE(ctx.values().value("formDict").toMap().value("age").toInt(), 28);
+
+        // Parallel Group in ActionRunner
+        ap::Action parAct;
+        parAct.id = ap::newId();
+        parAct.title = QStringLiteral("并行测试");
+        parAct.variables = {{"a", ap::VariableType::Text, {}, {}}, {"b", ap::VariableType::Text, {}, {}}};
+        ap::Step grp;
+        grp.type = ap::StepType::Group;
+        grp.parameters.insert(QStringLiteral("executionMode"), QStringLiteral("parallel"));
+        grp.children = {
+            ap::Step{ap::StepType::Assign, QStringLiteral("hello"), {}, {}, QStringLiteral("a")},
+            ap::Step{ap::StepType::Assign, QStringLiteral("world"), {}, {}, QStringLiteral("b")}
+        };
+        parAct.steps = {grp};
+        ap::ActionRunner runner;
+        QSignalSpy doneSpy(&runner, &ap::ActionRunner::finished);
+        QVERIFY(runner.start(parAct, 0));
+        QVERIFY(doneSpy.wait(3000));
+        QCOMPARE(doneSpy.first().at(0).toBool(), true);
+        QCOMPARE(runner.variables().value("a").toString(), QStringLiteral("hello"));
+        QCOMPARE(runner.variables().value("b").toString(), QStringLiteral("world"));
+
+        // Debugger breakpoint hits exact step without pausing on step 1
+        ap::Action bpAct;
+        bpAct.id = ap::newId();
+        bpAct.title = QStringLiteral("断点测试");
+        bpAct.variables = {{"x", ap::VariableType::Integer, "0", {}}};
+        bpAct.steps = {
+            ap::Step{ap::StepType::Assign, QStringLiteral("1"), {}, {}, QStringLiteral("x")},
+            ap::Step{ap::StepType::Assign, QStringLiteral("2"), {}, {}, QStringLiteral("x")}
+        };
+        runner.setDebugMode(true, false);
+        runner.setBreakpoints({QStringLiteral("主程序/2")});
+        QSignalSpy pauseSpy(&runner, &ap::ActionRunner::debugPaused);
+        QSignalSpy bpDone(&runner, &ap::ActionRunner::finished);
+        QVERIFY(runner.start(bpAct, 0));
+        QVERIFY(pauseSpy.wait(2000));
+        QCOMPARE(pauseSpy.first().at(0).toString(), QStringLiteral("主程序/2"));
+        QCOMPARE(runner.callStack().first(), QStringLiteral("主程序"));
+        runner.resume();
+        QVERIFY(bpDone.wait(2000));
+        QCOMPARE(runner.variables().value("x").toInt(), 2);
+
+        // 6. ClipboardHistoryModel pin/search/clear/persistence
+        ap::ClipboardHistoryModel clipHist;
+        clipHist.record(QStringLiteral("first item"), QStringLiteral("notepad.exe"));
+        clipHist.record(QStringLiteral("second secret"), QStringLiteral("code.exe"));
+        const QString pinId = clipHist.items().first().id;
+        clipHist.togglePin(pinId);
+        clipHist.clearUnpinned();
+        QCOMPARE(clipHist.items().size(), 1);
+        QCOMPARE(clipHist.items().first().text, QStringLiteral("second secret"));
+        const QString histFile = syncRoot.filePath(QStringLiteral("clip.json"));
+        QVERIFY(clipHist.saveToFile(histFile));
+        ap::ClipboardHistoryModel clipLoaded;
+        QVERIFY(clipLoaded.loadFromFile(histFile));
+        QCOMPARE(clipLoaded.items().size(), 1);
+        QVERIFY(clipLoaded.items().first().pinned);
+
+        // 7. FloatingKind::ActionGrid serialization round-trip
+        ap::FloatingWidgetConfig gridCfg;
+        gridCfg.id = QStringLiteral("grid-1");
+        gridCfg.kind = ap::FloatingKind::ActionGrid;
+        gridCfg.title = QStringLiteral("快捷悬浮页");
+        gridCfg.actionIds = {QStringLiteral("a1"), QStringLiteral("a2"), QStringLiteral("a3")};
+        gridCfg.columns = 2;
+        ap::FloatingWidgetConfig gridOut;
+        QVERIFY2(ap::deserializeFloatingConfig(ap::serializeFloatingConfig(gridCfg), gridOut, error), qPrintable(error));
+        QCOMPARE(gridOut.kind, ap::FloatingKind::ActionGrid);
+        QCOMPARE(gridOut.actionIds.size(), 3);
+        QCOMPARE(gridOut.columns, 2);
+
+        // 8. URL-aware browser profile matching + Multi-monitor negative-coordinate clamping
+        ap::Document doc = ap::starterDocument();
+        ap::Page ghPage{ap::newId(), QStringLiteral("GitHub")};
+        doc.pages.append(ghPage);
+        ap::Profile ghProfile{QStringLiteral("prof-gh"), QStringLiteral("GitHub 场景"), QStringLiteral("chrome;msedge"), {ghPage.id}, false};
+        ghProfile.urlPattern = QStringLiteral("github.com");
+        doc.profiles.append(ghProfile);
+        QCOMPARE(ap::profileForContext(doc, QStringLiteral("chrome.exe"), {}, QStringLiteral("https://github.com/jettcck/ActionPanel")), QStringLiteral("prof-gh"));
+        QCOMPARE(ap::profileForContext(doc, QStringLiteral("chrome.exe"), {}, QStringLiteral("https://example.com")), QStringLiteral("generic"));
+
+        // Negative-coordinate left monitor clamping
+        const QRect leftMonitor(-1920, 0, 1920, 1080);
+        const QPoint clamped = ap::platform::clampWindowToScreen(QPoint(-2100, 1000), QSize(308, 620), leftMonitor);
+        QCOMPARE(clamped.x(), -1920);
+        QCOMPARE(clamped.y(), 460);
     }
 };
 

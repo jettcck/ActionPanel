@@ -9,7 +9,7 @@
 
 namespace ap {
 
-enum class FloatingKind { ActionButton, TextNote, TriggerOrb };
+enum class FloatingKind { ActionButton, TextNote, TriggerOrb, ActionGrid };
 
 struct FloatingWidgetConfig {
     QString id;
@@ -17,6 +17,8 @@ struct FloatingWidgetConfig {
     QString title;
     QString text;
     QString actionId;
+    QStringList actionIds; // multi-button grid page items
+    int columns = 3;
     QString parameters;
     QString boundProcess;
     QPoint position{120, 120};
@@ -38,6 +40,7 @@ public:
     const FloatingWidgetConfig& config() const { return config_; }
     void applyConfig(const FloatingWidgetConfig& config);
     void setTextContent(const QString& text);
+    void setActionTitles(const QMap<QString, QString>& titles);
     bool matchesProcess(const QString& processName) const;
     void moveToPosition(const QPoint& pos);
 
@@ -54,7 +57,10 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
+    QRectF gridCellRect(int index) const;
+    int hitTestGridCell(const QPoint& localPos) const;
     FloatingWidgetConfig config_;
+    QMap<QString, QString> actionTitles_;
     bool dragging_ = false;
     bool moved_ = false;
     QPoint dragOffset_;
