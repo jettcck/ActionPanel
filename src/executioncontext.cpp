@@ -1,4 +1,5 @@
 #include "executioncontext.h"
+#include "credentialvault.h"
 #include "datetimevalue.h"
 #include <QApplication>
 #include <QClipboard>
@@ -243,6 +244,11 @@ bool ExecutionContext::resolve(const QString& input,QVariant& value,QString& err
         while(matches.hasNext()){
             const auto match=matches.next();output+=source.mid(start,match.capturedStart()-start);const auto key=match.captured(1);QVariant part;
             if(key=="[cliptext]")part=QApplication::clipboard()->text();
+            else if(key.startsWith(QStringLiteral("vault:"))){
+                QString secret;
+                if(!CredentialVault::resolveActiveSecret(key.mid(6),secret,error))return false;
+                part=secret;
+            }
             else if(key!=key.trimmed()){output+=match.captured();start=match.capturedEnd();continue;}
             else {
                 auto expression=key;
@@ -268,6 +274,11 @@ bool ExecutionContext::resolve(const QString& input,QVariant& value,QString& err
         if(doc.isNull()){error=QStringLiteral("JSON 值无效。");return false;}value=doc.toVariant();return true;
     }
     if(values_.contains(input)){value=values_.value(input);return true;}
+    if(input.startsWith(QStringLiteral("{vault:"))&&input.endsWith(QLatin1Char('}'))&&input.size()>8){
+        QString secret;
+        if(!CredentialVault::resolveActiveSecret(input.mid(7,input.size()-8),secret,error))return false;
+        value=secret;return true;
+    }
     if(input.startsWith('{')&&input.endsWith('}')&&!input.mid(1,input.size()-2).contains('{'))return evaluate(input,value,error);
     value=input;return true;
 }

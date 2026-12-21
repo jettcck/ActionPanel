@@ -13,8 +13,13 @@
 #include "maintenance.h"
 #include "ecosystem.h"
 #include "clipboardhistory.h"
+#include "credentialvault.h"
 #include "floatingwindow.h"
+#include "supersearch.h"
 #include "uiamodules.h"
+#include "uipicker.h"
+#include <QImage>
+#include <QMimeData>
 #include <QTcpSocket>
 
 #include <QApplication>
@@ -1103,6 +1108,138 @@ private slots:
         const QPoint clamped = ap::platform::clampWindowToScreen(QPoint(-2100, 1000), QSize(308, 620), leftMonitor);
         QCOMPARE(clamped.x(), -1920);
         QCOMPARE(clamped.y(), 460);
+    }
+
+    void v070FeaturesEndToEnd()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString error;
+
+        // 1. PanelSettings v0.70 persistence round-trip
+        ap::Document doc = ap::starterDocument();
+        doc.panel.selectionAssistEnabled = true;
+        doc.panel.sideButtonTrigger = true;
+        doc.panel.edgeHotCorner = true;
+        doc.panel.syncFolder = dir.path();
+        doc.panel.remoteDashboardEnabled = true;
+        doc.panel.remoteDashboardPort = 19001;
+        doc.panel.remoteDashboardToken = QStringLiteral("tok-070");
+        doc.panel.clipboardExcludedProcesses = QStringLiteral("keepassxc;1password");
+        doc.panel.superSearchHotkey = QStringLiteral("Ctrl+Alt+K");
+        ap::Document reloaded;
+        QVERIFY2(ap::deserialize(ap::serialize(doc), reloaded, error), qPrintable(error));
+        QCOMPARE(reloaded.panel.selectionAssistEnabled, true);
+        QCOMPARE(reloaded.panel.sideButtonTrigger, true);
+        QCOMPARE(reloaded.panel.edgeHotCorner, true);
+        QCOMPARE(reloaded.panel.syncFolder, dir.path());
+        QCOMPARE(reloaded.panel.remoteDashboardEnabled, true);
+        QCOMPARE(reloaded.panel.remoteDashboardPort, 19001);
+        QCOMPARE(reloaded.panel.remoteDashboardToken, QStringLiteral("tok-070"));
+        QCOMPARE(reloaded.panel.clipboardExcludedProcesses, QStringLiteral("keepassxc;1password"));
+        QCOMPARE(reloaded.panel.superSearchHotkey, QStringLiteral("Ctrl+Alt+K"));
+
+        // 2. Visual UIA picker physical coordinate probe (must not crash even offscreen)
+        const auto probed = ap::inspectUiElementAtPhysical(0, 0);
+        Q_UNUSED(probed);
+
+        // 3. Upgraded ClipboardHistoryModel: image, files, blacklist, privacy mime, persistence
+        ap::ClipboardHistoryModel hist;
+        hist.setExcludedProcesses(QStringLiteral("keepassxc;1password"));
+        hist.record(QStringLiteral("should-be-blocked"), QStringLiteral("KeePassXC.exe"));
+        QCOMPARE(hist.items().size(), 0);
+
+        QMimeData sensitiveMime;
+        sensitiveMime.setText(QStringLiteral("top-secret-pw"));
+        sensitiveMime.setData(QStringLiteral("ExcludeClipboardContentFromMonitorProcessing"), QByteArray(4, '\x01'));
+        QVERIFY(ap::ClipboardHistoryModel::isMimeDataSensitive(&sensitiveMime));
+        QVERIFY(!hist.recordFromMime(&sensitiveMime, QStringLiteral("notepad.exe")));
+        QCOMPARE(hist.items().size(), 0);
+
+        QImage sampleImg(24, 24, QImage::Format_ARGB32);
+        sampleImg.fill(Qt::blue);
+        hist.recordImage(sampleImg, QStringLiteral("mspaint.exe"));
+        hist.recordImage(sampleImg, QStringLiteral("mspaint.exe")); // dedup
+        hist.recordFiles({dir.filePath(QStringLiteral("a.txt")), dir.filePath(QStringLiteral("b.txt"))}, QStringLiteral("explorer.exe"));
+        hist.record(QStringLiteral("normal note"), QStringLiteral("notepad.exe"));
+        QCOMPARE(hist.items().size(), 3);
+        QCOMPARE(hist.search({}, static_cast<int>(ap::ClipboardItemKind::Image)).size(), 1);
+        QCOMPARE(hist.search({}, static_cast<int>(ap::ClipboardItemKind::Files)).size(), 1);
+        QCOMPARE(hist.search({}, static_cast<int>(ap::ClipboardItemKind::Text)).size(), 1);
+
+        const QString clipJson = dir.filePath(QStringLiteral("clip-v070.json"));
+        QVERIFY(hist.saveToFile(clipJson));
+        ap::ClipboardHistoryModel histLoaded;
+        QVERIFY(histLoaded.loadFromFile(clipJson));
+        QCOMPARE(histLoaded.items().size(), 3);
+        QCOMPARE(histLoaded.search({}, static_cast<int>(ap::ClipboardItemKind::Image)).first().imagePng.isEmpty(), false);
+
+        // 4. DPAPI Encrypted CredentialVault + ExecutionContext {vault:key} resolution
+        ap::CredentialVault vault;
+        QVERIFY2(vault.setSecret(QStringLiteral("openai_key"), QStringLiteral("sk-live-secret-999"), QStringLiteral("OpenAI"), QStringLiteral("API"), error), qPrintable(error));
+        QString plainOut;
+        QVERIFY2(vault.getSecret(QStringLiteral("openai_key"), plainOut, error), qPrintable(error));
+        QCOMPARE(plainOut, QStringLiteral("sk-live-secret-999"));
+        const QString vaultFile = dir.filePath(QStringLiteral("vault.dpapi.json"));
+        QVERIFY2(vault.saveToFile(vaultFile, error), qPrintable(error));
+        QFile vf(vaultFile);
+        QVERIFY(vf.open(QIODevice::ReadOnly));
+        const QByteArray rawVault = vf.readAll();
+        QVERIFY(!rawVault.contains("sk-live-secret-999")); // Never stored in plaintext!
+
+        ap::CredentialVault loadedVault;
+        QVERIFY2(loadedVault.loadFromFile(vaultFile, error), qPrintable(error));
+        ap::CredentialVault::setActiveVault(&loadedVault);
+        ap::ExecutionContext ctx;
+        QVERIFY2(ctx.initialize({}, error), qPrintable(error));
+        QVariant directSecret, interpSecret;
+        QVERIFY2(ctx.resolve(QStringLiteral("{vault:openai_key}"), directSecret, error), qPrintable(error));
+        QCOMPARE(directSecret.toString(), QStringLiteral("sk-live-secret-999"));
+        QVERIFY2(ctx.resolve(QStringLiteral("$$Bearer {vault:openai_key}"), interpSecret, error), qPrintable(error));
+        QCOMPARE(interpSecret.toString(), QStringLiteral("Bearer sk-live-secret-999"));
+        ap::CredentialVault::setActiveVault(nullptr);
+
+        // 5. SuperSearchEngine: calculator, units, bookmarks, local files, system commands & actions
+        QString calcDisp, calcCopy;
+        QVERIFY(ap::SuperSearchEngine::evaluateQuickCalc(QStringLiteral("=2+3*4"), calcDisp, calcCopy));
+        QCOMPARE(calcCopy, QStringLiteral("14"));
+        QVERIFY(ap::SuperSearchEngine::evaluateQuickCalc(QStringLiteral("sqrt(144)+2^3"), calcDisp, calcCopy));
+        QCOMPARE(calcCopy, QStringLiteral("20"));
+        QVERIFY(ap::SuperSearchEngine::evaluateQuickCalc(QStringLiteral("0xff"), calcDisp, calcCopy));
+        QCOMPARE(calcCopy, QStringLiteral("255"));
+        QVERIFY(ap::SuperSearchEngine::evaluateQuickCalc(QStringLiteral("100 c to f"), calcDisp, calcCopy));
+        QCOMPARE(calcCopy, QStringLiteral("212"));
+        QVERIFY(ap::SuperSearchEngine::evaluateQuickCalc(QStringLiteral("2048 mb to gb"), calcDisp, calcCopy));
+        QCOMPARE(calcCopy, QStringLiteral("2"));
+
+        const QString bmPath = dir.filePath(QStringLiteral("Bookmarks"));
+        {
+            QFile bm(bmPath);
+            QVERIFY(bm.open(QIODevice::WriteOnly));
+            bm.write("{\"roots\":{\"bookmark_bar\":{\"type\":\"folder\",\"children\":[{\"type\":\"url\",\"name\":\"Qt6 Documentation\",\"url\":\"https://doc.qt.io/qt-6/\"}]}}}");
+        }
+        const QString localSample = dir.filePath(QStringLiteral("QuarterlyReport2026.txt"));
+        {
+            QFile lf(localSample);
+            QVERIFY(lf.open(QIODevice::WriteOnly));
+            lf.write("report");
+        }
+        ap::SuperSearchEngine searchEng;
+        searchEng.reloadBookmarks({bmPath});
+        searchEng.reloadLocalFiles({dir.path()});
+        QCOMPARE(searchEng.bookmarks().size(), 1);
+        const auto bmHits = searchEng.search(doc, QStringLiteral("Qt6"));
+        QVERIFY(std::any_of(bmHits.cbegin(), bmHits.cend(), [](const ap::SearchResultItem& it) {
+            return it.kind == ap::SearchResultKind::Bookmark && it.payload == QStringLiteral("https://doc.qt.io/qt-6/");
+        }));
+        const auto fileHits = searchEng.search(doc, QStringLiteral("QuarterlyReport"));
+        QVERIFY(std::any_of(fileHits.cbegin(), fileHits.cend(), [](const ap::SearchResultItem& it) {
+            return it.kind == ap::SearchResultKind::LocalFile;
+        }));
+        const auto cmdHits = searchEng.search(doc, QStringLiteral(">vault"));
+        QVERIFY(!cmdHits.isEmpty());
+        QCOMPARE(cmdHits.first().kind, ap::SearchResultKind::SystemCommand);
+        QCOMPARE(cmdHits.first().payload, QStringLiteral("vault"));
     }
 };
 

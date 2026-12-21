@@ -39,15 +39,16 @@ const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
     {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
-    {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 72 类组合工作流引擎"},
+    {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 74 类组合工作流引擎"},
     {"动作快捷键",0,"settings-actionhotkeyssettingpage","为每个动作绑定最多 64 组全局快捷键与进程范围"},
     {"轮盘菜单",0,"settings-circlemenusettingpage","按住触发键滑动呼出内圈 / 外圈快捷轮盘"},
     {"鼠标手势",0,"gestures","自定义鼠标轨迹与按软件进程继承的手势规则"},
     {"快速截图",0,"settings-quickcapture","一键区域截图、标注涂鸦、置顶贴图与联动动作"},
     {"自动化触发",0,"textcommand","文本指令、扩展热键及启动/定时/窗口/剪贴板自动触发"},
-    {"悬浮窗管理",0,"floating","创建桌面悬浮动作按钮、文本便签与进程绑定浮标"},
+    {"悬浮窗管理",0,"floating","创建桌面悬浮动作按钮、文本便签、多键宫格与进程绑定浮标"},
     {"备份与维护",2,"backup","开机自启、校验备份、动作回收站与 .apkg.json 动作包"},
-    {"使用与配置指南",3,"guide","内置零数据库配置教程、配色推荐、模块速查与排错指南"}};
+    {"使用与配置指南",3,"guide","内置零数据库配置教程、配色推荐、模块速查与排错指南"},
+    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、超级搜索、剪贴板隐私、文件夹同步与局域网遥控"}};
 }
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
@@ -249,7 +250,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* floatPage=page();
     auto* floatHint=new QLabel(QStringLiteral("管理桌面悬浮动作按钮、文本便签与触发浮标。可绑定目标进程、调整坐标尺寸与不透明度，拖动悬浮窗会自动保存位置。"));floatHint->setWordWrap(true);floatPage->addRow(floatHint);
     floatingTable_=new QTableWidget(0,8);floatingTable_->setObjectName("settingsFloatingWidgets");
-    floatingTable_->setHorizontalHeaderLabels({QStringLiteral("标题"),QStringLiteral("类型(actionButton/textNote/triggerOrb)"),QStringLiteral("动作ID"),QStringLiteral("绑定进程"),QStringLiteral("位置X,Y"),QStringLiteral("尺寸W,H"),QStringLiteral("不透明度"),QStringLiteral("置顶")});
+    floatingTable_->setHorizontalHeaderLabels({QStringLiteral("标题"),QStringLiteral("类型(actionButton/textNote/triggerOrb/actionGrid)"),QStringLiteral("动作ID(宫格用;分隔,|列数)"),QStringLiteral("绑定进程"),QStringLiteral("位置X,Y"),QStringLiteral("尺寸W,H"),QStringLiteral("不透明度"),QStringLiteral("置顶")});
     floatingTable_->horizontalHeader()->setStretchLastSection(true);floatingTable_->setMinimumHeight(200);
     floatPage->addRow(floatingTable_);
     auto* flTools=new QWidget;auto* flLayout=new QHBoxLayout(flTools);flLayout->setContentsMargins(0,0,0,0);
@@ -341,6 +342,49 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(guideOpenData,&QPushButton::clicked,this,&SettingsWindow::openDataRequested);
     content_->addWidget(guideWidget);
 
+    // Page 12: Enhanced Triggers, Sync, Remote Dashboard, Privacy & Vault
+    auto* ecoPage=page();
+    selectionAssistEnabled_=new QCheckBox(QStringLiteral("启用划词快捷菜单（鼠标拖拽或双击选中文本后自动浮现复制/搜索/翻译菜单）"));
+    selectionAssistEnabled_->setObjectName("settingsSelectionAssist");ecoPage->addRow(selectionAssistEnabled_);
+    sideButtonTrigger_=new QCheckBox(QStringLiteral("启用鼠标侧键（X1 / X2）快速唤出动作面板"));
+    sideButtonTrigger_->setObjectName("settingsSideButtonTrigger");ecoPage->addRow(sideButtonTrigger_);
+    edgeHotCorner_=new QCheckBox(QStringLiteral("启用屏幕左边缘热角触碰唤出动作面板"));
+    edgeHotCorner_->setObjectName("settingsEdgeHotCorner");ecoPage->addRow(edgeHotCorner_);
+    superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
+    superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
+    ecoPage->addRow(QStringLiteral("全局超级搜索快捷键"),superSearchHotkey_);
+    clipboardExcludedProcesses_=new QLineEdit;clipboardExcludedProcesses_->setObjectName("settingsClipboardBlacklist");
+    clipboardExcludedProcesses_->setPlaceholderText(QStringLiteral("keepass;keepassxc;1password;bitwarden"));
+    ecoPage->addRow(QStringLiteral("剪贴板隐私排除进程"),clipboardExcludedProcesses_);
+    auto* syncRow=new QWidget;auto* syncLayout=new QHBoxLayout(syncRow);syncLayout->setContentsMargins(0,0,0,0);
+    syncFolder_=new QLineEdit;syncFolder_->setObjectName("settingsSyncFolder");syncFolder_->setPlaceholderText(QStringLiteral("选择 OneDrive / 坚果云 / Syncthing 同步目录…"));
+    syncLayout->addWidget(syncFolder_,1);
+    auto* browseSync=new QPushButton(QStringLiteral("浏览…"));browseSync->setObjectName("settingsBrowseSync");syncLayout->addWidget(browseSync);
+    auto* syncNow=new QPushButton(QStringLiteral("立即双向同步"));syncNow->setObjectName("settingsSyncNow");syncNow->setProperty("accentRole","primary");syncLayout->addWidget(syncNow);
+    ecoPage->addRow(QStringLiteral("文件夹双向同步"),syncRow);
+    connect(browseSync,&QPushButton::clicked,this,[this]{
+        const QString dir=QFileDialog::getExistingDirectory(this,QStringLiteral("选择同步目录"),syncFolder_->text());
+        if(!dir.isEmpty())syncFolder_->setText(dir);
+    });
+    connect(syncNow,&QPushButton::clicked,this,[this]{emit syncFolderNowRequested(syncFolder_->text().trimmed());});
+    remoteDashboardEnabled_=new QCheckBox(QStringLiteral("启用局域网手机遥控服务（启动后手机浏览器访问本机 IP:端口 即可触控动作）"));
+    remoteDashboardEnabled_->setObjectName("settingsRemoteEnabled");ecoPage->addRow(remoteDashboardEnabled_);
+    auto* remoteRow=new QWidget;auto* remoteLayout=new QHBoxLayout(remoteRow);remoteLayout->setContentsMargins(0,0,0,0);
+    remoteDashboardPort_=new QSpinBox;remoteDashboardPort_->setObjectName("settingsRemotePort");remoteDashboardPort_->setRange(1024,65535);remoteDashboardPort_->setValue(18688);
+    remoteLayout->addWidget(new QLabel(QStringLiteral("端口")));remoteLayout->addWidget(remoteDashboardPort_);
+    remoteDashboardToken_=new QLineEdit;remoteDashboardToken_->setObjectName("settingsRemoteToken");remoteDashboardToken_->setPlaceholderText(QStringLiteral("可选访问令牌 Token（留空免鉴权）"));
+    remoteLayout->addWidget(remoteDashboardToken_,1);
+    ecoPage->addRow(QStringLiteral("局域网遥控参数"),remoteRow);
+    auto* ecoTools=new QWidget;auto* ecoToolLayout=new QHBoxLayout(ecoTools);ecoToolLayout->setContentsMargins(0,0,0,0);
+    auto* openVault=new QPushButton(QStringLiteral("🔐 凭据加密保险箱…"));openVault->setObjectName("settingsOpenVault");ecoToolLayout->addWidget(openVault);
+    auto* openSuper=new QPushButton(QStringLiteral("🔎 打开超级搜索框"));openSuper->setObjectName("settingsOpenSuperSearch");ecoToolLayout->addWidget(openSuper);
+    auto* checkUpd=new QPushButton(QStringLiteral("🔄 检查 GitHub 更新"));checkUpd->setObjectName("settingsCheckUpdates");ecoToolLayout->addWidget(checkUpd);
+    ecoToolLayout->addStretch();
+    ecoPage->addRow(QStringLiteral("快捷工具"),ecoTools);
+    connect(openVault,&QPushButton::clicked,this,&SettingsWindow::openVaultRequested);
+    connect(openSuper,&QPushButton::clicked,this,&SettingsWindow::openSuperSearchRequested);
+    connect(checkUpd,&QPushButton::clicked,this,&SettingsWindow::checkUpdatesRequested);
+
     auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
     auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
     connect(help,&QPushButton::clicked,this,&SettingsWindow::showGuidePage);
@@ -369,6 +413,15 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     quickCapturePinImage_->setChecked(displayPanel.quickCapturePinImage);quickCaptureAutoShowMenu_->setChecked(displayPanel.quickCaptureAutoShowMenu);
     quickCaptureAutoRunAction_->setChecked(displayPanel.quickCaptureAutoRunAction);quickCaptureAdornKey_->setText(displayPanel.quickCaptureAdornKey);
     quickCaptureAction_->setCurrentIndex(qMax(0,quickCaptureAction_->findData(displayPanel.quickCaptureActionId)));
+    selectionAssistEnabled_->setChecked(displayPanel.selectionAssistEnabled);
+    sideButtonTrigger_->setChecked(displayPanel.sideButtonTrigger);
+    edgeHotCorner_->setChecked(displayPanel.edgeHotCorner);
+    syncFolder_->setText(displayPanel.syncFolder);
+    remoteDashboardEnabled_->setChecked(displayPanel.remoteDashboardEnabled);
+    remoteDashboardPort_->setValue(std::clamp(displayPanel.remoteDashboardPort,1024,65535));
+    remoteDashboardToken_->setText(displayPanel.remoteDashboardToken);
+    clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
+    superSearchHotkey_->setText(displayPanel.superSearchHotkey);
 }
 void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
 {
@@ -411,7 +464,17 @@ PanelSettings SettingsWindow::pending()const
     panel.quickCaptureAutoCopy=quickCaptureAutoCopy_->isChecked();panel.quickCaptureAutoSave=quickCaptureAutoSave_->isChecked();
     panel.quickCapturePinImage=quickCapturePinImage_->isChecked();panel.quickCaptureAutoShowMenu=quickCaptureAutoShowMenu_->isChecked();
     panel.quickCaptureAutoRunAction=quickCaptureAutoRunAction_->isChecked();panel.quickCaptureAdornKey=quickCaptureAdornKey_->text().trimmed();
-    panel.quickCaptureActionId=quickCaptureAction_->currentData().toString();return panel;
+    panel.quickCaptureActionId=quickCaptureAction_->currentData().toString();
+    panel.selectionAssistEnabled=selectionAssistEnabled_->isChecked();
+    panel.sideButtonTrigger=sideButtonTrigger_->isChecked();
+    panel.edgeHotCorner=edgeHotCorner_->isChecked();
+    panel.syncFolder=syncFolder_->text().trimmed();
+    panel.remoteDashboardEnabled=remoteDashboardEnabled_->isChecked();
+    panel.remoteDashboardPort=remoteDashboardPort_->value();
+    panel.remoteDashboardToken=remoteDashboardToken_->text().trimmed();
+    panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
+    panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
+    return panel;
 }
 HotkeyBinding SettingsWindow::rowBinding(int row)const
 {
@@ -690,10 +753,15 @@ void SettingsWindow::setFloatingConfigs(const QVector<FloatingWidgetConfig>& con
         const QString id=f.id.isEmpty()?newId():f.id;
         auto copy=f;copy.id=id;savedFloatingConfigs_.insert(id,copy);
         const int r=floatingTable_->rowCount();floatingTable_->insertRow(r);
-        const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote"):(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb"):QStringLiteral("actionButton"));
+        const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote")
+            :(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb")
+            :(f.kind==FloatingKind::ActionGrid?QStringLiteral("actionGrid"):QStringLiteral("actionButton")));
+        const QString actionSpec = (f.kind==FloatingKind::ActionGrid)
+            ? (f.actionIds.join(QLatin1Char(';')) + (f.columns > 0 ? QStringLiteral("|%1").arg(f.columns) : QString()))
+            : f.actionId;
         floatingTable_->setItem(r,0,new QTableWidgetItem(f.title));
         floatingTable_->setItem(r,1,new QTableWidgetItem(kind));
-        floatingTable_->setItem(r,2,new QTableWidgetItem(f.actionId));
+        floatingTable_->setItem(r,2,new QTableWidgetItem(actionSpec));
         floatingTable_->setItem(r,3,new QTableWidgetItem(f.boundProcess));
         floatingTable_->setItem(r,4,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.position.x()).arg(f.position.y())));
         floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.size.width()).arg(f.size.height())));
@@ -714,8 +782,19 @@ QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
         const QString kind=cell(floatingTable_,r,1);
         if(kind=="textNote")f.kind=FloatingKind::TextNote;
         else if(kind=="triggerOrb")f.kind=FloatingKind::TriggerOrb;
+        else if(kind=="actionGrid")f.kind=FloatingKind::ActionGrid;
         else f.kind=FloatingKind::ActionButton;
-        f.actionId=cell(floatingTable_,r,2);f.boundProcess=cell(floatingTable_,r,3);
+        const QString actionCell=cell(floatingTable_,r,2);
+        if(f.kind==FloatingKind::ActionGrid){
+            const auto parts=actionCell.split(QLatin1Char('|'));
+            f.actionIds=parts.value(0).split(QLatin1Char(';'),Qt::SkipEmptyParts);
+            for(auto& aid:f.actionIds)aid=aid.trimmed();
+            f.columns=parts.size()>1?std::clamp(parts[1].trimmed().toInt(),1,8):std::max(1,f.columns);
+            f.actionId=f.actionIds.isEmpty()?QString():f.actionIds.first();
+        }else{
+            f.actionId=actionCell;
+        }
+        f.boundProcess=cell(floatingTable_,r,3);
         const auto posParts=cell(floatingTable_,r,4).split(QLatin1Char(','));
         if(posParts.size()==2)f.position=QPoint(posParts[0].toInt(),posParts[1].toInt());
         const auto sizeParts=cell(floatingTable_,r,5).split(QLatin1Char(','));

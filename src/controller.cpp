@@ -2,6 +2,7 @@
 #include "theme.h"
 #include "actiondata.h"
 #include "datamodules.h"
+#include "uiamodules.h"
 #include "utilitymodules.h"
 
 #include <QApplication>
@@ -47,6 +48,8 @@ QMap<QString, QString> documentHotkeys(const Document& document)
         ?document.panel.quickCaptureTrigger:document.panel.quickCaptureLegacyHotkey;
     if(document.panel.quickCaptureEnabled&&!legacyHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
+    if(!document.panel.superSearchHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
@@ -59,6 +62,8 @@ QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& 
         ?document.panel.quickCaptureTrigger:document.panel.quickCaptureLegacyHotkey;
     if(document.panel.quickCaptureEnabled&&!legacyHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
+    if(!document.panel.superSearchHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
@@ -376,8 +381,16 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&workflow_, &WorkflowWindow::continueRequested, &runner_, &ActionRunner::resume);
     connect(&workflow_, &WorkflowWindow::stepRequested, &runner_, &ActionRunner::stepOnce);
+    connect(&workflow_, &WorkflowWindow::stepOverRequested, &runner_, &ActionRunner::stepOver);
+    connect(&workflow_, &WorkflowWindow::stepOutRequested, &runner_, &ActionRunner::stepOut);
+    connect(&workflow_, &WorkflowWindow::runToCursorRequested, this, [this](const QString& location){
+        if(runner_.busy()){
+            runner_.runToLocation(location);
+        }
+    });
+    connect(&workflow_, &WorkflowWindow::breakpointsChanged, &runner_, &ActionRunner::setBreakpoints);
     connect(&workflow_, &WorkflowWindow::cancelRequested, this, &Controller::cancelExecution);
-    connect(&runner_, &ActionRunner::debugPaused, this, [this](const QString& location,const QVariantMap& values){workflow_.setDebugState(location,values,runner_.activeScope());});
+    connect(&runner_, &ActionRunner::debugPaused, this, [this](const QString& location,const QVariantMap& values){workflow_.setDebugState(location,values,runner_.activeScope(),runner_.callStack());});
     connect(&runner_, &ActionRunner::variablesChanged, this, [this](const QVariantMap& values){workflow_.setRuntimeValues(values,runner_.activeScope());});
     connect(&runner_, &ActionRunner::adornmentChanged,&palette_,&PaletteWindow::setAdornment);
     connect(&editor_, &EditorWindow::hotkeyRequested, this, &Controller::changeHotkey);
@@ -388,6 +401,9 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&editor_, &EditorWindow::runRequested, this, &Controller::run);
     connect(&palette_, &PaletteWindow::runRequested, this, &Controller::run);
+    connect(&palette_, &PaletteWindow::runWithParametersRequested, this, [this](const QString& id, const QString& parameters){
+        runWithParameters(id, parameters, false, false);
+    });
     connect(&palette_, &PaletteWindow::debugRunRequested, this,[this](const QString& id){runWithParameters(id,{},true,false);});
     connect(&palette_, &PaletteWindow::autoDebugRequested, this,&Controller::toggleAutoDebug);
     connect(&palette_, &PaletteWindow::editRequested, this, &Controller::showEditor);
@@ -426,6 +442,7 @@ Controller::Controller(QString configPath, QObject* parent)
         const auto foreground=platform::foregroundWindow();
         if(id.isEmpty()){log("HOTKEY");triggerPanel(false,foreground);return;}
         if(id==QStringLiteral("__quick_capture_legacy__")){startQuickCapture(foreground);return;}
+        if(id==QStringLiteral("__super_search__")){showSuperSearch();return;}
         const auto targets=actionHotkeyTargets(document_);const auto entry=targets.constFind(id);
         if(entry==targets.cend()||!hotkeys_.bindings().contains(id)||!hotkeyAllowed(entry->binding,platform::processName(foreground)))return;
         const auto binding=entry->binding;const auto actionId=entry->actionId;
@@ -513,7 +530,7 @@ Controller::Controller(QString configPath, QObject* parent)
         const auto foreground = platform::foregroundWindow();
         if (foreground != target_ && platform::isExternalWindow(foreground)) {
             target_ = foreground;
-            palette_.setContext(platform::processName(target_), platform::windowSurface(target_));
+            palette_.setContext(platform::processName(target_), platform::windowSurface(target_), detectBrowserUrl(target_));
         }
     });
     connect(&runner_, &ActionRunner::progress, this, [this](int step, int total, const QString& text) {
@@ -702,11 +719,52 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&selectionAssist_, &SelectionAssistPopup::runPanelRequested, this, &Controller::showPalette);
     connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
         if (quitting_) return;
-        const QString txt = QApplication::clipboard()->text();
-        if (!txt.isEmpty()) {
-            clipboardHistory_.record(txt, platform::processName(platform::foregroundWindow()));
+        const QString proc = platform::processName(platform::foregroundWindow());
+        if (clipboardHistory_.recordFromMime(QApplication::clipboard()->mimeData(), proc)) {
             if (clipboardHistoryWindow_ && clipboardHistoryWindow_->isVisible())
                 clipboardHistoryWindow_->refreshList();
+        }
+    });
+    connect(&settings_, &SettingsWindow::syncFolderNowRequested, this, [this](const QString& folder) {
+        if (folder.isEmpty()) {
+            settings_.setMaintenanceStatus(QStringLiteral("请先选择有效的同步目录"));
+            return;
+        }
+        QString err;
+        const auto res = syncWithFolder(folder, err);
+        settings_.setMaintenanceStatus(res.ok ? res.message : (err.isEmpty() ? res.message : err));
+    });
+    connect(&settings_, &SettingsWindow::openVaultRequested, this, &Controller::showCredentialVault);
+    connect(&settings_, &SettingsWindow::openSuperSearchRequested, this, &Controller::showSuperSearch);
+    connect(&settings_, &SettingsWindow::checkUpdatesRequested, this, &Controller::checkUpdatesNow);
+    connect(&superSearch_, &SuperSearchWindow::actionActivated, this, &Controller::run);
+    connect(&superSearch_, &SuperSearchWindow::copyResultRequested, this, [this](const QString& val) {
+        status(QStringLiteral("已复制计算结果：%1").arg(val));
+    });
+    connect(&superSearch_, &SuperSearchWindow::openTargetRequested, this, [this](const QString& target) {
+        QString err;
+        if (!platform::openTarget(target, err)) status(err);
+    });
+    connect(&superSearch_, &SuperSearchWindow::commandActivated, this, [this](const QString& cmd) {
+        if (cmd == QStringLiteral("settings")) showSettings();
+        else if (cmd == QStringLiteral("clipboard")) showClipboardHistory();
+        else if (cmd == QStringLiteral("vault")) showCredentialVault();
+        else if (cmd == QStringLiteral("editor")) showEditor();
+        else if (cmd == QStringLiteral("profiles")) showManager();
+        else if (cmd == QStringLiteral("guide")) showGuide();
+        else if (cmd == QStringLiteral("update")) checkUpdatesNow();
+        else if (cmd == QStringLiteral("sync")) {
+            QString err;
+            const auto res = syncWithFolder(document_.panel.syncFolder, err);
+            status(res.ok ? res.message : err);
+        } else if (cmd == QStringLiteral("remote")) {
+            if (remoteDashboard_.isRunning()) { stopRemoteDashboard(); status(QStringLiteral("局域网遥控已停止")); }
+            else {
+                QString err;
+                if (startRemoteDashboard(static_cast<quint16>(document_.panel.remoteDashboardPort), document_.panel.remoteDashboardToken, err))
+                    status(QStringLiteral("局域网遥控已启动：%1").arg(remoteDashboard_.accessUrl()));
+                else status(err);
+            }
         }
     });
     remoteDashboard_.setActionsProvider([this] { return document_.actions; });
@@ -760,11 +818,13 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     tray_.setIcon(appIcon()); tray_.setToolTip("ActionPanel");
     auto* menu = new QMenu(&editor_);
     menu->addAction(QStringLiteral("打开动作面板"), this, &Controller::showPalette);
+    menu->addAction(QStringLiteral("🔎 全局超级搜索"), this, &Controller::showSuperSearch);
     menu->addAction(QStringLiteral("管理动作"), this, &Controller::showEditor);
     menu->addAction(QStringLiteral("场景与动作管理"), this, &Controller::showManager);
     menu->addAction(QStringLiteral("轮盘动作管理"), this, &Controller::showCircleManager);
     menu->addAction(QStringLiteral("快速截图"), this, [this]{startQuickCapture(platform::foregroundWindow());});
     menu->addAction(QStringLiteral("📋 剪贴板历史"), this, &Controller::showClipboardHistory);
+    menu->addAction(QStringLiteral("🔐 凭据加密保险箱"), this, &Controller::showCredentialVault);
     auto* selAssistAct = menu->addAction(QStringLiteral("✨ 划词浮动菜单")); selAssistAct->setCheckable(true);
     connect(selAssistAct, &QAction::toggled, &trigger_, &PanelTrigger::setSelectionAssistEnabled);
     auto* remoteAct = menu->addAction(QStringLiteral("📱 局域网遥控仪表盘 (18688)")); remoteAct->setCheckable(true);
@@ -804,6 +864,13 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     contextTimer_.start();
     loadSidecarConfigs();
     clipboardHistory_.loadFromFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
+    {
+        QString vaultErr;
+        vault_.loadFromFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/vault.dpapi.json"), vaultErr);
+        CredentialVault::setActiveVault(&vault_);
+    }
+    superSearch_.setDocument(document_);
+    applyEnhancedSettings();
     const bool hasKbAuto = !automation_.config().textCommands.isEmpty() || !automation_.config().extendedHotkeys.isEmpty();
     trigger_.setGlobalKeyboardTriggersEnabled(hasKbAuto);
     settings_.setDataFolderPath(QFileInfo(store_.filePath()).absolutePath());
@@ -824,7 +891,7 @@ void Controller::showPalette()
 {
     const auto foreground = platform::foregroundWindow();
     if (platform::isExternalWindow(foreground)) target_ = foreground;
-    palette_.setContext(platform::processName(target_), platform::windowSurface(target_));
+    palette_.setContext(platform::processName(target_), platform::windowSurface(target_), detectBrowserUrl(target_));
     palette_.present(document_.panel.keyboardAtCursor);
 }
 void Controller::manageActionData(const QString& id,bool openFile)
@@ -856,7 +923,7 @@ void Controller::triggerPanel(bool mouse, platform::Window target, const QString
 {
     if (palette_.isVisible() && palette_.isActiveWindow()) { palette_.hide(); return; }
     if (platform::isExternalWindow(target)) target_ = target;
-    palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface);
+    palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface, detectBrowserUrl(target_));
     palette_.present(mouse || document_.panel.keyboardAtCursor);
 }
 
@@ -897,6 +964,8 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
     if(source!=&circleManager_)circleManager_.setDocument(document_);
     if(source!=&gestureManager_)gestureManager_.setDocument(document_);
     settings_.refreshCircleSettings(document_.circle);settings_.refreshGestureSettings(document_.gestureSettings);
+    superSearch_.setDocument(document_);
+    applyEnhancedSettings();
     QString triggerError;
     if(!trigger_.apply(document_.panel,document_.circle,document_.gestureSettings,triggerError))status(triggerError);
     settings_.setActions(document_.actions);refreshHotkeys();
@@ -1174,7 +1243,7 @@ bool Controller::runApplicationOperation(const QuickAction& action,quint64 reque
             target_=target;
             platform::restoreWindow(target_);
         }
-        palette_.setContext(platform::processName(target_),platform::windowSurface(target_));
+        palette_.setContext(platform::processName(target_),platform::windowSurface(target_),detectBrowserUrl(target_));
         palette_.present(true);
         success=true;
     }
@@ -1266,6 +1335,7 @@ void Controller::shutdown()
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     selectionAssist_.hide();
     remoteDashboard_.stop();
+    CredentialVault::setActiveVault(nullptr);
     clipboardHistory_.saveToFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
     for (auto& fw : floatingWindows_) if (fw) { fw->hide(); fw->deleteLater(); }
     floatingWindows_.clear();
@@ -1420,6 +1490,66 @@ void Controller::showClipboardHistory()
     clipboardHistoryWindow_->show();
     clipboardHistoryWindow_->raise();
     clipboardHistoryWindow_->activateWindow();
+}
+
+void Controller::showCredentialVault()
+{
+    if (!vaultDialog_) {
+        vaultDialog_ = new CredentialVaultDialog(&vault_, &editor_);
+        connect(vaultDialog_, &CredentialVaultDialog::vaultChanged, this, [this] {
+            QString err;
+            if (!vault_.saveToFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/vault.dpapi.json"), err)) {
+                status(err);
+            }
+        });
+    }
+    vaultDialog_->refreshTable();
+    vaultDialog_->show();
+    vaultDialog_->raise();
+    vaultDialog_->activateWindow();
+}
+
+void Controller::showSuperSearch()
+{
+    superSearch_.setDocument(document_);
+    superSearch_.presentCentered();
+}
+
+void Controller::applyEnhancedSettings()
+{
+    trigger_.setSelectionAssistEnabled(document_.panel.selectionAssistEnabled);
+    trigger_.setSideButtonPanelEnabled(document_.panel.sideButtonTrigger, document_.panel.sideButtonTrigger);
+    trigger_.setEdgeTriggerEnabled(document_.panel.edgeHotCorner);
+    clipboardHistory_.setExcludedProcesses(document_.panel.clipboardExcludedProcesses);
+    if (document_.panel.remoteDashboardEnabled) {
+        const quint16 desiredPort = static_cast<quint16>(std::clamp(document_.panel.remoteDashboardPort, 1024, 65535));
+        if (!remoteDashboard_.isRunning() || remoteDashboard_.port() != desiredPort) {
+            remoteDashboard_.stop();
+            QString err;
+            if (!remoteDashboard_.start(desiredPort, document_.panel.remoteDashboardToken, err)) {
+                log("REMOTE_DASHBOARD_ERROR " + err);
+            }
+        }
+    } else if (remoteDashboard_.isRunning()) {
+        remoteDashboard_.stop();
+    }
+}
+
+QString Controller::detectBrowserUrl(platform::Window hwnd) const
+{
+    if (!hwnd) return {};
+    bool hasUrlProfile = false;
+    for (const auto& p : document_.profiles) {
+        if (!p.urlPattern.trimmed().isEmpty()) { hasUrlProfile = true; break; }
+    }
+    if (!hasUrlProfile) return {};
+    const QString proc = platform::processName(hwnd).toLower();
+    if (proc == QStringLiteral("chrome") || proc == QStringLiteral("msedge")
+        || proc == QStringLiteral("firefox") || proc == QStringLiteral("brave")
+        || proc == QStringLiteral("vivaldi") || proc == QStringLiteral("opera")) {
+        return queryBrowserUrlViaUia(hwnd);
+    }
+    return {};
 }
 
 bool Controller::startRemoteDashboard(quint16 port, const QString& token, QString& error)

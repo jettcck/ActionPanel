@@ -11,8 +11,10 @@
 #include <QCursor>
 #include <QDrag>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QGridLayout>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QLabel>
@@ -52,6 +54,8 @@ public:
     PanelSettings appearance;
     QImage image;
     ActionAdornment adornment;
+    bool externalDropHighlight = false;
+    std::function<void(const QString&)> onExternalDrop;
     void setAdornment(const ActionAdornment& value)
     {
         adornment=value;setProperty("badgeText",value.text);setProperty("badgeIcon",value.icon);
@@ -87,6 +91,7 @@ protected:
             QColor hover(empty?appearance.emptyHoverColor:appearance.hoverColor);if(isDown())hover=hover.darker(110);p.fillPath(shape,hover);
         }
         if(hasFocus()){QPen pen(QColor(appearance.toolbarTextColor));pen.setStyle(Qt::DotLine);p.setPen(pen);p.setBrush(Qt::NoBrush);p.drawRoundedRect(rect().adjusted(2,2,-3,-3),appearance.cornerRadius,appearance.cornerRadius);}
+        if(externalDropHighlight){QPen pen(QColor("#2563eb"),2);p.setPen(pen);p.setBrush(QColor(37,99,235,34));p.drawRoundedRect(rect().adjusted(1,1,-2,-2),appearance.cornerRadius,appearance.cornerRadius);}
         if (empty && !underMouse()) return;
         p.setOpacity(isEnabled() ? 1.0 : 0.4);
         p.setPen(QColor(appearance.iconColor));
@@ -121,6 +126,43 @@ protected:
         if(appearance.shrinkText)while(textFont.pixelSize()>9&&QFontMetrics(textFont).horizontalAdvance(label)>width()-6)textFont.setPixelSize(textFont.pixelSize()-1);
         p.setFont(textFont);p.setPen(QColor(appearance.textColor));
         p.drawText(QRect(3,height()-28,width()-6,26), Qt::AlignHCenter | Qt::AlignTop, p.fontMetrics().elidedText(label, Qt::ElideRight, width()-6));
+    }
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if(!empty && isEnabled() && onExternalDrop && event->mimeData()
+            && !event->mimeData()->hasFormat(QStringLiteral("application/x-actionpanel-slot"))
+            && (event->mimeData()->hasUrls() || event->mimeData()->hasText())){
+            externalDropHighlight=true; update(); event->acceptProposedAction(); return;
+        }
+        QPushButton::dragEnterEvent(event);
+    }
+    void dragLeaveEvent(QDragLeaveEvent* event) override
+    {
+        if(externalDropHighlight){externalDropHighlight=false; update();}
+        QPushButton::dragLeaveEvent(event);
+    }
+    void dropEvent(QDropEvent* event) override
+    {
+        externalDropHighlight=false; update();
+        if(!empty && isEnabled() && onExternalDrop && event->mimeData()
+            && !event->mimeData()->hasFormat(QStringLiteral("application/x-actionpanel-slot"))){
+            QString payload;
+            if(event->mimeData()->hasUrls()){
+                QStringList paths;
+                for(const auto& url : event->mimeData()->urls()){
+                    paths.append(url.isLocalFile() ? QDir::toNativeSeparators(url.toLocalFile()) : url.toString());
+                }
+                payload=paths.join(QLatin1Char('\n'));
+            }else if(event->mimeData()->hasText()){
+                payload=event->mimeData()->text();
+            }
+            if(!payload.isEmpty()){
+                event->acceptProposedAction();
+                onExternalDrop(payload);
+                return;
+            }
+        }
+        QPushButton::dropEvent(event);
     }
     void mousePressEvent(QMouseEvent* event) override { hideZoom();QPushButton::mousePressEvent(event); }
     void mouseReleaseEvent(QMouseEvent* event) override
@@ -321,11 +363,11 @@ void PaletteWindow::paintEvent(QPaintEvent*)
     painter.fillRect(rect(),QColor(settings.backgroundColor));
     if(settings.frameWidth>0){painter.setPen(QPen(QColor("#acacac"),settings.frameWidth));const qreal inset=settings.frameWidth/2.0;painter.drawRect(QRectF(rect()).adjusted(inset,inset,-inset,-inset));}
 }
-void PaletteWindow::setContext(const QString& process,const QString& surface)
+void PaletteWindow::setContext(const QString& process,const QString& surface,const QString& browserUrl)
 {
-    process_=process; surface_=surface;
+    process_=process; surface_=surface; browserUrl_=browserUrl;
     if(!temporaryPage_.isEmpty())return;
-    if(!locked_) selectContext(profileForContext(document_,process,surface));
+    if(!locked_) selectContext(profileForContext(document_,process,surface,browserUrl));
 }
 void PaletteWindow::selectContext(const QString& id,bool firstPage)
 {
@@ -359,6 +401,10 @@ void PaletteWindow::buildRegion(bool global)
             tile->setAccessibleName(action->title); tile->setToolTip(action->title+'\n'+action->description);
             tile->setAdornment(adornments_.value(action->id));
             tile->setEnabled(!busy_); connect(tile,&QPushButton::clicked,this,[this,actionId=action->id]{activateAction(actionId);});
+            tile->onExternalDrop=[this,actionId=action->id](const QString& payload){
+                if(!pinned_)hide();
+                emit runWithParametersRequested(actionId,payload);
+            };
         }else{
             tile->setAccessibleName(QStringLiteral("%1空槽位 %2").arg(profile->title).arg(i+1));
             connect(tile,&QPushButton::clicked,this,[this,pageId=tile->pageId,i,global]{

@@ -21,7 +21,7 @@ public:
     explicit PaletteWindow(QWidget* parent = nullptr);
     ~PaletteWindow() override;
     void setDocument(const Document& document);
-    void setContext(const QString& process, const QString& surface = {});
+    void setContext(const QString& process, const QString& surface = {}, const QString& browserUrl = {});
     QString contextProfile() const { return contextId_; }
     bool pinned() const { return pinned_; }
     bool contextLocked() const { return locked_; }
@@ -39,6 +39,7 @@ public:
     void showActionMenu(const QString& id, const QPoint& position);
 signals:
     void runRequested(const QString& id);
+    void runWithParametersRequested(const QString& id, const QString& parameters);
     void debugRunRequested(const QString& id);
     void autoDebugRequested(const QString& id);
     void editRequested();
@@ -100,6 +101,7 @@ private:
     QString temporaryPage_;
     QString process_;
     QString surface_;
+    QString browserUrl_;
     QString clipboardScope_ = newId();
     QString autoDebugActionId_;
     QHash<QString, int> pageIndex_;

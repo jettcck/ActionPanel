@@ -1,0 +1,95 @@
+#pragma once
+
+#include "model.h"
+#include <QDialog>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+class QLabel;
+class QLineEdit;
+class QListWidget;
+
+namespace ap {
+
+enum class SearchResultKind {
+    Action,
+    Calculator,
+    Bookmark,
+    LocalFile,
+    SystemCommand,
+    WebSearch
+};
+
+struct SearchResultItem {
+    SearchResultKind kind = SearchResultKind::Action;
+    QString title;
+    QString subtitle;
+    QString payload;
+    QString badge;
+    int score = 0;
+};
+
+struct BookmarkEntry {
+    QString name;
+    QString url;
+    QString source; // Chrome / Edge / Custom
+};
+
+struct LocalFileEntry {
+    QString name;
+    QString path;
+    bool isDir = false;
+};
+
+class SuperSearchEngine {
+public:
+    static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
+
+    void reloadBookmarks(const QStringList& customPaths = {});
+    void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
+
+    const QVector<BookmarkEntry>& bookmarks() const { return bookmarks_; }
+    const QVector<LocalFileEntry>& localFiles() const { return localFiles_; }
+
+    QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = 16) const;
+
+private:
+    QVector<BookmarkEntry> bookmarks_;
+    QVector<LocalFileEntry> localFiles_;
+};
+
+class SuperSearchWindow : public QDialog {
+    Q_OBJECT
+public:
+    explicit SuperSearchWindow(QWidget* parent = nullptr);
+
+    void setDocument(const Document& doc);
+    void refreshIndexes();
+    void presentCentered();
+    SuperSearchEngine& engine() { return engine_; }
+
+signals:
+    void actionActivated(const QString& actionId);
+    void commandActivated(const QString& commandKey);
+    void copyResultRequested(const QString& value);
+    void openTargetRequested(const QString& target);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void changeEvent(QEvent* event) override;
+
+private:
+    void updateResults();
+    void activateCurrent();
+
+    Document document_;
+    SuperSearchEngine engine_;
+    QLineEdit* input_ = nullptr;
+    QListWidget* results_ = nullptr;
+    QLabel* footer_ = nullptr;
+    QVector<SearchResultItem> currentResults_;
+    bool indexed_ = false;
+};
+
+} // namespace ap

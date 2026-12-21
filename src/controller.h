@@ -20,6 +20,8 @@
 #include "selectionassist.h"
 #include "ecosystem.h"
 #include "clipboardhistory.h"
+#include "credentialvault.h"
+#include "supersearch.h"
 #include <QObject>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -38,9 +40,13 @@ public:
     SettingsWindow& settingsWindow() { return settings_; }
     AutomationTriggerEngine& automationEngine() { return automation_; }
     ClipboardHistoryModel& clipboardHistory() { return clipboardHistory_; }
+    CredentialVault& credentialVault() { return vault_; }
+    SuperSearchWindow& superSearchWindow() { return superSearch_; }
     RemoteDashboardServer& remoteDashboard() { return remoteDashboard_; }
     const QVector<QPointer<FloatingWindow>>& floatingWindows() const { return floatingWindows_; }
     void showClipboardHistory();
+    void showCredentialVault();
+    void showSuperSearch();
     bool startRemoteDashboard(quint16 port, const QString& token, QString& error);
     void stopRemoteDashboard();
     void checkUpdatesNow();
@@ -91,6 +97,8 @@ private:
     void saveFloatingConfigs();
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
+    void applyEnhancedSettings();
+    QString detectBrowserUrl(platform::Window hwnd) const;
     void refreshMaintenanceViews();
     void status(const QString& message);
     void log(const QString& message);
@@ -133,6 +141,9 @@ private:
     SelectionAssistPopup selectionAssist_;
     ClipboardHistoryModel clipboardHistory_;
     QPointer<ClipboardHistoryWindow> clipboardHistoryWindow_;
+    CredentialVault vault_;
+    QPointer<CredentialVaultDialog> vaultDialog_;
+    SuperSearchWindow superSearch_;
     RemoteDashboardServer remoteDashboard_;
     UpdateChecker updateChecker_;
     QVector<FloatingWidgetConfig> floatingConfigs_;

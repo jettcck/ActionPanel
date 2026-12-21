@@ -61,6 +61,10 @@ signals:
     void importPackageRequested();
     void restoreRecycledRequested(const QString& entryPath);
     void purgeRecycleRequested();
+    void syncFolderNowRequested(const QString& folder);
+    void openVaultRequested();
+    void openSuperSearchRequested();
+    void checkUpdatesRequested();
 protected:
     void closeEvent(QCloseEvent* event) override;
     void reject() override;
@@ -112,5 +116,8 @@ private:
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
     QCheckBox *autoStart_;
     QListWidget *backupList_, *recycleList_;
+    QCheckBox *selectionAssistEnabled_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_;
+    QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_;
+    QSpinBox *remoteDashboardPort_;
 };
 }

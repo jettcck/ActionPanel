@@ -230,6 +230,15 @@ struct PanelSettings {
     bool quickCaptureAutoShowMenu = true;
     bool quickCaptureAutoRunAction = false;
     QString quickCaptureActionId;
+    bool selectionAssistEnabled = false;
+    bool sideButtonTrigger = false;
+    bool edgeHotCorner = false;
+    QString syncFolder;
+    bool remoteDashboardEnabled = false;
+    int remoteDashboardPort = 18688;
+    QString remoteDashboardToken;
+    QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");
+    QString superSearchHotkey;
     bool operator==(const PanelSettings&) const = default;
 };
 

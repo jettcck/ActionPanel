@@ -70,7 +70,10 @@ bool ActionSlotDrag::eventFilter(QObject* watched,QEvent* event)
         }
     }
     if(event->type()!=QEvent::DragEnter&&event->type()!=QEvent::DragMove&&event->type()!=QEvent::Drop)return false;
-    auto* drop=static_cast<QDropEvent*>(event);drop->ignore();
+    auto* drop=static_cast<QDropEvent*>(event);
+    // Let external file/text drops pass through to the target widget (e.g. PaletteWindow drop-to-run).
+    if(!drop->mimeData()||!drop->mimeData()->hasFormat(SlotMime))return false;
+    drop->ignore();
     if(!widget->isEnabled()||(allowed_&&!allowed_()))return true;
     const auto& document=read_();QString fromPage,actionId;int from=-1;
     const auto* target=findPage(document,pageId_);const auto mode=operation(drop->possibleActions(),drop->modifiers());

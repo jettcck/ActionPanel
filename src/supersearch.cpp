@@ -1,0 +1,645 @@
+#include "supersearch.h"
+#include "pinyinsearch.h"
+#include "platform.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QCursor>
+#include <QDesktopServices>
+#include <QDir>
+#include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QRegularExpression>
+#include <QScreen>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+
+namespace ap {
+namespace {
+
+class CalcParser {
+public:
+    explicit CalcParser(const QString& src) : s_(src) {}
+
+    bool parse(double& out)
+    {
+        pos_ = 0;
+        ok_ = true;
+        out = parseExpr();
+        skipWs();
+        if (pos_ != s_.size()) ok_ = false;
+        if (!std::isfinite(out)) ok_ = false;
+        return ok_;
+    }
+
+private:
+    void skipWs()
+    {
+        while (pos_ < s_.size() && s_[pos_].isSpace()) ++pos_;
+    }
+
+    double parseExpr()
+    {
+        double lhs = parseTerm();
+        while (ok_) {
+            skipWs();
+            if (pos_ >= s_.size()) break;
+            const QChar c = s_[pos_];
+            if (c == QLatin1Char('+') || c == QLatin1Char('-')) {
+                ++pos_;
+                const double rhs = parseTerm();
+                lhs = (c == QLatin1Char('+')) ? (lhs + rhs) : (lhs - rhs);
+            } else {
+                break;
+            }
+        }
+        return lhs;
+    }
+
+    double parseTerm()
+    {
+        double lhs = parsePower();
+        while (ok_) {
+            skipWs();
+            if (pos_ >= s_.size()) break;
+            const QChar c = s_[pos_];
+            if (c == QLatin1Char('*') || c == QLatin1Char('/') || c == QLatin1Char('%')) {
+                ++pos_;
+                const double rhs = parsePower();
+                if (c == QLatin1Char('*')) lhs *= rhs;
+                else if (c == QLatin1Char('/')) {
+                    if (rhs == 0.0) { ok_ = false; return 0.0; }
+                    lhs /= rhs;
+                } else {
+                    if (rhs == 0.0) { ok_ = false; return 0.0; }
+                    lhs = std::fmod(lhs, rhs);
+                }
+            } else {
+                break;
+            }
+        }
+        return lhs;
+    }
+
+    double parsePower()
+    {
+        double base = parseUnary();
+        skipWs();
+        if (pos_ < s_.size() && s_[pos_] == QLatin1Char('^')) {
+            ++pos_;
+            const double exp = parsePower();
+            base = std::pow(base, exp);
+        }
+        return base;
+    }
+
+    double parseUnary()
+    {
+        skipWs();
+        if (pos_ < s_.size() && s_[pos_] == QLatin1Char('+')) { ++pos_; return parseUnary(); }
+        if (pos_ < s_.size() && s_[pos_] == QLatin1Char('-')) { ++pos_; return -parseUnary(); }
+        return parsePrimary();
+    }
+
+    double parsePrimary()
+    {
+        skipWs();
+        if (pos_ >= s_.size()) { ok_ = false; return 0.0; }
+        if (s_[pos_] == QLatin1Char('(')) {
+            ++pos_;
+            const double v = parseExpr();
+            skipWs();
+            if (pos_ >= s_.size() || s_[pos_] != QLatin1Char(')')) { ok_ = false; return 0.0; }
+            ++pos_;
+            return v;
+        }
+        if (s_[pos_].isLetter()) {
+            const int start = pos_;
+            while (pos_ < s_.size() && (s_[pos_].isLetterOrNumber() || s_[pos_] == QLatin1Char('_'))) ++pos_;
+            const QString ident = s_.mid(start, pos_ - start).toLower();
+            if (ident == QStringLiteral("pi")) return 3.14159265358979323846;
+            if (ident == QStringLiteral("e")) return 2.71828182845904523536;
+            skipWs();
+            if (pos_ >= s_.size() || s_[pos_] != QLatin1Char('(')) { ok_ = false; return 0.0; }
+            ++pos_;
+            const double arg = parseExpr();
+            skipWs();
+            if (pos_ >= s_.size() || s_[pos_] != QLatin1Char(')')) { ok_ = false; return 0.0; }
+            ++pos_;
+            if (ident == QStringLiteral("sqrt")) return arg < 0 ? (ok_ = false, 0.0) : std::sqrt(arg);
+            if (ident == QStringLiteral("abs")) return std::fabs(arg);
+            if (ident == QStringLiteral("sin")) return std::sin(arg);
+            if (ident == QStringLiteral("cos")) return std::cos(arg);
+            if (ident == QStringLiteral("tan")) return std::tan(arg);
+            if (ident == QStringLiteral("log") || ident == QStringLiteral("log10")) return arg <= 0 ? (ok_ = false, 0.0) : std::log10(arg);
+            if (ident == QStringLiteral("ln")) return arg <= 0 ? (ok_ = false, 0.0) : std::log(arg);
+            if (ident == QStringLiteral("round")) return std::round(arg);
+            if (ident == QStringLiteral("floor")) return std::floor(arg);
+            if (ident == QStringLiteral("ceil")) return std::ceil(arg);
+            ok_ = false;
+            return 0.0;
+        }
+        // Hex / binary integer literals
+        if (pos_ + 2 < s_.size() && s_[pos_] == QLatin1Char('0')
+            && (s_[pos_ + 1] == QLatin1Char('x') || s_[pos_ + 1] == QLatin1Char('X'))) {
+            pos_ += 2;
+            const int start = pos_;
+            while (pos_ < s_.size() && (s_[pos_].isDigit() || (s_[pos_].toLower() >= QLatin1Char('a') && s_[pos_].toLower() <= QLatin1Char('f')))) ++pos_;
+            if (pos_ == start) { ok_ = false; return 0.0; }
+            bool conv = false;
+            const qulonglong v = s_.mid(start, pos_ - start).toULongLong(&conv, 16);
+            if (!conv) { ok_ = false; return 0.0; }
+            return static_cast<double>(v);
+        }
+        if (pos_ + 2 < s_.size() && s_[pos_] == QLatin1Char('0')
+            && (s_[pos_ + 1] == QLatin1Char('b') || s_[pos_ + 1] == QLatin1Char('B'))) {
+            pos_ += 2;
+            const int start = pos_;
+            while (pos_ < s_.size() && (s_[pos_] == QLatin1Char('0') || s_[pos_] == QLatin1Char('1'))) ++pos_;
+            if (pos_ == start) { ok_ = false; return 0.0; }
+            bool conv = false;
+            const qulonglong v = s_.mid(start, pos_ - start).toULongLong(&conv, 2);
+            if (!conv) { ok_ = false; return 0.0; }
+            return static_cast<double>(v);
+        }
+        const int start = pos_;
+        bool hasDot = false;
+        while (pos_ < s_.size() && (s_[pos_].isDigit() || (!hasDot && s_[pos_] == QLatin1Char('.')))) {
+            if (s_[pos_] == QLatin1Char('.')) hasDot = true;
+            ++pos_;
+        }
+        if (pos_ == start) { ok_ = false; return 0.0; }
+        bool conv = false;
+        const double v = s_.mid(start, pos_ - start).toDouble(&conv);
+        if (!conv) { ok_ = false; return 0.0; }
+        return v;
+    }
+
+    QString s_;
+    int pos_ = 0;
+    bool ok_ = true;
+};
+
+QString formatNumber(double v)
+{
+    if (std::fabs(v - std::round(v)) < 1e-10 && std::fabs(v) < 1e15) {
+        return QString::number(static_cast<qlonglong>(std::llround(v)));
+    }
+    return QString::number(v, 'g', 12);
+}
+
+bool tryUnitConversion(const QString& q, QString& outFormatted, QString& outCopyValue)
+{
+    static const QRegularExpression re(QStringLiteral("^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*([a-zA-Z]+)\\s+(?:to|in|->)\\s+([a-zA-Z]+)\\s*$"));
+    const auto m = re.match(q);
+    if (!m.hasMatch()) return false;
+    const double val = m.captured(1).toDouble();
+    const QString from = m.captured(2).toLower();
+    const QString to = m.captured(3).toLower();
+    double res = 0.0;
+    bool ok = false;
+
+    // Temperature
+    if (from == QStringLiteral("c") && to == QStringLiteral("f")) { res = val * 9.0 / 5.0 + 32.0; ok = true; }
+    else if (from == QStringLiteral("f") && to == QStringLiteral("c")) { res = (val - 32.0) * 5.0 / 9.0; ok = true; }
+    else if (from == QStringLiteral("c") && to == QStringLiteral("k")) { res = val + 273.15; ok = true; }
+    else if (from == QStringLiteral("k") && to == QStringLiteral("c")) { res = val - 273.15; ok = true; }
+
+    // Data size (binary 1024)
+    auto dataFactor = [](const QString& u) -> double {
+        if (u == QStringLiteral("b")) return 1.0;
+        if (u == QStringLiteral("kb")) return 1024.0;
+        if (u == QStringLiteral("mb")) return 1024.0 * 1024.0;
+        if (u == QStringLiteral("gb")) return 1024.0 * 1024.0 * 1024.0;
+        if (u == QStringLiteral("tb")) return 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        return -1.0;
+    };
+    if (!ok && dataFactor(from) > 0 && dataFactor(to) > 0) {
+        res = val * dataFactor(from) / dataFactor(to);
+        ok = true;
+    }
+
+    // Length (meters)
+    auto lenFactor = [](const QString& u) -> double {
+        if (u == QStringLiteral("mm")) return 0.001;
+        if (u == QStringLiteral("cm")) return 0.01;
+        if (u == QStringLiteral("m")) return 1.0;
+        if (u == QStringLiteral("km")) return 1000.0;
+        if (u == QStringLiteral("in")) return 0.0254;
+        if (u == QStringLiteral("ft")) return 0.3048;
+        if (u == QStringLiteral("mi")) return 1609.344;
+        return -1.0;
+    };
+    if (!ok && lenFactor(from) > 0 && lenFactor(to) > 0) {
+        res = val * lenFactor(from) / lenFactor(to);
+        ok = true;
+    }
+
+    // Mass (grams)
+    auto massFactor = [](const QString& u) -> double {
+        if (u == QStringLiteral("g")) return 1.0;
+        if (u == QStringLiteral("kg")) return 1000.0;
+        if (u == QStringLiteral("oz")) return 28.349523125;
+        if (u == QStringLiteral("lb")) return 453.59237;
+        return -1.0;
+    };
+    if (!ok && massFactor(from) > 0 && massFactor(to) > 0) {
+        res = val * massFactor(from) / massFactor(to);
+        ok = true;
+    }
+
+    if (!ok) return false;
+    outCopyValue = formatNumber(res);
+    outFormatted = QStringLiteral("%1 %2 = %3 %4").arg(formatNumber(val), from.toUpper(), outCopyValue, to.toUpper());
+    return true;
+}
+
+void collectBookmarkNode(const QJsonObject& node, const QString& source, QVector<BookmarkEntry>& out)
+{
+    const QString type = node.value(QStringLiteral("type")).toString();
+    if (type == QStringLiteral("url")) {
+        const QString name = node.value(QStringLiteral("name")).toString().trimmed();
+        const QString url = node.value(QStringLiteral("url")).toString().trimmed();
+        if (!url.isEmpty() && !url.startsWith(QStringLiteral("javascript:"), Qt::CaseInsensitive)) {
+            out.append({name.isEmpty() ? url : name, url, source});
+        }
+    } else {
+        for (const auto& child : node.value(QStringLiteral("children")).toArray()) {
+            if (child.isObject()) collectBookmarkNode(child.toObject(), source, out);
+        }
+    }
+}
+
+struct SysCmdDef {
+    const char* key;
+    const char* title;
+    const char* keywords;
+};
+
+const SysCmdDef kSystemCommands[] = {
+    {"settings", "打开 ActionPanel 设置", "settings shezhi 设置 配置"},
+    {"clipboard", "打开剪贴板历史", "clipboard clip jianqieban 剪贴板 历史"},
+    {"vault", "打开凭据加密保险箱", "vault secret password key 凭据 密码 保险箱"},
+    {"editor", "打开动作编辑器", "editor bianji 编辑器 动作管理"},
+    {"profiles", "打开应用场景管理", "profile scene changjing 场景 页面"},
+    {"sync", "立即执行文件夹双向同步", "sync tongbu 同步"},
+    {"remote", "切换局域网手机遥控服务", "remote lan phone 遥控 手机"},
+    {"update", "检查 GitHub 新版本更新", "update gengxin 更新"},
+    {"guide", "查看内置配置与使用指南", "guide help jiaocheng 教程 指南 帮助"},
+};
+
+} // namespace
+
+bool SuperSearchEngine::evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue)
+{
+    QString expr = input.trimmed();
+    if (expr.isEmpty()) return false;
+    const bool explicitEquals = expr.startsWith(QLatin1Char('='));
+    if (explicitEquals) expr = expr.mid(1).trimmed();
+    if (expr.isEmpty()) return false;
+
+    if (tryUnitConversion(expr, outFormatted, outCopyValue))
+        return true;
+
+    // Require an operator, hex/bin prefix, parentheses, or explicit '=' so plain numbers like "2026" don't hijack searches
+    const bool looksLikeMath = explicitEquals
+        || expr.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)
+        || expr.startsWith(QStringLiteral("0b"), Qt::CaseInsensitive)
+        || expr.contains(QRegularExpression(QStringLiteral("[+\\-*/%^()]")));
+    if (!looksLikeMath) return false;
+
+    double val = 0.0;
+    CalcParser parser(expr);
+    if (!parser.parse(val)) return false;
+
+    outCopyValue = formatNumber(val);
+    if (expr.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive) || expr.startsWith(QStringLiteral("0b"), Qt::CaseInsensitive)) {
+        const qlonglong iv = static_cast<qlonglong>(std::llround(val));
+        outFormatted = QStringLiteral("%1 = %2 (0x%3 · 0b%4)")
+            .arg(expr, QString::number(iv), QString::number(iv, 16).toUpper(), QString::number(iv, 2));
+    } else {
+        outFormatted = QStringLiteral("%1 = %2").arg(expr, outCopyValue);
+    }
+    return true;
+}
+
+void SuperSearchEngine::reloadBookmarks(const QStringList& customPaths)
+{
+    bookmarks_.clear();
+    QVector<QPair<QString, QString>> files;
+    if (!customPaths.isEmpty()) {
+        for (const auto& p : customPaths) files.append({p, QStringLiteral("书签")});
+    } else {
+        const QString localApp = qEnvironmentVariable("LOCALAPPDATA");
+        if (!localApp.isEmpty()) {
+            files.append({localApp + QStringLiteral("/Google/Chrome/User Data/Default/Bookmarks"), QStringLiteral("Chrome")});
+            files.append({localApp + QStringLiteral("/Microsoft/Edge/User Data/Default/Bookmarks"), QStringLiteral("Edge")});
+            files.append({localApp + QStringLiteral("/BraveSoftware/Brave-Browser/User Data/Default/Bookmarks"), QStringLiteral("Brave")});
+        }
+    }
+
+    for (const auto& pair : files) {
+        QFile f(pair.first);
+        if (!f.exists() || !f.open(QIODevice::ReadOnly)) continue;
+        const auto doc = QJsonDocument::fromJson(f.readAll());
+        if (!doc.isObject()) continue;
+        const auto roots = doc.object().value(QStringLiteral("roots")).toObject();
+        for (const auto& rootKey : {QStringLiteral("bookmark_bar"), QStringLiteral("other"), QStringLiteral("synced")}) {
+            if (roots.contains(rootKey) && roots.value(rootKey).isObject()) {
+                collectBookmarkNode(roots.value(rootKey).toObject(), pair.second, bookmarks_);
+            }
+        }
+    }
+}
+
+void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int maxEntries)
+{
+    localFiles_.clear();
+    QStringList roots = customRoots;
+    if (roots.isEmpty()) {
+        for (const auto loc : {QStandardPaths::DesktopLocation, QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation}) {
+            const QString p = QStandardPaths::writableLocation(loc);
+            if (!p.isEmpty() && QDir(p).exists()) roots.append(p);
+        }
+        const QString appData = qEnvironmentVariable("APPDATA");
+        if (!appData.isEmpty()) {
+            const QString startMenu = appData + QStringLiteral("/Microsoft/Windows/Start Menu/Programs");
+            if (QDir(startMenu).exists()) roots.append(startMenu);
+        }
+        const QString progData = qEnvironmentVariable("ProgramData");
+        if (!progData.isEmpty()) {
+            const QString commonStart = progData + QStringLiteral("/Microsoft/Windows/Start Menu/Programs");
+            if (QDir(commonStart).exists()) roots.append(commonStart);
+        }
+    }
+
+    std::function<void(const QString&, int)> scan = [&](const QString& dirPath, int depth) {
+        if (localFiles_.size() >= maxEntries || depth > 2) return;
+        QDir dir(dirPath);
+        const auto entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const auto& fi : entries) {
+            if (localFiles_.size() >= maxEntries) return;
+            localFiles_.append({fi.fileName(), QDir::toNativeSeparators(fi.absoluteFilePath()), fi.isDir()});
+            if (fi.isDir() && depth < 2) {
+                scan(fi.absoluteFilePath(), depth + 1);
+            }
+        }
+    };
+
+    for (const auto& r : roots) {
+        if (localFiles_.size() >= maxEntries) break;
+        scan(r, 0);
+    }
+}
+
+QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const QString& rawQuery, int maxResults) const
+{
+    QVector<SearchResultItem> results;
+    const QString q = rawQuery.trimmed();
+
+    if (q.isEmpty()) {
+        // Show top actions + quick system commands
+        int count = 0;
+        for (const auto& a : doc.actions) {
+            if (count++ >= 8) break;
+            results.append({SearchResultKind::Action, a.title, a.description.isEmpty() ? a.hotkey : a.description, a.id, QStringLiteral("动作"), 100 - count});
+        }
+        for (int i = 0; i < 4; ++i) {
+            results.append({SearchResultKind::SystemCommand, QString::fromUtf8(kSystemCommands[i].title),
+                            QStringLiteral(">%1").arg(QString::fromLatin1(kSystemCommands[i].key)),
+                            QString::fromLatin1(kSystemCommands[i].key), QStringLiteral("命令"), 50 - i});
+        }
+        return results;
+    }
+
+    // 1. Instant Calculator / Unit Converter (highest priority)
+    QString calcDisplay, calcCopy;
+    if (evaluateQuickCalc(q, calcDisplay, calcCopy)) {
+        results.append({SearchResultKind::Calculator, calcDisplay, QStringLiteral("按 Enter 复制结果到剪贴板"), calcCopy, QStringLiteral("计算"), 1000});
+    }
+
+    // 2. Direct URL or local path
+    if (q.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+        || q.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+        results.append({SearchResultKind::LocalFile, QStringLiteral("打开网址：%1").arg(q), QStringLiteral("使用默认浏览器访问"), q, QStringLiteral("网址"), 950});
+    } else if ((q.size() >= 3 && q[1] == QLatin1Char(':') && (q[2] == QLatin1Char('\\') || q[2] == QLatin1Char('/')))
+               && QFileInfo::exists(q)) {
+        results.append({SearchResultKind::LocalFile, QFileInfo(q).fileName().isEmpty() ? q : QFileInfo(q).fileName(), q, q, QStringLiteral("路径"), 940});
+    }
+
+    // 3. System commands (forced with '>' or fuzzy match)
+    const bool cmdMode = q.startsWith(QLatin1Char('>'));
+    const QString cmdQuery = cmdMode ? q.mid(1).trimmed() : q;
+    for (const auto& c : kSystemCommands) {
+        const QString title = QString::fromUtf8(c.title);
+        const QString kw = QString::fromUtf8(c.keywords);
+        const QString key = QString::fromLatin1(c.key);
+        if (cmdMode && cmdQuery.isEmpty()) {
+            results.append({SearchResultKind::SystemCommand, title, QStringLiteral(">%1").arg(key), key, QStringLiteral("命令"), 850});
+        } else if (!cmdQuery.isEmpty() && (title.contains(cmdQuery, Qt::CaseInsensitive) || kw.contains(cmdQuery, Qt::CaseInsensitive))) {
+            results.append({SearchResultKind::SystemCommand, title, QStringLiteral(">%1").arg(key), key, QStringLiteral("命令"), cmdMode ? 900 : 400});
+        }
+    }
+
+    if (!cmdMode) {
+        // 4. Ranked Actions (including Pinyin initials!)
+        const auto rankedActions = searchActionsRanked(doc.actions, q);
+        int actionScore = 820;
+        for (const auto* a : rankedActions) {
+            if (!a) continue;
+            QString sub = a->description;
+            if (!a->hotkey.isEmpty()) sub = sub.isEmpty() ? a->hotkey : (sub + QStringLiteral(" · ") + a->hotkey);
+            results.append({SearchResultKind::Action, a->title, sub, a->id, QStringLiteral("动作"), actionScore});
+            actionScore = std::max(500, actionScore - 10);
+        }
+
+        // 5. Browser Bookmarks
+        int bmMatches = 0;
+        for (const auto& bm : bookmarks_) {
+            if (bmMatches >= 6) break;
+            if (bm.name.contains(q, Qt::CaseInsensitive) || bm.url.contains(q, Qt::CaseInsensitive)) {
+                const int sc = bm.name.startsWith(q, Qt::CaseInsensitive) ? 680 : 540;
+                results.append({SearchResultKind::Bookmark, bm.name, bm.url, bm.url, bm.source, sc});
+                ++bmMatches;
+            }
+        }
+
+        // 6. Local Files / Start Menu Shortcuts
+        int fileMatches = 0;
+        for (const auto& f : localFiles_) {
+            if (fileMatches >= 6) break;
+            if (f.name.contains(q, Qt::CaseInsensitive)) {
+                const int sc = f.name.startsWith(q, Qt::CaseInsensitive) ? 660 : 500;
+                results.append({SearchResultKind::LocalFile, f.name, f.path, f.path, f.isDir ? QStringLiteral("目录") : QStringLiteral("文件"), sc});
+                ++fileMatches;
+            }
+        }
+
+        // 7. Fallback Web Search
+        const QString searchUrl = QStringLiteral("https://www.bing.com/search?q=%1").arg(QString::fromUtf8(QUrl::toPercentEncoding(q)));
+        results.append({SearchResultKind::WebSearch, QStringLiteral("使用网络搜索 “%1”").arg(q), searchUrl, searchUrl, QStringLiteral("搜索"), 100});
+    }
+
+    std::stable_sort(results.begin(), results.end(), [](const SearchResultItem& a, const SearchResultItem& b) {
+        return a.score > b.score;
+    });
+    if (results.size() > maxResults) results.resize(maxResults);
+    return results;
+}
+
+SuperSearchWindow::SuperSearchWindow(QWidget* parent)
+    : QDialog(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool)
+{
+    setObjectName(QStringLiteral("superSearchWindow"));
+    setWindowTitle(QStringLiteral("ActionPanel · 全局超级搜索"));
+    setFixedWidth(640);
+    setStyleSheet(QStringLiteral(
+        "QDialog#superSearchWindow { background:#ffffff; border:2px solid #3b82f6; border-radius:14px; }"
+        "QLineEdit#superSearchInput { font-size:17px; padding:10px 14px; border:none; border-bottom:1px solid #e5e7eb; background:transparent; color:#111827; }"
+        "QListWidget#superSearchResults { border:none; background:transparent; outline:none; padding:4px; }"
+        "QListWidget#superSearchResults::item { padding:8px 12px; border-radius:8px; color:#1f2937; }"
+        "QListWidget#superSearchResults::item:selected { background:#eff6ff; color:#1d4ed8; }"
+        "QLabel#superSearchFooter { color:#6b7280; font-size:11px; padding:6px 14px; background:#f9fafb; border-bottom-left-radius:12px; border-bottom-right-radius:12px; }"));
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    input_ = new QLineEdit;
+    input_->setObjectName(QStringLiteral("superSearchInput"));
+    input_->setPlaceholderText(QStringLiteral("🔎 搜索动作（支持拼音）、计算（=2^10 / 100 c to f）、书签、文件或输入 >命令…"));
+    input_->installEventFilter(this);
+    layout->addWidget(input_);
+
+    results_ = new QListWidget;
+    results_->setObjectName(QStringLiteral("superSearchResults"));
+    results_->setMinimumHeight(240);
+    results_->setMaximumHeight(420);
+    results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    layout->addWidget(results_);
+
+    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Enter 执行/复制 · > 系统命令 · = 快速计算 · Esc 关闭"));
+    footer_->setObjectName(QStringLiteral("superSearchFooter"));
+    layout->addWidget(footer_);
+
+    connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
+    connect(results_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem*) { activateCurrent(); });
+}
+
+void SuperSearchWindow::setDocument(const Document& doc)
+{
+    document_ = doc;
+    if (isVisible()) updateResults();
+}
+
+void SuperSearchWindow::refreshIndexes()
+{
+    engine_.reloadBookmarks();
+    engine_.reloadLocalFiles();
+    indexed_ = true;
+}
+
+void SuperSearchWindow::presentCentered()
+{
+    if (!indexed_) refreshIndexes();
+    input_->clear();
+    updateResults();
+    adjustSize();
+    const QPoint cursor = QCursor::pos();
+    const QScreen* scr = QGuiApplication::screenAt(cursor);
+    if (!scr) scr = QGuiApplication::primaryScreen();
+    if (scr) {
+        const QRect avail = scr->availableGeometry();
+        const QPoint desired(avail.center().x() - width() / 2, avail.top() + std::max(60, avail.height() / 5));
+        move(platform::clampWindowToScreen(desired, size(), avail));
+    }
+    show();
+    raise();
+    activateWindow();
+    input_->setFocus();
+}
+
+void SuperSearchWindow::updateResults()
+{
+    currentResults_ = engine_.search(document_, input_->text());
+    results_->clear();
+    for (const auto& item : currentResults_) {
+        const QString line = item.subtitle.isEmpty()
+            ? QStringLiteral("[%1]  %2").arg(item.badge, item.title)
+            : QStringLiteral("[%1]  %2   —   %3").arg(item.badge, item.title, item.subtitle);
+        auto* lw = new QListWidgetItem(line, results_);
+        lw->setToolTip(item.subtitle);
+    }
+    if (results_->count() > 0) results_->setCurrentRow(0);
+}
+
+void SuperSearchWindow::activateCurrent()
+{
+    const int row = results_->currentRow();
+    if (row < 0 || row >= currentResults_.size()) return;
+    const auto item = currentResults_[row];
+    hide();
+    switch (item.kind) {
+    case SearchResultKind::Action:
+        emit actionActivated(item.payload);
+        break;
+    case SearchResultKind::Calculator:
+        QApplication::clipboard()->setText(item.payload);
+        emit copyResultRequested(item.payload);
+        break;
+    case SearchResultKind::SystemCommand:
+        emit commandActivated(item.payload);
+        break;
+    case SearchResultKind::Bookmark:
+    case SearchResultKind::LocalFile:
+    case SearchResultKind::WebSearch:
+        emit openTargetRequested(item.payload);
+        break;
+    }
+}
+
+bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == input_ && event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        if (ke->key() == Qt::Key_Escape) {
+            hide();
+            return true;
+        }
+        if (ke->key() == Qt::Key_Down) {
+            if (results_->count() > 0) results_->setCurrentRow((results_->currentRow() + 1) % results_->count());
+            return true;
+        }
+        if (ke->key() == Qt::Key_Up) {
+            if (results_->count() > 0) results_->setCurrentRow((results_->currentRow() - 1 + results_->count()) % results_->count());
+            return true;
+        }
+        if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+            activateCurrent();
+            return true;
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void SuperSearchWindow::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::ActivationChange && !isActiveWindow()) {
+        hide();
+    }
+    QDialog::changeEvent(event);
+}
+
+} // namespace ap

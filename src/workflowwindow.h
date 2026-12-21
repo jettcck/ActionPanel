@@ -1,6 +1,8 @@
 #pragma once
 #include "model.h"
 #include <QMainWindow>
+#include <QSet>
+#include <QStringList>
 #include <QTimer>
 #include <functional>
 class QCloseEvent;
@@ -21,10 +23,11 @@ public:
     void setDocument(const Document& document, const QString& actionId = {});
     const Document& document() const { return document_; }
     void setBusy(bool busy);
-    void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {});
+    void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {}, const QStringList& callStack = {});
     void setRuntimeValues(const QVariantMap& values, const QString& scope = {});
     void setDebugLogPath(const QString& path);
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
+    const QSet<QString>& breakpoints() const { return breakpoints_; }
 signals:
     void documentEdited(const ap::Document& document);
     void runRequested(const QString& id, bool debug);
@@ -36,6 +39,10 @@ signals:
                                        const QVariantMap& values, bool debug);
     void continueRequested();
     void stepRequested();
+    void stepOverRequested();
+    void stepOutRequested();
+    void runToCursorRequested(const QString& location);
+    void breakpointsChanged(const QSet<QString>& breakpoints);
     void cancelRequested();
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -92,6 +99,10 @@ private:
     void highlightVariable();
     void updateHighlights();
     void clearHighlights();
+    void toggleBreakpoint();
+    void runToCursor();
+    QString itemLocation(QTreeWidgetItem* item) const;
+    void refreshBreakpointMarkers();
     void commit();
     void readTree();
     void insertStep(Step step, QTreeWidgetItem* target);
@@ -123,15 +134,22 @@ private:
     QPushButton* addVariable_;
     QPushButton* cleanVariables_;
     QLabel* debugStatus_;
+    QListWidget* callStack_;
     QPushButton* run_;
     QPushButton* debug_;
     QPushButton* resume_;
     QPushButton* step_;
+    QPushButton* stepOver_;
+    QPushButton* stepOut_;
+    QPushButton* runToCursor_;
+    QPushButton* breakpointBtn_;
     QPushButton* stop_;
     QPushButton* undo_;
     QPushButton* redo_;
     QPushButton* debugLogButton_;
     QString debugLogPath_;
+    QSet<QString> breakpoints_;
+    QString pausedLocation_;
     Document committed_;
     QVector<Document> undoHistory_;
     QVector<Document> redoHistory_;

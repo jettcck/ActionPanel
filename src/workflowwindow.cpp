@@ -3,6 +3,7 @@
 #include "iconeditor.h"
 #include "executioncontext.h"
 #include "datamodules.h"
+#include "uipicker.h"
 #include "workflowrefactor.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -515,6 +516,25 @@ public:
             }
             if(auto* prompt=qobject_cast<QCheckBox*>(fields.value("prompt")))connect(prompt,&QCheckBox::toggled,this,refreshFields);
             if(auto* regex=qobject_cast<QCheckBox*>(fields.value("regex")))connect(regex,&QCheckBox::toggled,this,refreshFields);refreshFields();
+            if(source.type==StepType::UiAutomation){
+                auto* pickBtn=new QPushButton(QStringLiteral("🎯 拾取屏幕控件 (UIA)…"));
+                pickBtn->setObjectName(QStringLiteral("uiaPickElementButton"));
+                pickBtn->setToolTip(QStringLiteral("打开靶心拾取器，鼠标指向目标控件后按 Ctrl+左键 或 F2 自动填充定位参数"));
+                form->insertRow(0,QStringLiteral("可视拾取"),pickBtn);
+                connect(pickBtn,&QPushButton::clicked,this,[this,fields]{
+                    UiElementInfo info;
+                    if(UiPickerDialog::pickElement(info,this)){
+                        const auto setText=[&](const QString& key,const QString& val){
+                            if(auto* le=qobject_cast<QLineEdit*>(fields.value(key)))le->setText(val);
+                        };
+                        if(!info.windowTitle.isEmpty())setText(QStringLiteral("windowTitle"),info.windowTitle);
+                        if(!info.name.isEmpty())setText(QStringLiteral("name"),info.name);
+                        if(!info.automationId.isEmpty())setText(QStringLiteral("automationId"),info.automationId);
+                        if(!info.className.isEmpty())setText(QStringLiteral("className"),info.className);
+                        if(!info.controlType.isEmpty())setText(QStringLiteral("controlType"),info.controlType);
+                    }
+                });
+            }
             auto* content=new QWidget;content->setLayout(form);auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(content);layout->addWidget(scroll,1);
             auto* hint=new QLabel(QStringLiteral("文本参数支持 {变量}、$$ 插值及 $= 表达式。"));hint->setWordWrap(true);layout->addWidget(hint);
             auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);
@@ -629,7 +649,12 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     setStyleSheet(QStringLiteral("QMainWindow#workflowDesigner { background:#f3f3f3; } QTreeWidget#workflowTree { background:white; border:1px solid #d6d6d6; } QTreeWidget#workflowTree::item { padding:9px 4px; } QListWidget#moduleList::item { padding:7px; }"));
     auto* root=new QWidget;setCentralWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(8,8,8,5);layout->setSpacing(7);
     auto* toolbar=new QHBoxLayout;
-    run_=button(QStringLiteral("▶ 运行"),"workflowRun",toolbar);debug_=button(QStringLiteral("调试"),"workflowDebug",toolbar);resume_=button(QStringLiteral("继续"),"workflowContinue",toolbar);step_=button(QStringLiteral("单步"),"workflowStep",toolbar);stop_=button(QStringLiteral("停止"),"workflowStop",toolbar);
+    run_=button(QStringLiteral("▶ 运行"),"workflowRun",toolbar);debug_=button(QStringLiteral("调试"),"workflowDebug",toolbar);resume_=button(QStringLiteral("继续"),"workflowContinue",toolbar);step_=button(QStringLiteral("单步"),"workflowStep",toolbar);
+    stepOver_=button(QStringLiteral("步过"),"workflowStepOver",toolbar);stepOver_->setToolTip(QStringLiteral("单步跳过当前子程序/块 (F10)"));
+    stepOut_=button(QStringLiteral("步出"),"workflowStepOut",toolbar);stepOut_->setToolTip(QStringLiteral("跳出当前子程序/块 (Shift+F11)"));
+    runToCursor_=button(QStringLiteral("运行到此"),"workflowRunToCursor",toolbar);runToCursor_->setToolTip(QStringLiteral("继续运行直到选中的步骤"));
+    breakpointBtn_=button(QStringLiteral("● 断点"),"workflowToggleBreakpoint",toolbar);breakpointBtn_->setToolTip(QStringLiteral("切换选中步骤的调试断点 (F9)"));
+    stop_=button(QStringLiteral("停止"),"workflowStop",toolbar);
     undo_=button(QStringLiteral("撤销"),"workflowUndo",toolbar);redo_=button(QStringLiteral("重做"),"workflowRedo",toolbar);
     debugLogButton_=button(QStringLiteral("调试日志"),"workflowDebugLog",toolbar);debugLogButton_->setEnabled(false);
     connect(debugLogButton_,&QPushButton::clicked,this,[this]{if(!debugLogPath_.isEmpty())QDesktopServices::openUrl(QUrl::fromLocalFile(debugLogPath_));});
@@ -725,7 +750,10 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     });
     auto* variableHighlight=new QShortcut(QKeySequence("H"),variables_);variableHighlight->setContext(Qt::WidgetWithChildrenShortcut);
     connect(variableHighlight,&QShortcut::activated,this,&WorkflowWindow::highlightVariable);
-    debugStatus_=new QLabel(QStringLiteral("准备就绪"));debugStatus_->setWordWrap(true);debugStatus_->setObjectName("workflowDebugStatus");side->addWidget(debugStatus_);split->addWidget(right);split->setSizes({225,660,310});
+    debugStatus_=new QLabel(QStringLiteral("准备就绪"));debugStatus_->setWordWrap(true);debugStatus_->setObjectName("workflowDebugStatus");side->addWidget(debugStatus_);
+    side->addWidget(new QLabel(QStringLiteral("调试调用栈")));
+    callStack_=new QListWidget;callStack_->setObjectName("workflowCallStack");callStack_->setMaximumHeight(92);side->addWidget(callStack_);
+    split->addWidget(right);split->setSizes({225,660,310});
     tree->insert=[this](QVector<Step> steps,QTreeWidgetItem* target,bool before){insertSteps(steps,target,before);};
     tree->acceptsSubprogram=[this](const QString& id,const QString& name){const auto* a=action();return !busy_&&a&&a->id==id&&std::any_of(a->subprograms.cbegin(),a->subprograms.cend(),[&](const auto& sub){return sub.name==name;});};
     tree->createVariableStep=[this](const QString& id,const QString& scope,const QString& name,bool loop,Step& step){
@@ -748,6 +776,8 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         menu.addAction(QStringLiteral("复制"),this,&WorkflowWindow::copyStep)->setEnabled(selected);
         menu.addAction(QStringLiteral("运行选中步骤"),this,[this]{runSelected(QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier),QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
         menu.addAction(QStringLiteral("调试选中步骤"),this,[this]{runSelected(true,QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("切换断点 (F9)"),this,&WorkflowWindow::toggleBreakpoint)->setEnabled(selected);
+        menu.addAction(QStringLiteral("运行到此步骤"),this,&WorkflowWindow::runToCursor)->setEnabled(selected);
         menu.addAction(QStringLiteral("高亮相同模块"),this,&WorkflowWindow::highlightModule)->setEnabled(selected);
         menu.addAction(QStringLiteral("清除高亮"),this,&WorkflowWindow::clearHighlights);
         menu.addAction(QStringLiteral("在后面粘贴"),this,&WorkflowWindow::pasteStep)->setEnabled(!clipboardSteps().isEmpty());
@@ -792,9 +822,17 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         menu.addSeparator();
         menu.addAction(QStringLiteral("运行选中步骤"),this,[this]{runSelected(QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier),QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
         menu.addAction(QStringLiteral("调试选中步骤"),this,[this]{runSelected(true,QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("切换断点 (F9)"),this,&WorkflowWindow::toggleBreakpoint)->setEnabled(selected);
+        menu.addAction(QStringLiteral("运行到此步骤"),this,&WorkflowWindow::runToCursor)->setEnabled(selected);
         menu.exec(run_->mapToGlobal(point));
     });
-    connect(resume_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);emit continueRequested();});connect(step_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);emit stepRequested();});connect(stop_,&QPushButton::clicked,this,&WorkflowWindow::stopRun);
+    connect(resume_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);stepOver_->setEnabled(false);stepOut_->setEnabled(false);runToCursor_->setEnabled(false);emit continueRequested();});
+    connect(step_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);stepOver_->setEnabled(false);stepOut_->setEnabled(false);runToCursor_->setEnabled(false);emit stepRequested();});
+    connect(stepOver_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);stepOver_->setEnabled(false);stepOut_->setEnabled(false);runToCursor_->setEnabled(false);emit stepOverRequested();});
+    connect(stepOut_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);stepOver_->setEnabled(false);stepOut_->setEnabled(false);runToCursor_->setEnabled(false);emit stepOutRequested();});
+    connect(runToCursor_,&QPushButton::clicked,this,&WorkflowWindow::runToCursor);
+    connect(breakpointBtn_,&QPushButton::clicked,this,&WorkflowWindow::toggleBreakpoint);
+    connect(stop_,&QPushButton::clicked,this,&WorkflowWindow::stopRun);
     connect(expand,&QPushButton::clicked,tree_,&QTreeWidget::expandAll);connect(collapse,&QPushButton::clicked,tree_,&QTreeWidget::collapseAll);
     auto* search=new QShortcut(QKeySequence::Find,this);connect(search,&QShortcut::activated,this,[this,tabs]{tabs->setCurrentIndex(0);moduleSearch_->setFocus();});
     for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){auto* subprogramOpen=new QShortcut(QKeySequence(key),subprograms_);subprogramOpen->setContext(Qt::WidgetWithChildrenShortcut);connect(subprogramOpen,&QShortcut::activated,this,&WorkflowWindow::openListedSubprogram);}
@@ -811,6 +849,9 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     shortcut(QKeySequence("R"),[this]{runSelected(false);});shortcut(QKeySequence("Shift+R"),[this]{runSelected(true);});
     shortcut(QKeySequence("/"),[this]{if(busy_)return;insertSteps({Step{StepType::Comment,{},{},{}}},tree_->currentItem(),true);editStep();});
     auto* debugKey=new QShortcut(QKeySequence("F6"),this);connect(debugKey,&QShortcut::activated,this,[this]{if(!busy_&&action())emit runRequested(actionId_,true);});
+    auto* bpKey=new QShortcut(QKeySequence("F9"),this);connect(bpKey,&QShortcut::activated,this,&WorkflowWindow::toggleBreakpoint);
+    auto* stepOverKey=new QShortcut(QKeySequence("F10"),this);connect(stepOverKey,&QShortcut::activated,this,[this]{if(stepOver_->isEnabled())stepOver_->click();});
+    auto* stepOutKey=new QShortcut(QKeySequence("Shift+F11"),this);connect(stepOutKey,&QShortcut::activated,this,[this]{if(stepOut_->isEnabled())stepOut_->click();});
     auto* delayedDebugKey=new QShortcut(QKeySequence("F5"),this);connect(delayedDebugKey,&QShortcut::activated,this,[this]{prepareRun(true,2000);});
     auto* delayedRunKey=new QShortcut(QKeySequence("Ctrl+F5"),this);connect(delayedRunKey,&QShortcut::activated,this,[this]{prepareRun(false,2000);});
     auto* runKey=new QShortcut(QKeySequence("Ctrl+F6"),this);connect(runKey,&QShortcut::activated,this,[this]{if(!busy_&&action())emit runRequested(actionId_,false);});
@@ -826,7 +867,7 @@ void WorkflowWindow::setDocument(const Document& document,const QString& id){
     if(preparingRun_&&(changedAction||!(document==document_)))stopRun();
     if(changedAction||!(document==document_)){undoHistory_.clear();redoHistory_.clear();}
     document_=document;committed_=document;
-    if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);}refresh();updateHistoryButtons();
+    if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();breakpoints_.clear();pausedLocation_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);emit breakpointsChanged(breakpoints_);}refresh();updateHistoryButtons();
 }
 void WorkflowWindow::refresh()
 {
@@ -864,7 +905,7 @@ void WorkflowWindow::refreshModules()
         auto* item=new QListWidgetItem(stepTypeLabel(type),modules_);item->setData(Qt::UserRole,stepTypeKey(type));item->setToolTip(stepTypeCategory(type)+" · "+stepTypeLabel(type));
     }
 }
-void WorkflowWindow::refreshTree(){loading_=true;tree_->clear();if(const auto* steps=activeSteps())appendItems(tree_->invisibleRootItem(),*steps);tree_->expandAll();loading_=false;updateHighlights();}
+void WorkflowWindow::refreshTree(){loading_=true;tree_->clear();if(const auto* steps=activeSteps())appendItems(tree_->invisibleRootItem(),*steps);tree_->expandAll();loading_=false;updateHighlights();refreshBreakpointMarkers();}
 void WorkflowWindow::readTree(){if(auto* steps=activeSteps())*steps=readItems(tree_->invisibleRootItem());updateHighlights();}
 void WorkflowWindow::insertStep(Step step,QTreeWidgetItem* target)
 {insertSteps({step},target);}
@@ -1269,11 +1310,98 @@ void WorkflowWindow::setBusy(bool busy)
     sortVariables_->setEnabled(!busy&&activeVariables()&&activeVariables()->size()>1);
     addVariable_->setEnabled(!busy&&activeVariables());cleanVariables_->setEnabled(!busy&&activeVariables()&&!activeVariables()->isEmpty());
     actionHotkey_->setReadOnly(busy);applyActionHotkey_->setEnabled(!busy);
-    run_->setEnabled(!busy);debug_->setEnabled(!busy);resume_->setEnabled(false);step_->setEnabled(false);stop_->setEnabled(busy);updateHistoryButtons();
-    if(busy){runtimeValues_.clear();refreshVariables();}else if(wasBusy&&restoreTreeFocus_&&isActiveWindow())tree_->setFocus();
+    run_->setEnabled(!busy);debug_->setEnabled(!busy);resume_->setEnabled(false);step_->setEnabled(false);stepOver_->setEnabled(false);stepOut_->setEnabled(false);runToCursor_->setEnabled(false);stop_->setEnabled(busy);updateHistoryButtons();
+    if(busy){runtimeValues_.clear();callStack_->clear();pausedLocation_.clear();refreshVariables();}else{pausedLocation_.clear();callStack_->clear();refreshBreakpointMarkers();if(wasBusy&&restoreTreeFocus_&&isActiveWindow())tree_->setFocus();}
     debugStatus_->setText(busy?QStringLiteral("运行中"):QStringLiteral("准备就绪"));
 }
-void WorkflowWindow::setDebugState(const QString& location,const QVariantMap& values,const QString& scope){setRuntimeValues(values,scope);debugStatus_->setText(QStringLiteral("已暂停：")+location);resume_->setEnabled(true);step_->setEnabled(true);if(isMinimized()){showNormal();raise();activateWindow();}}
+void WorkflowWindow::setDebugState(const QString& location,const QVariantMap& values,const QString& scope,const QStringList& callStack)
+{
+    setRuntimeValues(values,scope);
+    pausedLocation_=location;
+    debugStatus_->setText(QStringLiteral("已暂停：")+location);
+    callStack_->clear();
+    if(callStack.isEmpty())callStack_->addItem(location);
+    else callStack_->addItems(callStack);
+    resume_->setEnabled(true);step_->setEnabled(true);stepOver_->setEnabled(true);stepOut_->setEnabled(true);runToCursor_->setEnabled(true);
+    refreshBreakpointMarkers();
+    if(isMinimized()){showNormal();raise();activateWindow();}
+}
+QString WorkflowWindow::itemLocation(QTreeWidgetItem* item) const
+{
+    if(!item||item->data(0,BranchRole).isValid())return {};
+    QStringList segments;
+    QTreeWidgetItem* cur=item;
+    while(cur){
+        if(cur->data(0,BranchRole).isValid()){
+            const QString branch=cur->data(0,BranchRole).toString();
+            if(auto* owner=cur->parent(); owner && itemStep(owner).type==StepType::If){
+                segments.prepend(branch==QStringLiteral("otherwise")?QStringLiteral("否则"):QStringLiteral("如果"));
+            }
+            cur=cur->parent();
+            continue;
+        }
+        QTreeWidgetItem* parent=cur->parent()?cur->parent():tree_->invisibleRootItem();
+        const int idx=parent->indexOfChild(cur);
+        if(idx<0)return {};
+        segments.prepend(QString::number(idx+1));
+        cur=cur->parent();
+    }
+    const QString scope=scope_->currentData().toString();
+    const QString root=scope.isEmpty()?QStringLiteral("主程序"):(QStringLiteral("子程序/")+scope);
+    return root+QLatin1Char('/')+segments.join(QLatin1Char('/'));
+}
+void WorkflowWindow::toggleBreakpoint()
+{
+    auto* item=tree_->currentItem();
+    if(!item||item->data(0,BranchRole).isValid())return;
+    const QString loc=itemLocation(item);
+    if(loc.isEmpty())return;
+    if(breakpoints_.contains(loc))breakpoints_.remove(loc);
+    else breakpoints_.insert(loc);
+    refreshBreakpointMarkers();
+    emit breakpointsChanged(breakpoints_);
+    statusBar()->showMessage(breakpoints_.contains(loc)?QStringLiteral("已设置断点：%1").arg(loc):QStringLiteral("已取消断点：%1").arg(loc));
+}
+void WorkflowWindow::runToCursor()
+{
+    auto* item=tree_->currentItem();
+    if(!item||item->data(0,BranchRole).isValid())return;
+    const QString loc=itemLocation(item);
+    if(loc.isEmpty())return;
+    if(busy_){
+        resume_->setEnabled(false);step_->setEnabled(false);stepOver_->setEnabled(false);stepOut_->setEnabled(false);runToCursor_->setEnabled(false);
+    }
+    emit runToCursorRequested(loc);
+}
+void WorkflowWindow::refreshBreakpointMarkers()
+{
+    const QSignalBlocker blocker(tree_);
+    std::function<void(QTreeWidgetItem*)> visit=[&](QTreeWidgetItem* parent){
+        for(int i=0;i<parent->childCount();++i){
+            auto* child=parent->child(i);
+            if(!child->data(0,BranchRole).isValid()){
+                const QString loc=itemLocation(child);
+                const bool hasBp=breakpoints_.contains(loc);
+                const bool isPaused=!pausedLocation_.isEmpty()&&loc==pausedLocation_;
+                QString text=child->text(0);
+                if(text.startsWith(QStringLiteral("● ")))text=text.mid(2);
+                if(text.startsWith(QStringLiteral("▶ ")))text=text.mid(2);
+                if(isPaused)child->setText(0,QStringLiteral("▶ ")+text);
+                else if(hasBp)child->setText(0,QStringLiteral("● ")+text);
+                else child->setText(0,text);
+                if(isPaused){
+                    child->setBackground(0,QColor("#fef08a"));child->setBackground(1,QColor("#fef08a"));
+                }else if(hasBp){
+                    child->setBackground(0,QColor("#fee2e2"));child->setBackground(1,QColor("#fee2e2"));
+                }else if(highlightedModule_.isEmpty()&&highlightedVariable_.isEmpty()&&highlightedSubprogram_.isEmpty()){
+                    child->setBackground(0,QBrush());child->setBackground(1,QBrush());
+                }
+            }
+            visit(child);
+        }
+    };
+    visit(tree_->invisibleRootItem());
+}
 void WorkflowWindow::setRuntimeValues(const QVariantMap& values,const QString& scope){const int index=scope_->findData(scope);if(index>=0&&index!=scope_->currentIndex())scope_->setCurrentIndex(index);runtimeValues_=values;refreshVariables();}
 void WorkflowWindow::setDebugLogPath(const QString& path){debugLogPath_=path;debugLogButton_->setEnabled(!path.isEmpty());debugLogButton_->setToolTip(path);}
 void WorkflowWindow::closeEvent(QCloseEvent* event){if(preparingRun_)stopRun();event->ignore();hide();}

@@ -40,6 +40,7 @@ private:
     QListWidget* pages_;
     QLineEdit* profileTitle_;
     QLineEdit* processes_;
+    QLineEdit* urlPattern_;
     QLineEdit* pageTitle_;
     QCheckBox* returnToFirst_;
     QGridLayout* cells_;

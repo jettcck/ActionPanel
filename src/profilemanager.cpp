@@ -39,7 +39,8 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     auto* form=new QFormLayout;
     profileTitle_=new QLineEdit; profileTitle_->setObjectName("profileTitle");form->addRow(QStringLiteral("场景名称"),profileTitle_);
     processes_=new QLineEdit;processes_->setObjectName("profileProcesses");processes_->setPlaceholderText("notepad;code;devenv");form->addRow(QStringLiteral("关联进程"),processes_);
-    auto* hint=new QLabel(QStringLiteral("填写程序文件名（可省略 .exe），多个程序用英文分号分隔。")); hint->setWordWrap(true);form->addRow(hint);
+    urlPattern_=new QLineEdit;urlPattern_->setObjectName("profileUrlPattern");urlPattern_->setPlaceholderText("github.com;docs.qt.io");form->addRow(QStringLiteral("浏览器 URL 匹配"),urlPattern_);
+    auto* hint=new QLabel(QStringLiteral("填写程序文件名（可省略 .exe），多个程序或 URL 片段用英文分号分隔；设置 URL 匹配后将在浏览器访问对应站点时自动切换场景。")); hint->setWordWrap(true);form->addRow(hint);
     returnToFirst_=new QCheckBox(QStringLiteral("每次呼出自动返回第一页"));returnToFirst_->setObjectName("returnToFirst");form->addRow(returnToFirst_);
     right->addLayout(form);
     auto* pageButtons=new QHBoxLayout;
@@ -65,12 +66,14 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
         if(loading_)return;
         const auto* profile=findProfile(document_,profileId());if(!profile)return;
         loading_=true;profileTitle_->setText(profile->title);processes_->setText(profile->processes);processes_->setEnabled(!builtin(profile->id));
+        urlPattern_->setText(profile->urlPattern);urlPattern_->setEnabled(!builtin(profile->id));
         returnToFirst_->setChecked(profile->returnToFirst);destination->clear();for(const auto& p:document_.profiles)if(p.id!=profile->id)destination->addItem(p.title,p.id);
         loading_=false;refreshPages();
     });
     connect(pages_,&QListWidget::currentRowChanged,this,[this]{if(!loading_)refreshSlots();});
     connect(profileTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->title=text;if(profiles_->currentItem())profiles_->currentItem()->setText(text);commit();}});
     connect(processes_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->processes=text;commit();}});
+    connect(urlPattern_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->urlPattern=text.trimmed();commit();}});
     connect(returnToFirst_,&QCheckBox::toggled,this,[this](bool on){if(!loading_)if(auto* p=findProfile(document_,profileId())){p->returnToFirst=on;commit();}});
     connect(pageTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* page=findPage(document_,pageId())){page->title=text;if(pages_->currentItem())pages_->currentItem()->setText(text);commit();}});
     connect(pages_->model(),&QAbstractItemModel::rowsMoved,this,[this]{
