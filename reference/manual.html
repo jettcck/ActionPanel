@@ -1,0 +1,1485 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="height: 100%">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quicker用户手册 - Quicker</title>
+    <script>
+        // 防止主题切换闪烁，在页面加载前立即应用主题
+        (function() {
+            var theme = localStorage.getItem('quicker-theme') || 'auto';
+            var effectiveTheme = theme;
+            if (theme === 'auto') {
+                effectiveTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.setAttribute('data-theme', effectiveTheme);
+            
+            // 如果是暗色模式，添加一个样式标签来处理常见的内联样式
+            if (effectiveTheme === 'dark') {
+                var style = document.createElement('style');
+                style.id = 'dark-mode-inline-fix';
+                style.textContent = '[style*="background-color: #E0E0E0"],[style*="background-color:#E0E0E0"],[style*="background-color: #e0e0e0"],[style*="background-color:#e0e0e0"]{background-color:#16213e!important}[style*="background-color: #F0F0F0"],[style*="background-color:#F0F0F0"],[style*="background-color: #f0f0f0"],[style*="background-color:#f0f0f0"]{background-color:#0f3460!important}[style*="background-color: white"],[style*="background-color:#fff"],[style*="background-color: #fff"],[style*="background-color:#FFF"],[style*="background-color: #FFF"],[style*="background-color:#ffffff"],[style*="background-color: #ffffff"],[style*="background-color: #FFFFFF"],[style*="background-color:#FFFFFF"]{background-color:#1f1f3d!important}';
+                document.head.appendChild(style);
+            }
+        })();
+    </script>
+    <!-- Meta -->
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="description" content="Quicker，Windows效率工具。快速触发 + 自动化。">
+<meta name="keywords" content="Windows效率工具,快捷面板,界面操作自动化,模拟按键,Quicker,鼠标手势,轮盘菜单，组合动作,热盒菜单,饼菜单,软件,轻量RPA工具" />
+
+
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/bootstrap@4.6.0/dist/css/bootstrap.min.css" >
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/animate.css@3.7.2/animate.min.css" >
+<link rel="stylesheet" href="https://files.getquicker.net/_sitefiles/www/libs/fontawesome/5.13.0/css/all.min.css" />
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/summernote@0.8.20/dist/summernote-bs4.min.css">
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/lity@2.4.1/dist/lity.min.css">
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/tocbot@4.27.19/dist/tocbot.css">
+
+
+
+
+
+<link id="theme-style" rel="stylesheet" href="/assets/css/theme-4.css">
+<link id="stylesheet" rel="stylesheet" href="/assets/css/site.css?v=s-u-TA81vOKlkpxvFUtH9RZRLzl1OifJbasf40es7Mo">
+    
+
+    
+        <script>
+            var _hmt = _hmt || [];
+            (function () {
+                var hm = document.createElement("script");
+                hm.src = "https://hm.baidu.com/hm.js?7bab827f502b0ce36fc1dce2b3656412";
+                var s = document.getElementsByTagName("script")[0];
+                s.parentNode.insertBefore(hm, s);
+            })();
+        </script>
+    
+    <link rel="apple-touch-icon" href="/quicker_square.png" />
+    <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
+    <link rel="icon" type="image/png" href="/quicker_round.png">
+</head>
+<body class="" style="height: 100%;">
+        <a href="/_bot/trap?token=CfDJ8CosSjwxnuNMj4-nffJ5wdlLF1t53O8NQUah0FhjRMfu559CKM-OMcWyI5ou9O7_KOb2jWeA898c4CTVE6icR4AnipVxZ5q0lj6hEZeHh1JIApQLH6KU7QwUe_qhHPFBDg" hidden tabindex="-1" aria-hidden="true" rel="nofollow">更多</a>
+
+
+    <nav class="navbar fixed-top  navbar-expand-lg navbar-dark bg-dark ">
+        <div class="container">
+            <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <a class="navbar-brand align-middle d-flex align-items-center" href="/">
+                <img id="logo-image" class="logo-image align-middle" src="/quicker_white.svg" alt="Logo" style="max-height: 26px">
+                <span class="pl-1 mr-3">Quicker</span>
+            </a>
+
+            <div class="navbar-collapse collapse justify-content-between" id="navbar-collapse">
+                <ul class="navbar-nav navbar-nav">
+                    <li class="nav-item">
+                        <a class="nav-link" href="/" title="打开主页">
+                            <i class="fas fa-fw fa-home"></i>
+                            主页
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="下载Quicker软件和客户端" href="/Download">
+                            <i class="fas fa-fw fa-download"></i>
+                            下载
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="了解和体验 Quicker 2.0" href="/V2">
+                            <i class="fas fa-fw fa-flask"></i>
+                            2.0
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link " href="/pricing">
+                            <i class="fas fa-fw fa-shopping-cart"></i>
+                            专业版
+                        </a>
+                    </li>
+                </ul>
+                <ul class="nav navbar-nav">
+                    <li class="nav-item mr-4 d-flex align-items-center">
+                        <form class="form-inline" method="get" action="/Search">
+                            <div class="input-group input-group-sm">
+                                <input type="text" name="keyword" placeholder="搜索..." title="搜索Quicker网站的内容" class="search-box form-control  border-secondary" style="border-right:0;" />
+                                <div class="input-group-append">
+                                    <button class="btn btn-outline-secondary" type="submit" title="搜索" style="border-left:0;">
+                                        <i class="fas fa-fw fa-search"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </li>
+
+
+
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropbtn" title="动作库" data-toggle="tooltip" data-placement="left" href="/Share">
+                            <i class="fas fa-fw fa-th-large"></i>
+                            <span class="d-inline ">分享</span>
+                        </a>
+                        <div class="dropdown-content" aria-labelledby="navbarDropdownMenuLink">
+                            <a class="dropdown-item" title="动作库首页" data-toggle="tooltip" data-placement="right" href="/Share">
+                                <i class="fal fa-fw fa-th-large"></i>
+                                动作库
+                            </a>
+                            <a class="dropdown-item" title="分享具有特定功能的程序块" data-toggle="tooltip" data-placement="right" href="/Share/SubPrograms">
+                                <i class="fal fa-fw fa-cube"></i>
+                                子程序
+                            </a>
+                            <a class="dropdown-item" title="将普通按键组合变成快捷键" data-toggle="tooltip" data-placement="right" href="/Share/PowerKeys">
+                                <i class="fal fa-fw  fa-keyboard"></i>
+                                扩展热键
+                            </a>
+                            <a class="dropdown-item" title="输入缩写字符触发操作" data-toggle="tooltip" data-placement="right" href="/Share/TextCommands">
+                                <i class="fal fa-fw  fa-ad"></i>
+                                文本指令
+                            </a>
+                            <a class="dropdown-item" title="" data-toggle="tooltip" data-placement="right" href="/Share/ActionLists">
+                                <i class="fal fa-fw  fa-clipboard-list"></i>
+                                动作单
+                            </a>
+                            <a class="dropdown-item" title="" data-toggle="tooltip" data-placement="right" href="/Exe">
+                                <i class="fal fa-fw  fa-window"></i>
+                                应用程序
+                            </a>
+                        </div>
+                    </li>
+
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropbtn" title="文档" data-toggle="tooltip" data-placement="right" href="/KC">
+                            <i class="fas fa-fw fa-books"></i>
+                            <span class="d-inline ">文档</span>
+                        </a>
+                        <div class="dropdown-content" aria-labelledby="navbarDropdownMenuLink">
+                            <a class="dropdown-item" title="文档中心首页" data-toggle="tooltip" data-placement="right" href="/KC">
+                                <i class="fal fa-fw fa-home"></i>
+                                文档中心首页
+                            </a>
+                            <a class="dropdown-item" title="软件的设置和使用" data-toggle="tooltip" data-placement="right" href="/KC/Manual">
+                                <i class="fal fa-fw  fa-book "></i>
+                                软件使用手册
+                            </a>
+                            <a class="dropdown-item" title="组合动作开发参考" data-toggle="tooltip" data-placement="right" href="/KC/Help">
+                                <i class="fal fa-fw  fa-pencil-ruler "></i>
+                                组合动作开发
+                            </a>
+                            <a class="dropdown-item" title="经验分享文章" data-toggle="tooltip" data-placement="right" href="/KC/Kb">
+                                <i class="fal fa-fw  fa-book-open "></i>
+                                知识库
+                            </a>
+                            <a class="dropdown-item" title="详细版本更新历史" data-toggle="tooltip" data-placement="right" href="/Help/Versions">
+                                <i class="fal fa-fw  fa-history "></i>
+                                版本更新
+                            </a>
+                            <a class="dropdown-item" title="版本更新内容归档" data-toggle="tooltip" data-placement="right" href="/KC/Versions">
+                                <i class="fal fa-fw  fa-history "></i>
+                                版本更新(归档)
+                            </a>
+                            <a class="dropdown-item" title="可能会遇到的异常情况" data-toggle="tooltip" data-placement="right" href="/Help/Errors">
+                                <i class="fal fa-fw  fa-exclamation-triangle "></i>
+                                异常反馈
+                            </a>
+                        </div>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="讨论区" data-toggle="tooltip" data-placement="bottom" href="/QA">
+                            <i class="fas fa-fw fa-comments-alt"></i>
+                            <span class="d-inline">讨论</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="外观设置分享" data-toggle="tooltip" data-placement="bottom" href="/Skins">
+                            <i class="fas fa-fw fa-tshirt"></i>
+                            <span class="d-inline d-lg-none">外观</span>
+                        </a>
+                    </li>
+                    
+
+
+    <li class="nav-item">
+        <a class="nav-link" data-toggle="tooltip" data-placement="bottom" href="/Identity/Account/Login">
+            <i class="fas fa-sign-in"></i> 登录
+        </a>
+    </li>
+    <li class="nav-item"><a class="nav-link" href="/Identity/Account/Register">注册</a></li>
+
+
+
+                </ul><!--//nav-->
+
+            </div><!--//navabr-collapse-->
+        </div>
+    </nav>
+
+
+
+    <div class="body-wrapper" style="position: relative">
+        
+<style>
+    
+</style>
+
+<div class="container">
+    <nav aria-label="breadcrumb pb-0">
+        <ol class="breadcrumb bg-transparent pl-0">
+            <li class="breadcrumb-item"><a href="/KC"><i class="fas fa-books"></i>文档中心</a></li>
+            <li class="breadcrumb-item active"><span>软件使用</span></li>
+        </ol>
+    </nav>
+</div>
+
+<div class="container mt-3">
+    
+    <h1 class="text-center">软件使用教程</h1>
+    <div class="small text-center">
+        <a href="https://www.yuque.com/quicker/manual" target="_blank"><img src="https://gw.alipayobjects.com/zos/rmsportal/XuVpGqBFxXplzvLjJBZB.svg" alt="语雀" style="height: 1em;" class="mr-1">在语雀上查看 <i class="small fas fa-external-link"></i> </a>
+    </div>
+    <div class=" mt-5 mb-5">
+        <div class="row">
+            <div class="col-12 col-lg-8">
+
+                
+<div class="toc-list">
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/video-tutorial">视频教程</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">video-tutorial</span>
+                
+        </div>
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>准备</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/install">安装与更新</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">install</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/quick-demo">3分钟快速体验Quicker</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">quick-demo</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/reg">注册与登录</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">reg</span>
+                
+        </div>
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/intro">入门</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">intro</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/define-quicker">Quicker是什么</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">define-quicker</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/glossary">概念与术语</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">glossary</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/ui-intro">主要界面介绍</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">ui-intro</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/panel-window">面板窗口</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">panel-window</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/tray-icon">托盘图标和菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">tray-icon</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-window">软件设置窗口</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-window</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/profiles">场景与动作管理</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">profiles</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/action-pages">动作页管理</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">action-pages</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/create-edit-actions">创建和编辑动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">create-edit-actions</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/install-action">安装分享的动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">install-action</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/share-action">分享动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">share-action</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/sharebase-202408">动作库优化202408</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">sharebase-202408</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/share-to-lib">动作库收录说明</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">share-to-lib</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/data-sync">数据同步</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">data-sync</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-syncsettingpage">设置  - 数据同步</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-syncsettingpage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/how2buy">如何购买</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">how2buy</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/recommend-code">推荐码</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">recommend-code</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/pro-version">专业版功能概述</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">pro-version</span>
+                
+        </div>
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>基本设置</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-basicinfo">设置页 - 常规</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-basicinfo</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-panelpopupsettings">设置页 - 弹出面板</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-panelpopupsettings</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-paneltriggerkeysettings">设置页 - 动作触发按键</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-paneltriggerkeysettings</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-functionhotkeys">设置页 - 功能快捷键</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-functionhotkeys</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-blacklistsettings">设置页 - 黑名单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-blacklistsettings</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-uisettingspage">设置页 - 面板窗口外观</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-uisettingspage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-blockoptions">设置页 - 组合动作模块选项</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-blockoptions</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-actiondesignersettingspage">设置页 - 动作设计窗口</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-actiondesignersettingspage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-helperfunctionssettingpage">设置页 - 常用辅助功能</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-helperfunctionssettingpage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-aboutsettingpage">设置页 - 关于Quicker</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-aboutsettingpage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-privacypolicy">设置页 - 隐私声明</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-privacypolicy</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-usagestatisticsinfopage">设置页 - 用量统计</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-usagestatisticsinfopage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/theme">深色主题模式</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">theme</span>
+                
+        </div>
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/simple-actions">创建基础动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">simple-actions</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/run-or-open">运行程序或打开文件</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">run-or-open</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/chh2pc">启动软件</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">chh2pc</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/open-file">打开文件</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">open-file</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/open-folder">打开文件夹</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">open-folder</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/keyboard-input">模拟按键</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">keyboard-input</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/open-url">打开网址</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">open-url</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/send-text">发送文本</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">send-text</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/run-script">执行脚本</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">run-script</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/switch-profile">加载动作页（原“切换面板”）</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">switch-profile</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/set-action-icon">为动作设置图标的几种方法</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">set-action-icon</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/svg-icon">使用矢量图标</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">svg-icon</span>
+                
+        </div>
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/additionalfunctions">辅助功能</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">additionalfunctions</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>基于鼠标的快捷操作触发</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/circle-menu">轮盘菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">circle-menu</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-circlemenusettingpage">设置页 - 轮盘菜单设置</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-circlemenusettingpage</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-circlemenumanagepage">设置页 - 轮盘菜单动作管理</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-circlemenumanagepage</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/quick-actions">轮盘/文本指令/扩展热键的快速操作设置</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">quick-actions</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/gestures">鼠标手势</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">gestures</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-gesturessettingpage">设置页 - 鼠标手势设置</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-gesturessettingpage</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-gesturesmanagepage">设置页 - 鼠标手势管理</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-gesturesmanagepage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>桌面浮标</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/floating-button">悬浮动作按钮</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">floating-button</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/floating-page">悬浮动作页</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">floating-page</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/text-select-float-panel">文本悬浮窗</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">text-select-float-panel</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/float-trigger">面板触发浮标</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">float-trigger</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/quick-shot">快速截图</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">quick-shot</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-quickcapturesettings">设置页 - 快速截图</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-quickcapturesettings</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>基于键盘的快捷操作触发</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/action-hotkey">为动作设置全局快捷键</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">action-hotkey</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-actionhotkeyssettingpage">设置页 - 动作快捷键</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-actionhotkeyssettingpage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/searching">搜索功能</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">searching</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-searchsettings">设置页 - 搜索框</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-searchsettings</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/powerkeys">扩展热键</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">powerkeys</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-powerkeysmanagementpage">设置页 - 扩展热键管理</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-powerkeysmanagementpage</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-powerkeyssettingspage">设置页 - 扩展热键功能选项</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-powerkeyssettingspage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/textcommand">文本指令</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">textcommand</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-textcommandmanagepage">设置页 - 文本指令管理</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-textcommandmanagepage</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-textcommandsettingpage">设置页 - 文本指令参数</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-textcommandsettingpage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-keyactionmanagepage">按键双击触发</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-keyactionmanagepage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-hotkeywatchersettingspage">热键联动</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-hotkeywatchersettingspage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>基于键鼠结合的快捷操作触发</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/leftbuttonplus">左键辅助</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">leftbuttonplus</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-leftbuttonplussettingpage">设置页 - 左键辅助</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-leftbuttonplussettingpage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/adv-mouse-actions">高级鼠标触发</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">adv-mouse-actions</span>
+                
+        </div>
+        <div class="toc-level-4 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-mouseactionmanagepage">设置页 - 高级鼠标触发</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-mouseactionmanagepage</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/content-contextmenu">内容上下文菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">content-contextmenu</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-contextmenugeneralsettings">设置页 - 上下文菜单基本设置</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-contextmenugeneralsettings</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-textcontextmenusettings">设置页 - 文本内容上下文菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-textcontextmenusettings</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-imagecontextmenusettings">设置页 - 图片内容上下文菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-imagecontextmenusettings</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-filecontextmenusettings">设置页 - 文件内容上下文菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-filecontextmenusettings</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-autorunactions">自动运行动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-autorunactions</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/event-triggers">事件触发</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">event-triggers</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/quicker-starter">从外部启动Quicker动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">quicker-starter</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/connection">推送服务(长连接功能)</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">connection</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/websocketservice">WebSocket 服务</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">websocketservice</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/mobile-app">手机APP</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">mobile-app</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-appsettings">设置 - APP连接</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-appsettings</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/dashboard-view">仪表盘视图</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">dashboard-view</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>维护工具</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-basictoolssettingpage">设置页 - 维护工具</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-basictoolssettingpage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-updateactionspage">设置页 - 批量更新动作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-updateactionspage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/settings-actionrecyclebinsettingpage">设置页 - 动作回收站</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">settings-actionrecyclebinsettingpage</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/view-log">如何查看Quicker的LOG日志</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">view-log</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/action-history">动作定义的备份和恢复</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">action-history</span>
+                
+        </div>
+        <div class="toc-level-1 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>其他</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <span>故障排除</span>
+
+            </span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/faq">常见问题</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">faq</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/error-can-not-start">无法启动软件</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">error-can-not-start</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/error-exception">使用中异常</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">error-exception</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/cannot_open_panel">无法激活Quicker面板</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">cannot_open_panel</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/cannot_get_selected_text">无法获取选中的文本</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">cannot_get_selected_text</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/menu-left-problem">无法点选右键菜单的子菜单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">menu-left-problem</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/error_0x80072ee4">异常来自 HRESULT:0x80072EE4</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">error_0x80072ee4</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/360-bug">360软件的设置</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">360-bug</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/getquicker_net">网站使用</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">getquicker_net</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/web-action-list">动作单</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">web-action-list</span>
+                
+        </div>
+        <div class="toc-level-3 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/batch-share">批量分享动作页和设置</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">batch-share</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/links">推荐资源</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">links</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/quick-operations">快捷操作</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">quick-operations</span>
+                
+        </div>
+        <div class="toc-level-2 d-flex  justify-content-between toc-item">
+            <span class="name p-1">
+                    <a href="/KC/Manual/Doc/userpoints">用户积分</a>
+
+            </span>
+                <div class="dots flex-grow-1 ml-4 mr-4 " style="height: 1em;"></div>
+                <span class="slug">userpoints</span>
+                
+        </div>
+</div>
+            </div>
+            <div class="col-12 col-lg-4 bg-light pt-2 pb-2">
+                <h5>最近更新</h5>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/userpoints">用户积分</a>
+                <span class="font12 text-black-50">2026-11-04 10:14</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/share-action">分享动作</a>
+                <span class="font12 text-black-50">2026-11-04 10:09</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/action-hotkey">为动作设置全局快捷键</a>
+                <span class="font12 text-black-50">2026-03-19 08:49</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/keyboard-input">模拟按键</a>
+                <span class="font12 text-black-50">2026-01-04 07:34</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/profiles">场景与动作管理</a>
+                <span class="font12 text-black-50">2026-01-04 07:33</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/run-or-open">运行程序或打开文件</a>
+                <span class="font12 text-black-50">2026-01-04 07:33</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/batch-share">批量分享动作页和设置</a>
+                <span class="font12 text-black-50">2025-12-09 08:50</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/error_0x80072ee4">异常来自 HRESULT:0x80072EE4</a>
+                <span class="font12 text-black-50">2025-12-09 08:49</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/error-exception">使用中异常</a>
+                <span class="font12 text-black-50">2025-12-09 08:49</span>
+            </div>
+            <div class="p-1 font14 d-flex justify-content-between">
+                <a href="/KC/Manual/Doc/error-can-not-start">无法启动软件</a>
+                <span class="font12 text-black-50">2025-12-09 08:49</span>
+            </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+    </div>
+
+    <!-- ******FOOTER****** -->
+
+<div class="footer">
+    <div class="container ">
+        <div class="row font14">
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">产品</dt>
+                <dd><a href="/">主页</a></dd>
+                <dd><a href="/Download">下载</a></dd>
+                <dd><a href="/pricing">专业版</a></dd>
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">文档</dt>
+                <dd><a href="/KC/Manual">使用文档</a></dd>
+                <dd><a href="/KC/Help">组合动作开发</a></dd>
+                <dd><a href="/KC/Kb">知识库</a></dd>
+                <dd><a href="/KC/Versions">版本历史</a></dd>
+                <dd><a href="https://www.yuque.com/gpzy/quicker" title="网友 @瓜皮之牙 的分享内容">瓜皮学堂 <i class="fal fa-external-link"></i></a></dd>
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">分享</dt>
+                <dd><a href="/Share">动作库</a></dd>
+                <dd><a href="/Share/SubPrograms">子程序</a></dd>
+                <dd><a href="/Skins">外观</a></dd>
+            </dl>
+
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">交流</dt>
+                <dd><a href="/QA">问答讨论区</a></dd>
+                <dd><a href="https://github.com/cuiliang/quicker/issues">Github Issues</a></dd>
+                <dd><a href="https://getquicker.net/KC/Kb/Article/904" target="_blank" title="QQ群"><i class="fab fa-qq"></i> QQ群</a></dd>
+                <dd></dd>
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">关注</dt>
+                <dd><a href="https://weibo.com/cuiliang123" target="_blank" title="cuiliangbj的微博"> <i class="fab fa-weibo mr-1"></i>CL的微博</a></dd>
+                <dd class="mt-1">
+                    <a href="/assets/quicker/WeiXin2022.jpg" class="font12" data-lity="/assets/quicker/WeiXin2022.jpg">微信订阅号</a>
+                    <br/>
+                    <img src="/assets/quicker/WeiXin2022.jpg" class="mt-1" style="width: 80px" title="微信订阅号"/>
+                </dd>
+               
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">条款</dt>
+                <dd><a href="/Privacy">隐私政策</a></dd>
+                <dd><a class="cursor-pointer" id="reportPage">
+                    <i class="fas fa-shield-alt fa-fw mr-1"></i>报告不良信息
+                </a></dd>
+
+            </dl>
+        </div>
+        <div class="row">
+            <div class="col text-center text-secondary">
+                <span>Copyright &copy; 北京立迩合讯科技有限公司</span>  •  <a href="https://beian.miit.gov.cn" class="text-secondary">京ICP备09022189号-8</a>
+                •  <a href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=11010502053266" class="text-secondary" target="_blank"><img src="https://www.beian.gov.cn/img/ghs.png" style="width:16;height:16;vertical-align: text-top;" class="mr-1" />京公网安备 11010502053266号</a>
+                <div class="theme-switcher-footer d-inline-block ml-3">
+                    <div class="theme-dropdown">
+                        <button class="theme-btn" title="切换主题">
+                            <i class="fas fa-adjust"></i>
+                            <span class="theme-text">自动</span>
+                        </button>
+                        <div class="theme-menu">
+                            <div class="theme-option" data-theme="light">
+                                <i class="fas fa-sun"></i>
+                                <span>亮色</span>
+                            </div>
+                            <div class="theme-option" data-theme="dark">
+                                <i class="fas fa-moon"></i>
+                                <span>暗色</span>
+                            </div>
+                            <div class="theme-option active" data-theme="auto">
+                                <i class="fas fa-adjust"></i>
+                                <span>跟随系统</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div><!--//footer-->
+
+    <div class="alert alert-success alert-dismissible fade text-center shadow " role="alert" id="copySuccessAlert" style="display: none; position: fixed; top: 270px; left: 50%; transform: translate(-50%, 0); width: 70%; max-width: 600px;z-index: 100  ">
+        已复制到剪贴板，请在Quicker面板的空白按钮上点右键粘贴。
+    </div>
+
+    <div class="alert alert-success alert-dismissible fade text-center shadow " role="alert" id="commonCopySuccessAlert" style="display: none; position: fixed; top: 270px; left: 50%; transform: translate(-50%, 0); width: 70%; max-width: 600px;z-index: 100 ">
+        已复制到剪贴板。
+    </div>
+
+
+    
+
+    <!-- Javascript -->
+
+<script src="https://libs.getquicker.cn/npm/jquery@3.4.1/dist/jquery.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/popper.js@1.16.1/dist/umd/popper.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/bootstrap@4.6.0/dist/js/bootstrap.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/ismobilejs@1.1.1/dist/isMobile.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/jquery.easing@1.4.1/jquery.easing.min.js"></script>
+
+<script type="text/javascript" src="https://libs.getquicker.cn/npm/jquery-inview@1.1.2/jquery.inview.min.js"></script>
+<script type="text/javascript" src="https://libs.getquicker.cn/npm/jquery.scrollto@2.1.3/jquery.scrollTo.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/summernote@0.8.20/dist/summernote-bs4.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/summernote@0.8.20/dist/lang/summernote-zh-CN.js"></script>
+<script src="https://libs.getquicker.cn/npm/lity@2.4.1/dist/lity.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/axios@0.19.2/dist/axios.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/tocbot@4.27.19/dist/tocbot.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/vue@2.6.14/dist/vue.min.js"></script>
+
+
+
+
+
+    <script>
+    var g_isUserLoggedIn = false;
+    </script>
+    
+    <script src="/js/theme-switcher.js?v=ZnyOJZ8evF3HXAqdvOP2bVLz_WXNacV7fOge9AqeTtU"></script>
+    <script src="/js/site.js?v=3mvruy_QEq73ml4utQUVnBSNk2R4S8VGUggjMw74rW4"></script>
+    
+
+    <div class="modal fade " tabindex="-1" role="dialog" aria-labelledby="myExtraLargeModalLabel" aria-hidden="true" id="modalWindow">
+        <div class="modal-dialog modal-xl">
+            <div class="modal-content">
+                <iframe style="max-height: 80vw; min-height: 60vh; width: 100%;" id="modalIFrame" onload="resizeIframe && resizeIframe(this)"></iframe>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

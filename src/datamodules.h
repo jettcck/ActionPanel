@@ -1,0 +1,32 @@
+#pragma once
+#include "executioncontext.h"
+#include "actionadornment.h"
+#include "actioncontext.h"
+#include "platform.h"
+#include <functional>
+namespace ap {
+class VariableStateStore;
+struct ModuleServices {
+    const VariableStateStore* stateStore = nullptr;
+    QString actionId;
+    std::function<bool(const QString&,QString&)> promptState;
+    std::function<bool()> cancelled;
+    const AdornmentStore* adornmentStore = nullptr;
+    std::function<void(const ActionAdornment&)> adornmentChanged;
+    platform::Window targetWindow = 0;
+    const ActionExtraContextData* extraContext = nullptr;
+};
+enum class ModuleFieldKind { Text, Multiline, Choice, Boolean, Variable, Output };
+struct ModuleField {
+    QString key;
+    QString label;
+    ModuleFieldKind kind=ModuleFieldKind::Text;
+    QString initial;
+    QVector<QPair<QString,QString>> choices;
+    bool required=false;
+};
+bool isDataModule(StepType type);
+QVector<ModuleField> dataModuleFields(StepType type);
+QString validateDataModule(const Step& step);
+bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services = {});
+} // namespace ap

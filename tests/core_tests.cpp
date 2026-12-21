@@ -1,0 +1,915 @@
+#include "actionrunner.h"
+#include "actionstore.h"
+#include "hotkey.h"
+#include "model.h"
+#include "platform.h"
+#include "externalcommand.h"
+#include "actiondata.h"
+#include "actionadornment.h"
+#include "variablestate.h"
+#include "quickcapture.h"
+#include "pinyinsearch.h"
+#include "automationtriggers.h"
+#include "maintenance.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QLockFile>
+#include <QDir>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <windows.h>
+#include <limits>
+
+class CoreTests : public QObject {
+    Q_OBJECT
+private slots:
+    void quickCaptureSettingsRoundTripAndValidation()
+    {
+        auto document=ap::starterDocument();
+        document.panel.quickCaptureEnabled=true;
+        document.panel.quickCaptureTrigger="Ctrl+Alt+Shift+F23";
+        document.panel.quickCaptureAutoCopy=false;
+        document.panel.quickCaptureAutoSave=true;
+        document.panel.quickCapturePinImage=true;
+        document.panel.quickCaptureAutoShowMenu=false;
+        document.panel.quickCaptureAutoRunAction=true;
+        document.panel.quickCaptureActionId=document.actions.first().id;
+        document.panel.quickCaptureAdornKey="capturePath";
+        ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(document),restored,error),qPrintable(error));
+        QCOMPARE(restored.panel,document.panel);
+        auto invalid=ap::serialize(document);auto panel=invalid.value("panel").toObject();panel["quickCaptureTrigger"]="bad";invalid["panel"]=panel;
+        QVERIFY(!ap::deserialize(invalid,restored,error));QVERIFY(!error.isEmpty());
+        invalid=ap::serialize(document);panel=invalid.value("panel").toObject();panel["quickCaptureActionId"]="missing";invalid["panel"]=panel;
+        QVERIFY(!ap::deserialize(invalid,restored,error));QVERIFY(!error.isEmpty());
+    }
+    void stateCacheDefersUntilTwoSecondsAfterLastWriteAndReadsPendingValues()
+    {
+        QTemporaryDir folder;ap::VariableStateStore disk(folder.path()),cache(folder.path(),ap::VariableStateStore::WriteMode::Deferred);QString error,value;bool found=false;
+        QVERIFY(disk.write("A",false,"keep","old",error));QVERIFY(disk.write("A",false,"remove","old",error));
+        QVERIFY(cache.write("A",false,"n","1",error));QVERIFY(cache.read("A",false,"n",value,found,error));QVERIFY(found);QCOMPARE(value,QString("1"));
+        QVERIFY(disk.read("A",false,"n",value,found,error));QVERIFY(!found);
+        QTest::qWait(1100);QVERIFY(cache.write("A",false,"n","2",error));QVERIFY(cache.write("A",false,"remove","*NULL*",error));
+        QVERIFY(cache.write("A",true,"shared","global",error));QElapsedTimer lastWrite;lastWrite.start();
+        QVERIFY(cache.read("B",true,"shared",value,found,error));QCOMPARE(value,QString("global"));
+        QVERIFY(cache.read("A",false,"remove",value,found,error));QVERIFY(!found);
+        QVERIFY(disk.write("A",false,"external","preserve",error));QVERIFY(cache.read("A",false,"external",value,found,error));QVERIFY(!found);
+        QTest::qWait(1150);QVERIFY(disk.read("A",false,"n",value,found,error));QVERIFY(!found);QVERIFY(!QFile::exists(disk.globalFilePath()));
+        QTRY_VERIFY_WITH_TIMEOUT(!cache.hasPendingWrites(),1800);QVERIFY(lastWrite.elapsed()>=2000);
+        QVERIFY(disk.read("A",false,"n",value,found,error));QCOMPARE(value,QString("2"));QVERIFY(disk.read("A",false,"remove",value,found,error));QVERIFY(!found);
+        QVERIFY(cache.read("A",false,"external",value,found,error));QCOMPARE(value,QString("preserve"));QVERIFY(disk.read("A",false,"keep",value,found,error));QCOMPARE(value,QString("old"));
+        QVERIFY(disk.read("A",true,"shared",value,found,error));QCOMPARE(value,QString("global"));
+    }
+    void stateCacheRetainsDirtyValuesOnLockFailureAndAutomaticallyRetries()
+    {
+        QTemporaryDir folder;ap::VariableStateStore disk(folder.path()),cache(folder.path(),ap::VariableStateStore::WriteMode::Deferred);QString error,value;bool found=false;
+        QVERIFY(cache.write("A",false,"key","pending",error));QSignalSpy failed(&cache,&ap::VariableStateStore::flushFailed);
+        QLockFile lock(disk.filePath("A")+".lock");QVERIFY(lock.tryLock());QTRY_COMPARE_WITH_TIMEOUT(failed.size(),1,4000);
+        QVERIFY(cache.hasPendingWrites());QVERIFY(!QFile::exists(disk.filePath("A")));QVERIFY(cache.read("A",false,"key",value,found,error));QCOMPARE(value,QString("pending"));
+        lock.unlock();QTRY_VERIFY_WITH_TIMEOUT(!cache.hasPendingWrites(),3000);QVERIFY(disk.read("A",false,"key",value,found,error));QCOMPARE(value,QString("pending"));
+        QVERIFY(cache.write("A",false,"key","later",error));QFile file(disk.filePath("A"));QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("{broken");file.close();
+        QVERIFY(!cache.flush(error));QVERIFY(cache.hasPendingWrites());QVERIFY(cache.read("A",false,"key",value,found,error));QCOMPARE(value,QString("later"));
+        QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),QByteArray("{broken"));file.close();
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("{\"external\":\"keep\"}");file.close();QVERIFY(cache.flush(error));
+        QVERIFY(disk.read("A",false,"external",value,found,error));QCOMPARE(value,QString("keep"));QVERIFY(disk.read("A",false,"key",value,found,error));QCOMPARE(value,QString("later"));
+    }
+    void stateCacheFlushesOnDestructionRejectsOverflowAndEvictsOnlyCleanEntries()
+    {
+        QTemporaryDir folder;ap::VariableStateStore disk(folder.path());QString error,value;bool found=false;
+        {ap::VariableStateStore cache(folder.path(),ap::VariableStateStore::WriteMode::Deferred);
+            for(int i=0;i<128;++i)QVERIFY(cache.write(QString::number(i),false,"key",QString::number(i),error));
+            QVERIFY(!cache.write("overflow",false,"key","refused",error));QVERIFY(!error.isEmpty());
+            QVERIFY(cache.read("0",false,"key",value,found,error));QCOMPARE(value,QString("0"));
+            QVERIFY(cache.flushAction("0",error));QVERIFY(cache.write("overflow",false,"key","accepted",error));
+            QVERIFY(!cache.write("1",false,"large",QString(8*1024*1024,'x'),error));
+            QVERIFY(cache.read("1",false,"key",value,found,error));QCOMPARE(value,QString("1"));
+        }
+        for(int i=0;i<128;++i){QVERIFY(disk.read(QString::number(i),false,"key",value,found,error));QVERIFY(found);QCOMPARE(value,QString::number(i));}
+        QVERIFY(disk.read("overflow",false,"key",value,found,error));QCOMPARE(value,QString("accepted"));
+        QVERIFY(disk.read("1",false,"large",value,found,error));QVERIFY(!found);
+    }
+    void actionDataClearPreservesOtherActionsGlobalAndUnknownAdornments()
+    {
+        QTemporaryDir folder;ap::ActionDataStore data(folder.path());ap::VariableStateStore states(folder.path());ap::AdornmentStore badges(folder.path());QString error;
+        const auto a=QStringLiteral("../action-A");QVERIFY(states.write(a,false,"$var:n","12",error));QVERIFY(states.write(a,false,"manual","value",error));
+        QVERIFY(states.write("B",false,"key","B",error));QVERIFY(states.write(a,true,"shared","global",error));ap::ActionAdornment badge;
+        QVERIFY(badges.setText(a,"12","","",badge,error));QVERIFY(badges.setText("B","B","","",badge,error));
+        QFile adorn(badges.filePath());QVERIFY(adorn.open(QIODevice::ReadOnly));auto json=QJsonDocument::fromJson(adorn.readAll()).object();adorn.close();
+        auto other=json.value("B").toObject();other.insert("future",QJsonObject{{"keep",42}});json.insert("B",other);
+        QVERIFY(adorn.open(QIODevice::WriteOnly|QIODevice::Truncate));adorn.write(QJsonDocument(json).toJson());adorn.close();
+        QFile otherState(states.filePath("B")),global(states.globalFilePath());QVERIFY(otherState.open(QIODevice::ReadOnly));const auto otherBytes=otherState.readAll();otherState.close();
+        QVERIFY(global.open(QIODevice::ReadOnly));const auto globalBytes=global.readAll();global.close();
+        QCOMPARE(QFileInfo(data.statePath(a)).absolutePath(),folder.path());QVERIFY2(data.clear(a,error),qPrintable(error));QVERIFY(!QFile::exists(states.filePath(a)));
+        QVERIFY(adorn.open(QIODevice::ReadOnly));const auto result=QJsonDocument::fromJson(adorn.readAll()).object();adorn.close();QVERIFY(!result.contains(a));QCOMPARE(result.value("B").toObject(),other);
+        QVERIFY(otherState.open(QIODevice::ReadOnly));QCOMPARE(otherState.readAll(),otherBytes);QVERIFY(global.open(QIODevice::ReadOnly));QCOMPARE(global.readAll(),globalBytes);
+        QVERIFY(data.clear(a,error));QVERIFY(data.clear("missing",error));QVERIFY(QDir(folder.path()).entryList({"*.clearing-*"},QDir::Files).isEmpty());
+        QTemporaryDir empty;ap::ActionDataStore missing(empty.path());QVERIFY(missing.clear("none",error));QVERIFY(!QFile::exists(ap::AdornmentStore(empty.path()).filePath()));
+        QVERIFY(!ap::ActionDataStore({}).clear(a,error));QVERIFY(!data.clear({},error));
+    }
+    void actionDataClearKeepsFilesWhenLockedCorruptOrStateRenameFails()
+    {
+        QTemporaryDir folder;ap::ActionDataStore data(folder.path());ap::VariableStateStore states(folder.path());ap::AdornmentStore badges(folder.path());QString error;ap::ActionAdornment badge;
+        QVERIFY(states.write("A",false,"key","value",error));QVERIFY(badges.setText("A","12","","",badge,error));
+        const auto bytes=[](const QString& path){QFile file(path);if(!file.open(QIODevice::ReadOnly))return QByteArray();return file.readAll();};
+        const auto state=bytes(states.filePath("A")),adorn=bytes(badges.filePath());
+        for(const auto& path:{states.filePath("A"),badges.filePath()}){
+            QLockFile lock(path+".lock");QVERIFY(lock.tryLock());QVERIFY(!data.clear("A",error));QCOMPARE(bytes(states.filePath("A")),state);QCOMPARE(bytes(badges.filePath()),adorn);
+        }
+        const auto native=QDir::toNativeSeparators(states.filePath("A")).toStdWString();
+        HANDLE handle=CreateFileW(native.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(handle!=INVALID_HANDLE_VALUE);
+        const bool cleared=data.clear("A",error);CloseHandle(handle);QVERIFY(!cleared);QCOMPARE(bytes(states.filePath("A")),state);QCOMPARE(bytes(badges.filePath()),adorn);
+        QFile file(badges.filePath());QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("{broken");file.close();
+        QVERIFY(!data.clear("A",error));QCOMPARE(bytes(states.filePath("A")),state);QCOMPARE(bytes(badges.filePath()),QByteArray("{broken"));
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write(adorn);file.close();
+        QFile broken(states.filePath("A"));QVERIFY(broken.open(QIODevice::WriteOnly|QIODevice::Truncate));broken.write("{broken-state");broken.close();
+        QVERIFY(data.clear("A",error));QVERIFY(!QFile::exists(states.filePath("A")));QVERIFY(!QJsonDocument::fromJson(bytes(badges.filePath())).object().contains("A"));
+    }
+    void externalDebugCommandsRoundTripAndKeepLegacyRequests()
+    {
+        QString error;ap::ExternalCommand parsed;
+        for(const auto& prefix:{QString("debugaction:"),QString("ACTIONPANEL:DEBUGACTION:")}){
+            QVERIFY(ap::parseRunCommand(prefix+QStringLiteral("动作 有空格?  +%2B\n?参数  "),parsed,error));
+            QVERIFY(parsed.debug);QCOMPARE(parsed.command,QString("run"));QCOMPARE(parsed.selector,QStringLiteral("动作 有空格"));
+            QCOMPARE(parsed.parameters,QStringLiteral("  +%2B\n?参数  "));
+            parsed.waitMilliseconds=500;ap::ExternalCommand decoded;QVERIFY(ap::decodeCommand(ap::encodeCommand(parsed),decoded,error));
+            QVERIFY(decoded.debug);QCOMPARE(decoded.waitMilliseconds,500);QCOMPARE(decoded.parameters,parsed.parameters);
+        }
+        QVERIFY(ap::parseRunCommand("debugaction:id legacy text",parsed,error));QVERIFY(parsed.debug);QCOMPARE(parsed.parameters,QString("legacy text"));
+        QVERIFY(ap::parseRunCommand("actionpanel:runaction:id?ordinary",parsed,error));QVERIFY(!parsed.debug);
+        QVERIFY(ap::parseRunCommand("quicker:runaction:id?ordinary",parsed,error));QVERIFY(!parsed.debug);
+        QVERIFY(ap::parseRunCommand("QUICKER:DEBUGACTION:id",parsed,error));QVERIFY(parsed.debug);
+        int wait = 0;
+        QVERIFY(ap::parseConsoleWaitOption("-c", wait, error));QCOMPARE(wait, 20000);
+        QVERIFY(ap::parseConsoleWaitOption("-c30", wait, error));QCOMPARE(wait, 30000);
+        QVERIFY(!ap::parseConsoleWaitOption("-c0", wait, error));
+        QVERIFY(!ap::parseConsoleWaitOption("-c3601", wait, error));
+        QVERIFY(!ap::parseConsoleWaitOption("-cabc", wait, error));
+        auto object=QJsonDocument::fromJson(ap::encodeCommand(parsed)).object();object.remove("debug");parsed.debug=true;
+        QVERIFY(ap::decodeCommand(QJsonDocument(object).toJson(),parsed,error));QVERIFY(!parsed.debug);const auto previous=ap::encodeCommand(parsed);
+        for(const auto& value:{QJsonValue(1),QJsonValue("true"),QJsonValue(QJsonValue::Null)}){
+            auto invalid=object;invalid["debug"]=value;QVERIFY(!ap::decodeCommand(QJsonDocument(invalid).toJson(),parsed,error));QCOMPARE(ap::encodeCommand(parsed),previous);
+        }
+        auto invalid=object;invalid["debug"]=true;invalid["command"]="editor";
+        QVERIFY(!ap::decodeCommand(QJsonDocument(invalid).toJson(),parsed,error));QCOMPARE(ap::encodeCommand(parsed),previous);
+        for(const auto& text:{QString("debugaction:?param"),QString("actionpanel:debugaction:"),QString("actionpanel:other:id"),QString("debugaction:id?")+QString(65537,'x')}){
+            QVERIFY(!ap::parseRunCommand(text,parsed,error));QCOMPARE(ap::encodeCommand(parsed),previous);
+        }
+        ap::LocalCommandServer server;const auto name="ActionPanel-debug-"+ap::newId();bool received=false;
+        QVERIFY(server.listenAsync(name,[&](const ap::ExternalCommand& command,ap::LocalCommandServer::Completion completion){
+            received=command.debug;QTimer::singleShot(5,this,[completion]{completion({true,"id",{},true,true,"debug-result",false});});return ap::CommandReply{true,"id",{}};
+        },error));
+        parsed.debug=true;parsed.waitMilliseconds=100;ap::CommandReply reply;QVERIFY(ap::sendLocalCommand(name,parsed,reply,error,100));
+        QVERIFY(received);QVERIFY(reply.completed);QCOMPARE(reply.result,QString("debug-result"));
+    }
+    void externalSelectorsAndCommandCodec()
+    {
+        auto doc=ap::starterDocument();QString error;doc.actions[0].title=QStringLiteral("动作 有空格");doc.actions[1].title=doc.actions[0].title;
+        QCOMPARE(ap::resolveActionSelector(doc,doc.actions[0].id,error),doc.actions[0].id);
+        QVERIFY(ap::resolveActionSelector(doc,doc.actions[0].title,error).isEmpty());QVERIFY(error.contains(QStringLiteral("重复")));
+        doc.actions[1].title="other";QCOMPARE(ap::resolveActionSelector(doc,doc.actions[0].title,error),doc.actions[0].id);
+        QVERIFY(ap::resolveActionSelector(doc,"missing",error).isEmpty());QVERIFY(!error.isEmpty());
+        // An exact ID wins over a title equal to that ID.
+        doc.actions[1].title=doc.actions[0].id;QCOMPARE(ap::resolveActionSelector(doc,doc.actions[0].id,error),doc.actions[0].id);
+        ap::ExternalCommand command;QVERIFY(ap::parseRunCommand(QStringLiteral("runaction:动作 有空格?  a+%2B\n?b  "),command,error));
+        QCOMPARE(command.selector,QStringLiteral("动作 有空格"));QCOMPARE(command.parameters,QString("  a+%2B\n?b  "));
+        command.target=std::numeric_limits<ap::platform::Window>::max();
+        ap::ExternalCommand decoded;QVERIFY(ap::decodeCommand(ap::encodeCommand(command),decoded,error));QCOMPARE(decoded.target,command.target);QCOMPARE(decoded.parameters,command.parameters);
+        QVERIFY(ap::parseRunCommand("runaction:id legacy text",decoded,error));QCOMPARE(decoded.selector,QString("id"));QCOMPARE(decoded.parameters,QString("legacy text"));
+        const auto previous=ap::encodeCommand(decoded);
+        for(const auto& text:{QString("other:id"),QString("runaction:?p"),QString("runaction:id?")+QString(65537,'x')}){
+            QVERIFY(!ap::parseRunCommand(text,decoded,error));QCOMPARE(ap::encodeCommand(decoded),previous);
+        }
+        auto object=QJsonDocument::fromJson(ap::encodeCommand(command)).object();
+        for(const auto* field:{"version","command","selector","parameters","target"}){
+            auto invalid=object;invalid[field]=true;QVERIFY(!ap::decodeCommand(QJsonDocument(invalid).toJson(),decoded,error));QCOMPARE(ap::encodeCommand(decoded),previous);
+        }
+        QVERIFY(!ap::decodeCommand("{",decoded,error));QVERIFY(!ap::decodeCommand(QByteArray(ap::MaxCommandBytes+1,'x'),decoded,error));
+    }
+    void localCommandsFragmentationAcknowledgementAndTimeout()
+    {
+        const auto name="ActionPanel-test-"+ap::newId();ap::LocalCommandServer server;QString error;int handled=0;
+        ap::ExternalCommand received;
+        QVERIFY(server.listen(name,[&](const ap::ExternalCommand& command){++handled;received=command;return ap::CommandReply{true,"resolved-id",{}};},error));
+        QVERIFY(!server.listen(name+"-other",[](const ap::ExternalCommand&){return ap::CommandReply{};},error));
+        ap::CommandReply reply;bool submitted=false;ap::ExternalCommand command{"run",QStringLiteral("中文动作"),QStringLiteral("  参数\n+%  "),0};
+        QVERIFY(ap::sendLocalCommand(name,command,reply,error,1000,&submitted));QVERIFY(submitted);QVERIFY(reply.accepted);QCOMPARE(reply.actionId,QString("resolved-id"));QCOMPARE(handled,1);QCOMPARE(received.parameters,command.parameters);
+        QLocalSocket raw;raw.connectToServer(name);QTRY_COMPARE(raw.state(),QLocalSocket::ConnectedState);
+        const auto bytes=ap::encodeCommand(command);raw.write(bytes.first(17));raw.flush();QTest::qWait(20);QCOMPARE(handled,1);
+        raw.write(bytes.mid(17));raw.flush();QTRY_VERIFY(raw.canReadLine());QVERIFY(QJsonDocument::fromJson(raw.readLine()).object()["accepted"].toBool());QCOMPARE(handled,2);
+        QLocalSocket invalid;invalid.connectToServer(name);QTRY_COMPARE(invalid.state(),QLocalSocket::ConnectedState);invalid.write("{bad}\n");invalid.flush();QTRY_VERIFY(invalid.canReadLine());QVERIFY(!QJsonDocument::fromJson(invalid.readLine()).object()["accepted"].toBool());QCOMPARE(handled,2);
+        QLocalSocket oversized;oversized.connectToServer(name);QTRY_COMPARE(oversized.state(),QLocalSocket::ConnectedState);
+        oversized.write(QByteArray(ap::MaxCommandBytes+1,'x'));oversized.flush();QTRY_VERIFY(oversized.canReadLine());QVERIFY(!QJsonDocument::fromJson(oversized.readLine()).object()["accepted"].toBool());QCOMPARE(handled,2);
+        QLocalServer silent;QVERIFY(silent.listen(name+"-silent"));
+        QVERIFY(!ap::sendLocalCommand(name+"-silent",command,reply,error,40,&submitted));QVERIFY(submitted);QVERIFY(error.contains(QStringLiteral("超时")));
+        QVERIFY(!ap::sendLocalCommand(name+"-missing",command,reply,error,40,&submitted));QVERIFY(!submitted);
+    }
+    void localCommandsWaitForCompletionTimeoutAndDisconnect()
+    {
+        ap::LocalCommandServer server;QString error;int handled=0;const auto name="ActionPanel-wait-"+ap::newId();
+        QVERIFY(server.listenAsync(name,[&](const ap::ExternalCommand& command,ap::LocalCommandServer::Completion completion){
+            ++handled;
+            if(command.selector=="rejected")return ap::CommandReply{false,{},"rejected"};
+            const auto result=command.selector=="large"?QString(ap::MaxCommandBytes,'x'):QStringLiteral("  中文+%\n结果  ");
+            QTimer::singleShot(command.selector=="slow"?90:10,this,[completion,result]{completion({true,"id",{},true,true,result,false});});
+            return ap::CommandReply{true,"id",{}};
+        },error));
+        ap::ExternalCommand command{"run","ok",{},0,200};ap::CommandReply reply;
+        QVERIFY(ap::sendLocalCommand(name,command,reply,error,100));QVERIFY(reply.accepted);QVERIFY(reply.completed);QVERIFY(reply.success);QVERIFY(!reply.timedOut);QCOMPARE(reply.result,QStringLiteral("  中文+%\n结果  "));
+        command.selector="slow";command.waitMilliseconds=25;QVERIFY(ap::sendLocalCommand(name,command,reply,error,100));QVERIFY(reply.accepted);QVERIFY(reply.timedOut);QVERIFY(!reply.completed);
+        QTest::qWait(90); // Completion after timeout must be harmless.
+        command.selector="rejected";QVERIFY(ap::sendLocalCommand(name,command,reply,error,100));QVERIFY(!reply.accepted);QCOMPARE(reply.error,QString("rejected"));
+        command.selector="large";command.waitMilliseconds=200;QVERIFY(ap::sendLocalCommand(name,command,reply,error,100));QVERIFY(reply.completed);QVERIFY(!reply.success);QVERIFY(reply.result.isEmpty());QVERIFY(!reply.error.isEmpty());
+        QLocalSocket abandoned;abandoned.connectToServer(name);QTRY_COMPARE(abandoned.state(),QLocalSocket::ConnectedState);
+        command.selector="slow";abandoned.write(ap::encodeCommand(command));abandoned.flush();QTRY_COMPARE(handled,5);abandoned.abort();QTest::qWait(110);
+        command.selector="ok";QVERIFY(ap::sendLocalCommand(name,command,reply,error,100));QVERIFY(reply.success);QCOMPARE(handled,6);
+        auto object=QJsonDocument::fromJson(ap::encodeCommand(command)).object();ap::ExternalCommand decoded;
+        for(const auto& value:{QJsonValue(true),QJsonValue(0.5),QJsonValue(-1),QJsonValue(3600001)}){
+            object["waitMilliseconds"]=value;QVERIFY(!ap::decodeCommand(QJsonDocument(object).toJson(),decoded,error));
+        }
+    }
+    void localCommandsMissingServerDoesNotWaitForActionDeadline()
+    {
+        const auto name="ActionPanel-starting-"+ap::newId();
+        ap::ExternalCommand command{"run","ready",{},0,5000};
+        ap::CommandReply reply;QString error;bool submitted=false;QElapsedTimer elapsed;elapsed.start();
+        QVERIFY(!ap::sendLocalCommand(name,command,reply,error,1000,&submitted));
+        QVERIFY(!submitted);QVERIFY(!error.isEmpty());
+        QVERIFY2(elapsed.elapsed()<1000,qPrintable(QString("Connection failure waited %1 ms").arg(elapsed.elapsed())));
+        ap::LocalCommandServer server;int handled=0;
+        QVERIFY(server.listenAsync(name,[&](const ap::ExternalCommand&,ap::LocalCommandServer::Completion completion){
+            ++handled;completion({true,"ready",{},true,true,"done",false});return ap::CommandReply{true,"ready",{}};
+        },error));
+        QVERIFY(ap::sendLocalCommand(name,command,reply,error,1000,&submitted));
+        QVERIFY(submitted);QVERIFY(reply.completed);QCOMPARE(reply.result,QString("done"));QCOMPARE(handled,1);
+    }
+    void actionMultipleHotkeysRoundtripAndValidation()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.hotkey="Ctrl+Alt+F19";
+        action.additionalHotkeys={{"second",{"Ctrl+Alt+F20","notepad.exe","calc",true,QStringLiteral("  第二组+%  ")}},
+            {"disabled",{{},"code",{},false,"saved-draft"}}};
+        ap::Document loaded;QString error;QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));QVERIFY(loaded==doc);
+        const auto targets=ap::actionHotkeyTargets(doc);const auto key=ap::actionHotkeyKey(action.id,"second");
+        QCOMPARE(targets.value(key).actionId,action.id);QCOMPARE(targets.value(key).binding.parameters,action.additionalHotkeys[0].binding.parameters);
+        QVERIFY(ap::actionHotkeyKey("a/b","c")!=ap::actionHotkeyKey("a","b/c"));
+        const auto original=ap::serialize(doc);const auto entries=original["actions"].toArray();const auto entry=entries[0].toObject();const auto extras=entry["additionalHotkeys"].toArray();
+        const auto rejects=[&](const QJsonValue& value){auto json=original;auto actions=entries;auto object=entry;object["additionalHotkeys"]=value;actions[0]=object;json["actions"]=actions;return !ap::deserialize(json,loaded,error)&&loaded==doc;};
+        QVERIFY(rejects(true));QVERIFY(rejects(QJsonArray{false}));QVERIFY(rejects(QJsonArray{extras[0],extras[0]}));
+        for(const auto* field:{"id","combination","whitelist","blacklist","parameters","waitForRelease"}){
+            auto invalid=extras;auto object=extras[0].toObject();object[field]=QString::fromLatin1(field)=="waitForRelease"?QJsonValue("true"):QJsonValue(false);invalid[0]=object;QVERIFY(rejects(invalid));
+        }
+        for(const auto& pair:QVector<QPair<QString,int>>{{"id",129},{"combination",129},{"whitelist",4097},{"blacklist",4097},{"parameters",65537}}){
+            auto invalid=extras;auto object=extras[0].toObject();object[pair.first]=QString(pair.second,'x');invalid[0]=object;QVERIFY(rejects(invalid));
+        }
+        auto invalid=extras;auto badCombination=extras[0].toObject();badCombination["combination"]="bad";invalid[0]=badCombination;QVERIFY(rejects(invalid));
+        QJsonArray tooMany;for(int i=0;i<64;++i){auto object=extras[0].toObject();object["id"]=QString::number(i);tooMany.append(object);}QVERIFY(rejects(tooMany));
+        auto legacy=original;auto actions=entries;auto objectLegacy=entry;objectLegacy.remove("additionalHotkeys");actions[0]=objectLegacy;legacy["actions"]=actions;
+        QVERIFY(ap::deserialize(legacy,loaded,error));QVERIFY(loaded.actions[0].additionalHotkeys.isEmpty());QCOMPARE(loaded.actions[0].hotkey,action.hotkey);
+    }
+    void actionHotkeyParametersPersistence()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].hotkeyParameters=QStringLiteral("  参数+%\n  ");ap::Document loaded;QString error;
+        QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);
+        auto json=ap::serialize(doc);auto actions=json["actions"].toArray();auto action=actions[0].toObject();
+        for(const auto& invalid:{QJsonValue(true),QJsonValue(QString(65537,'x'))}){
+            action["hotkeyParameters"]=invalid;actions[0]=action;json["actions"]=actions;QVERIFY(!ap::deserialize(json,loaded,error));QVERIFY(loaded==doc);
+        }
+        action.remove("hotkeyParameters");actions[0]=action;json["actions"]=actions;QVERIFY(ap::deserialize(json,loaded,error));QVERIFY(loaded.actions[0].hotkeyParameters.isEmpty());
+    }
+    void hotkeyWaitsWithoutBlockingAndCancels()
+    {
+        bool released=false;ap::HotkeyReleaseWait wait([&]{return released;});QSignalSpy ready(&wait,&ap::HotkeyReleaseWait::ready);
+        wait.request("a");QTest::qWait(45);QCOMPARE(ready.size(),0);
+        wait.request("b");released=true;QTRY_COMPARE(ready.size(),1);QCOMPARE(ready[0][0].toString(),QString("b"));QTest::qWait(35);QCOMPARE(ready.size(),1);
+        released=false;wait.request("c");wait.cancel();released=true;QTest::qWait(35);QCOMPARE(ready.size(),1);
+        auto doc=ap::starterDocument();doc.actions[0].hotkeyWaitForRelease=true;ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);
+        auto json=ap::serialize(doc);auto actions=json["actions"].toArray();auto action=actions[0].toObject();action["hotkeyWaitForRelease"]="true";actions[0]=action;json["actions"]=actions;QVERIFY(!ap::deserialize(json,loaded,error));QVERIFY(loaded==doc);
+        action.remove("hotkeyWaitForRelease");actions[0]=action;json["actions"]=actions;QVERIFY(ap::deserialize(json,loaded,error));QVERIFY(!loaded.actions[0].hotkeyWaitForRelease);
+    }
+    void hotkeyProcessScopeAndPersistence()
+    {
+        ap::HotkeyBinding binding{"Ctrl+Alt+F21",{}, {}};
+        QVERIFY(ap::hotkeyAllowed(binding,{}));
+        binding.blacklist="NOTEPAD.exe; Code\nexplorer";
+        QVERIFY(!ap::hotkeyAllowed(binding,"notepad"));QVERIFY(!ap::hotkeyAllowed(binding,{}));QVERIFY(ap::hotkeyAllowed(binding,"calc.exe"));
+        binding.whitelist=" NOTEPAD.EXE ; Calc\r\n";
+        QVERIFY(ap::hotkeyAllowed(binding,"Notepad"));QVERIFY(ap::hotkeyAllowed(binding,"calc.EXE"));QVERIFY(!ap::hotkeyAllowed(binding,"code"));QVERIFY(!ap::hotkeyAllowed(binding,{}));
+        auto doc=ap::starterDocument();doc.actions[0].hotkey=binding.combination;doc.actions[0].hotkeyWhitelist=binding.whitelist.trimmed();doc.actions[0].hotkeyBlacklist=binding.blacklist;
+        ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);
+        const auto previous=loaded;auto json=ap::serialize(doc);auto actions=json["actions"].toArray();auto action=actions[0].toObject();
+        for(const auto* key:{"hotkeyWhitelist","hotkeyBlacklist"})for(const auto& value:{QJsonValue(true),QJsonValue(QString(4097,'x'))}){
+            auto invalid=action;invalid[key]=value;actions[0]=invalid;json["actions"]=actions;QVERIFY(!ap::deserialize(json,loaded,error));QVERIFY(loaded==previous);
+        }
+        action.remove("hotkeyWhitelist");action.remove("hotkeyBlacklist");actions[0]=action;json["actions"]=actions;
+        QVERIFY(ap::deserialize(json,loaded,error));QVERIFY(loaded.actions[0].hotkeyWhitelist.isEmpty());QVERIFY(loaded.actions[0].hotkeyBlacklist.isEmpty());
+    }
+    void actionHotkeyRoundtripAndValidation()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].hotkey="Ctrl+Alt+F22";
+        ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);
+        auto json=ap::serialize(doc);auto actions=json["actions"].toArray();auto action=actions[0].toObject();action.remove("hotkey");actions[0]=action;json["actions"]=actions;
+        QVERIFY(ap::deserialize(json,loaded,error));QVERIFY(loaded.actions[0].hotkey.isEmpty());const auto previous=loaded;
+        for(const auto& invalid:{QJsonValue(true),QJsonValue("bad"),QJsonValue(QString(129,'a'))}){
+            action["hotkey"]=invalid;actions[0]=action;json["actions"]=actions;QVERIFY(!ap::deserialize(json,loaded,error));QVERIFY(loaded==previous);
+        }
+    }
+    void multipleHotkeysKeepIndependentRegistrations()
+    {
+        ap::Hotkey first,second;QString error;
+        QVERIFY2(first.apply("Ctrl+Alt+Shift+F21",error),qPrintable(error));
+        QVERIFY2(second.apply("Ctrl+Alt+Shift+F22",error),qPrintable(error));
+        QVERIFY(first.registrationId()!=second.registrationId());
+        QSignalSpy fired(&first,&ap::Hotkey::activated),other(&second,&ap::Hotkey::activated);
+        MSG message{};message.message=WM_HOTKEY;message.wParam=first.registrationId();
+        QVERIFY(!second.nativeEventFilter({},&message,nullptr));QVERIFY(first.nativeEventFilter({},&message,nullptr));QCOMPARE(fired.size(),1);QCOMPARE(other.size(),0);
+        QVERIFY(first.apply("",error));QCOMPARE(first.registrationId(),0);QVERIFY(first.current().isEmpty());
+        message.wParam=0;QVERIFY(!first.nativeEventFilter({},&message,nullptr));
+        QVERIFY(first.apply("Ctrl+Alt+Shift+F21",error));
+    }
+    void bindingChangesAreTransactionalAndReuseCombinations()
+    {
+        ap::HotkeyBindings hotkeys;QString error;
+        const QMap<QString,QString> initial{{"","Ctrl+Alt+Shift+F20"},{"a","Ctrl+Alt+Shift+F21"},{"b","Ctrl+Alt+Shift+F22"}};
+        QVERIFY2(hotkeys.apply(initial,error),qPrintable(error));
+        auto next=initial;next["a"]=initial["b"];next["b"]=initial["a"];QVERIFY(hotkeys.apply(next,error));QCOMPARE(hotkeys.bindings(),next);
+        auto duplicate=next;duplicate["b"]="Shift+Control+Alt+F021";duplicate["a"]="Ctrl+Alt+Shift+F21";
+        QVERIFY(!hotkeys.apply(duplicate,error));QCOMPARE(hotkeys.bindings(),next);
+        ap::Hotkey blocker;QVERIFY(blocker.apply("Ctrl+Alt+Shift+F24",error));
+        auto conflict=next;conflict["new1"]="Ctrl+Alt+Shift+F23";conflict["new2"]="Ctrl+Alt+Shift+F24";
+        QVERIFY(!hotkeys.apply(conflict,error));QCOMPARE(hotkeys.bindings(),next);
+        ap::Hotkey released;QVERIFY(released.apply("Ctrl+Alt+Shift+F23",error)); // Partial additions rolled back.
+        next.remove("a");QVERIFY(hotkeys.apply(next,error));ap::Hotkey removed;QVERIFY(removed.apply("Ctrl+Alt+Shift+F22",error));
+        QVERIFY(hotkeys.apply({},error));QVERIFY(hotkeys.bindings().isEmpty());
+    }
+    void actionIconFileRoundtripAndLegacyDefaults()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].iconFile=QStringLiteral("C:/图标/一个很长的本地图标文件路径.png");QString error;ap::Document loaded;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));QVERIFY(loaded==doc);
+        for(const auto& value:{QJsonValue(3),QJsonValue(true),QJsonValue(QString(32768,'x'))}){
+            auto json=ap::serialize(doc);auto actions=json["actions"].toArray();auto action=actions[0].toObject();action["iconFile"]=value;actions[0]=action;json["actions"]=actions;
+            QVERIFY(!ap::deserialize(json,loaded,error));QVERIFY(loaded==doc);
+        }
+        doc=ap::starterDocument();auto json=ap::serialize(doc);auto actions=json["actions"].toArray();for(int i=0;i<actions.size();++i){auto action=actions[i].toObject();action.remove("iconFile");actions[i]=action;}json["actions"]=actions;
+        QVERIFY(ap::deserialize(json,loaded,error));QVERIFY(loaded==doc);
+    }
+    void panelAppearanceDefaultsRoundtripAndRejectInvalidSettings()
+    {
+        auto doc=ap::starterDocument();auto json=ap::serialize(doc);auto panel=json["panel"].toObject();
+        for(const auto* key:{"tileWidth","tileHeight","fontSize","opacity","backgroundColor","textColor","shrinkText","hideNames","buttonColor","emptyButtonColor","toolbarColor",
+                            "buttonSpacing","frameWidth","cornerRadius","fontFamily","fontWeight","iconColor","toolbarTextColor","hoverColor","emptyHoverColor",
+                            "backgroundImage","backgroundImageOpacity","fontFamily2","iconShadow","hoverZoom","glass"})panel.remove(key);
+        json["panel"]=panel;ap::Document legacy;QString error;QVERIFY(ap::deserialize(json,legacy,error));QVERIFY(legacy==doc);
+        doc.panel.tileWidth=110;doc.panel.tileHeight=96;doc.panel.fontSize=18;doc.panel.opacity=75;doc.panel.backgroundColor="#223344";doc.panel.textColor="#ffffff";doc.panel.shrinkText=true;doc.panel.hideNames=true;
+        doc.panel.buttonColor="#8000ff00";doc.panel.emptyButtonColor="#00ffffff";doc.panel.toolbarColor="#aaff0000";
+        doc.panel.buttonSpacing=7;doc.panel.frameWidth=6;doc.panel.cornerRadius=18;doc.panel.fontFamily="Arial";doc.panel.fontWeight=700;
+        doc.panel.iconColor="#aabbcc";doc.panel.toolbarTextColor="#445566";doc.panel.hoverColor="#ffff0000";doc.panel.emptyHoverColor="#800000ff";
+        doc.panel.backgroundImage="C:/测试/background.png";doc.panel.backgroundImageOpacity=65;doc.panel.fontFamily2="Microsoft YaHei UI";doc.panel.iconShadow=true;
+        doc.panel.hoverZoom=false;doc.panel.glass=true;
+        ap::Document roundtrip;QVERIFY2(ap::deserialize(ap::serialize(doc),roundtrip,error),qPrintable(error));QVERIFY(roundtrip==doc);
+        for(const auto& key:{QString("tileWidth"),QString("tileHeight"),QString("fontSize"),QString("opacity"),QString("buttonSpacing"),QString("frameWidth"),QString("cornerRadius"),QString("fontWeight"),QString("backgroundImageOpacity")}){
+            auto bad=ap::serialize(doc);auto fields=bad["panel"].toObject();fields[key]=1000;bad["panel"]=fields;QVERIFY(!ap::deserialize(bad,roundtrip,error));QVERIFY(roundtrip==doc);
+            fields[key]=65.5;bad["panel"]=fields;QVERIFY(!ap::deserialize(bad,roundtrip,error));
+        }
+        auto bad=ap::serialize(doc);panel=bad["panel"].toObject();panel["backgroundColor"]="bad color";bad["panel"]=panel;QVERIFY(!ap::deserialize(bad,roundtrip,error));
+        panel["backgroundColor"]="#fff";panel["hideNames"]="true";bad["panel"]=panel;QVERIFY(!ap::deserialize(bad,roundtrip,error));
+        for(const auto* key:{"buttonColor","emptyButtonColor","toolbarColor","iconColor","toolbarTextColor","hoverColor","emptyHoverColor"}){
+            auto invalid=ap::serialize(doc);auto fields=invalid["panel"].toObject();fields[key]="bad color";invalid["panel"]=fields;
+            QVERIFY(!ap::deserialize(invalid,roundtrip,error));QVERIFY(roundtrip==doc);
+        }
+        for(const auto& value:{QJsonValue(true),QJsonValue(QString(129,'x'))}){
+            auto invalid=ap::serialize(doc);auto fields=invalid["panel"].toObject();fields["fontFamily"]=value;invalid["panel"]=fields;QVERIFY(!ap::deserialize(invalid,roundtrip,error));QVERIFY(roundtrip==doc);
+        }
+        for(const auto& key:{QString("backgroundImage"),QString("fontFamily2"),QString("iconShadow"),QString("hoverZoom"),QString("glass")}){
+            auto invalid=ap::serialize(doc);auto fields=invalid["panel"].toObject();fields[key]=15;invalid["panel"]=fields;QVERIFY(!ap::deserialize(invalid,roundtrip,error));QVERIFY(roundtrip==doc);
+        }
+        doc.panel.fontFamily.clear();doc.panel.fontFamily2.clear();QVERIFY(ap::deserialize(ap::serialize(doc),roundtrip,error));QVERIFY(roundtrip==doc);
+    }
+    void parseKeySequencesAndRejectInvalidInput()
+    {
+        QVector<QVector<quint16>> chords;QString error;
+        QVERIFY2(ap::platform::parseKeys("Ctrl+K, Ctrl+D",chords,error),qPrintable(error));QCOMPARE(chords.size(),2);
+        QCOMPARE(chords[0],QVector<quint16>({VK_CONTROL,'K'}));QCOMPARE(chords[1],QVector<quint16>({VK_CONTROL,'D'}));
+        QVERIFY(ap::platform::parseKeys("F5",chords,error));QCOMPARE(chords[0],QVector<quint16>({VK_F5}));
+        QVERIFY(!ap::platform::parseKeys("not-a-key",chords,error));QVERIFY(!ap::platform::parseKeys("",chords,error));
+        QVERIFY(!ap::platform::parseKeys("A,B,C,D,E",chords,error));
+    }
+    void scriptRunsInWorkingDirectoryAndWaits()
+    {
+        QTemporaryDir directory;ap::Action action{ap::newId(),"Script",{}, {},{
+            {ap::StepType::RunScript,"@echo ActionPanel-script-result>result.txt","cmd",directory.path()},
+            {ap::StepType::CopyText,"script-complete",{}, {}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);bool eventLoop=false;
+        QTimer::singleShot(0,[&eventLoop]{eventLoop=true;});QVERIFY(runner.start(action,0));QVERIFY(done.wait(5000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));QVERIFY(eventLoop);
+        QFile result(directory.filePath("result.txt"));QVERIFY(result.open(QIODevice::ReadOnly));QVERIFY(result.readAll().contains("ActionPanel-script-result"));
+        QCOMPARE(QApplication::clipboard()->text(),QString("script-complete"));
+    }
+    void scriptInterpreters_data()
+    {
+        QTest::addColumn<QString>("language");QTest::addColumn<QString>("source");
+        QTest::newRow("powershell")<<QString("powershell")<<QStringLiteral("[IO.File]::WriteAllText((Join-Path (Get-Location) 'result.txt'), '中文-script-result', [Text.UTF8Encoding]::new($false))");
+        QTest::newRow("python")<<QString("python")<<QString("from pathlib import Path\nPath('result.txt').write_text('script-result', encoding='utf-8')\n");
+        QTest::newRow("javascript")<<QString("javascript")<<QString("var f=new ActiveXObject('Scripting.FileSystemObject').CreateTextFile('result.txt',true);f.Write('script-result');f.Close();");
+        QTest::newRow("vbscript")<<QString("vbscript")<<QString("Set f=CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"result.txt\",True)\r\nf.Write \"script-result\"\r\nf.Close");
+    }
+    void scriptInterpreters()
+    {
+        QFETCH(QString,language);QFETCH(QString,source);QTemporaryDir directory;
+        ap::Action action{ap::newId(),"Interpreter",{}, {},{{ap::StepType::RunScript,source,language,directory.path()}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(action,0));QVERIFY(done.wait(7000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QFile result(directory.filePath("result.txt"));QVERIFY(result.open(QIODevice::ReadOnly));const auto bytes=result.readAll();
+        QVERIFY(bytes.contains("script-result"));if(language=="powershell")QVERIFY(bytes.contains(QStringLiteral("中文").toUtf8()));
+    }
+    void scriptFailureStopsAndCancellationAllowsNextRun()
+    {
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        ap::Action action{ap::newId(),"Failure",{}, {},{{ap::StepType::RunScript,"exit /b 7","cmd",{}},{ap::StepType::CopyText,"must-not-run",{}, {}}}};
+        QApplication::clipboard()->setText("before");QVERIFY(runner.start(action,0));QVERIFY(done.wait(5000));QVERIFY(!done[0][0].toBool());
+        QCOMPARE(QApplication::clipboard()->text(),QString("before"));done.clear();
+        action.steps[0].value=":again\r\ngoto again";QVERIFY(runner.start(action,0));QTimer::singleShot(80,&runner,&ap::ActionRunner::cancel);
+        QVERIFY(done.wait(1500));QVERIFY(!done[0][0].toBool());QCOMPARE(QApplication::clipboard()->text(),QString("before"));
+        QTest::qWait(120);done.clear();action.steps={{ap::StepType::CopyText,"next-run",{}, {}}};QVERIFY(runner.start(action,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+    }
+    void pageLoaderFailureAndSuccess()
+    {
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        ap::Action action{ap::newId(),"Page",{}, {},{{ap::StepType::LoadPage,"target-page",{}, {}}}};
+        QVERIFY(runner.start(action,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());done.clear();
+        QString loaded;runner.setPageLoader([&loaded](const QString& id,QString&){loaded=id;return true;});
+        QVERIFY(runner.start(action,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(loaded,QString("target-page"));
+    }
+    void migrateVersionOnePreservesActionsAndPlacement()
+    {
+        const auto original=ap::starterDocument();auto json=ap::serialize(original);json["version"]=1;json.remove("pages");json.remove("profiles");json.remove("panel");
+        ap::Document migrated;QString error;QVERIFY2(ap::deserialize(json,migrated,error),qPrintable(error));
+        QCOMPARE(migrated.actions,original.actions);QCOMPARE(migrated.hotkey,original.hotkey);QCOMPARE(migrated.profiles.size(),4);
+        const auto* profile=ap::findProfile(migrated,"global");QVERIFY(profile);const auto* page=ap::findPage(migrated,profile->pageIds.first());QVERIFY(page);
+        for(qsizetype i=0;i<original.actions.size();++i)QCOMPARE(page->actionIds[i],original.actions[i].id);
+        ap::Document reloaded;QVERIFY(ap::deserialize(ap::serialize(migrated),reloaded,error));QVERIFY(reloaded==migrated);
+    }
+    void profilesMatchAliasesFallbackAndSpecialSurfaces()
+    {
+        auto doc=ap::starterDocument();ap::Page page{ap::newId(),"Browser"};doc.pages.append(page);
+        doc.profiles.append({"browsers","Browser","chrome; msedge.exe",{page.id},false});
+        QCOMPARE(ap::profileForContext(doc,"CHROME.exe"),QString("browsers"));QCOMPARE(ap::profileForContext(doc,"msedge"),QString("browsers"));
+        QCOMPARE(ap::profileForContext(doc,"unmapped"),QString("generic"));
+        QCOMPARE(ap::profileForContext(doc,"chrome","desktop"),QString("generic"));
+        ap::findProfile(doc,"desktop")->pageIds.append(page.id);QCOMPARE(ap::profileForContext(doc,"chrome","desktop"),QString("desktop"));
+        ap::findProfile(doc,"browsers")->pageIds.clear();QCOMPARE(ap::profileForContext(doc,"chrome"),QString("generic"));
+    }
+    void migrationKeepsOriginalFileBackup_data()
+    {
+        QTest::addColumn<int>("version");QTest::newRow("v1")<<1;QTest::newRow("v2")<<2;QTest::newRow("v3")<<3;
+    }
+    void migrationKeepsOriginalFileBackup()
+    {
+        QFETCH(int,version);
+        QTemporaryDir directory;ap::ActionStore store(directory.filePath("actions.json"));
+        auto old=ap::serialize(ap::starterDocument());old["version"]=version;
+        if(version==1){old.remove("pages");old.remove("profiles");old.remove("panel");}
+        else {auto pages=old["pages"].toArray();for(int i=0;i<pages.size();++i){auto page=pages[i].toObject();auto cells=page["slots"].toArray();while(cells.size()>12)cells.removeLast();page["slots"]=cells;pages[i]=page;}old["pages"]=pages;}
+        const auto bytes=QJsonDocument(old).toJson();QFile file(store.filePath());QVERIFY(file.open(QIODevice::WriteOnly));file.write(bytes);file.close();
+        ap::Document loaded;QString error;QVERIFY(store.load(loaded,error));QVERIFY2(store.save(loaded,error),qPrintable(error));
+        QFile backup(store.filePath()+QString(".v%1.bak").arg(version));QVERIFY(backup.open(QIODevice::ReadOnly));QCOMPARE(backup.readAll(),bytes);backup.close();
+        loaded.actions[0].title="Updated";QVERIFY(store.save(loaded,error));QVERIFY(backup.open(QIODevice::ReadOnly));QCOMPARE(backup.readAll(),bytes);
+    }
+    void legacySlotsMigrateAndGlobalPlacementUsesTwelve()
+    {
+        auto doc=ap::starterDocument();auto legacy=ap::serialize(doc);legacy["version"]=3;auto pages=legacy["pages"].toArray();
+        for(int i=0;i<pages.size();++i){auto page=pages[i].toObject();auto cells=page["slots"].toArray();while(cells.size()>12)cells.removeLast();if(i==0)cells[11]=doc.actions[0].id;page["slots"]=cells;pages[i]=page;}legacy["pages"]=pages;
+        ap::Document migrated;QString error;QVERIFY(ap::deserialize(legacy,migrated,error));QCOMPARE(migrated.pages[0].actionIds[11],doc.actions[0].id);
+        QCOMPARE(migrated.pages[0].actionIds.size(),16);for(int i=12;i<16;++i)QVERIFY(migrated.pages[0].actionIds[i].isEmpty());
+        const auto contextPage=ap::findProfile(migrated,"generic")->pageIds.first();ap::findPage(migrated,contextPage)->actionIds[15]=doc.actions[1].id;
+        ap::Document roundtrip;QVERIFY(ap::deserialize(ap::serialize(migrated),roundtrip,error));QVERIFY(roundtrip==migrated);QCOMPARE(ap::serialize(roundtrip)["version"].toInt(),4);
+        const auto globalId=ap::findProfile(migrated,"global")->pageIds.first();for(int i=0;i<12;++i)ap::findPage(migrated,globalId)->actionIds[i]=doc.actions[0].id;
+        ap::placeInGlobal(migrated,doc.actions[2].id);QCOMPARE(ap::findProfile(migrated,"global")->pageIds.size(),2);
+        for(int i=12;i<16;++i)QVERIFY(ap::findPage(migrated,globalId)->actionIds[i].isEmpty());
+    }
+    void rejectDanglingPageAndActionReferences()
+    {
+        auto doc=ap::starterDocument();ap::Document restored;QString error;
+        doc.pages[0].actionIds[0]="missing";QVERIFY(!ap::deserialize(ap::serialize(doc),restored,error));
+        doc=ap::starterDocument();doc.profiles[0].pageIds.append("missing");QVERIFY(!ap::deserialize(ap::serialize(doc),restored,error));
+        doc=ap::starterDocument();doc.pages[0].actionIds.removeLast();QVERIFY(!ap::deserialize(ap::serialize(doc),restored,error));
+        doc=ap::starterDocument();doc.profiles.removeFirst();QVERIFY(!ap::deserialize(ap::serialize(doc),restored,error));
+    }
+    void roundTripUnicodeAndArguments()
+    {
+        auto doc = ap::starterDocument();
+        doc.actions[0].steps.append({ap::StepType::OpenProgram, "notepad.exe", QStringLiteral("\"C:\\中文 文件\\a.txt\""), QStringLiteral("C:\\")});
+        ap::Document restored; QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc), restored, error), qPrintable(error));
+        QVERIFY(doc == restored);
+    }
+    void rejectUnknownVersionAndType()
+    {
+        auto object = ap::serialize(ap::starterDocument());
+        object["version"] = 99;
+        ap::Document doc; QString error;
+        QVERIFY(!ap::deserialize(object, doc, error));
+        object["version"] = 1;
+        auto actions = object["actions"].toArray();
+        auto action = actions[0].toObject(); auto steps = action["steps"].toArray();
+        auto step = steps[0].toObject(); step["type"] = "unknown";
+        steps[0] = step; action["steps"] = steps; actions[0] = action; object["actions"] = actions;
+        QVERIFY(!ap::deserialize(object, doc, error));
+    }
+    void rejectDuplicateIdsAndPartialObjects()
+    {
+        auto doc = ap::starterDocument(); doc.actions[1].id = doc.actions[0].id;
+        ap::Document restored; QString error;
+        QVERIFY(!ap::deserialize(ap::serialize(doc), restored, error));
+        QVERIFY(!ap::deserialize(QJsonObject{{"version", 1}}, restored, error));
+    }
+    void atomicSaveAndReload()
+    {
+        QTemporaryDir directory;
+        ap::ActionStore store(directory.filePath(QStringLiteral("中文目录/actions.json")));
+        QString error; auto doc = ap::starterDocument();
+        QVERIFY2(store.save(doc, error), qPrintable(error));
+        doc.actions[0].title = QStringLiteral("更新后的名称");
+        QVERIFY(store.save(doc, error));
+        ap::Document restored;
+        QVERIFY(store.load(restored, error)); QVERIFY(restored == doc);
+        QVERIFY(!QFile::exists(store.filePath() + ".tmp"));
+    }
+    void corruptFilePreserved()
+    {
+        QTemporaryDir directory; ap::ActionStore store(directory.filePath("actions.json"));
+        QFile file(store.filePath()); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{broken"); file.close();
+        ap::Document doc = ap::starterDocument(); const auto before = doc; QString error;
+        QVERIFY(!store.load(doc, error)); QVERIFY(doc == before);
+        QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), QByteArray("{broken"));
+    }
+    void rejectedSavePreservesPreviousDocument()
+    {
+        QTemporaryDir directory; ap::ActionStore store(directory.filePath("actions.json"));
+        QString error; const auto original = ap::starterDocument();
+        QVERIFY(store.save(original, error));
+        auto invalid = original; invalid.actions[1].id = invalid.actions[0].id;
+        QVERIFY(!store.save(invalid, error));
+        invalid = original; invalid.actions[0].steps[0].value = QString(8 * 1024 * 1024, QChar('a'));
+        QVERIFY(!store.save(invalid, error));
+        ap::Document loaded; QVERIFY(store.load(loaded, error)); QVERIFY(loaded == original);
+    }
+    void validateUrlsAndWait()
+    {
+        QVERIFY(ap::validateStep({ap::StepType::OpenUrl, "https://doc.qt.io/qt-6/", {}, {}}).isEmpty());
+        QVERIFY(!ap::validateStep({ap::StepType::OpenUrl, "file:///C:/Windows", {}, {}}).isEmpty());
+        QVERIFY(!ap::validateStep({ap::StepType::OpenUrl, "https:///", {}, {}}).isEmpty());
+        QVERIFY(!ap::validateStep({ap::StepType::Wait, "60001", {}, {}}).isEmpty());
+        QVERIFY(!ap::validateStep({ap::StepType::Wait, "-1", {}, {}}).isEmpty());
+        QVERIFY(!ap::validateStep({ap::StepType::Wait, "1.5", {}, {}}).isEmpty());
+        QVERIFY(ap::validateStep({ap::StepType::Wait, "60000", {}, {}}).isEmpty());
+    }
+    void parseHotkeys()
+    {
+        ap::HotkeySpec spec; QString error;
+        QVERIFY(ap::parseHotkey("shift + CTRL + space", spec, error));
+        QCOMPARE(spec.text, QString("Ctrl+Shift+Space"));
+        QVERIFY(ap::parseHotkey("Alt+F24", spec, error));
+        QVERIFY(!ap::parseHotkey("Ctrl+Ctrl+A", spec, error));
+        QVERIFY(!ap::parseHotkey("Ctrl++A", spec, error));
+        QVERIFY(!ap::parseHotkey("Space", spec, error));
+        QVERIFY(!ap::parseHotkey("Ctrl+F25", spec, error));
+    }
+    void failedHotkeyChangeKeepsPrevious()
+    {
+        ap::Hotkey hotkey; QString error;
+        QVERIFY2(hotkey.apply("Ctrl+Alt+Shift+F23", error), qPrintable(error));
+        QVERIFY(!hotkey.apply("bad", error));
+        QCOMPARE(hotkey.current(), QString("Ctrl+Alt+Shift+F23"));
+    }
+    void windowsArgumentQuoting()
+    {
+        QCOMPARE(ap::platform::splitArguments(QStringLiteral("\"C:\\中文 文件\\note.txt\" --mode edit \"\"")),
+            QStringList({QStringLiteral("C:\\中文 文件\\note.txt"), "--mode", "edit", ""}));
+        QVERIFY(ap::platform::splitArguments("").isEmpty());
+    }
+    void registeredConflictKeepsPreviousHotkey()
+    {
+        ap::Hotkey hotkey; QString error;
+        QVERIFY2(hotkey.apply("Ctrl+Alt+Shift+F23", error), qPrintable(error));
+        QVERIFY(RegisterHotKey(nullptr, 0x4A03, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F24));
+        const bool changed = hotkey.apply("Ctrl+Alt+Shift+F24", error);
+        UnregisterHotKey(nullptr, 0x4A03);
+        QVERIFY(!changed); QCOMPARE(hotkey.current(), QString("Ctrl+Alt+Shift+F23"));
+    }
+    void threadHotkeyAcceptsNullResult()
+    {
+        ap::Hotkey hotkey; QString error;
+        QVERIFY2(hotkey.apply("Ctrl+Alt+Shift+F23", error), qPrintable(error));
+        QSignalSpy activated(&hotkey, &ap::Hotkey::activated);
+        MSG message{}; message.message = WM_HOTKEY; message.wParam = hotkey.registrationId();
+        QVERIFY(hotkey.nativeEventFilter("windows_generic_MSG", &message, nullptr));
+        QCOMPARE(activated.size(), 1);
+    }
+    void sequentialExecutionDoesNotBlock()
+    {
+        ap::Action action{ap::newId(), "Sequence", {}, {}, {
+            {ap::StepType::CopyText, "first", {}, {}}, {ap::StepType::Wait, "100", {}, {}},
+            {ap::StepType::CopyText, "last", {}, {}}}};
+        ap::ActionRunner runner; QSignalSpy done(&runner, &ap::ActionRunner::finished);
+        QSignalSpy progress(&runner, &ap::ActionRunner::progress);
+        bool eventLoopServed = false;
+        QTimer::singleShot(20, [&eventLoopServed] { eventLoopServed = true; });
+        QVERIFY(runner.start(action, 0));
+        QVERIFY(done.wait(3000));
+        QVERIFY(done[0][0].toBool()); QVERIFY(eventLoopServed); QCOMPARE(progress.size(), 3);
+        QCOMPARE(QApplication::clipboard()->text(), QString("last")); QVERIFY(!runner.busy());
+    }
+    void failureStopsFollowingSteps()
+    {
+        ap::Action action{ap::newId(), "Failure", {}, {}, {
+            {ap::StepType::CopyText, "before", {}, {}},
+            {ap::StepType::OpenProgram, "__actionpanel_nonexistent_program_347927__.exe", {}, {}},
+            {ap::StepType::CopyText, "after", {}, {}}}};
+        ap::ActionRunner runner; QSignalSpy done(&runner, &ap::ActionRunner::finished);
+        QVERIFY(runner.start(action, 0)); QVERIFY(done.wait(3000));
+        QVERIFY(!done[0][0].toBool()); QCOMPARE(QApplication::clipboard()->text(), QString("before"));
+    }
+    void cancelStopsPendingWait()
+    {
+        ap::Action action{ap::newId(), "Cancel", {}, {}, {
+            {ap::StepType::Wait, "30000", {}, {}}, {ap::StepType::CopyText, "should not run", {}, {}}}};
+        QApplication::clipboard()->setText("unchanged");
+        ap::ActionRunner runner; QSignalSpy done(&runner, &ap::ActionRunner::finished);
+        QVERIFY(runner.start(action, 0));
+        QTimer::singleShot(30, &runner, &ap::ActionRunner::cancel);
+        QVERIFY(done.wait(1000)); QVERIFY(!done[0][0].toBool());
+        QTest::qWait(120); QCOMPARE(done.size(), 1);
+        QCOMPARE(QApplication::clipboard()->text(), QString("unchanged"));
+    }
+    void missingPasteTargetFails()
+    {
+        ap::Action action{ap::newId(), "Paste", {}, {}, {{ap::StepType::PasteText, "copied", {}, {}}}};
+        ap::ActionRunner runner; QSignalSpy done(&runner, &ap::ActionRunner::finished);
+        QVERIFY(runner.start(action, 0)); QVERIFY(done.wait(1000));
+        QVERIFY(!done[0][0].toBool()); QCOMPARE(QApplication::clipboard()->text(), QString("copied"));
+    }
+    void quickCaptureAnnotationsModifyOnlyExpectedPixels()
+    {
+        QImage source(80, 60, QImage::Format_ARGB32);
+        source.fill(QColor("#ffffff"));
+        const auto rectangle=ap::annotateQuickCaptureRectangle(source,QRect(10,10,30,20),QColor("#ff0000"),4);
+        QCOMPARE(rectangle.size(),source.size());
+        QVERIFY(rectangle.pixelColor(10,10).red()>200);
+        QVERIFY(rectangle.pixelColor(0,0)==source.pixelColor(0,0));
+        const auto arrow=ap::annotateQuickCaptureArrow(source,QPoint(10,30),QPoint(60,30),QColor("#0000ff"),4);
+        QVERIFY(arrow.pixelColor(35,30).blue()>150);
+        QVERIFY(arrow.pixelColor(0,0)==source.pixelColor(0,0));
+        QVERIFY(ap::annotateQuickCaptureArrow(source,QPoint(2,2),QPoint(2,2))==source);
+        const auto ellipse=ap::annotateQuickCaptureEllipse(source,QRect(20,15,30,20),QColor("#00aa00"),4);
+        QCOMPARE(ellipse.size(),source.size());
+        QVERIFY(ellipse.pixelColor(35,15).green()>100);
+        QVERIFY(ellipse.pixelColor(0,0)==source.pixelColor(0,0));
+        QImage gradient(20,20,QImage::Format_ARGB32);
+        for(int y=0;y<gradient.height();++y)for(int x=0;x<gradient.width();++x)gradient.setPixelColor(x,y,QColor(x*10,y*10,0));
+        const auto mosaic=ap::annotateQuickCaptureMosaic(gradient,QRect(5,5,10,10),5);
+        QCOMPARE(mosaic.size(),gradient.size());
+        QVERIFY(mosaic.pixelColor(0,0)==gradient.pixelColor(0,0));
+        QCOMPARE(mosaic.pixelColor(5,5),mosaic.pixelColor(9,9));
+        QVERIFY(mosaic.pixelColor(5,5)!=gradient.pixelColor(5,5));
+    }
+    void pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets()
+    {
+        QCOMPARE(ap::pinyinInitials(QStringLiteral("日报模板")), QStringLiteral("rbmb"));
+        QCOMPARE(ap::pinyinInitials(QStringLiteral("打开Chrome浏览器")), QStringLiteral("dkchromellq"));
+
+        ap::Action exact{ap::newId(), QStringLiteral("日报模板"), QStringLiteral("每日汇总"), {}, {}};
+        ap::Action prefix{ap::newId(), QStringLiteral("日报模板生成器"), QStringLiteral("工具"), {}, {}};
+        ap::Action descMatch{ap::newId(), QStringLiteral("通用脚本"), QStringLiteral("用于输出日报模板"), {}, {}};
+        ap::Step urlStep; urlStep.type = ap::StepType::OpenUrl; urlStep.value = QStringLiteral("https://docs.example.com/report-center");
+        ap::Action urlMatch{ap::newId(), QStringLiteral("文档入口"), QStringLiteral("入口"), {}, {urlStep}};
+
+        QVector<ap::Action> actions{descMatch, prefix, exact, urlMatch};
+        const auto rankedExact = ap::searchActionsRanked(actions, QStringLiteral("日报模板"));
+        QCOMPARE(rankedExact.size(), 3);
+        QCOMPARE(rankedExact[0]->id, exact.id);
+        QCOMPARE(rankedExact[1]->id, prefix.id);
+        QCOMPARE(rankedExact[2]->id, descMatch.id);
+
+        const auto rankedPinyin = ap::searchActionsRanked(actions, QStringLiteral("rbmb"));
+        QVERIFY(rankedPinyin.size() >= 2);
+        QCOMPARE(rankedPinyin[0]->id, exact.id);
+
+        const auto rankedUrl = ap::searchActionsRanked(actions, QStringLiteral("report-center"));
+        QCOMPARE(rankedUrl.size(), 1);
+        QCOMPARE(rankedUrl[0]->id, urlMatch.id);
+
+        const auto allOnEmpty = ap::searchActionsRanked(actions, QString());
+        QCOMPARE(allOnEmpty.size(), actions.size());
+    }
+    void automationTriggerEngineHandlesTextCommandsExtendedHotkeysAndAutoTriggers()
+    {
+        ap::AutomationTriggerConfig cfg;
+        ap::TextCommandRule tc;
+        tc.id = QStringLiteral("tc1");
+        tc.keyword = QStringLiteral(";mail");
+        tc.actionId = QStringLiteral("act-mail");
+        tc.replacementText = QStringLiteral("team@example.com");
+        tc.processFilter = QStringLiteral("notepad.exe;code.exe");
+        cfg.textCommands.append(tc);
+
+        ap::ExtendedHotkeyRule dt;
+        dt.id = QStringLiteral("hk-dt");
+        dt.kind = ap::ExtendedHotkeyKind::DoubleTap;
+        dt.key = QStringLiteral("Ctrl");
+        dt.thresholdMs = 350;
+        dt.actionId = QStringLiteral("act-double-ctrl");
+        cfg.extendedHotkeys.append(dt);
+
+        ap::ExtendedHotkeyRule hold;
+        hold.id = QStringLiteral("hk-hold");
+        hold.kind = ap::ExtendedHotkeyKind::HoldKey;
+        hold.key = QStringLiteral("CapsLock");
+        hold.thresholdMs = 400;
+        hold.actionId = QStringLiteral("act-hold-caps");
+        cfg.extendedHotkeys.append(hold);
+
+        ap::ExtendedHotkeyRule seq;
+        seq.id = QStringLiteral("hk-seq");
+        seq.kind = ap::ExtendedHotkeyKind::KeySequence;
+        seq.key = QStringLiteral("Alt");
+        seq.secondaryKey = QStringLiteral("Space");
+        seq.thresholdMs = 500;
+        seq.actionId = QStringLiteral("act-chord");
+        cfg.extendedHotkeys.append(seq);
+
+        ap::AutoTriggerRule startup{QStringLiteral("at-start"), QStringLiteral("OnStart"), ap::AutoTriggerKind::Startup, 60, {}, {}, QStringLiteral("act-start"), {}, true};
+        ap::AutoTriggerRule interval{QStringLiteral("at-int"), QStringLiteral("Every10s"), ap::AutoTriggerKind::Interval, 10, {}, {}, QStringLiteral("act-int"), {}, true};
+        ap::AutoTriggerRule daily{QStringLiteral("at-daily"), QStringLiteral("Morning"), ap::AutoTriggerKind::DailyTime, 60, QStringLiteral("09:30"), {}, QStringLiteral("act-daily"), {}, true};
+        ap::AutoTriggerRule win{QStringLiteral("at-win"), QStringLiteral("OnNotepad"), ap::AutoTriggerKind::WindowActivated, 60, {}, QStringLiteral("notepad.exe"), QStringLiteral("act-win"), {}, true};
+        ap::AutoTriggerRule clip{QStringLiteral("at-clip"), QStringLiteral("OnHttp"), ap::AutoTriggerKind::ClipboardChanged, 60, {}, QStringLiteral("https://"), QStringLiteral("act-clip"), {}, true};
+        ap::AutoTriggerRule file{QStringLiteral("at-file"), QStringLiteral("OnReport"), ap::AutoTriggerKind::FileModified, 60, {}, QStringLiteral("report.csv"), QStringLiteral("act-file"), {}, true};
+        cfg.autoTriggers = {startup, interval, daily, win, clip, file};
+
+        // Serialization round-trip
+        ap::AutomationTriggerConfig restored;
+        QString error;
+        QVERIFY2(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(cfg), restored, error), qPrintable(error));
+        QCOMPARE(restored, cfg);
+
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(restored);
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+
+        // Process filter blocks unmatched process
+        ap::TextCommandMatch match;
+        for (const QChar ch : QStringLiteral(";mail"))
+            QVERIFY(!engine.feedTypedChar(ch, QStringLiteral("calc.exe"), match));
+        engine.resetTextBuffer();
+
+        // Backspace edits buffer, then completes match
+        QVERIFY(!engine.feedTypedChar(QLatin1Char(';'), QStringLiteral("notepad.exe"), match));
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('x'), QStringLiteral("notepad.exe"), match));
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('\b'), QStringLiteral("notepad.exe"), match));
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('m'), QStringLiteral("notepad.exe"), match));
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('a'), QStringLiteral("notepad.exe"), match));
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('i'), QStringLiteral("notepad.exe"), match));
+        QVERIFY(engine.feedTypedChar(QLatin1Char('l'), QStringLiteral("notepad.exe"), match));
+        QCOMPARE(match.rule.id, QStringLiteral("tc1"));
+        QCOMPARE(match.eraseLength, 5);
+
+        // Extended hotkeys: double-tap, hold, key sequence
+        ap::ExtendedHotkeyRule hkRule;
+        QVERIFY(!engine.feedKeyTap(QStringLiteral("Ctrl"), 1000, QStringLiteral("notepad.exe"), hkRule));
+        QVERIFY(engine.feedKeyTap(QStringLiteral("Ctrl"), 1200, QStringLiteral("notepad.exe"), hkRule));
+        QCOMPARE(hkRule.id, QStringLiteral("hk-dt"));
+
+        QVERIFY(!engine.feedKeyHold(QStringLiteral("CapsLock"), 200, QStringLiteral("notepad.exe"), hkRule));
+        QVERIFY(engine.feedKeyHold(QStringLiteral("CapsLock"), 450, QStringLiteral("notepad.exe"), hkRule));
+        QCOMPARE(hkRule.id, QStringLiteral("hk-hold"));
+
+        QVERIFY(!engine.feedKeyTap(QStringLiteral("Alt"), 2000, QStringLiteral("notepad.exe"), hkRule));
+        QVERIFY(engine.feedKeyTap(QStringLiteral("Space"), 2250, QStringLiteral("notepad.exe"), hkRule));
+        QCOMPARE(hkRule.id, QStringLiteral("hk-seq"));
+
+        // Event & schedule auto triggers
+        QCOMPARE(engine.fireStartupTriggers().size(), 1);
+        QCOMPARE(engine.evaluateWindowActivated(QStringLiteral("notepad.exe"), QStringLiteral("Untitled")).size(), 1);
+        QCOMPARE(engine.evaluateWindowActivated(QStringLiteral("calc.exe"), QStringLiteral("Calculator")).size(), 0);
+        QCOMPARE(engine.evaluateClipboardChanged(QStringLiteral("https://example.com")).size(), 1);
+        QCOMPARE(engine.evaluateFileModified(QStringLiteral("C:\\work\\report.csv")).size(), 1);
+
+        const QDateTime t0(QDate(2026, 6, 1), QTime(9, 30, 0));
+        const auto fired0 = engine.evaluateScheduledTick(t0);
+        QCOMPARE(fired0.size(), 2); // interval + daily
+        // Same minute: daily must not double-fire, interval < 10s must not fire
+        QCOMPARE(engine.evaluateScheduledTick(t0.addSecs(5)).size(), 0);
+        // After 10s: interval fires again, daily still only once today
+        const auto fired10 = engine.evaluateScheduledTick(t0.addSecs(11));
+        QCOMPARE(fired10.size(), 1);
+        QCOMPARE(fired10[0].id, QStringLiteral("at-int"));
+        QVERIFY(triggered.size() >= 10);
+    }
+    void maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QString configPath = folder.filePath(QStringLiteral("config.json"));
+        const QString backupDir = folder.filePath(QStringLiteral("backups"));
+        const QString recycleDir = folder.filePath(QStringLiteral("recycle"));
+
+        auto doc = ap::starterDocument();
+        doc.actions[0].title = QStringLiteral("初始动作V1");
+        QString error;
+        ap::ActionStore store(configPath);
+        QVERIFY2(store.save(doc, error), qPrintable(error));
+
+        // 1. BackupManager: create, prune maxKeep=2, modify config, restore + .pre-restore.bak
+        QString b1, b2, b3;
+        QVERIFY2(ap::BackupManager::createBackup(configPath, backupDir, QStringLiteral("v1"), b1, error, 2), qPrintable(error));
+        QTest::qWait(15);
+        doc.actions[0].title = QStringLiteral("修改动作V2");
+        QVERIFY(store.save(doc, error));
+        QVERIFY2(ap::BackupManager::createBackup(configPath, backupDir, QStringLiteral("v2"), b2, error, 2), qPrintable(error));
+        QTest::qWait(15);
+        QVERIFY2(ap::BackupManager::createBackup(configPath, backupDir, QStringLiteral("v3"), b3, error, 2), qPrintable(error));
+        const auto backups = ap::BackupManager::listBackups(backupDir);
+        QCOMPARE(backups.size(), 2);
+        QVERIFY(!backups[0].sha256.isEmpty());
+
+        doc.actions[0].title = QStringLiteral("待覆盖V4");
+        QVERIFY(store.save(doc, error));
+        QVERIFY2(ap::BackupManager::restoreBackup(b2, configPath, error), qPrintable(error));
+        QVERIFY(QFileInfo::exists(configPath + QStringLiteral(".pre-restore.bak")));
+        ap::Document restoredDoc;
+        QVERIFY(store.load(restoredDoc, error));
+        QCOMPARE(restoredDoc.actions[0].title, QStringLiteral("修改动作V2"));
+
+        // 2. ActionRecycleBin: move, list, restore with ID collision rename, purgeAll
+        const ap::Action victim = restoredDoc.actions[0];
+        QString trashFile;
+        QVERIFY2(ap::ActionRecycleBin::moveToRecycleBin(recycleDir, victim, QStringLiteral("page-1"), trashFile, error), qPrintable(error));
+        const auto recycled = ap::ActionRecycleBin::listRecycled(recycleDir);
+        QCOMPARE(recycled.size(), 1);
+        QCOMPARE(recycled[0].action.title, victim.title);
+        QString restoredId;
+        QVERIFY2(ap::ActionRecycleBin::restoreRecycled(trashFile, restoredDoc, restoredId, error), qPrintable(error));
+        QVERIFY(!restoredId.isEmpty());
+        QVERIFY(restoredId != victim.id); // original ID still exists in restoredDoc
+        QVERIFY(ap::findAction(restoredDoc, restoredId) != nullptr);
+        QVERIFY2(ap::ActionRecycleBin::moveToRecycleBin(recycleDir, victim, QStringLiteral("page-1"), trashFile, error), qPrintable(error));
+        QVERIFY2(ap::ActionRecycleBin::purgeAll(recycleDir, error), qPrintable(error));
+        QCOMPARE(ap::ActionRecycleBin::listRecycled(recycleDir).size(), 0);
+
+        // 3. ActionPackageManager: export, tamper rejection, Rename / Skip / Overwrite policies
+        const QString pkgPath = folder.filePath(QStringLiteral("bundle.apkg.json"));
+        ap::ActionPackageMeta meta{QStringLiteral("效率包"), QStringLiteral("ActionPanel"), QStringLiteral("1.2.0"), QStringLiteral("测试导出")};
+        QVector<ap::Action> toExport{restoredDoc.actions[0]};
+        toExport[0].title = QStringLiteral("包内动作");
+        QVERIFY2(ap::ActionPackageManager::exportPackage(toExport, pkgPath, meta, error), qPrintable(error));
+
+        // Tamper test
+        const QString tamperedPath = folder.filePath(QStringLiteral("tampered.apkg.json"));
+        {
+            QFile src(pkgPath); QVERIFY(src.open(QIODevice::ReadOnly));
+            QByteArray raw = src.readAll();
+            raw.replace("包内动作", "篡改动作");
+            QFile dst(tamperedPath); QVERIFY(dst.open(QIODevice::WriteOnly));
+            dst.write(raw);
+        }
+        QStringList importedIds;
+        QVERIFY(!ap::ActionPackageManager::importPackage(tamperedPath, restoredDoc, ap::PackageConflictPolicy::Rename, importedIds, nullptr, error));
+
+        // Valid import: Skip
+        ap::ActionPackageMeta parsedMeta;
+        QVERIFY2(ap::ActionPackageManager::importPackage(pkgPath, restoredDoc, ap::PackageConflictPolicy::Skip, importedIds, &parsedMeta, error), qPrintable(error));
+        QCOMPARE(parsedMeta.name, QStringLiteral("效率包"));
+        QCOMPARE(importedIds.size(), 0);
+
+        // Valid import: Rename
+        QVERIFY2(ap::ActionPackageManager::importPackage(pkgPath, restoredDoc, ap::PackageConflictPolicy::Rename, importedIds, nullptr, error), qPrintable(error));
+        QCOMPARE(importedIds.size(), 1);
+        QVERIFY(importedIds[0] != toExport[0].id);
+        QVERIFY(ap::findAction(restoredDoc, importedIds[0])->title.startsWith(QStringLiteral("包内动作")));
+
+        // Valid import: Overwrite
+        QVERIFY2(ap::ActionPackageManager::importPackage(pkgPath, restoredDoc, ap::PackageConflictPolicy::Overwrite, importedIds, nullptr, error), qPrintable(error));
+        QCOMPARE(importedIds.size(), 1);
+        QCOMPARE(importedIds[0], toExport[0].id);
+        QCOMPARE(ap::findAction(restoredDoc, toExport[0].id)->title, QStringLiteral("包内动作"));
+
+        // 4. StartupManager: isolated registry key round-trip + cleanup
+        const QString testSubKey = QStringLiteral("Software\\ActionPanel\\UnitTestStartup");
+        const QString testApp = QStringLiteral("ActionPanelUnitTest");
+        QVERIFY2(ap::StartupManager::setAutoStartEnabled(testApp, QStringLiteral("C:\\ActionPanel\\ActionPanel.exe"), true, error, testSubKey), qPrintable(error));
+        QVERIFY(ap::StartupManager::isAutoStartEnabled(testApp, testSubKey));
+        QVERIFY2(ap::StartupManager::setAutoStartEnabled(testApp, QStringLiteral("C:\\ActionPanel\\ActionPanel.exe"), false, error, testSubKey), qPrintable(error));
+        QVERIFY(!ap::StartupManager::isAutoStartEnabled(testApp, testSubKey));
+        RegDeleteKeyW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(testSubKey.utf16()));
+    }
+};
+
+QTEST_MAIN(CoreTests)
+#include "core_tests.moc"

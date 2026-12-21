@@ -1,0 +1,553 @@
+#include "palettewindow.h"
+#include "panelappearance.h"
+#include "actionicon.h"
+#include "platform.h"
+#include "actionslotdrag.h"
+#include "actionclipboard.h"
+#include "pinyinsearch.h"
+#include <QKeyEvent>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QCursor>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QGridLayout>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPointer>
+#include <QShowEvent>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+#include <algorithm>
+#include <functional>
+
+namespace ap {
+namespace {
+void clearLayout(QLayout* layout)
+{
+    while (auto* item = layout->takeAt(0)) {
+        if (item->widget()) { item->widget()->hide(); item->widget()->deleteLater(); }
+        if (item->layout()) clearLayout(item->layout());
+        delete item;
+    }
+}
+class Tile : public QPushButton {
+public:
+    QString symbol, caption, pageId;
+    int slot = -1;
+    bool empty = false;
+    PanelSettings appearance;
+    QImage image;
+    ActionAdornment adornment;
+    void setAdornment(const ActionAdornment& value)
+    {
+        adornment=value;setProperty("badgeText",value.text);setProperty("badgeIcon",value.icon);
+        setAccessibleDescription(value.text.isEmpty()?QString():QStringLiteral("徽标：%1").arg(value.text));
+        hideZoom();update();QTimer::singleShot(0,this,[this]{showZoom();});
+    }
+    explicit Tile(QWidget* parent = nullptr) : QPushButton(parent)
+    {
+        setFixedSize(76, 70); setAcceptDrops(true); setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setStyleSheet(QStringLiteral("QPushButton { background:transparent; border:0; padding:0; border-radius:0; }"));
+    }
+    ~Tile() override { delete zoom_.data(); }
+protected:
+    void enterEvent(QEnterEvent* event) override
+    {
+        QPushButton::enterEvent(event);QTimer::singleShot(0,this,[this]{showZoom();});
+    }
+    void leaveEvent(QEvent* event) override { hideZoom();QPushButton::leaveEvent(event); }
+    void hideEvent(QHideEvent* event) override { hideZoom();QPushButton::hideEvent(event); }
+    void changeEvent(QEvent* event) override
+    {
+        if(event->type()==QEvent::EnabledChange){hideZoom();if(isEnabled())QTimer::singleShot(0,this,[this]{showZoom();});}QPushButton::changeEvent(event);
+    }
+    void resizeEvent(QResizeEvent* event) override { hideZoom();QPushButton::resizeEvent(event);QTimer::singleShot(0,this,[this]{showZoom();}); }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath shape;shape.addRoundedRect(QRectF(rect()),appearance.cornerRadius,appearance.cornerRadius);p.setClipPath(shape);
+        p.fillPath(shape,QColor(empty?appearance.emptyButtonColor:appearance.buttonColor));
+        if(!empty&&appearance.buttonSpacing==0&&appearance.cornerRadius==0){p.setPen(QColor(0,0,0,12));p.drawLine(width()-1,0,width()-1,height()-1);p.drawLine(0,height()-1,width()-1,height()-1);}
+        if (underMouse() || isDown()) {
+            QColor hover(empty?appearance.emptyHoverColor:appearance.hoverColor);if(isDown())hover=hover.darker(110);p.fillPath(shape,hover);
+        }
+        if(hasFocus()){QPen pen(QColor(appearance.toolbarTextColor));pen.setStyle(Qt::DotLine);p.setPen(pen);p.setBrush(Qt::NoBrush);p.drawRoundedRect(rect().adjusted(2,2,-3,-3),appearance.cornerRadius,appearance.cornerRadius);}
+        if (empty && !underMouse()) return;
+        p.setOpacity(isEnabled() ? 1.0 : 0.4);
+        p.setPen(QColor(appearance.iconColor));
+        QFont iconFont("Segoe UI Symbol", empty ? 19 : 23); p.setFont(iconFont);
+        const bool hideName=appearance.hideNames&&(!symbol.isEmpty()||!image.isNull())&&!empty;
+        const int iconHeight=hideName?height()-8:std::max(28,height()-34);
+        const QRect iconRect(0,4,width(),iconHeight);const auto glyph=empty?QStringLiteral("＋"):symbol;
+        if(!empty&&!image.isNull()){
+            const int side=std::max(1,std::min({32,iconRect.width()-8,iconRect.height()-4}));const QSize scaled=image.size().scaled(side,side,Qt::KeepAspectRatio);
+            const QRect target(iconRect.center().x()-scaled.width()/2,iconRect.center().y()-scaled.height()/2,scaled.width(),scaled.height());
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            if(appearance.iconShadow){auto shadow=image.convertToFormat(QImage::Format_ARGB32_Premultiplied);QPainter tint(&shadow);tint.setCompositionMode(QPainter::CompositionMode_SourceIn);tint.fillRect(shadow.rect(),QColor(0,0,0,65));tint.end();p.drawImage(target.translated(1,2),shadow);}
+            p.drawImage(target,image);
+        }else{
+            if(appearance.iconShadow&&!empty){p.setPen(QColor(0,0,0,65));p.drawText(iconRect.translated(1,2),Qt::AlignCenter,glyph);p.setPen(QColor(appearance.iconColor));}
+            p.drawText(iconRect,Qt::AlignCenter,glyph);
+        }
+        if(!empty){
+            const int side=std::min({18,width()/3,height()/3});
+            if(!adornment.icon.isEmpty())p.drawImage(QRect(2,2,side,side),badgeIcon(adornment.icon,qRound(side*devicePixelRatioF())));
+            if(!adornment.text.isEmpty()){
+                QFont badgeFont=QApplication::font();badgeFont.setPixelSize(10);badgeFont.setBold(true);p.setFont(badgeFont);
+                const int badgeWidth=std::clamp(p.fontMetrics().horizontalAdvance(adornment.text)+6,14,std::max(14,width()/2));
+                const QRect badge(width()-badgeWidth-2,2,badgeWidth,15);p.setPen(Qt::NoPen);p.setBrush(QColor(adornment.background));p.drawRoundedRect(badge,3,3);
+                p.setPen(QColor(adornment.foreground));p.drawText(badge.adjusted(2,0,-2,0),Qt::AlignCenter,p.fontMetrics().elidedText(adornment.text,Qt::ElideRight,badgeWidth-4));
+            }
+        }
+        if(hideName)return;
+        QFont textFont=QApplication::font();QStringList families;for(const auto& family:{appearance.fontFamily,appearance.fontFamily2})if(!family.trimmed().isEmpty())families.append(family);
+        if(!families.isEmpty())textFont.setFamilies(families);textFont.setPixelSize(appearance.fontSize);textFont.setWeight(static_cast<QFont::Weight>(appearance.fontWeight));
+        const auto label = empty ? QStringLiteral("添加动作") : caption;
+        if(appearance.shrinkText)while(textFont.pixelSize()>9&&QFontMetrics(textFont).horizontalAdvance(label)>width()-6)textFont.setPixelSize(textFont.pixelSize()-1);
+        p.setFont(textFont);p.setPen(QColor(appearance.textColor));
+        p.drawText(QRect(3,height()-28,width()-6,26), Qt::AlignHCenter | Qt::AlignTop, p.fontMetrics().elidedText(label, Qt::ElideRight, width()-6));
+    }
+    void mousePressEvent(QMouseEvent* event) override { hideZoom();QPushButton::mousePressEvent(event); }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        QPushButton::mouseReleaseEvent(event);QTimer::singleShot(0,this,[this]{showZoom();});
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        QPushButton::mouseMoveEvent(event);
+        if(event->buttons()==Qt::NoButton)showZoom();
+    }
+private:
+    void hideZoom() { if(zoom_)zoom_->hide(); }
+    void showZoom()
+    {
+        if(!appearance.hoverZoom||empty||!isEnabled()||!underMouse()||isDown()||!isVisible()||!parentWidget())return;
+        if(!zoom_){zoom_=new QLabel(parentWidget());zoom_->setObjectName("hoverZoomPreview");zoom_->setAttribute(Qt::WA_TransparentForMouseEvents);zoom_->setFocusPolicy(Qt::NoFocus);zoom_->setScaledContents(true);}
+        // A mouse-transparent preview preserves the original hit area and layout during zoom.
+        const QSize enlarged=QSize(qRound(width()*1.12),qRound(height()*1.12)).boundedTo(parentWidget()->size());
+        QRect target(geometry().center()-QPoint(enlarged.width()/2,enlarged.height()/2),enlarged);
+        target.moveLeft(std::clamp(target.left(),0,std::max(0,parentWidget()->width()-target.width())));
+        target.moveTop(std::clamp(target.top(),0,std::max(0,parentWidget()->height()-target.height())));
+        zoom_->setPixmap(grab());zoom_->setGeometry(target);zoom_->raise();zoom_->show();
+    }
+    QPointer<QLabel> zoom_;
+};
+QPushButton* tool(const QString& text, const QString& tip, const char* name, QHBoxLayout* layout)
+{
+    auto* b = new QPushButton(text); b->setObjectName(name); b->setProperty("panelTool", true);
+    b->setFixedSize(26,24); b->setToolTip(tip); b->setAccessibleName(tip); layout->addWidget(b); return b;
+}
+}
+
+PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::FramelessWindowHint)
+{
+    setObjectName("palette"); setWindowTitle(QStringLiteral("ActionPanel"));
+    setAttribute(Qt::WA_TranslucentBackground);
+    setFixedSize(308, 620);
+    setStyleSheet(QStringLiteral(R"(
+        QDialog#palette { background: #cecece; border: 1px solid #acacac; }
+        QDialog#palette QPushButton[panelTool="true"] { background: transparent; border: 0; border-radius: 2px; padding: 0; color: #666666; font-size: 13px; }
+        QDialog#palette QPushButton[panelTool="true"]:hover { background: #e5eff6; }
+        QDialog#palette QPushButton[panelTool="true"]:checked { background: #8fb7d4; }
+        QDialog#palette QPushButton#contextTitle { text-align: left; font-size: 11px; }
+        QDialog#palette QPushButton#pageDot { padding: 0; border: 0; background: transparent; color: #aaaaaa; font-size: 7px; }
+        QDialog#palette QPushButton#pageDot:checked { color: #666666; }
+        QDialog#palette QPushButton#sceneHint { text-align:left; font-size:11px; }
+        QDialog#palette QLabel { color: #35516b; font-size: 11px; }
+        QDialog#palette QLineEdit { border: 1px solid #a3bed2; border-radius: 2px; background: #edf5fa; padding: 4px; }
+        QDialog#palette QScrollArea { background: transparent; border: 0; }
+        QDialog#palette QWidget#searchContent { background: transparent; }
+    )"));
+    baseStyle_=styleSheet();
+    auto* root = new QVBoxLayout(this); root->setContentsMargins(1,1,1,1); root->setSpacing(0);
+    auto* headerWidget = new QWidget; headerWidget->setObjectName("panelHeader"); headerWidget->installEventFilter(this);
+    auto* header = new QHBoxLayout(headerWidget); header->setContentsMargins(0,0,0,0); header->setSpacing(1);
+    headerWidget->setFixedHeight(30);
+    auto* brand = new QLabel("ActionPanel"); brand->setAttribute(Qt::WA_TransparentForMouseEvents);
+    header->addWidget(brand);
+    connect(tool(QStringLiteral("⚙"),QStringLiteral("设置"),"panelSettings",header), &QPushButton::clicked, this, &PaletteWindow::settingsRequested);
+    connect(tool(QStringLiteral("?"),QStringLiteral("使用与配置教程"),"panelGuide",header), &QPushButton::clicked, this, &PaletteWindow::guideRequested);
+    auto* more = tool(QStringLiteral("⋯"),QStringLiteral("主菜单"),"panelMenu",header);
+    connect(more, &QPushButton::clicked, this, [this,more] {
+        QMenu menu(this);
+        menu.addAction(QStringLiteral("📖 使用与配置指南"),this,&PaletteWindow::guideRequested);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested);
+        menu.addAction(QStringLiteral("动作编辑器"),this,&PaletteWindow::editRequested);
+        menu.addAction(QStringLiteral("设置"),this,&PaletteWindow::settingsRequested);
+        menu.addSeparator(); menu.addAction(QStringLiteral("退出 ActionPanel"),this,&PaletteWindow::quitRequested);
+        menu.exec(more->mapToGlobal(QPoint(0,more->height())));
+    });
+    header->addStretch();
+    auto* pin = tool(QStringLiteral("◇"),QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
+    connect(pin,&QPushButton::toggled,this,[this](bool on){
+        pinned_=on; const bool visible=isVisible(); setWindowFlag(Qt::WindowStaysOnTopHint,on);
+        if(visible){show();raise();activateWindow();}
+    });
+    connect(tool(QStringLiteral("×"),QStringLiteral("关闭面板"),"closePanel",header),&QPushButton::clicked,this,&QWidget::hide);
+    root->addWidget(headerWidget);
+    search_ = new QLineEdit; search_->setObjectName("actionSearch"); search_->setPlaceholderText(QStringLiteral("搜索全部动作…"));
+    search_->setClearButtonEnabled(true); search_->hide(); root->addWidget(search_);
+    connect(search_,&QLineEdit::textChanged,this,&PaletteWindow::rebuild);
+    auto region = [this,root](bool global) {
+        auto* widget = new QWidget; widget->setObjectName(global ? "globalRegion" : "contextRegion"); widget->installEventFilter(this);
+        auto* layout = new QVBoxLayout(widget); layout->setContentsMargins(0,0,0,0); layout->setSpacing(0);
+        auto* grid = new QGridLayout; grid->setContentsMargins(0,0,0,0); grid->setSpacing(0);grid->setAlignment(Qt::AlignTop|Qt::AlignHCenter);layout->addLayout(grid);
+        if (global) { globalRegion_=widget; globalGrid_=grid; }
+        else { contextRegion_=widget; contextGrid_=grid;layout->addStretch(); }
+        root->addWidget(widget,global?0:1);
+    };
+    region(true);
+    waist_ = new QWidget; waist_->setObjectName("panelWaist"); waist_->installEventFilter(this);
+    auto* waist = new QHBoxLayout(waist_); waist->setContentsMargins(0,0,0,0); waist->setSpacing(1);
+    waist_->setFixedHeight(28);
+    contextTitle_=tool(QStringLiteral("通用"),QStringLiteral("场景与动作管理"),"contextTitle",waist);
+    contextTitle_->setFixedWidth(190); connect(contextTitle_,&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    auto* pageIndicators=new QWidget;pageIndicators->setObjectName("pageIndicators");auto* indicatorLayout=new QVBoxLayout(pageIndicators);indicatorLayout->setContentsMargins(0,1,0,1);indicatorLayout->setSpacing(0);
+    globalDots_=new QHBoxLayout;globalDots_->setSpacing(1);contextDots_=new QHBoxLayout;contextDots_->setSpacing(1);indicatorLayout->addLayout(globalDots_);indicatorLayout->addLayout(contextDots_);waist->addWidget(pageIndicators,1);
+    connect(tool(QStringLiteral("⌕"),QStringLiteral("搜索动作"),"searchToggle",waist),&QPushButton::clicked,this,[this] {
+        search_->setVisible(!search_->isVisible()); search_->clear(); if(search_->isVisible()) search_->setFocus(); rebuild();
+    });
+    lock_=tool(QStringLiteral("♧"),QStringLiteral("锁定当前场景；右键选择场景"),"lockContext",waist); lock_->setCheckable(true);
+    connect(lock_,&QPushButton::toggled,this,[this](bool on){ locked_=on; if(!on) setContext(process_,surface_); });
+    lock_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(lock_,&QPushButton::customContextMenuRequested,this,[this](const QPoint& point) {
+        QMenu menu(this);
+        for(const auto& profile:document_.profiles) if(profile.id!="global") {
+            auto* a=menu.addAction(profile.title); a->setCheckable(true); a->setChecked(profile.id==contextId_);
+            connect(a,&QAction::triggered,this,[this,id=profile.id] { lock_->setChecked(true); selectContext(id); });
+        }
+        menu.exec(lock_->mapToGlobal(point));
+    });
+    connect(tool(QStringLiteral("⚒"),QStringLiteral("场景与动作管理"),"panelTools",waist),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    root->addWidget(waist_); region(false);
+    auto* scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* searchContent=new QWidget; searchContent->setObjectName("searchContent");
+    searchGrid_=new QGridLayout(searchContent); searchGrid_->setContentsMargins(0,0,0,0); searchGrid_->setSpacing(0);
+    searchGrid_->setAlignment(Qt::AlignTop); scroll->setWidget(searchContent); searchScroll_=scroll; root->addWidget(scroll,1); scroll->hide();
+    scroll->viewport()->installEventFilter(this);
+    footer_=new QWidget;footer_->setObjectName("panelFooter");footer_->setFixedHeight(24);auto* footer=new QHBoxLayout(footer_);footer->setContentsMargins(3,0,0,0);footer->setSpacing(0);
+    sceneHint_=tool({},QStringLiteral("场景与动作管理"),"sceneHint",footer);sceneHint_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);sceneHint_->setMinimumWidth(0);sceneHint_->setMaximumWidth(QWIDGETSIZE_MAX);footer->setStretch(0,1);
+    connect(sceneHint_,&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    connect(tool(QStringLiteral("▱"),QStringLiteral("场景与动作管理"),"footerManage",footer),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    connect(tool(QStringLiteral("⚙"),QStringLiteral("设置"),"footerSettings",footer),&QPushButton::clicked,this,&PaletteWindow::settingsRequested);root->addWidget(footer_);
+    status_=new QLabel(this); status_->setObjectName("panelStatus"); status_->setWordWrap(true); status_->hide();
+    cancel_=new QPushButton(QStringLiteral("取消运行")); cancel_->setObjectName("cancelRun"); cancel_->hide(); root->addWidget(cancel_);
+    connect(cancel_,&QPushButton::clicked,this,&PaletteWindow::cancelRequested);
+    auto shortcut=[this](QKeyCombination key,auto function){ auto* s=new QShortcut(QKeySequence(key),this); connect(s,&QShortcut::activated,this,function); };
+    shortcut(Qt::Key_Escape,[this]{ if(search_->isVisible()){ search_->clear(); search_->hide(); rebuild(); } else hide(); });
+    shortcut(Qt::Key_Up,[this]{ if(!search_->isVisible()) turnPage(true,-1); });
+    shortcut(Qt::Key_Down,[this]{ if(!search_->isVisible()) turnPage(true,1); });
+    shortcut(Qt::Key_Left,[this]{ if(!search_->isVisible()) turnPage(false,-1); });
+    shortcut(Qt::Key_Right,[this]{ if(!search_->isVisible()) turnPage(false,1); });
+    shortcut(Qt::CTRL | Qt::Key_F,[this]{ showSearch(); });
+}
+
+void PaletteWindow::setDocument(const Document& doc)
+{
+    document_=doc; initializeLayout(document_);
+    applyAppearance();
+    if(!temporaryPage_.isEmpty() && !findPage(document_,temporaryPage_))temporaryPage_.clear();
+    if(!findProfile(document_,contextId_)) contextId_="generic";
+    if(!locked_) contextId_=profileForContext(document_,process_,surface_);
+    rebuild();
+}
+void PaletteWindow::setAdornments(const QMap<QString,ActionAdornment>& adornments)
+{
+    adornments_=adornments;for(auto* button:findChildren<QPushButton*>("tile"))if(auto* tile=dynamic_cast<Tile*>(button))tile->setAdornment(adornments_.value(tile->property("actionId").toString()));
+}
+void PaletteWindow::setAdornment(const QString& id,const ActionAdornment& adornment)
+{
+    adornments_.insert(id,adornment);for(auto* button:findChildren<QPushButton*>("tile"))if(button->property("actionId").toString()==id)
+        if(auto* tile=dynamic_cast<Tile*>(button))tile->setAdornment(adornment);
+}
+void PaletteWindow::applyAppearance()
+{
+    const auto& settings=document_.panel;
+    const int gap=settings.buttonSpacing,frame=settings.frameWidth;
+    setFixedSize(settings.tileWidth*4+gap*3+frame*2,settings.tileHeight*7+gap*5+84+frame*2+(busy_?36:0));
+    layout()->setContentsMargins(frame,frame,frame,frame);globalGrid_->setSpacing(gap);contextGrid_->setSpacing(gap);searchGrid_->setSpacing(gap);
+    contextTitle_->setFixedWidth(std::max(30,(width()-110)/3));setWindowOpacity(settings.opacity/100.0);
+    globalRegion_->setFixedHeight(settings.tileHeight*3+gap*2);contextRegion_->setMinimumHeight(settings.tileHeight*4+gap*3);
+    const auto css=[](const QString& color){const QColor c(color);return QString("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha());};
+    setStyleSheet(baseStyle_+QStringLiteral("QDialog#palette { background:transparent; border:0; } QDialog#palette QLabel, QDialog#palette QPushButton[panelTool=\"true\"] { color:%1; } QDialog#palette QWidget#panelHeader,QDialog#palette QWidget#panelWaist,QDialog#palette QWidget#panelFooter { background:%2; }")
+        .arg(css(settings.toolbarTextColor),css(settings.toolbarColor)));
+    const QFileInfo imageFile(settings.backgroundImage);const auto modified=imageFile.lastModified();
+    if(backgroundImagePath_!=settings.backgroundImage||backgroundImageModified_!=modified){
+        backgroundImagePath_=settings.backgroundImage;backgroundImageModified_=modified;backgroundImage_=loadPanelBackground(settings.backgroundImage);
+    }if(isVisible())applyGlass();update();
+}
+void PaletteWindow::applyGlass()
+{
+    if(QGuiApplication::platformName()!=QStringLiteral("windows")){setProperty("glassActive",false);return;}
+    QString error;
+    if(!document_.panel.glass||!isVisible()){platform::destroyGlassBackdrop(glassWindow_);glassWindow_=0;}
+    else if(!glassWindow_)glassWindow_=platform::createGlassBackdrop(static_cast<platform::Window>(winId()),error);
+    else platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));
+    setProperty("glassActive",glassWindow_!=0);setProperty("glassWindowId",QVariant::fromValue<qulonglong>(glassWindow_));setProperty("glassError",error);
+}
+PaletteWindow::~PaletteWindow(){platform::destroyGlassBackdrop(glassWindow_);}
+void PaletteWindow::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);applyGlass();QTimer::singleShot(0,this,[this]{applyGlass();});
+}
+void PaletteWindow::hideEvent(QHideEvent* event){QDialog::hideEvent(event);platform::destroyGlassBackdrop(glassWindow_);glassWindow_=0;setProperty("glassActive",false);setProperty("glassWindowId",0);}
+void PaletteWindow::moveEvent(QMoveEvent* event){QDialog::moveEvent(event);if(glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));}
+void PaletteWindow::resizeEvent(QResizeEvent* event){QDialog::resizeEvent(event);if(glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));}
+void PaletteWindow::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);painter.setCompositionMode(QPainter::CompositionMode_Source);painter.fillRect(rect(),Qt::transparent);painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    const auto& settings=document_.panel;
+    if(!backgroundImage_.isNull()&&settings.backgroundImageOpacity>0){
+        const QSizeF scaled=backgroundImage_.size().scaled(size(),Qt::KeepAspectRatioByExpanding);
+        const QRectF target((width()-scaled.width())/2,(height()-scaled.height())/2,scaled.width(),scaled.height());
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.setOpacity(settings.backgroundImageOpacity/100.0);painter.drawImage(target,backgroundImage_);painter.setOpacity(1);
+    }
+    painter.fillRect(rect(),QColor(settings.backgroundColor));
+    if(settings.frameWidth>0){painter.setPen(QPen(QColor("#acacac"),settings.frameWidth));const qreal inset=settings.frameWidth/2.0;painter.drawRect(QRectF(rect()).adjusted(inset,inset,-inset,-inset));}
+}
+void PaletteWindow::setContext(const QString& process,const QString& surface)
+{
+    process_=process; surface_=surface;
+    if(!temporaryPage_.isEmpty())return;
+    if(!locked_) selectContext(profileForContext(document_,process,surface));
+}
+void PaletteWindow::selectContext(const QString& id,bool firstPage)
+{
+    if(id=="global" || !findProfile(document_,id)) return;
+    temporaryPage_.clear();
+    if(firstPage)pageIndex_[id]=0;
+    contextId_=id; rebuild();
+}
+bool PaletteWindow::loadPage(const QString& id,QString& error)
+{
+    if(!findPage(document_,id)){error=QStringLiteral("动作页不存在：%1").arg(id);return false;}
+    temporaryPage_=id;present();error.clear();return true;
+}
+void PaletteWindow::buildRegion(bool global)
+{
+    auto* grid=global ? globalGrid_ : contextGrid_; auto* dots=global ? globalDots_ : contextDots_;
+    clearLayout(grid); clearLayout(dots);
+    const auto id=global ? QStringLiteral("global") : contextId_;
+    const auto* profile=findProfile(document_,id); if(!profile) return;
+    const auto ids=(!global && !temporaryPage_.isEmpty()) ? QStringList{temporaryPage_} : profile->pageIds;
+    const int count=static_cast<int>(ids.size());
+    auto& index=pageIndex_[id]; index=std::clamp(index,0,std::max(0,count-1));
+    const auto* page=count ? findPage(document_,ids[index]) : nullptr;
+    for(int i=0;i<(global?GlobalSlots:PageSlots);++i){
+        auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(document_.panel.tileWidth,document_.panel.tileHeight);const auto* action=page ? findAction(document_,page->actionIds[i]) : nullptr;
+        tile->setObjectName(action ? "tile" : "emptySlot"); tile->empty=!action; tile->slot=i; tile->pageId=page ? page->id : QString();
+        tile->setProperty("region",global ? "global" : "context"); tile->setProperty("slot",i); tile->setProperty("pageId",tile->pageId);
+        tile->installEventFilter(this);
+        if(action){
+            tile->symbol=action->icon;tile->image=loadActionIcon(action->iconFile); tile->caption=action->title; tile->setProperty("actionId",action->id);
+            tile->setAccessibleName(action->title); tile->setToolTip(action->title+'\n'+action->description);
+            tile->setAdornment(adornments_.value(action->id));
+            tile->setEnabled(!busy_); connect(tile,&QPushButton::clicked,this,[this,actionId=action->id]{activateAction(actionId);});
+        }else{
+            tile->setAccessibleName(QStringLiteral("%1空槽位 %2").arg(profile->title).arg(i+1));
+            connect(tile,&QPushButton::clicked,this,[this,pageId=tile->pageId,i,global]{
+                if(pageId.isEmpty()) pageMenu(global,QCursor::pos());
+                else if(QApplication::keyboardModifiers()&Qt::ShiftModifier)emit newActionRequested(pageId,i);
+                else slotMenu(pageId,i,QCursor::pos());
+            });
+        }
+        const auto pageId=tile->pageId;
+        tile->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(tile,&QPushButton::customContextMenuRequested,this,[this,tile,pageId,i,global](const QPoint& p){
+            if(pageId.isEmpty()) pageMenu(global,tile->mapToGlobal(p)); else slotMenu(pageId,i,tile->mapToGlobal(p));
+        });
+        ActionSlotDrag::attach(tile,pageId,i,[this]()->const Document&{return document_;},[this](Document next){document_=std::move(next);commit();},true,[this]{return !busy_;});
+        grid->addWidget(tile,i/4,i%4);
+    }
+    dots->addStretch();
+    for(int i=0;count>1&&i<count;++i){
+        auto* dot=new QPushButton(QStringLiteral("●")); dot->setObjectName("pageDot"); dot->setFixedSize(10,10); dot->setCheckable(true); dot->setChecked(i==index);
+        dot->setProperty("region",global ? "global" : "context"); dot->installEventFilter(this);
+        dot->setToolTip(findPage(document_,ids[i])->title); dot->setAccessibleName(QStringLiteral("%1第 %2 页").arg(profile->title).arg(i+1));
+        connect(dot,&QPushButton::clicked,this,[this,id,i]{pageIndex_[id]=i;rebuild();}); dots->addWidget(dot);
+        dot->setContextMenuPolicy(Qt::CustomContextMenu); connect(dot,&QPushButton::customContextMenuRequested,this,[this,global,dot](const QPoint& p){pageMenu(global,dot->mapToGlobal(p));});
+    }
+    dots->addStretch();
+}
+void PaletteWindow::rebuild()
+{
+    buildRegion(true); buildRegion(false);
+    if(const auto* profile=findProfile(document_,contextId_)){
+        const auto* activePage=profile->pageIds.isEmpty()?nullptr:findPage(document_,profile->pageIds[pageIndex_[contextId_]]);
+        auto title=activePage?activePage->title:QString();
+        if(const auto* page=findPage(document_,temporaryPage_))title=page->title+QStringLiteral(" · 临时");
+        contextTitle_->setText(title);
+        const auto name=process_.isEmpty()?QStringLiteral("当前程序"):process_;
+        const bool offerScene=contextId_=="generic"&&!process_.isEmpty();
+        const auto hint=offerScene?QStringLiteral("为“%1”添加场景设置？").arg(name):profile->title;
+        sceneHint_->setText(QFontMetrics(sceneHint_->font()).elidedText(hint,Qt::ElideRight,width()-64));sceneHint_->setToolTip(hint);
+    }
+    const bool searching=!search_->isHidden();
+    globalRegion_->setVisible(!searching); contextRegion_->setVisible(!searching); searchScroll_->setVisible(searching);
+    clearLayout(searchGrid_);
+    if(searching){
+        int i=0; const auto query=search_->text().trimmed();
+        const auto ranked=searchActionsRanked(document_.actions,query);
+        for(const auto* actionPtr:ranked){
+            const auto& action=*actionPtr;
+            const int searchWidth=std::min(document_.panel.tileWidth,std::max(1,(qobject_cast<QScrollArea*>(searchScroll_)->viewport()->width()-3*document_.panel.buttonSpacing)/4));
+            auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(searchWidth,document_.panel.tileHeight);tile->setObjectName("tile"); tile->symbol=action.icon;tile->image=loadActionIcon(action.iconFile); tile->caption=action.title;
+            tile->setProperty("actionId",action.id); tile->setAccessibleName(action.title); tile->setToolTip(action.description); tile->setEnabled(!busy_);
+            tile->setAdornment(adornments_.value(action.id));
+            tile->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(tile,&QPushButton::customContextMenuRequested,this,[this,tile,id=action.id](const QPoint& point){QMenu menu(this);actionMenu(menu,id);menu.exec(tile->mapToGlobal(point));});
+            connect(tile,&QPushButton::clicked,this,[this,id=action.id]{activateAction(id);}); searchGrid_->addWidget(tile,i/4,i%4); ++i;
+        }
+        if(!i) searchGrid_->addWidget(new QLabel(QStringLiteral("没有匹配的动作")),0,0,1,4);
+    }
+}
+void PaletteWindow::activateAction(const QString& id)
+{
+    if(busy_||!findAction(document_,id))return;
+    if(platform::rightShiftPressed())emit debugRunRequested(id);
+    else if(QApplication::keyboardModifiers()&Qt::ShiftModifier)emit editActionRequested(id);
+    else emit runRequested(id);
+}
+void PaletteWindow::turnPage(bool global,int delta)
+{
+    if(!global && !temporaryPage_.isEmpty()){temporaryPage_.clear();rebuild();return;}
+    const auto id=global ? QStringLiteral("global") : contextId_; const auto* profile=findProfile(document_,id);
+    if(!profile || profile->pageIds.size()<2) return;
+    const int count=static_cast<int>(profile->pageIds.size()); pageIndex_[id]=(pageIndex_[id]+delta+count)%count; rebuild();
+}
+void PaletteWindow::actionMenu(QMenu& menu,const QString& id)
+{
+    if(!findAction(document_,id))return;
+        menu.addAction(QStringLiteral("运行"),this,[this,id]{emit runRequested(id);});
+        menu.addAction(QStringLiteral("调试运行"),this,[this,id]{emit debugRunRequested(id);});
+        auto* autoDebug=menu.addAction(QStringLiteral("自动调试"),this,[this,id]{emit autoDebugRequested(id);});
+        autoDebug->setCheckable(true);autoDebug->setChecked(autoDebugActionId_==id);
+        autoDebug->setToolTip(QStringLiteral("此会话中触发该动作时自动记录调试日志；同一时间只启用一个动作。"));
+        menu.addAction(QStringLiteral("编辑动作"),this,[this,id]{emit editActionRequested(id);});
+        menu.addAction(QStringLiteral("复制"),this,[this,id]{QString error;if(!busy_&&!ActionClipboard::copy(document_,id,clipboardScope_,{},-1,false,error))setStatus(error);})->setEnabled(!busy_);
+        auto* info=menu.addMenu(QStringLiteral("信息"));
+        info->addAction(QStringLiteral("设置快捷键(热键)"),this,[this,id]{emit actionHotkeyRequested(id);});
+        auto* actionData=info->addMenu(QStringLiteral("动作数据"));
+        auto* clear=actionData->addAction(QStringLiteral("删除动作数据"),this,[this,id]{emit actionDataRequested(id,QApplication::keyboardModifiers()&Qt::ShiftModifier);});
+        clear->setEnabled(!busy_);clear->setToolTip(QStringLiteral("删除状态和徽标；按住 Shift 打开状态文件。"));
+}
+void PaletteWindow::showActionMenu(const QString& id,const QPoint& position)
+{
+    if(!findAction(document_,id))return;
+    QMenu menu(this);actionMenu(menu,id);menu.exec(position);
+}
+void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& position)
+{
+    const auto* page=findPage(document_,pageId); if(!page || slot<0 || slot>=PageSlots) return;
+    const auto id=page->actionIds[slot]; QMenu menu(this);
+    if(!id.isEmpty()){
+        actionMenu(menu,id);
+        menu.addAction(QStringLiteral("剪切"),this,[this,pageId,slot]{clipboardAction(pageId,slot,1);})->setEnabled(!busy_);
+        menu.addAction(QStringLiteral("创建副本"),this,[this,id,pageId,slot]{
+            const auto* existing=findAction(document_,id); if(!existing || document_.actions.size()>=1000) return;
+            auto clone=*existing; clone.id=newId(); clone.hotkey.clear(); clone.additionalHotkeys.clear(); clone.title+=QStringLiteral(" 副本"); document_.actions.append(clone);
+            findPage(document_,pageId)->actionIds[slot]=clone.id; commit(); emit editActionRequested(clone.id);
+        });
+        menu.addAction(QStringLiteral("从此位置移除"),this,[this,pageId,slot]{findPage(document_,pageId)->actionIds[slot].clear();commit();}); menu.addSeparator();
+    }
+    menu.addAction(QStringLiteral("新建组合动作"),this,[this,pageId,slot]{emit newActionRequested(pageId,slot);});
+    auto* basic=menu.addMenu(QStringLiteral("创建基础动作"));
+    for(const auto type:{StepType::OpenProgram,StepType::OpenFile,StepType::OpenFolder,StepType::SendKeys,StepType::OpenUrl,StepType::PasteText,StepType::RunScript,StepType::LoadPage})
+        basic->addAction(stepTypeLabel(type),this,[this,pageId,slot,type]{emit newBasicActionRequested(pageId,slot,type);});
+    menu.addAction(QStringLiteral("粘贴"),this,[this,pageId,slot]{clipboardAction(pageId,slot,2);})->setEnabled(!busy_&&ActionClipboard::available());
+    auto* existing=menu.addMenu(QStringLiteral("添加已有动作"));
+    for(const auto& action:document_.actions) existing->addAction(actionIcon(action.iconFile,action.icon),action.title,this,[this,pageId,slot,id=action.id]{findPage(document_,pageId)->actionIds[slot]=id;commit();});
+    menu.addSeparator(); menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
+}
+void PaletteWindow::clipboardAction(const QString& pageId,int slot,int operation)
+{
+    if(busy_)return;const auto* page=findPage(document_,pageId);if(!page||slot<0||slot>=page->actionIds.size())return;
+    QString error;
+    if(operation==2){if(ActionClipboard::paste(document_,clipboardScope_,pageId,slot,error))commit();else setStatus(error);}
+    else if(!ActionClipboard::copy(document_,page->actionIds[slot],clipboardScope_,pageId,slot,operation==1,error))setStatus(error);
+}
+void PaletteWindow::pageMenu(bool global,const QPoint& position)
+{
+    const auto profileId=global ? QStringLiteral("global") : contextId_; QMenu menu(this);
+    menu.addAction(QStringLiteral("新建空白动作页"),this,[this,profileId]{
+        if(document_.pages.size()>=1000) return;
+        auto* profile=findProfile(document_,profileId); if(!profile) return;
+        Page page{newId(),QStringLiteral("第 %1 页").arg(profile->pageIds.size()+1)};
+        document_.pages.append(page); profile->pageIds.append(page.id); pageIndex_[profileId]=static_cast<int>(profile->pageIds.size()-1); commit();
+    });
+    menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
+}
+void PaletteWindow::commit(){rebuild();emit documentEdited(document_);}
+void PaletteWindow::setBusy(bool busy)
+{
+    busy_=busy; cancel_->setVisible(busy); applyAppearance();
+    for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
+}
+void PaletteWindow::setStatus(const QString& message){status_->setText(message);footer_->setToolTip(message);setToolTip(message);}
+void PaletteWindow::showSearch(const QString& initialQuery,bool replaceQuery)
+{
+    if(replaceQuery)search_->setText(initialQuery);
+    search_->show();search_->setFocus();rebuild();
+}
+void PaletteWindow::toggleContextLock() { lock_->toggle(); }
+void PaletteWindow::present(bool atCursor)
+{
+    const auto* screen=QGuiApplication::screenAt(QCursor::pos()); if(!screen) screen=QGuiApplication::primaryScreen();
+    for(const auto& profile:document_.profiles) if(profile.returnToFirst) pageIndex_[profile.id]=0;
+    search_->clear(); search_->hide(); rebuild();
+    if(!isVisible() && screen){
+        const auto area=screen->availableGeometry(); auto point=atCursor ? QCursor::pos()-QPoint(width()/2,40) : area.center()-rect().center();
+        point.setX(std::clamp(point.x(),area.left(),std::max(area.left(),area.right()-width()+1)));
+        point.setY(std::clamp(point.y(),area.top(),std::max(area.top(),area.bottom()-height()+1))); move(point);
+    }
+    show(); raise(); activateWindow(); setFocus();
+}
+bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
+{
+    if(event->type()==QEvent::KeyPress&&watched->property("slot").isValid()){
+        auto* key=static_cast<QKeyEvent*>(event);const int operation=key->matches(QKeySequence::Copy)?0:key->matches(QKeySequence::Cut)?1:key->matches(QKeySequence::Paste)?2:-1;
+        if(operation>=0){clipboardAction(watched->property("pageId").toString(),watched->property("slot").toInt(),operation);return true;}
+    }
+    if(event->type()==QEvent::Resize&&qobject_cast<QScrollArea*>(searchScroll_)->viewport()==watched){
+        const int tileWidth=std::min(document_.panel.tileWidth,std::max(1,(static_cast<QWidget*>(watched)->width()-3*document_.panel.buttonSpacing)/4));
+        for(auto* tile:searchScroll_->findChildren<QPushButton*>("tile"))tile->setFixedWidth(tileWidth);
+    }
+    if(event->type()==QEvent::Wheel){
+        const auto region=watched->property("region").toString();
+        if(watched==globalRegion_ || watched==contextRegion_ || !region.isEmpty()){
+            auto* wheel=static_cast<QWheelEvent*>(event); const int delta=wheel->angleDelta().y();
+            if(delta) turnPage(watched==globalRegion_ || region=="global",delta>0 ? -1:1); return true;
+        }
+    }
+    if(watched->objectName()=="panelHeader" || watched==waist_){
+        if(event->type()==QEvent::MouseButtonPress){auto* e=static_cast<QMouseEvent*>(event);if(e->button()==Qt::LeftButton){dragging_=true;dragOffset_=e->globalPosition().toPoint()-pos();return true;}}
+        if(event->type()==QEvent::MouseMove && dragging_){move(static_cast<QMouseEvent*>(event)->globalPosition().toPoint()-dragOffset_);return true;}
+        if(event->type()==QEvent::MouseButtonRelease) dragging_=false;
+    }
+    return QDialog::eventFilter(watched,event);
+}
+void PaletteWindow::changeEvent(QEvent* event)
+{
+    if(event->type()==QEvent::ActivationChange&&isActiveWindow()&&glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));
+    if(event->type()==QEvent::ActivationChange && !isActiveWindow() && !pinned_)
+        QTimer::singleShot(0,this,[this]{if(!isActiveWindow() && !pinned_ && !QApplication::activePopupWidget() && !QApplication::activeModalWidget()) hide();});
+    QDialog::changeEvent(event);
+}
+void PaletteWindow::closeEvent(QCloseEvent* event){event->ignore();hide();}
+} // namespace ap

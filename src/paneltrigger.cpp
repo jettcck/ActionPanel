@@ -1,0 +1,421 @@
+#include "paneltrigger.h"
+#include "platform.h"
+#include "circlemodel.h"
+#include "quickcapture.h"
+#include <QCursor>
+#include <QMetaObject>
+#include <QScopedValueRollback>
+#include <algorithm>
+#include <cmath>
+namespace ap {
+namespace {
+quint64 mouseMessageKey(WPARAM message, DWORD mouseData)
+{
+    const auto sideButton = message == WM_XBUTTONDOWN || message == WM_XBUTTONUP ? HIWORD(mouseData) : 0;
+    return static_cast<quint64>(message) | (static_cast<quint64>(sideButton) << 32);
+}
+
+QString canonicalGuideKey(const QString& input)
+{
+    auto value = input.trimmed();
+    if (value.compare(QStringLiteral("ctrl"), Qt::CaseInsensitive) == 0) return QStringLiteral("Ctrl");
+    if (value.compare(QStringLiteral("alt"), Qt::CaseInsensitive) == 0) return QStringLiteral("Alt");
+    if (value.compare(QStringLiteral("shift"), Qt::CaseInsensitive) == 0) return QStringLiteral("Shift");
+    if (value.compare(QStringLiteral("win"), Qt::CaseInsensitive) == 0) return QStringLiteral("Win");
+    return normalizeCircleTrigger(value);
+}
+
+bool keyPressed(const QString& input)
+{
+    const auto value = canonicalGuideKey(input);
+    if (value.isEmpty()) return false;
+    const auto parts = value.split('+', Qt::SkipEmptyParts);
+    for (const auto& part : parts) {
+        int key = 0;
+        if (part.compare(QStringLiteral("Ctrl"), Qt::CaseInsensitive) == 0) key = VK_CONTROL;
+        else if (part.compare(QStringLiteral("Alt"), Qt::CaseInsensitive) == 0) key = VK_MENU;
+        else if (part.compare(QStringLiteral("Shift"), Qt::CaseInsensitive) == 0) key = VK_SHIFT;
+        else if (part.compare(QStringLiteral("Win"), Qt::CaseInsensitive) == 0) key = VK_LWIN;
+        else {
+            for (unsigned int candidate = 1; candidate < 255; ++candidate) {
+                if (circleVirtualKeyName(candidate).compare(part, Qt::CaseInsensitive) == 0) {
+                    key = static_cast<int>(candidate);
+                    break;
+                }
+            }
+        }
+        if (!key || !(GetAsyncKeyState(key) & 0x8000)) return false;
+    }
+    return true;
+}
+}
+PanelTrigger* PanelTrigger::instance_ = nullptr;
+PanelTrigger::PanelTrigger(QObject* parent):QObject(parent)
+{
+    instance_=this;
+    advancedTimer_.setSingleShot(true);
+    connect(&advancedTimer_, &QTimer::timeout, this, [this] {
+        if (!advancedCaptured_ || !advancedCandidate_ || !advancedRule_.longPress) return;
+        advancedArmed_ = true;
+        advancedCandidate_ = false;
+        advancedActive_ = true;
+        const auto point = advancedAnchor_;
+        const auto target = advancedTarget_;
+        const auto surface = advancedSurface_;
+        const auto profile = !advancedRule_.profileId.isEmpty()
+            ? advancedRule_.profileId
+            : gestureProfileResolver_ ? gestureProfileResolver_(target, surface) : QString();
+        queueCircleEvent([this, point, target, surface, profile] {
+            emit gestureStartedForProfile(point, target, surface, profile);
+        });
+    });
+}
+PanelTrigger::~PanelTrigger(){if(mouse_)UnhookWindowsHookEx(mouse_);if(keyboard_)UnhookWindowsHookEx(keyboard_);if(instance_==this)instance_=nullptr;}
+bool PanelTrigger::advancedRuleMatches(const GestureTriggerRule& rule, const QString& button) const
+{
+    return rule.enabled && rule.mouseButton == button;
+}
+const GestureTriggerRule* PanelTrigger::advancedRuleFor(quintptr target, const QString& surface, const QString& button) const
+{
+    const auto profile = gestureProfileResolver_ ? gestureProfileResolver_(target, surface) : QString();
+    for (const auto& rule : gestureSettings_.advancedRules) {
+        if (!advancedRuleMatches(rule, button)) continue;
+        if (!rule.profileId.isEmpty() && rule.profileId != profile) continue;
+        if (rule.longPress || keyPressed(rule.guideKey)) return &rule;
+    }
+    return nullptr;
+}
+bool PanelTrigger::apply(const PanelSettings& settings,QString& error)
+{
+    return apply(settings,circleSettings_,gestureSettings_,error);
+}
+bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& circle,QString& error)
+{
+    return apply(settings,circle,gestureSettings_,error);
+}
+bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& circle,const GestureSettings& gesture,QString& error)
+{
+    if(circle.mouseButton!="none" && circle.mouseButton==gesture.mouseButton){
+        error=QStringLiteral("轮盘菜单和鼠标手势不能使用同一个触发键。");return false;
+    }
+    cancelCircle(circleSequence_);finishGesture();circleSettings_=circle;gestureSettings_=gesture;
+    settings_=settings;ctrlCandidate_=false;ctrlKey_=0;
+    const bool circleEnabled=circle.mouseButton!="none";
+    const bool gestureEnabled=gesture.mouseButton!="none";
+    const bool advancedEnabled=std::any_of(gesture.advancedRules.cbegin(),gesture.advancedRules.cend(),[](const GestureTriggerRule& rule){return rule.enabled;});
+    const auto quickButton=normalizeQuickCaptureTrigger(settings.quickCaptureTrigger);
+    const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
+    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty();
+    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty();
+    if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
+    if(needsKeyboard && !keyboard_)keyboard_=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
+    if(!needsMouse && mouse_){UnhookWindowsHookEx(mouse_);mouse_=nullptr;}
+    if(!needsKeyboard && keyboard_){UnhookWindowsHookEx(keyboard_);keyboard_=nullptr;}
+    if((needsMouse&&!mouse_) || (needsKeyboard&&!keyboard_)){
+        error=QStringLiteral("鼠标/键盘触发安装失败（Windows %1）。").arg(GetLastError());return false;
+    }
+    error.clear();return true;
+}
+void PanelTrigger::finishCircle()
+{
+    cancelCircle(deliveringCircleSequence_ ? deliveringCircleSequence_ : circleSequence_);
+}
+void PanelTrigger::finishGesture()
+{
+    advancedTimer_.stop();
+    gestureCaptured_=false;gestureCandidate_=false;gestureActive_=false;gesturePoints_.clear();
+    advancedCaptured_=false;advancedCandidate_=false;advancedActive_=false;advancedArmed_=false;capturedAdvancedButton_.clear();
+}
+void PanelTrigger::cancelCircle(quint64 sequence)
+{
+    cancelledCircleThrough_=std::max(cancelledCircleThrough_,sequence);
+    if(sequence!=circleSequence_)return;
+    ++circleSequence_;
+    circleCandidate_=false;
+    circleActive_=false;
+    const QScopedValueRollback<quint64> delivering(deliveringCircleSequence_,sequence);
+    emit circleCancelled();
+    if(gestureActive_||gestureCandidate_||advancedActive_||advancedCandidate_) { finishGesture(); emit gestureCancelled(); }
+}
+void PanelTrigger::queueCircleEvent(std::function<void()> event)
+{
+    const auto sequence=circleSequence_;
+    QMetaObject::invokeMethod(this,[this,sequence,event=std::move(event)]{
+        if(sequence<=cancelledCircleThrough_)return;
+        const QScopedValueRollback<quint64> delivering(deliveringCircleSequence_,sequence);
+        event();
+    },Qt::QueuedConnection);
+}
+void PanelTrigger::setPaused(bool paused)
+{
+    paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
+    if(paused)cancelCircle(circleSequence_);
+}
+void PanelTrigger::activate(bool mouse,POINT point)
+{
+    const auto target=platform::foregroundWindow();
+    QString surface;
+    if(mouse){const auto window=GetAncestor(WindowFromPoint(point),GA_ROOT);surface=platform::windowSurface(reinterpret_cast<quintptr>(window));}
+    QMetaObject::invokeMethod(this,[this,mouse,target,surface]{emit activated(mouse,target,surface);},Qt::QueuedConnection);
+}
+LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
+{
+    auto* self=instance_;const auto* data=reinterpret_cast<MSLLHOOKSTRUCT*>(raw);
+    if(code==HC_ACTION && self && !(data->flags&LLMHF_INJECTED)){
+        self->ctrlCandidate_=false;
+        if(self->consumedMouseUps_.remove(mouseMessageKey(message,data->mouseData)))return 1;
+        const auto quickButton=normalizeQuickCaptureTrigger(self->settings_.quickCaptureTrigger);
+        const auto quickX=quickButton=="x1"?XBUTTON1:XBUTTON2;
+        const bool quickDown=(quickButton=="middle"&&message==WM_MBUTTONDOWN)||(quickButton=="right"&&message==WM_RBUTTONDOWN)
+            ||((quickButton=="x1"||quickButton=="x2")&&message==WM_XBUTTONDOWN&&HIWORD(data->mouseData)==quickX);
+        const bool quickUp=(self->quickCaptureButton_=="middle"&&message==WM_MBUTTONUP)||(self->quickCaptureButton_=="right"&&message==WM_RBUTTONUP)
+            ||((self->quickCaptureButton_=="x1"||self->quickCaptureButton_=="x2")&&message==WM_XBUTTONUP&&HIWORD(data->mouseData)==(self->quickCaptureButton_=="x1"?XBUTTON1:XBUTTON2));
+        if(quickUp&&self->quickCaptureCaptured_){
+            const auto target=self->quickCaptureTarget_;
+            self->quickCaptureCaptured_=false;self->quickCaptureButton_.clear();self->quickCaptureTarget_=0;
+            self->queueCircleEvent([self,target]{emit self->quickCaptureRequested(target);});
+            return 1;
+        }
+        if(!self->paused_&&!self->quickCaptureCaptured_&&quickDown&&
+           (self->settings_.quickCaptureAdornKey.isEmpty()||keyPressed(self->settings_.quickCaptureAdornKey))){
+            self->quickCaptureCaptured_=true;self->quickCaptureButton_=quickButton;
+            self->quickCaptureTarget_=platform::foregroundWindow();
+            return 1;
+        }
+        const auto button=self->circleSettings_.mouseButton;
+        const auto gestureButton=self->gestureSettings_.mouseButton;
+        const auto messageButton = [&]() -> QString {
+            if (message == WM_MBUTTONDOWN || message == WM_MBUTTONUP) return QStringLiteral("middle");
+            if (message == WM_RBUTTONDOWN || message == WM_RBUTTONUP) return QStringLiteral("right");
+            if (message == WM_XBUTTONDOWN || message == WM_XBUTTONUP)
+                return HIWORD(data->mouseData) == XBUTTON1 ? QStringLiteral("x1") : QStringLiteral("x2");
+            return {};
+        }();
+        const bool isX=(button=="x1"&&HIWORD(data->mouseData)==XBUTTON1)||(button=="x2"&&HIWORD(data->mouseData)==XBUTTON2);
+        const bool down=(button=="middle"&&message==WM_MBUTTONDOWN)||(button=="right"&&message==WM_RBUTTONDOWN)||(isX&&message==WM_XBUTTONDOWN);
+        const auto capturedButton=self->capturedCircleButton_;
+        const bool capturedX=(capturedButton=="x1"&&HIWORD(data->mouseData)==XBUTTON1)||(capturedButton=="x2"&&HIWORD(data->mouseData)==XBUTTON2);
+        const bool up=(capturedButton=="middle"&&message==WM_MBUTTONUP)||(capturedButton=="right"&&message==WM_RBUTTONUP)||(capturedX&&message==WM_XBUTTONUP);
+        if(up&&self->circleCaptured_){
+            self->circleCaptured_=false;
+            self->capturedCircleButton_.clear();
+            const bool candidate=self->circleCandidate_;
+            self->circleCandidate_=false;
+            if(self->circleActive_){
+                self->circleActive_=false;
+                const bool menu=(GetAsyncKeyState(VK_LSHIFT)&0x8000)!=0;
+                const bool debug=(GetAsyncKeyState(VK_RSHIFT)&0x8000)!=0;
+                const auto point=QCursor::pos();
+                self->queueCircleEvent([self,point,menu,debug]{emit self->circleReleased(point,menu&&!debug,debug);});
+            }else if(candidate){
+                INPUT inputs[2]{};inputs[0].type=INPUT_MOUSE;inputs[1].type=INPUT_MOUSE;
+                if(capturedButton=="middle"){inputs[0].mi.dwFlags=MOUSEEVENTF_MIDDLEDOWN;inputs[1].mi.dwFlags=MOUSEEVENTF_MIDDLEUP;}
+                else if(capturedButton=="right"){inputs[0].mi.dwFlags=MOUSEEVENTF_RIGHTDOWN;inputs[1].mi.dwFlags=MOUSEEVENTF_RIGHTUP;}
+                else {inputs[0].mi.dwFlags=MOUSEEVENTF_XDOWN;inputs[1].mi.dwFlags=MOUSEEVENTF_XUP;inputs[0].mi.mouseData=inputs[1].mi.mouseData= capturedButton=="x1"?XBUTTON1:XBUTTON2;}
+                SendInput(2,inputs,sizeof(INPUT));
+            }
+            return 1;
+        }
+        const auto capturedAdvancedButton=self->capturedAdvancedButton_;
+        const bool capturedAdvancedX=(capturedAdvancedButton=="x1"&&HIWORD(data->mouseData)==XBUTTON1)
+            ||(capturedAdvancedButton=="x2"&&HIWORD(data->mouseData)==XBUTTON2);
+        const bool advancedUp=(capturedAdvancedButton=="middle"&&message==WM_MBUTTONUP)
+            ||(capturedAdvancedButton=="right"&&message==WM_RBUTTONUP)
+            ||(capturedAdvancedX&&message==WM_XBUTTONUP);
+        if (advancedUp && self->advancedCaptured_) {
+            self->advancedCaptured_=false;
+            self->capturedAdvancedButton_.clear();
+            self->advancedTimer_.stop();
+            const bool active=self->advancedActive_;
+            self->advancedCandidate_=false;
+            self->advancedActive_=false;
+            self->advancedArmed_=false;
+            if (active) {
+                self->queueCircleEvent([self] { emit self->gestureReleased(); });
+            } else {
+                INPUT inputs[2]{}; inputs[0].type=INPUT_MOUSE; inputs[1].type=INPUT_MOUSE;
+                if (capturedAdvancedButton=="middle") {
+                    inputs[0].mi.dwFlags=MOUSEEVENTF_MIDDLEDOWN; inputs[1].mi.dwFlags=MOUSEEVENTF_MIDDLEUP;
+                } else if (capturedAdvancedButton=="right") {
+                    inputs[0].mi.dwFlags=MOUSEEVENTF_RIGHTDOWN; inputs[1].mi.dwFlags=MOUSEEVENTF_RIGHTUP;
+                } else {
+                    inputs[0].mi.dwFlags=MOUSEEVENTF_XDOWN; inputs[1].mi.dwFlags=MOUSEEVENTF_XUP;
+                    inputs[0].mi.mouseData=inputs[1].mi.mouseData=capturedAdvancedButton=="x1"?XBUTTON1:XBUTTON2;
+                }
+                SendInput(2,inputs,sizeof(INPUT));
+            }
+            return 1;
+        }
+        const auto capturedGestureButton=self->capturedGestureButton_;
+        const bool gestureX=(capturedGestureButton=="x1"&&HIWORD(data->mouseData)==XBUTTON1)||(capturedGestureButton=="x2"&&HIWORD(data->mouseData)==XBUTTON2);
+        const bool gestureUp=(capturedGestureButton=="middle"&&message==WM_MBUTTONUP)||(capturedGestureButton=="right"&&message==WM_RBUTTONUP)||(gestureX&&message==WM_XBUTTONUP);
+        if(gestureUp&&self->gestureCaptured_){
+            self->gestureCaptured_=false;self->capturedGestureButton_.clear();
+            if(self->gestureActive_){self->gestureActive_=false;self->queueCircleEvent([self]{emit self->gestureReleased();});}
+            else if(self->gestureCandidate_)self->gestureCandidate_=false;
+            return 1;
+        }
+        if(self->circleActive_){
+            if(message==WM_MOUSEMOVE&&self->moveQueuedSequence_!=self->circleSequence_){
+                const auto sequence=self->circleSequence_;
+                self->moveQueuedSequence_=sequence;
+                self->queueCircleEvent([self,sequence]{
+                    if(self->moveQueuedSequence_==sequence)self->moveQueuedSequence_=0;
+                    emit self->circleMoved(QCursor::pos());
+                });
+            }
+            QString input;
+            WPARAM release=0;
+            if(message==WM_LBUTTONDOWN){input="LeftButton";release=WM_LBUTTONUP;}
+            else if(message==WM_RBUTTONDOWN){input="RightButton";release=WM_RBUTTONUP;}
+            else if(message==WM_MBUTTONDOWN){input="MiddleButton";release=WM_MBUTTONUP;}
+            else if(message==WM_XBUTTONDOWN){input=HIWORD(data->mouseData)==XBUTTON1?"X1":"X2";release=WM_XBUTTONUP;}
+            else if(message==WM_MOUSEWHEEL)input=static_cast<short>(HIWORD(data->mouseData))>0?"WheelUp":"WheelDown";
+            else if(message==WM_MOUSEHWHEEL)input=static_cast<short>(HIWORD(data->mouseData))>0?"WheelRight":"WheelLeft";
+            if(!input.isEmpty()){
+                if(release)self->consumedMouseUps_.insert(mouseMessageKey(release,data->mouseData));
+                self->queueCircleEvent([self,input]{emit self->circleInput(input);});
+                return 1;
+            }
+        }
+        if(self->gestureActive_ || self->advancedActive_){
+            if(message==WM_MOUSEMOVE&&self->gestureMoveQueuedSequence_!=self->circleSequence_){
+                const auto sequence=self->circleSequence_;self->gestureMoveQueuedSequence_=sequence;
+                self->gesturePoints_.append(QPoint(data->pt.x,data->pt.y));
+                self->queueCircleEvent([self,sequence]{if(self->gestureMoveQueuedSequence_==sequence)self->gestureMoveQueuedSequence_=0;emit self->gestureMoved(QCursor::pos());});
+            }
+            QString input;WPARAM release=0;
+            if(message==WM_LBUTTONDOWN){input="LeftButton";release=WM_LBUTTONUP;}
+            else if(message==WM_RBUTTONDOWN){input="RightButton";release=WM_RBUTTONUP;}
+            else if(message==WM_MBUTTONDOWN){input="MiddleButton";release=WM_MBUTTONUP;}
+            else if(message==WM_XBUTTONDOWN){input=HIWORD(data->mouseData)==XBUTTON1?"X1":"X2";release=WM_XBUTTONUP;}
+            else if(message==WM_MOUSEWHEEL)input=static_cast<short>(HIWORD(data->mouseData))>0?"WheelUp":"WheelDown";
+            else if(message==WM_MOUSEHWHEEL)input=static_cast<short>(HIWORD(data->mouseData))>0?"WheelRight":"WheelLeft";
+            if(!input.isEmpty()){
+                if(release)self->consumedMouseUps_.insert(mouseMessageKey(release,data->mouseData));
+                self->queueCircleEvent([self,input]{emit self->gestureInput(input);});return 1;
+            }
+        }
+        if(message==WM_MOUSEMOVE&&self->circleCandidate_){
+            const auto distance=std::hypot(data->pt.x-self->circleOrigin_.x,data->pt.y-self->circleOrigin_.y);
+            if(distance>=8&&GetTickCount64()-self->circleTime_<=250){
+                self->circleCandidate_=false;self->circleActive_=true;
+                const auto point=self->circleAnchor_;
+                const auto target=self->circleTarget_;
+                const auto surface=self->circleSurface_;
+                self->queueCircleEvent([self,point,target,surface]{
+                    emit self->circleStarted(point,target,surface);
+                });
+            }
+        }
+        if(message==WM_MOUSEMOVE&&self->advancedCandidate_){
+            const auto distance=std::hypot(data->pt.x-self->advancedOrigin_.x,data->pt.y-self->advancedOrigin_.y);
+            const bool guideHeld=!self->advancedRule_.longPress && keyPressed(self->advancedRule_.guideKey);
+            if(distance>=8 && ((self->advancedRule_.longPress && self->advancedArmed_) || guideHeld)) {
+                self->advancedCandidate_=false; self->advancedActive_=true;
+                self->advancedArmed_=true;
+                const auto point=self->advancedAnchor_; const auto target=self->advancedTarget_; const auto surface=self->advancedSurface_;
+                const auto profile=!self->advancedRule_.profileId.isEmpty()
+                    ? self->advancedRule_.profileId
+                    : self->gestureProfileResolver_ ? self->gestureProfileResolver_(target,surface) : QString();
+                self->queueCircleEvent([self,point,target,surface,profile]{ emit self->gestureStartedForProfile(point,target,surface,profile); });
+            }
+        }
+        if(message==WM_MOUSEMOVE&&self->gestureCandidate_){
+            const auto distance=std::hypot(data->pt.x-self->gestureOrigin_.x,data->pt.y-self->gestureOrigin_.y);
+            if(distance>=8&&GetTickCount64()-self->gestureTime_<=250){
+                self->gestureCandidate_=false;self->gestureActive_=true;self->gesturePoints_.clear();self->gesturePoints_.append(self->gestureAnchor_);self->gesturePoints_.append(QPoint(data->pt.x,data->pt.y));
+                const auto point=self->gestureAnchor_;const auto target=self->gestureTarget_;const auto surface=self->gestureSurface_;
+                self->queueCircleEvent([self,point,target,surface]{emit self->gestureStarted(point,target,surface);});
+            }
+        }
+        const bool messageButtonDown = message == WM_MBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN;
+        if(!self->paused_ && messageButtonDown && messageButton != button && !self->circleCaptured_
+            && !self->gestureCaptured_ && !self->advancedCaptured_) {
+            const auto target=platform::foregroundWindow();
+            const auto window=GetAncestor(WindowFromPoint(data->pt),GA_ROOT);
+            const auto surface=platform::windowSurface(reinterpret_cast<quintptr>(window));
+            if (const auto* rule=self->advancedRuleFor(target,surface,messageButton)) {
+                {
+                    ++self->circleSequence_;
+                    self->advancedCaptured_=true; self->advancedCandidate_=true; self->advancedActive_=false; self->advancedArmed_=false;
+                    self->advancedRule_=*rule; self->capturedAdvancedButton_=messageButton; self->advancedOrigin_=data->pt;
+                    self->advancedAnchor_=QCursor::pos(); self->advancedTime_=GetTickCount64(); self->advancedTarget_=target; self->advancedSurface_=surface;
+                    if (rule->longPress) self->advancedTimer_.start(rule->longPressMs);
+                    return 1;
+                }
+            }
+        }
+        if(!self->paused_&&down&&!self->circleCaptured_){
+            const auto target=platform::foregroundWindow();
+            const auto window=GetAncestor(WindowFromPoint(data->pt),GA_ROOT);
+            const auto surface=platform::windowSurface(reinterpret_cast<quintptr>(window));
+            if(!self->circleEligible_||self->circleEligible_(target,surface)){
+                ++self->circleSequence_;
+                self->circleCaptured_=true;self->capturedCircleButton_=button;self->circleCandidate_=true;self->circleOrigin_=data->pt;
+                self->circleAnchor_=QCursor::pos();
+                self->circleTime_=GetTickCount64();self->circleTarget_=target;self->circleSurface_=surface;return 1;
+            }
+        }
+        const bool gestureDown=(gestureButton=="middle"&&message==WM_MBUTTONDOWN)||(gestureButton=="right"&&message==WM_RBUTTONDOWN)
+            ||(gestureButton=="x1"&&HIWORD(data->mouseData)==XBUTTON1&&message==WM_XBUTTONDOWN)
+            ||(gestureButton=="x2"&&HIWORD(data->mouseData)==XBUTTON2&&message==WM_XBUTTONDOWN);
+        if(!self->paused_&&gestureDown&&!self->gestureCaptured_){
+            const auto target=platform::foregroundWindow();const auto window=GetAncestor(WindowFromPoint(data->pt),GA_ROOT);const auto surface=platform::windowSurface(reinterpret_cast<quintptr>(window));
+            if(!self->gestureEligible_||self->gestureEligible_(target,surface)){
+                ++self->circleSequence_;self->gestureCaptured_=true;self->capturedGestureButton_=gestureButton;self->gestureCandidate_=true;self->gestureOrigin_=data->pt;self->gestureAnchor_=QCursor::pos();self->gestureTime_=GetTickCount64();self->gestureTarget_=target;self->gestureSurface_=surface;return 1;
+            }
+        }
+        if(message==WM_MBUTTONUP && self->middleCaptured_){self->middleCaptured_=false;return 1;}
+        if(!self->paused_ && self->settings_.middleButton && button!="middle" && message==WM_MBUTTONDOWN){
+            self->middleCaptured_=true;self->activate(true,data->pt);return 1;
+        }
+    }
+    return CallNextHookEx(nullptr,code,message,raw);
+}
+LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
+{
+    auto* self=instance_;const auto* data=reinterpret_cast<KBDLLHOOKSTRUCT*>(raw);
+    if(code==HC_ACTION && self && !(data->flags&LLKHF_INJECTED)){
+        const bool down=message==WM_KEYDOWN || message==WM_SYSKEYDOWN;
+        if(!down&&self->consumedKeys_.remove(data->vkCode))return 1;
+        if(down&&self->consumedKeys_.contains(data->vkCode)&&(self->paused_||!self->circleActive_))return 1;
+        if(!self->paused_&&self->circleActive_){
+            const auto name=circleVirtualKeyName(data->vkCode);
+            const bool modifier=data->vkCode==VK_LSHIFT||data->vkCode==VK_RSHIFT||data->vkCode==VK_LCONTROL||data->vkCode==VK_RCONTROL||data->vkCode==VK_LMENU||data->vkCode==VK_RMENU||data->vkCode==VK_LWIN||data->vkCode==VK_RWIN;
+            if(!modifier&&down){
+                QStringList parts;
+                if(GetAsyncKeyState(VK_CONTROL)&0x8000)parts<<"Ctrl";
+                if(GetAsyncKeyState(VK_MENU)&0x8000)parts<<"Alt";
+                if(GetAsyncKeyState(VK_SHIFT)&0x8000)parts<<"Shift";
+                if((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)parts<<"Win";
+                if(!name.isEmpty())parts<<name;
+                const auto input=data->vkCode==VK_ESCAPE?QString("ESCAPE"):parts.join('+');
+                self->consumedKeys_.insert(data->vkCode);
+                self->queueCircleEvent([self,input]{emit self->circleInput(input);});return 1;
+            }
+        }
+        if(!self->paused_&&self->gestureActive_){
+            const auto name=circleVirtualKeyName(data->vkCode);const bool modifier=data->vkCode==VK_LSHIFT||data->vkCode==VK_RSHIFT||data->vkCode==VK_LCONTROL||data->vkCode==VK_RCONTROL||data->vkCode==VK_LMENU||data->vkCode==VK_RMENU||data->vkCode==VK_LWIN||data->vkCode==VK_RWIN;
+            if(!modifier&&down){
+                QStringList parts;if(GetAsyncKeyState(VK_CONTROL)&0x8000)parts<<"Ctrl";if(GetAsyncKeyState(VK_MENU)&0x8000)parts<<"Alt";if(GetAsyncKeyState(VK_SHIFT)&0x8000)parts<<"Shift";if((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)parts<<"Win";if(!name.isEmpty())parts<<name;
+                const auto input=data->vkCode==VK_ESCAPE?QString("ESCAPE"):parts.join('+');self->consumedKeys_.insert(data->vkCode);self->queueCircleEvent([self,input]{emit self->gestureInput(input);});return 1;
+            }
+        }
+        if(self->paused_||!self->settings_.ctrlTap)return CallNextHookEx(nullptr,code,message,raw);
+        const bool control=data->vkCode==VK_LCONTROL || data->vkCode==VK_RCONTROL;
+        if(control && down){
+            if(!self->ctrlKey_){
+                self->ctrlCandidate_=!(GetAsyncKeyState(VK_SHIFT)&0x8000) && !(GetAsyncKeyState(VK_MENU)&0x8000)
+                    && !(GetAsyncKeyState(VK_LWIN)&0x8000) && !(GetAsyncKeyState(VK_RWIN)&0x8000);
+                self->ctrlTime_=GetTickCount64();self->ctrlKey_=data->vkCode;
+                for(int key=8;key<256;++key)if(key!=VK_CONTROL && key!=VK_LCONTROL && key!=VK_RCONTROL && (GetAsyncKeyState(key)&0x8000))self->ctrlCandidate_=false;
+            }else if(self->ctrlKey_!=data->vkCode)self->ctrlCandidate_=false;
+        }else if(control && !down){
+            const bool tap=self->ctrlCandidate_ && self->ctrlKey_==data->vkCode && GetTickCount64()-self->ctrlTime_<200;
+            self->ctrlCandidate_=false;self->ctrlKey_=0;if(tap)self->activate(false);
+        }else self->ctrlCandidate_=false;
+    }
+    return CallNextHookEx(nullptr,code,message,raw);
+}
+} // namespace ap

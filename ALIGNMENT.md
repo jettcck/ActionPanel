@@ -1,0 +1,62 @@
+# Quicker 功能与界面对照
+
+目标参照为本地 Quicker 1.45.5.0。当前 ActionPanel 为部分实现，尚未达到 1:1。公开手册用来提取行为，具体尺寸、配色、菜单层级和版本差异仍需本地界面复核。本地置顶主面板已作为遮挡窗口捕获，证据 `artifacts/quicker-pinned-reference.png`；设置和编辑器尚未采集，主面板也尚未逐项对照完成。
+
+状态定义：已测 = 所列范围有自动或实际验证；部分 = 有实现但功能/验证不完整；未实现 = 无等价能力；待观察 = 需要本地参照。以下“已测”只覆盖所在行描述。
+
+| 功能 | 当前状态 | 实现/证据 | 剩余差异 |
+| --- | --- | --- | --- |
+| 四列全局区 + 腰栏 + 四列上下文区 | 部分 | 本地 `PopupWindow` IL 证实 3×4＋4×4；28 槽、默认 308×620、腰栏分页/底栏；分层合成、可调间距/边框/圆角与悬停色已测；来源见 `reference/local-ui-evidence.md` | 图标库、玻璃材质/放大比例和全部尺寸尚未逐项对齐；截图像素不可直接跨 DPI 使用 |
+| 全局/通用/桌面/任务栏场景 | 已测（模型） | `model.cpp` / `profilesMatchAliasesFallbackAndSpecialSurfaces` | 真实桌面和任务栏触发待测 |
+| 前台进程/别名匹配、无场景回退 | 已测（模型），集成待测 | Win32 `QueryFullProcessImageNameW`，200ms 上下文刷新 | 多进程窗口、浏览器 URL 场景、黑名单未齐 |
+| 两区独立分页、圆点、滚轮和方向键 | 部分 | `contextLockAndIndependentPaging` 验证滚轮/隔离；方向键已接入 | 方向键实际操作待测；长页列表布局待完善 |
+| 场景锁定、手动场景选择 | 部分 | 锁定/解除自动测试；右键场景菜单代码 | 右键菜单实际操作待测 |
+| 钉住、置顶、失焦隐藏、Esc、拖动面板 | 部分 | `palettewindow.cpp`，钉住状态测试 | 真实置顶、失焦、拖动、多屏 DPI 待测 |
+| 全部动作搜索 | 已测（名称/说明/拼音/步骤目标排序） | `src/pinyinsearch.*` + `palettewindow.cpp`；`CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`、`UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 完整参数全文检索与原版多音字完整词库待按需扩展 |
+| 空槽菜单、新建、编辑、动作复制/剪切/粘贴、位置移除 | 部分 | 八类基础动作快捷创建；面板/场景管理共用系统剪贴板与 Ctrl+C/X/V，完整快照副本、剪切移动、覆盖取消、配置保存和状态隔离已测，见 `reference/action-clipboard.md` | 原版复制命名、热键/状态、占用目标及跨会话策略待实测；跨进程实际剪贴板互通未执行 |
+| 面板/场景管理槽位拖动 | 部分，投放事件与控制器已测 | 普通交换/Ctrl创建独立副本，跨全局/上下文/管理窗口、Ctrl切换、链接页、保存恢复及状态隔离，见 `reference/action-slot-drag.md` | 原版占用目标时的策略、跨进程拖动、拖动翻页与真实桌面组合拖动待核验；管理窗口完整布局未齐 |
+| 场景与动作管理 | 部分 | `src/profilemanager.*`；已测页复制/排序/移除、槽位关联 | UI 与原版未对齐；窗口拾取、附加通用页、主机绑定、辅助触发管理未齐 |
+| 页复制、链接、移动、排序、返回首页 | 部分 | 共享 page ID 实现链接；管理窗口有操作 | 复制动作定义选项、部分移动、拖到场景待完善 |
+| JSON 版本 1/2/3→4 迁移 | 已测 | 原始字节备份；旧 12 槽补齐至 16 槽，动作/位置保留；v4 第 16 槽往返；全局自动放置保持 12 槽 | 大规模历史配置与页跨区链接后四槽显示策略待对照 |
+| Ctrl+Shift+Space 全局呼出 | 旧版端到端已测，新版待复测 | RegisterHotKey；冲突回退和空 result 回归 | 新版实际快捷键操作待测 |
+| 中键、轻按 Ctrl 触发 | 部分 | `src/paneltrigger.*` 低级钩子；设置可保存 | 真实输入触发待测；侧键/长按/组合鼠标/其他模式未实现 |
+| 托盘菜单、暂停/恢复、取消动作 | 部分 | 菜单接入；全局热键独立于暂停 | 双击时抑制单击、录制工具、悬浮窗菜单等未齐 |
+| 运行程序/文件夹/网址、复制/粘贴/等待 | 部分 | `actionrunner.*`；原有顺序/失败/取消/粘贴测试 | 新增任意文件、模拟键、五类脚本、加载页；文件实际打开/按键发送待测；脚本已真实执行 |
+| 悬停放大与玻璃背景 | 部分 | 放大预览、鼠标/空格执行、搜索/禁用恢复；DWM 属性开启 3 / 关闭 1 已测 | 原版放大倍率/动画、玻璃材质尚未精确对照；旧系统回退，Windows 合成效果需结合桌面验证 |
+| 基础动作图标 | 部分 | 本地位图/ICO/SVG/EXE/DLL 图标，预览/清除/程序提取；面板/搜索/列表与场景接入，失效回退为符号；`iconFile` 可选字段 | 图标库、裁剪/绘制、多资源选择、云图标、完整原版图标参数未齐；图片按路径引用 |
+| 组合动作编辑器 | 部分，三栏结构与主要编辑交互已实现 | `workflowwindow.*`；工具箱检索、嵌套分支、参数窗；多选、系统剪贴板跨动作复制/剪切、分组/解组、批量停用/移动、等待插入、步骤与变量撤销/重做已测；清理未使用变量和拖到加号创建类似变量、引用/接口/范围/历史已测，见 `reference/variable-tools.md`；变量超十项筛选、按名称/拖动排序、选择身份/范围/历史已测，见 `reference/variable-list.md`；变量拖入创建赋值、Ctrl 列表创建每个循环、范围校验/历史已测，见 `reference/variable-drag.md`；变量改名与作用域引用/调用映射更新接入，参见 `reference/variable-rename.md`；H 键/右键高亮相同模块或变量使用步骤，范围和清除行为见 `reference/editor-highlight.md`；Ctrl/Shift 滚轮调整后续延迟或等待时长、参数窗、持久化和运行完成边界已接入，见 `reference/editor-delay.md` | 原版像素/布局细节未对照；收藏夹、版本历史等未齐；跨动作复制不自动导入变量/子程序 |
+| 变量/词典/列表/表格/动态对象/参数/插值/表达式 | 部分 | `executioncontext.*`；主程序变量可选模块成功输出及正常结束保存/下次恢复的持久状态，失败与取消保留已保存输出，多输出/子程序映射/循环事务已测，见 `reference/variable-state.md`、`reference/variable-state-outputs.md`；八种类型、`$$`/`$=`、索引、短路、三元、String/Math/Convert 部分方法；默认值表达式/插值按范围顺序初始化、失败事务与改名依赖已测，见 `reference/variable-defaults.md`；日期变量、DateTime/TimeSpan 子集及获取日期时间模块已测，见 `reference/datetime.md` | 表格/图片与子程序独立变量状态、完整动态对象及 C# 表达式兼容未实现；完整 .NET 日期/TimeSpan、文化/时区边界未齐；复杂对象按值传递 |
+| if/else、each、repeat、break、continue、return | 已测（当前参数范围） | 嵌套执行、循环计数/中止条件、禁用步骤、无限空循环可取消；停止模块支持默认返回/停止整个调用链、标记出错与返回值 | 步骤组忽略错误、嵌套调用/默认返回恢复已测；组的内部日志输出开关支持嵌套/调用与退出恢复；组的多线程/WaitAny 与其余原版参数、UI 细节未齐 |
+| 动作内子程序 | 部分，独立上下文已测 | 同名变量隔离、每次初始化、嵌套调用、输入/输出映射、返回和错误恢复；失败后停止开关支持嵌套传播、同步/异步失败恢复、取消与整个动作停止隔离；重命名同步所有调用、副本自身递归重定向、复制名称、删除外部引用保护与撤销/重做；跨动作复制粘贴/文件导入导出携带依赖、递归和同名重映射；主程序可达清理含停用引用保留；独立列表页签、名称筛选/计数、键盘/双击导航、调用高亮、拖入同动作调用与历史刷新已测，见 `reference/subprogram-management.md` | 列表/词典引用语义、公共/网络子程序未齐；原版列表布局、过滤与改名/副本/删除细节未实测 |
+| 调试 | 部分 | 步骤前暂停、单步/继续/停止、实时变量；R/Shift+R 运行或调试所选步骤，当前值延续、子程序范围和嵌套调用已测；普通运行最小化等待 3 秒、Shift/Ctrl 修饰键、F5/Ctrl+F5 等待 2 秒调试/运行、所选步骤菜单 Ctrl 延迟/Shift 调试及快照、等待取消已测，见 `reference/editor-run-preparation.md`；HTML 输入/前后变量、嵌套/错误/耗时、自动保存打开和最近日志入口已测，见 `reference/debug-log.md`；面板右键连续调试、会话单动作自动调试、热键/外部/所选步骤路由及删除/重启清理已测，见 `reference/auto-debug.md` | 右 Shift 点击连续调试已接入全局区/上下文区/搜索，左右状态与配置不变经 Windows 测试；真实桌面组合点击未执行。原版完整日志结构、断点、调用栈、从指定步骤连续运行到末尾未齐；局部步骤位置采用截取后的序号，原版入口细节待实测 |
+| 状态存取模块 | 部分 | 动作/全局读写、缺失默认值、成功/为空输出、删除、首次输入与原子写入，参见 `reference/state-storage.md`；文字/图标徽标持久化及面板/搜索刷新，见 `reference/action-badges.md`；动作数据确认清除、Shift 打开状态、运行保护及隔离已测；两秒共享缓存、退出/打开刷新、失败保留重试与删除防回写见 `reference/state-cache.md`，见 `reference/action-data.md` | 附加菜单、备份及原版参数窗对照未齐；缓存参数及异常边界仍需原版实测 |
+| 文本/列表/词典和文本文件模块 | 部分 | `datamodules.*` 八类模块，专用参数窗；UTF 文件往返、排序/替换/集合处理和完整流水线已测 | 拼音筛选、编码转换、图片文件读取完整边界、复杂对象引用、.NET 正则全部语义未齐 |
+| 路径/系统路径/GUID/随机/数字/颜色模块 | 已测（当前参数范围） | `src/utilitymodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`、`src/controller.cpp`；9 类模块（含 `TempPath::autoClean` 退出自动清理、路径提取/组合、系统路径、GUID、随机值、数字比较、数字转换含人民币大写、颜色计算与转换），序列化/改名/运行器与动态参数窗已测，详见 `reference/feature-matrix.md` | 更多文化/本地化细项及原版参数窗像素对齐待补 |
+| 文件目录/窗口控制与消息/系统信息/剪贴板等待模块 | 已测（当前参数范围） | `src/systemmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；4 类模块（文件目录全生命周期+回收站+属性+`.lnk` 解析+`watch` 目录变更监视、窗口查找/激活/移动缩放/置顶/透明度/标题/SendMessage/PostMessage/子窗口枚举、系统概览/显示器/电源/网络/环境变量/注册表/主音量、剪贴板类型检测/HTML/自定义格式/等待变化），`CheckPathExists` 同步接入 `.lnk` 解析，详见 `reference/feature-matrix.md` | 文件权限 ACL、剪贴板内容类型交互菜单、高级控件自动化及原版参数窗像素对齐待补 |
+| 网络与服务模块（HTTP/文件传输/WebSocket/SMTP） | 已测（本地回环协议） | `src/networkmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；4 类模块（HTTP 请求多方法/查询/头/Cookie/JSON/重试/取消、文件下载/Range 206 断点续传/SHA256 校验/原始流与 Multipart 上传、RFC 6455 WebSocket 握手/连接重试/自动 Pong/消息收发、SMTP AUTH PLAIN/LOGIN + RFC 2047/MIME 多附件），均通过本地 `QTcpServer` 回环和动态参数窗测试，详见 `reference/feature-matrix.md` | 公网 HTTPS/STARTTLS/代理实测、WebSocket 持久化长连接事件订阅及文件传输实时进度条待补 |
+| 视觉与识别模块（二维码/OCR/找色找图找字） | 已测（当前参数范围） | `src/visionmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；3 类模块（独立 ISO/IEC 18004 V1–V10 二维码生成/解码与 GF(256) Reed-Solomon 纠错、Windows 原生 WinRT `OcrEngine` 多语言识别与词/行坐标、屏幕与图片单色/多点找色/多尺度模板找图/OCR 找字），详见 `reference/feature-matrix.md` | V11–V40 大容量二维码、透视倾斜强畸变二维码及原版参数窗像素对齐待补 |
+| 界面/图片/剪贴板/文件/系统/计算/网络其余模块 | 部分未实现 | 当前总计 72 类步骤；完整目录见下文索引及 `reference/feature-matrix.md` | 其余扩展模块的参数、行为、错误分支与编辑 UI |
+| C#/JavaScript/Python 代码、依赖管理 | 已测（本地多引擎与 C# 编译缓存） | `src/hostmodules.*`（`ScriptExecute`）支持 PowerShell/Python/Node.js/WSH(JScript/VBScript)/CMD 及 .NET C#（`csc.exe` SHA256 编译缓存、程序集 `/r:` 引用、JSON 变量双向映射、超时强杀与取消），实机运行全部通过 | NuGet 自动包下载与原版内置 Roslyn 编辑器待补 |
+| Office/Excel/Adobe/AutoCAD/Rhino/浏览器控制 | 已测（CDP 与 COM/CSV 框架） | `src/hostmodules.*`（`BrowserControl` 基于 Chrome/Edge DevTools Protocol 支持标签页/跳转/JS/Cookie/截图；`OfficeAutomation` 支持 RFC 4180 CSV/TSV 单元格读写与通用 Win32 COM `IDispatch` 宿主调用），本地 CDP 与真实 COM 调用已测 | 宿主专用封装（如 Excel 图表/透视表专用向导、Adobe/Rhino 专用命令集）待按需扩展 |
+| 轮盘菜单 | 部分 | `circlemodel.*` / `circlewindow.*` / `circleeditor.*`；内圈8、外圈8/16、全局扩展8，场景覆盖/启停、按住移动hook、松开/重复/按键/滚轮执行、参数/菜单/调试、管理拖动与设置保存回滚已测；Windows原生测试和截图见 `reference/circle-implementation.md` | 真实物理输入、多DPI和原版像素/阈值/键名待核验；完整快速操作、高级鼠标/引导键/长按触发自定义场景未齐 |
+| 常用功能（快速操作） | 部分 | `quickactionrunner.*` / `controller.*`；应用操作保留完整参数；指定场景、首动作页、预置搜索词、点击选择式轮盘及 WMI 显示器亮度±5%已接入；`QuickOperationItem.cs:270-349`、`Quicker.il:969911-970102` 为本地版本行为依据；参数标题/提示、场景搜索/轮盘选择、亮度档位和限位有回归 | 其他快速操作、剪贴板内容类型菜单与原版实机输入对照未齐；本机可控显示器亮度尚未执行验证 |
+| 鼠标手势 | 部分 | `src/gesturemodel.*`、`src/gesturewindow.*`、`src/gestureeditor.*`、`src/paneltrigger.*`；轨迹归一化/匹配、预置与自绘轨迹、场景继承、提示、直接动作、按键规则、重复触发、配置保存、低级鼠标钩子、引导键+移动、长按后移动和触发键冲突已有实现或测试，见 `tests/gesture_tests.cpp` | 真实物理输入、多 DPI 几何和原版提示/阈值仍需对照；高级规则的完整原版编辑布局、引导键组合和多规则优先级尚未逐项复核 |
+| 悬浮动作/悬浮页/文本悬浮窗/触发浮标 | 已测（窗口组件、设置页与主控接入） | `src/floatingwindow.*` + `src/settingswindow.*`（页 9）+ `src/controller.*`；支持动作按钮/文本便签/触发浮标无边框置顶窗、拖动持久化、点击触发、前台进程自动显隐与 JSON 往返，`UiTests::floatingWindowSupportsDragClickProcessFilterAndConfigRoundTrip`、`UiTests::controllerWiresAutomationTriggersFloatingWindowsAndMaintenanceSettings` | 多页网格悬浮页模板与淡入动画待补 |
+| 快速截图与录制重放 | 部分 | `StepType::ScreenCapture`、`datamodules.*`、`workflowwindow.cpp`；支持当前屏幕、活动窗口和指定区域截图，保存文件、写入剪贴板、输出保存路径，参数校验/序列化/Windows桌面捕获已测；快速截图编辑支持画笔、矩形、椭圆、箭头、文字、马赛克、撤销、复制和保存；键鼠录制支持低级键鼠钩子、鼠标移动开关、准备时间、自动开始、成功输出与失败策略；重放支持 JSON 和 Quicker `延迟;事件键;事件数据` 文本格式、按键、鼠标、滚轮、水平滚轮、绝对/相对移动、点击、文本输入、取消和速度控制，干净构建 7 项测试通过 | 录制窗口真实键鼠操作、重放到外部窗口、多显示器位置和原版快速截图设置/界面尚未完成实机对照 |
+| 动作独立全局快捷键 | 部分 | 编辑器与统一管理页设置/清除、搜索；进程黑白名单（白名单优先）、前台动态注册/注销、状态/冲突重试；等待 Ctrl/Alt/Shift 抬起、切换窗口取消等待；面板右键信息菜单直达；原始动作参数、quicker_in_param、QueryString/JSON 写入变量；每动作最多 64 组，各组独立参数/范围/抬键；添加/移除/草稿合并；注册/保存失败回滚、删除注销、撤销/重做；`reference/action-hotkey.md` | 进程刷新有 50ms 轮询延迟；按 ID/唯一名配置目标、进程拾取、其他入口参数与原版完整界面未齐 |
+| 扩展热键/文本指令/双击键/热键联动 | 部分（引擎与设置页已测） | `src/automationtriggers.*` + `src/settingswindow.*`（页 8）+ `src/controller.*`；支持文本指令/扩展热键规则配置页、`automation-triggers.json` 持久化及引擎状态机测试 | 全局低级键盘钩子实时文本指令接管待补 |
+| 左键辅助/高级鼠标/内容上下文菜单 | 未实现 | 官方使用索引 | 文本/图片/文件内容识别和菜单 |
+| 外部启动动作 | 部分 | `externalcommand.*`、`main.cpp`；ID 优先/唯一名称、原始参数、冷热启动与同配置实例转发；JSON 受理/完成回执、返回值、超时继续执行、断连/晚到回调隔离；--debug-action/debugaction: 连续日志调试、可选布尔 debug 字段和旧请求缺省；actionpanel: URI 注册与命令行前缀；兼容解析 quicker: 前缀；-c/-cN 控制台等待；歧义/忙碌/类型/保存错误拒绝；`reference/quicker-starter.md` | 动作库标识、其他原版 URI 命令和完整接口未齐 |
+| 自动运行/定时/事件触发 | 已测（设置页、调度与主控实况接入） | `src/automationtriggers.*` + `src/settingswindow.*`（页 8）+ `src/controller.*`；已接入启动触发、1s 周期/每日定时、前台窗口激活、剪贴板变更实况触发与配置持久化，`CoreTests::automationTriggerEngineHandlesTextCommandsExtendedHotkeysAndAutoTriggers`、`UiTests::controllerWiresAutomationTriggersFloatingWindowsAndMaintenanceSettings` | 系统文件变更常驻监听接入待补 |
+| 备份恢复/回收站/导入导出/历史/分享/动作库更新 | 已测（本地维护页与自动归档） | `src/maintenance.*` + `src/settingswindow.*`（页 10）+ `src/controller.*`；支持设置页创建/恢复校验备份、删除动作自动归档回收站并一键恢复/清空、`.apkg.json` 防篡改导入导出及冲突策略，`CoreTests::maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd`、`UiTests::controllerWiresAutomationTriggersFloatingWindowsAndMaintenanceSettings` | 云端分享服务与在线动作库服务端待补 |
+| 数据同步/推送/WebSocket/手机/仪表盘 | 未实现 | 官方使用索引 | 独立服务与客户端、离线/恢复验证 |
+| 完整设置、外观/深色主题、开机启动、更新维护 | 部分 | `settingswindow.*`（共 11 个设置页，含自动化触发、悬浮窗管理、备份与维护）+ `src/maintenance.*`（`StartupManager` 真实 Win32 `HKCU\...\Run` 开关与测试隔离已测）；分类/搜索/滚轮/切页关闭保存、外观与 Windows 11 DWM 背景、保存失败回滚已测 | 皮肤分享/主题、自动在线更新与原版像素对照待补 |
+
+官方手册索引：`reference/manual-index.md`（114 个链接）；开发索引：`reference/help-index.md`（187 个链接）。索引包含导航/教程，不等同于模块计数。未逐项实现的目录均保持未实现，不能以十种步骤支持宣称模块兼容。
+
+## 下一批验收
+
+1. 在可操作的本地 Quicker 窗口中采集同 DPI 的面板、设置、场景管理、基础动作编辑器；将文档推断替换为版本实证。
+2. 继续补齐基础动作的参数、键盘录制/文本串、脚本编码、图标，整理完整设置窗口；逐项运行真实结果。
+3. 扩展已有组合动作设计器：补齐变量与表达式语义、子程序管理、完整模块参数和调试；按开发索引逐项扩展模块。
+4. 辅助触发、数据/服务继续纳入总目标，最后进行逐功能和逐窗口审计。

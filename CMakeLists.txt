@@ -1,0 +1,161 @@
+cmake_minimum_required(VERSION 3.24)
+project(ActionPanel VERSION 0.50.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+if(MSVC)
+    add_compile_options(/utf-8 /W4 /permissive-)
+endif()
+add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Test Svg)
+
+add_library(actionpanel_core STATIC
+    src/model.cpp src/model.h
+    src/quickaction.cpp src/quickaction.h
+    src/inputsequence.cpp src/inputsequence.h
+    src/quickactionrunner.cpp src/quickactionrunner.h
+    src/quickcapture.cpp src/quickcapture.h
+    src/inputrecord.cpp src/inputrecord.h
+    src/quickactioneditor.cpp src/quickactioneditor.h
+    src/circlemodel.cpp src/circlemodel.h
+    src/circlewindow.cpp src/circlewindow.h
+    src/gesturewindow.cpp src/gesturewindow.h
+    src/gesturesettingseditor.cpp src/gesturesettingseditor.h
+    src/gestureeditor.cpp src/gestureeditor.h
+    src/circleeditor.cpp src/circleeditor.h
+    src/gesturemodel.cpp src/gesturemodel.h
+    src/panelappearance.cpp src/panelappearance.h
+    src/actionicon.cpp src/actionicon.h
+    src/actionadornment.cpp src/actionadornment.h
+    src/actioncontext.h
+    src/actiondata.cpp src/actiondata.h
+    src/actionslotdrag.cpp src/actionslotdrag.h
+    src/actionclipboard.cpp src/actionclipboard.h
+    src/iconeditor.cpp src/iconeditor.h
+    src/executioncontext.cpp src/executioncontext.h
+    src/datetimevalue.cpp src/datetimevalue.h
+    src/variablestate.cpp src/variablestate.h
+    src/datamodules.cpp src/datamodules.h
+    src/utilitymodules.cpp src/utilitymodules.h
+    src/systemmodules.cpp src/systemmodules.h
+    src/networkmodules.cpp src/networkmodules.h
+    src/visionmodules.cpp src/visionmodules.h
+    src/hostmodules.cpp src/hostmodules.h
+    src/pinyinsearch.cpp src/pinyinsearch.h
+    src/floatingwindow.cpp src/floatingwindow.h
+    src/automationtriggers.cpp src/automationtriggers.h
+    src/maintenance.cpp src/maintenance.h
+    src/guidecontent.cpp src/guidecontent.h
+    src/workflowrefactor.cpp src/workflowrefactor.h
+    src/actionstore.cpp src/actionstore.h
+    src/hotkey.cpp src/hotkey.h
+    src/platform.cpp src/platform.h
+    src/actionrunner.cpp src/actionrunner.h
+    src/debuglog.cpp src/debuglog.h
+    src/paneltrigger.cpp src/paneltrigger.h
+    src/externalcommand.cpp src/externalcommand.h
+)
+target_include_directories(actionpanel_core PUBLIC src)
+qt_add_resources(BADGE_RESOURCES assets/badge_icons.qrc)
+target_sources(actionpanel_core PRIVATE ${BADGE_RESOURCES})
+target_link_libraries(actionpanel_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network user32 shell32 advapi32 dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject)
+
+qt_add_executable(ActionPanel WIN32
+    src/main.cpp
+    src/controller.cpp src/controller.h
+    src/editorwindow.cpp src/editorwindow.h
+    src/workflowwindow.cpp src/workflowwindow.h
+    src/settingswindow.cpp src/settingswindow.h
+    src/palettewindow.cpp src/palettewindow.h
+    src/profilemanager.cpp src/profilemanager.h
+    src/theme.cpp src/theme.h
+    src/app.rc
+)
+target_link_libraries(ActionPanel PRIVATE actionpanel_core Qt6::Network)
+
+include(CTest)
+if(BUILD_TESTING)
+    get_filename_component(QT_SDK_PREFIX "${Qt6_DIR}/../../.." ABSOLUTE)
+    qt_add_executable(ActionPanelTests tests/core_tests.cpp)
+    target_link_libraries(ActionPanelTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME core COMMAND ActionPanelTests)
+    qt_add_executable(ActionPanelCircleTests tests/circle_tests.cpp)
+    target_link_libraries(ActionPanelCircleTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME circle COMMAND ActionPanelCircleTests)
+    set_tests_properties(circle PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+    qt_add_executable(ActionPanelGestureTests tests/gesture_tests.cpp)
+    target_link_libraries(ActionPanelGestureTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME gesture COMMAND ActionPanelGestureTests)
+    set_tests_properties(gesture PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+    qt_add_executable(ActionPanelClipboardTests tests/actionclipboard_tests.cpp)
+    target_link_libraries(ActionPanelClipboardTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME actionClipboard COMMAND ActionPanelClipboardTests)
+    set_tests_properties(actionClipboard PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+    qt_add_executable(ActionPanelDataModuleTests tests/datamodule_tests.cpp)
+    target_link_libraries(ActionPanelDataModuleTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME dataModules COMMAND ActionPanelDataModuleTests)
+    set_tests_properties(dataModules PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+    qt_add_executable(ActionPanelWorkflowTests tests/workflow_tests.cpp)
+    target_link_libraries(ActionPanelWorkflowTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME workflow COMMAND ActionPanelWorkflowTests)
+    set_tests_properties(workflow PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+    set_tests_properties(core PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+    qt_add_executable(ActionPanelUiTests tests/ui_tests.cpp
+        src/controller.cpp src/controller.h
+        src/settingswindow.cpp src/settingswindow.h
+        src/workflowwindow.cpp src/workflowwindow.h
+        src/profilemanager.cpp src/profilemanager.h
+        src/editorwindow.cpp src/editorwindow.h
+        src/palettewindow.cpp src/palettewindow.h
+        src/theme.cpp src/theme.h)
+    target_link_libraries(ActionPanelUiTests PRIVATE actionpanel_core Qt6::Test)
+    add_test(NAME ui COMMAND ActionPanelUiTests -o -,txt)
+    set_tests_properties(ui PROPERTIES TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
+endif()
+
+if(WIN32)
+    set(actionpanel_runtime_targets ActionPanel)
+    if(BUILD_TESTING)
+        list(APPEND actionpanel_runtime_targets
+            ActionPanelTests ActionPanelCircleTests ActionPanelGestureTests
+            ActionPanelClipboardTests ActionPanelDataModuleTests
+            ActionPanelWorkflowTests ActionPanelUiTests)
+    endif()
+    foreach(runtime_target IN LISTS actionpanel_runtime_targets)
+        add_custom_command(TARGET ${runtime_target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:${runtime_target}>
+                $<TARGET_FILE_DIR:${runtime_target}>
+            COMMAND_EXPAND_LISTS VERBATIM)
+        foreach(plugin_target IN ITEMS
+                QWindowsIntegrationPlugin QOffscreenIntegrationPlugin
+                QGifPlugin QICOPlugin QJpegPlugin QSvgPlugin QSvgIconPlugin)
+            get_target_property(plugin_type Qt6::${plugin_target} QT_PLUGIN_TYPE)
+            add_custom_command(TARGET ${runtime_target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory
+                    "$<TARGET_FILE_DIR:${runtime_target}>/${plugin_type}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_FILE:Qt6::${plugin_target}>
+                    "$<TARGET_FILE_DIR:${runtime_target}>/${plugin_type}"
+                VERBATIM)
+        endforeach()
+    endforeach()
+endif()
+
+install(TARGETS ActionPanel RUNTIME DESTINATION .)

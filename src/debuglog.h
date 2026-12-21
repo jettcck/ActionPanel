@@ -1,0 +1,46 @@
+#pragma once
+#include "executioncontext.h"
+#include <QDateTime>
+#include <QElapsedTimer>
+
+namespace ap {
+struct DebugRecord {
+    QString location;
+    QString scope;
+    QString module;
+    QString status;
+    QString message;
+    QMap<QString,QString> inputs;
+    QMap<QString,QString> before;
+    QMap<QString,QString> after;
+    qint64 startedMs = 0;
+    qint64 durationMs = 0;
+    int depth = 0;
+};
+
+class DebugLog {
+public:
+    void beginRun(const Action& action, bool enabled);
+    int beginStep(const Step& step, const ExecutionContext& context, const QString& location,
+                  const QString& scope, int depth);
+    void endStep(int id, const ExecutionContext& context, const QString& status, const QString& message = {});
+    void endRun(bool success, const QString& message, const QString& result);
+    bool enabled() const { return enabled_; }
+    bool truncated() const { return truncated_; }
+    const QVector<DebugRecord>& records() const { return records_; }
+    QString html() const;
+    bool save(const QString& path, QString& error) const;
+private:
+    QString bounded(const QString& value);
+    QMap<QString,QString> snapshot(const ExecutionContext& context);
+    bool enabled_ = false;
+    bool truncated_ = false;
+    bool success_ = false;
+    qsizetype remainingCharacters_ = 0;
+    QString actionId_, title_, message_, result_;
+    QDateTime started_;
+    QElapsedTimer clock_;
+    qint64 durationMs_ = 0;
+    QVector<DebugRecord> records_;
+};
+} // namespace ap

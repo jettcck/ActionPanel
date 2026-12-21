@@ -1,0 +1,102 @@
+# ActionPanel 功能对照矩阵
+
+本文档对应 `PLAN.md` 第 0 节“建立功能矩阵”，记录各工作流模块及核心能力的字段、默认值、输出、失败/取消行为、持久化键、实现文件与测试映射。仅当对应测试（含实机/桌面验证要求项）通过后，状态才标记为 `已测`。
+
+## 字段说明
+
+- **类型键 (`StepType` / JSON `type`)**：序列化在 `actions.json` 步骤对象中的 `type` 字段。
+- **失败行为**：带 `stopIfFail` 的模块在 `stopIfFail=true` 时中止步骤并返回错误；`stopIfFail=false` 时清空错误、将 `isSuccess` 置 `false` 并继续；输出变量赋值失败时保持上下文原子回滚。
+- **取消行为**：执行前或耗时操作前检查 `services.cancelled()`，已取消时中止且不提交部分上下文或副作用。
+
+---
+
+## 一、已有核心与数据模块（基线 0.50.0）
+
+| 模块名 | 类型键 | 关键参数（默认值） | 输出变量 | 失败 / 取消行为 | 持久化 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 拆分文本为列表 | `splitText` | `input`, `separator` (`\r\n`), `escape` (`true`), `skipEmpty` (`false`) | `result` | 参数校验失败报错；表达式求值失败回滚 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 列表合并成文本 | `joinList` | `input`, `separator` (`\r\n`), `escape` (`true`) | `result` | 非列表输入报错 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 替换文本 | `replaceText` | `input`, `operation` (`single`), `find`, `replacement`, `pairs`, `regex` (`false`), `ignoreCase` (`false`) | `result` | 正则无效校验失败 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 文本处理 | `processText` | `input`, `operation`, `index` (`0`), `length` (`0`), `content` | `result` | 索引越界或格式无效报错 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 列表操作 | `listOperation` | `list`, `operation`, `index` (`0`), `length` (`0`), `value`, `list2`, `pattern` | `result`, `empty`, `count` | 越界/非列表报错，修改原子提交 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 词典操作 | `dictionaryOperation` | `dictionary`, `operation`, `key`, `value`, `ignoreCase` (`false`) | `result`, `success` | 缺键按操作返回 `success=false` 或报错 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 读取/写入文本文件 | `readTextFile` / `writeTextFile` | `path`, `encoding` (`auto`/`utf8`), `content` | `result` | 64MB 限制、编码不匹配报错、原子替换写 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（离屏/核心） |
+| 获取日期时间 | `getDateTime` | `source` (`now`), `utc` (`false`), `months/days/hours/minutes/seconds` (`0`), `format` | `result`, `textResult`, `timestamp`, 年月日时分秒等 | 解析或 1–9999 越界报错，多输出原子提交 | `step.parameters` | `src/datamodules.cpp`, `src/datetimevalue.cpp` | `DataModuleTests`, `WorkflowTests` | 已测 |
+| 状态存取 | `stateStorage` | `operation` (`readAction`), `key`, `default`, `prompt` (`false`), `value`, 徽标字段 | `success`, `result`, `empty` | 检查 `cancelled`，输出原子校验，2s 延迟写盘 | `step.parameters` + `states/` | `src/datamodules.cpp`, `src/variablestate.cpp` | `DataModuleTests`, `WorkflowTests`, `UiTests` | 已测 |
+| 屏幕截图 | `screenCapture` | `source` (`screen`), `x/y` (`0`), `width/height` (`800/600`), `path`, `clipboard` (`false`) | `result` | 区域/保存/剪贴板失败报错 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（含桌面） |
+| 检查路径/文件信息 | `checkPathExists` | `path` | `isExists`, `isFile`, `isFolder`, `fileLength`, 时间/属性/哈希等 | 路径不存在输出 `isExists=false` | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测 |
+| 进程/前台/窗口/资源管理器 | `checkProcessExists`, `getActiveProcessInfo`, `getExplorerPath`, `getWindowTitle` | 各自筛选参数 + `stopIfFail` (`true`) | 句柄/标题/PID/路径/状态等 | 受 `stopIfFail` 控制 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测 |
+| 剪贴板/文件/图片处理 | `getClipboard*`, `writeClipboard`, `fileToClipboard`, `readFile`, `getImageInfo`, `writeImageFile`, `imageBase64`, `imageProcess` | 见 `dataModuleFields` | 各自结果与 `isSuccess` | 受 `stopIfFail` 控制，原子输出 | `step.parameters` | `src/datamodules.cpp` | `DataModuleTests` | 已测（基础） |
+| 录制/重放键鼠 | `recordInput`, `playInput` | `recordMouseMove`, `prepareSeconds`, `data`, `speed` | `isSuccess`, `output` | 支持 `cancelled` 中止与 `stopIfFail` | `step.parameters` | `src/datamodules.cpp`, `src/inputrecord.cpp` | `DataModuleTests` | 部分 |
+
+---
+
+## 二、第 9.2 节基础数据与工具模块批次
+
+| 模块名 | 类型键 | 关键参数（默认值） | 输出变量 | 失败 / 取消行为 | 持久化 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 临时文件路径/目录 | `tempPath` | `kind` (`file`), `prefix` (`ap_`), `extension` (`.tmp`), `create` (`false`), `baseDir` (``), `stopIfFail` (`true`) | `result`, `isSuccess` | 非法前缀/扩展名/不可写目录按 `stopIfFail` 报错或置 `false`；执行前检查 `cancelled` | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::tempPathModuleCreatesFilesDirsValidatesFragmentsAndHonorsCancellation`, `utilityModulesSerializeRoundTripRenameVariablesAndRunInActionRunner` | 已测（不含自动清理） |
+| 路径信息提取 | `pathInfo` | `path` (必填), `basePath` (``), `stopIfFail` (`true`) | `dirName`, `fileName`, `baseName`, `extension`, `drive`, `parentDir`, `relativePath`, `absolutePath`, `normalizedPath`, `uri`, `isSuccess` | 空路径/无效路径按 `stopIfFail` 处理；输出原子提交 | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::pathInfoModuleExtractsAllComponentsAndHandlesRootsAndErrors` | 已测 |
+| 路径生成与组合 | `buildPath` | `base` (`custom`), `basePath` (``), `parts` (``), `expandEnv` (`true`), `ensureExists` (`false`), `stopIfFail` (`true`) | `result`, `isSuccess` | 缺失基准或创建失败按 `stopIfFail` 处理；创建前检查 `cancelled` | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::buildPathAndSystemPathModulesResolveFoldersEnvVarsAndCreateDirs` | 已测 |
+| 系统路径 | `systemPath` | `folder` (`desktop`), `envName` (``), `stopIfFail` (`true`) | `result`, `isSuccess` | 未知环境变量或系统目录为空按 `stopIfFail` 处理 | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::buildPathAndSystemPathModulesResolveFoldersEnvVarsAndCreateDirs`, `UiTests::utilityModuleDialogsToggleConditionalFieldsAndPersist` | 已测 |
+| 生成 GUID | `generateGuid` | `format` (`D`), `uppercase` (`false`), `count` (`1`), `stopIfFail` (`true`) | `result`, `listResult`, `isSuccess` | 数量超 1–10000 校验失败；支持 `N/D/B/P/X` 格式 | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::guidAndRandomModulesSupportFormatsSeedsUniquenessAndErrors` | 已测 |
+| 随机数/随机值 | `randomValue` | `mode` (`integer`), `min` (`0`), `max` (`100`), `decimals` (`2`), `length` (`8`), `charset` (`alnum`), `customChars` (``), `list` (变量), `count` (`1`), `unique` (`false`), `seed` (``), `stopIfFail` (`true`) | `result`, `listResult`, `isSuccess` | 范围倒置/空列表/非重复数量不足按 `stopIfFail` 处理；检查 `cancelled` | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::guidAndRandomModulesSupportFormatsSeedsUniquenessAndErrors`, `UiTests::utilityModuleDialogsToggleConditionalFieldsAndPersist` | 已测 |
+| 数字比较与范围判断 | `numberCompare` | `operation` (`eq`), `left`, `right`, `min`, `max`, `tolerance` (`0`), `treatInvalidAsFalse` (`false`), `stopIfFail` (`true`) | `result`, `isValid`, `isSuccess` | 空值/非数字根据 `treatInvalidAsFalse` 和 `stopIfFail` 处理；负容差报错 | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::numberCompareAndConvertModulesCoverPrecisionChineseCurrencyBasesAndErrors` | 已测 |
+| 数字转换与格式化 | `numberConvert` | `operation` (`format`), `input`, `fromBase` (`10`), `toBase` (`16`), `decimals` (`2`), `roundingMode` (`halfUp`), `thousands` (`false`), `currencySymbol` (`¥`), `culture` (`invariant`), `uppercase` (`true`), `stopIfFail` (`true`) | `result`, `numericResult`, `isSuccess` | 非法数字/无效进制/溢出/非整数进制转换按 `stopIfFail` 处理；支持人民币中文大写 | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::numberCompareAndConvertModulesCoverPrecisionChineseCurrencyBasesAndErrors` | 已测 |
+| 颜色计算与转换 | `colorOperation` | `operation` (`convert`), `color`, `color2`, `outputFormat` (`hex`), `ratio` (`0.5`), `amount` (`0.2`), `alpha` (`255`), `stopIfFail` (`true`) | `result`, `hex`, `hexAlpha`, `rgb`, `rgba`, `hsl`, `hsv`, `red`, `green`, `blue`, `alphaOut`, `hue`, `saturation`, `lightness`, `isSuccess` | 非法颜色/越界比例按 `stopIfFail` 处理；支持 HEX/RGB/RGBA/HSL/HSV/命名色与混合/明暗/反色/灰度/透明度 | `step.parameters` | `src/utilitymodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::colorOperationModuleParsesConvertsMixesAdjustsAndValidates` | 已测 |
+
+---
+
+## 三、第 9.3 节文件、窗口、系统与剪贴板等待模块批次
+
+| 模块名 | 类型键 | 关键参数（默认值） | 输出变量 | 失败 / 取消行为 | 持久化 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 文件与目录操作 | `fileOperation` | `operation` (`copy`), `source` (必填), `destination`, `overwrite` (`false`), `recursive` (`true`), `entryFilter` (`all`), `filter`, `useRegex` (`false`), `sortBy` (`name`), `descending` (`false`), `attrHidden/Readonly/System` (`keep`), `stopIfFail` (`true`) | `result`, `listResult`, `count`, `lnkArguments`, `lnkWorkDir`, `isSuccess` | 复制/枚举支持 `cancelled`；防自复制；`stopIfFail=false` 置 `isSuccess=false` | `step.parameters` | `src/systemmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::fileOperationModuleHandlesLifecycleListingAttributesShortcutAndErrors`, `UiTests::systemModuleDialogsToggleConditionalFieldsAndPersist` | 已测（含 `.lnk` 解析与属性设置） |
+| 窗口操作与消息 | `windowOperation` | `targetMode` (`handle`), `hWnd`, `windowName`, `classFilter`, `procIdOrName`, `useRegex` (`false`), `onlyVisible` (`true`), `operation` (`activate`), `x/y/width/height`, `alpha` (`255`), `newTitle`, `message` (`0`), `wParam`/`lParam` (`0`), `timeoutMs` (`3000`), `stopIfFail` (`true`) | `handle`, `messageResult`, `listResult`, `isTopmost`, `isSuccess` | 无效句柄或消息超时按 `stopIfFail` 处理；`SendMessageTimeoutW` 防挂死 | `step.parameters` | `src/systemmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::windowOperationModuleControlsRealWin32WindowAndSendsMessages`, `UiTests::systemModuleDialogsToggleConditionalFieldsAndPersist` | 已测 |
+| 系统信息与控制 | `systemInfo` | `operation` (`overview`), `envName`, `regRoot` (`HKCU`), `regPath`, `regName`, `regType` (`REG_SZ`), `regValue`, `volumeLevel`, `muteMode` (`keep`), `stopIfFail` (`true`) | `result`, `numericResult`, `boolResult`, `dictResult`, `listResult`, `isSuccess` | 注册表/环境变量/音频接口异常按 `stopIfFail` 处理 | `step.parameters` | `src/systemmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::systemInfoModuleReadsOverviewDisplaysPowerNetworkEnvAndRegistry`, `UiTests::systemModuleDialogsToggleConditionalFieldsAndPersist` | 已测 |
+| 等待剪贴板变化/内容检测 | `clipboardWait` | `operation` (`inspect`), `customFormat`, `timeoutMs` (`5000`), `pollIntervalMs` (`50`), `stopIfFail` (`true`) | `changed`, `contentType`, `text`, `files`, `formats`, `elapsedMs`, `isSuccess` | 轮询期间响应事件并检查 `cancelled`；超时按 `stopIfFail` 处理 | `step.parameters` | `src/systemmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::clipboardWaitModuleInspectsFormatsHtmlAndDetectsChanges`, `UiTests::systemModuleDialogsToggleConditionalFieldsAndPersist` | 已测 |
+
+---
+
+## 四、第 9.4 节网络与服务模块批次
+
+| 模块名 | 类型键 | 关键参数（默认值） | 输出变量 | 失败 / 取消行为 | 持久化 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| HTTP 请求 | `httpRequest` | `method` (`GET`), `url` (必填), `queryParams`, `headers`, `cookies`, `contentType` (`none`), `body`, `encoding` (`auto`), `proxy`, `ignoreSslErrors` (`false`), `followRedirects` (`true`), `timeoutMs` (`15000`), `retries` (`0`), `stopIfFail` (`true`) | `statusCode`, `bodyOut`, `jsonResult`, `responseHeaders`, `responseCookies`, `finalUrl`, `elapsedMs`, `isSuccess` | 5xx 自动重试；支持 `cancelled` 中止与超时；4xx/5xx/网络错按 `stopIfFail` 处理并回传状态码/响应体 | `step.parameters` | `src/networkmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::httpRequestModuleSupportsMethodsQueryHeadersCookiesJsonRetryAndCancel`, `UiTests::networkModuleDialogsToggleConditionalFieldsAndPersist` | 已测（本地回环 HTTP；公网 HTTPS/代理待外网实测） |
+| 文件下载与上传 | `fileTransfer` | `operation` (`download`), `url` (必填), `filePath` (必填), `uploadMethod` (`POST`), `fieldName` (`file`), `extraFields`, `headers`, `overwrite` (`overwrite`), `expectedSha256`, `proxy`, `ignoreSslErrors` (`false`), `timeoutMs` (`60000`), `stopIfFail` (`true`) | `result`, `statusCode`, `bytesTransferred`, `sha256`, `elapsedMs`, `isSuccess` | 下载使用 `.part` 临时文件并支持 `Range` 206 断点续传与 SHA256 校验；`overwrite=skip/fail`；支持 `uploadRaw` 与 `uploadMultipart`；支持 `cancelled` | `step.parameters` | `src/networkmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::fileTransferModuleDownloadsResumesVerifiesSha256AndUploads`, `UiTests::networkModuleDialogsToggleConditionalFieldsAndPersist` | 已测（本地回环下载/续传/校验/上传；实时进度回调待补） |
+| WebSocket 通信 | `webSocketClient` | `operation` (`sendAndReceive`), `url` (必填 `ws://`/`wss://`), `headers`, `message`, `maxMessages` (`1`), `ignoreSslErrors` (`false`), `timeoutMs` (`10000`), `stopIfFail` (`true`) | `result`, `messages`, `closeCode`, `elapsedMs`, `isSuccess` | 基于 `QSslSocket` 实现 RFC 6455 握手/掩码帧/自动 Pong/优雅关闭；支持 `cancelled`、超时与 `stopIfFail` | `step.parameters` | `src/networkmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::webSocketClientModulePerformsRfc6455HandshakePingPongAndMessaging`, `UiTests::networkModuleDialogsToggleConditionalFieldsAndPersist` | 已测（单次会话 `ws://`；长连接事件与自动重连待补） |
+| 发送 SMTP 邮件 | `sendEmail` | `host` (必填), `port` (`587`), `security` (`starttls`), `username`, `password`, `from` (必填), `to` (必填), `cc`, `bcc`, `subject` (必填), `isHtml` (`false`), `body`, `attachments`, `ignoreSslErrors` (`false`), `timeoutMs` (`15000`), `stopIfFail` (`true`) | `serverResponse`, `elapsedMs`, `isSuccess` | 基于 `QSslSocket` 实现 SMTP/STARTTLS/SSL、`AUTH PLAIN/LOGIN`、RFC 2047 UTF-8 主题与 MIME Base64 多附件；支持 `cancelled` 与 `stopIfFail` | `step.parameters` | `src/networkmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::sendEmailModuleCompletesSmtpAuthAndMimeAttachments` | 已测（本地回环明文 SMTP；真实公网 STARTTLS/SSL 邮局待实测） |
+
+---
+
+## 五、第 9.4 节图像识别与屏幕视觉模块批次
+
+| 模块名 | 类型键 | 关键参数（默认值） | 输出变量 | 失败 / 取消行为 | 持久化 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 二维码生成与识别 | `qrCode` | `operation` (`generate`), `text`, `ecLevel` (`M`), `size` (`256`), `margin` (`4`), `foreground` (`#000000`), `background` (`#FFFFFF`), `savePath`, `copyToClipboard` (`false`), `sourceType` (`variable`), `imageSource`, `region`, `stopIfFail` (`true`) | `result`, `imageOutput`, `version`, `isSuccess` | 独立实现 ISO/IEC 18004 V1–V10 编解码与 GF(256) Reed-Solomon 纠错；支持文件/变量/剪贴板/屏幕区域；支持 `cancelled` 与 `stopIfFail` | `step.parameters` | `src/visionmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::qrCodeModuleGeneratesDecodesUtf8MultiblockAndSurvivesCorruption`, `UiTests::visionModuleDialogsToggleConditionalFieldsAndPersist` | 已测（V1–V10 编解码与损毁纠错） |
+| OCR 文字识别 | `ocrRecognize` | `sourceType` (`variable`), `imageSource`, `region`, `language` (`auto`), `stopIfFail` (`true`) | `result`, `lines`, `languageUsed`, `elapsedMs`, `isSuccess` | 调用 Windows 原生 WinRT `Windows.Media.Ocr.OcrEngine`；返回全文、按行与按词边界框坐标；支持 `cancelled` 与 `stopIfFail` | `step.parameters` | `src/visionmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::ocrRecognizeModuleReadsRenderedTextWithWinRtEngine`, `UiTests::visionModuleDialogsToggleConditionalFieldsAndPersist` | 已测（Windows 原生 WinRT OCR） |
+| 屏幕找色/找图/找字 | `screenFind` | `operation` (`findColor`), `sourceType` (`region`), `imageSource`, `region`, `color` (`#FF0000`), `colorOffsets`, `tolerance` (`10`), `templateSource`, `similarity` (`0.9`), `searchText`, `useRegex` (`false`), `ignoreCase` (`true`), `language` (`auto`), `maxResults` (`10`), `stopIfFail` (`false`) | `found`, `x`, `y`, `centerX`, `centerY`, `score`, `matches`, `count`, `isSuccess` | 支持单色/多点特征色、粗到细模板匹配与非极大值抑制、OCR 文本坐标定位；支持 `cancelled` 与 `stopIfFail` | `step.parameters` | `src/visionmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::screenFindModuleLocatesColorsMultiColorsTemplatesAndOcrText`, `UiTests::visionModuleDialogsToggleConditionalFieldsAndPersist` | 已测（虚拟多屏坐标系支持） |
+
+---
+
+## 六、第 9.5 节多语言脚本、浏览器控制与 Office/COM 宿主模块批次
+
+| 模块名 | 类型键 | 关键参数（默认值） | 输出变量 | 失败 / 取消行为 | 持久化 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 多语言脚本与 C# 执行 | `scriptExecute` | `engine` (`powershell`), `code` (必填), `inputVars`, `outputVars`, `references`, `workingDirectory`, `encoding` (`auto`), `timeoutMs` (`30000`), `stopIfFail` (`true`) | `stdout`, `stderr`, `exitCode`, `jsonOutput`, `elapsedMs`, `isSuccess` | 支持 PowerShell/Python/Node.js/WSH(JScript/VBScript)/CMD/C#(`csc.exe` SHA256 编译缓存)；支持变量双向 JSON 映射、工作目录、超时强杀与 `cancelled` | `step.parameters` | `src/hostmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::scriptExecuteModuleRunsPowerShellPythonNodeAndCachedCSharpWithVarMapping`, `UiTests::hostModuleDialogsToggleConditionalFieldsAndPersist` | 已测（真实 PowerShell/Python/Node/C# 编译缓存执行） |
+| 浏览器控制 (CDP) | `browserControl` | `operation` (`listTabs`), `debugHost` (`127.0.0.1`), `debugPort` (`9222`), `tabMatch`, `url`, `script`, `savePath`, `timeoutMs` (`15000`), `stopIfFail` (`true`) | `result`, `tabs`, `data`, `imageOutput`, `isSuccess` | 通过 Chrome/Edge DevTools Protocol HTTP+WebSocket 实现标签页管理/跳转/JS 求值/Cookie/PNG 截图；支持 `cancelled` 与 `stopIfFail` | `step.parameters` | `src/hostmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::browserControlModuleInteractsWithMockCdpServer`, `UiTests::hostModuleDialogsToggleConditionalFieldsAndPersist` | 已测（本地 CDP 模拟端；真实浏览器调试会话待按需实测） |
+| 表格与 Office/COM 自动化 | `officeAutomation` | `operation` (`csvRead`), `filePath`, `delimiter` (`,`), `cellRef` (`A1`), `cellValue`, `progId`, `comAction` (`method`), `memberName`, `comArgs`, `stopIfFail` (`true`) | `result`, `table`, `rowCount`, `colCount`, `isSuccess` | 支持 RFC 4180 CSV/TSV 读写与 `A1` 单元格定位，及通用 Win32 COM `IDispatch`（Excel/Word/AutoCAD/FSO 等）属性/方法调用 | `step.parameters` | `src/hostmodules.cpp`, `src/datamodules.cpp`, `src/workflowwindow.cpp` | `DataModuleTests::officeAutomationModuleHandlesCsvRoundTripAndWin32ComInvoke`, `UiTests::hostModuleDialogsToggleConditionalFieldsAndPersist` | 已测（含真实 COM `Scripting.FileSystemObject` 调用） |
+
+---
+
+## 七、第 9.6–9.7 节拼音搜索、悬浮窗、自动化触发与维护管理批次
+
+| 功能模块 | 组件 / 类型 | 关键能力与参数 | 失败 / 保护策略 | 持久化格式 | 实现文件 | 测试名称 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 拼音首字母与多维度搜索排序 | `pinyinsearch` | 支持 GB2312/CP936 中文拼音首字母提取（含常用二级字）、精确标题 > 前缀 > 标题包含 > 拼音首字母 > 说明 > 步骤 URL/路径相关性排序，并接入主面板搜索框 | 空查询返回全部动作，非匹配项得分为 0 过滤 | 运行时索引 | `src/pinyinsearch.h/.cpp`, `src/palettewindow.cpp` | `CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`, `UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 已测（核心 + 主面板 UI） |
+| 悬浮动作按钮/便签/触发浮标 | `FloatingWindow` | 无边框半透明置顶窗口（`ActionButton`/`TextNote`/`TriggerOrb`）、拖动定位、点击触发动作、进程绑定过滤、右键置顶/关闭菜单及 JSON 配置往返 | 尺寸/透明度范围钳制；缺少 `id` 或无效类型拒绝反序列化 | JSON (`FloatingWidgetConfig`) | `src/floatingwindow.h/.cpp` | `UiTests::floatingWindowSupportsDragClickProcessFilterAndConfigRoundTrip` | 已测（窗口交互 + 序列化） |
+| 文本指令/扩展热键/自动事件触发 | `AutomationTriggerEngine` | 文本指令（缩写缓冲、退格/回车重置、进程过滤）、扩展热键（双击键 `DoubleTap`、长按键 `HoldKey`、顺序组合键 `KeySequence`）、自动触发（启动/周期/每日定时/窗口激活/剪贴板变化/文件修改）及 1 秒调度器 | 定时每日防同日重复触发；非法配置与空 ID 校验拒绝 | JSON (`AutomationTriggerConfig`) | `src/automationtriggers.h/.cpp` | `CoreTests::automationTriggerEngineHandlesTextCommandsExtendedHotkeysAndAutoTriggers` | 已测（全触发类型 + 序列化） |
+| 配置备份与原子恢复 | `BackupManager` | 备份前 JSON 与文档结构校验、按时间与标签归档、SHA256 摘要、`maxKeep` 自动滚动清理、恢复前保留 `.pre-restore.bak` 安全副本 | 损坏文件拒绝备份或恢复；`QSaveFile` 原子落盘 | JSON 备份文件 | `src/maintenance.h/.cpp` | `CoreTests::maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd` | 已测（端到端） |
+| 动作回收站 | `ActionRecycleBin` | 移入回收站（`trash_*.json` 含来源页与删除时间）、倒序列表、恢复时 ID 冲突自动分配新 ID、一键清空 | 损坏条目跳过列表；恢复后删除原回收站文件 | JSON (`trash_*.json`) | `src/maintenance.h/.cpp` | `CoreTests::maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd` | 已测（端到端） |
+| 动作包导入导出与防篡改 | `ActionPackageManager` | 导出 `.apkg.json`（含元数据与动作列表及 SHA256 校验和）、导入防篡改检验及 `Rename`/`Overwrite`/`Skip` 冲突策略 | SHA256 不匹配立即拒绝导入 | `.apkg.json` | `src/maintenance.h/.cpp` | `CoreTests::maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd` | 已测（含篡改拒绝） |
+| Windows 开机启动管理 | `StartupManager` | 基于 Win32 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 读取、写入、删除自启动项（支持自定义测试注册表子键隔离） | 精确返回 Win32 错误码 | Windows 注册表 | `src/maintenance.h/.cpp` | `CoreTests::maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd` | 已测（真实 Win32 注册表隔离键） |

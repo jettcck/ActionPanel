@@ -1,0 +1,135 @@
+#include "pinyinsearch.h"
+
+#include <algorithm>
+#include <windows.h>
+
+namespace ap {
+namespace {
+
+// Standard GB2312 Level-1 Pinyin initial boundary table (GBK 16-bit big-endian codes)
+// Plus common GB2312 Level-2 characters frequently used in Chinese UI labels.
+char gbkCodeToInitial(quint16 code)
+{
+    static constexpr struct { quint16 start; char letter; } kBoundaries[] = {
+        {0xB0A1, 'a'}, {0xB0C5, 'b'}, {0xB2C1, 'c'}, {0xB4EE, 'd'},
+        {0xB6EA, 'e'}, {0xB7A2, 'f'}, {0xB8C1, 'g'}, {0xB9FE, 'h'},
+        {0xBBF7, 'j'}, {0xBFA6, 'k'}, {0xC0AC, 'l'}, {0xC2E8, 'm'},
+        {0xC4C3, 'n'}, {0xC5B6, 'o'}, {0xC5BE, 'p'}, {0xC6DA, 'q'},
+        {0xC8BB, 'r'}, {0xC8F6, 's'}, {0xCBFA, 't'}, {0xCDDA, 'w'},
+        {0xCEF4, 'x'}, {0xD1B9, 'y'}, {0xD4D1, 'z'}
+    };
+    if (code >= 0xB0A1 && code <= 0xD7F9) {
+        char result = 'a';
+        for (const auto& entry : kBoundaries) {
+            if (code >= entry.start)
+                result = entry.letter;
+            else
+                break;
+        }
+        return result;
+    }
+    // Common Level-2 GB2312 characters (e.g. 浏=0xE4AF)
+    switch (code) {
+    case 0xE4AF: return 'l'; // 浏
+    case 0xD8A1: return 'y'; // 亍
+    default: return 0;
+    }
+}
+
+} // namespace
+
+QString pinyinInitials(const QString& text)
+{
+    QString out;
+    out.reserve(text.size());
+    for (const QChar ch : text) {
+        const ushort u = ch.unicode();
+        if (u < 128) {
+            if (ch.isLetterOrNumber())
+                out.append(ch.toLower());
+            continue;
+        }
+        wchar_t wc = static_cast<wchar_t>(u);
+        char gbk[4]{};
+        const int len = WideCharToMultiByte(936, 0, &wc, 1, gbk, sizeof(gbk), nullptr, nullptr);
+        if (len == 2) {
+            const quint16 code = (static_cast<quint16>(static_cast<uchar>(gbk[0])) << 8)
+                | static_cast<quint16>(static_cast<uchar>(gbk[1]));
+            const char initial = gbkCodeToInitial(code);
+            if (initial != 0)
+                out.append(QLatin1Char(initial));
+        }
+    }
+    return out;
+}
+
+int scoreActionSearch(const Action& action, const QString& rawQuery)
+{
+    const QString query = rawQuery.trimmed();
+    if (query.isEmpty())
+        return 100;
+
+    const QString qLower = query.toLower();
+    const QString titleLower = action.title.toLower();
+    if (titleLower == qLower)
+        return 1000;
+    if (titleLower.startsWith(qLower))
+        return 850;
+    if (titleLower.contains(qLower))
+        return 700;
+
+    const QString titlePy = pinyinInitials(action.title);
+    if (!titlePy.isEmpty()) {
+        if (titlePy == qLower)
+            return 650;
+        if (titlePy.startsWith(qLower))
+            return 600;
+        if (titlePy.contains(qLower))
+            return 520;
+    }
+
+    const QString descLower = action.description.toLower();
+    if (descLower.contains(qLower))
+        return 400;
+
+    const QString descPy = pinyinInitials(action.description);
+    if (!descPy.isEmpty() && descPy.contains(qLower))
+        return 320;
+
+    for (const auto& step : action.steps) {
+        if (step.value.contains(query, Qt::CaseInsensitive)
+            || step.parameters.value("url").contains(query, Qt::CaseInsensitive)
+            || step.parameters.value("path").contains(query, Qt::CaseInsensitive)) {
+            return 220;
+        }
+    }
+    return 0;
+}
+
+QVector<const Action*> searchActionsRanked(const QVector<Action>& actions, const QString& query)
+{
+    struct Ranked {
+        const Action* action;
+        int score;
+        int index;
+    };
+    QVector<Ranked> hits;
+    hits.reserve(actions.size());
+    for (int i = 0; i < actions.size(); ++i) {
+        const int s = scoreActionSearch(actions[i], query);
+        if (s > 0)
+            hits.append({&actions[i], s, i});
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const Ranked& a, const Ranked& b) {
+        if (a.score != b.score)
+            return a.score > b.score;
+        return a.index < b.index;
+    });
+    QVector<const Action*> result;
+    result.reserve(hits.size());
+    for (const auto& h : hits)
+        result.append(h.action);
+    return result;
+}
+
+} // namespace ap

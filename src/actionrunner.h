@@ -1,0 +1,127 @@
+#pragma once
+
+#include "model.h"
+#include "platform.h"
+#include "executioncontext.h"
+#include "debuglog.h"
+#include "actionadornment.h"
+#include "actioncontext.h"
+#include "variablestate.h"
+#include <QElapsedTimer>
+#include <QObject>
+#include <QTimer>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <functional>
+#include <memory>
+
+namespace ap {
+
+class ActionRunner : public QObject {
+    Q_OBJECT
+public:
+    explicit ActionRunner(QObject* parent = nullptr);
+    ~ActionRunner() override;
+    bool busy() const { return busy_; }
+    bool start(const Action& action, platform::Window target, const QString& parameters = {},
+               const ActionExtraContextData& extraContext = {});
+    bool startSelection(const Action& action, const QVector<Step>& steps, const QString& scope,
+                        const QVariantMap& values, platform::Window target);
+    const QVariantMap& variables() const { return context_.values(); }
+    const ActionExtraContextData& extraContext() const { return extraContext_; }
+    QString returnValue() const { return returnValue_; }
+    QString activeScope() const;
+    const DebugLog& debugLog() const { return debugLog_; }
+    void setDebugMode(bool enabled, bool pauseBeforeFirst = true) { debugMode_=enabled;pauseBeforeFirst_=pauseBeforeFirst; }
+    void resume();
+    void stepOnce();
+    void cancel();
+    void setPageLoader(std::function<bool(const QString&, QString&)> loader) { pageLoader_ = std::move(loader); }
+    bool setStateDirectory(const QString& directory);
+    bool flushState(QString& error) const { return stateStore_->flush(error); }
+    bool flushActionState(const QString& id, QString& error) const { return stateStore_->flushAction(id,error); }
+    bool clearActionData(const QString& id, QString& error);
+signals:
+    void progress(int current, int total, const QString& label);
+    void finished(bool success, const QString& message);
+    void debugPaused(const QString& location, const QVariantMap& variables);
+    void variablesChanged(const QVariantMap& variables);
+    void adornmentChanged(const QString& actionId, const ap::ActionAdornment& adornment);
+    void stateFlushFailed(const QString& error);
+private:
+    bool startPrepared(const Action& action, platform::Window target, const QString& scope, const QVariantMap& values,
+                       const QString& parameters, bool writeParameterVariables, bool persistState,
+                       const ActionExtraContextData& extraContext);
+    void executeNext();
+    void finish(bool success, const QString& message);
+    void fail(const QString& message);
+    void pollPaste();
+    void runScript(const Step& step);
+    void advance();
+    void scheduleNext(int delayMs);
+    bool selectNext();
+    bool startIteration();
+    bool resolveStep(const Step& source, Step& resolved, QString& error);
+    bool storeOutput(const QString& name, const QVariant& value, QString& error);
+    bool commitOutputs(ExecutionContext next, QString& error, bool mainScope);
+    bool saveOutputs(const ExecutionContext& next, QString& error, bool mainScope);
+    bool returnFromSubprogram();
+    bool leaveIgnoringGroup();
+    void endTrace(const QString& status = QStringLiteral("ok"), const QString& message = {});
+    void closeFrameTrace(qsizetype first, const QString& status, const QString& message = {});
+    struct Frame {
+        const QVector<Step>* steps = nullptr;
+        qsizetype next = 0;
+        const Step* loop = nullptr;
+        qint64 iteration = 0;
+        qint64 total = 0;
+        QVariantList items;
+        bool call = false;
+        QString path;
+        bool ignoreErrors = false;
+        int postDelayMs = 0;
+        int trace = -1;
+        bool skipDebugOutput = false;
+    };
+    QVector<Frame> frames_;
+    struct CallState {
+        qsizetype frameIndex;
+        ExecutionContext caller;
+        QMap<QString,QString> outputs;
+        QString scope;
+        bool stopOnError = true;
+    };
+    QVector<CallState> calls_;
+    const Step* source_ = nullptr;
+    Step current_;
+    QString location_;
+    QString rootScope_;
+    QString errorBuffer_;
+    QString returnValue_;
+    ActionExtraContextData extraContext_;
+    ExecutionContext context_;
+    QString stateDirectory_;
+    std::unique_ptr<VariableStateStore> stateStore_;
+    bool persistState_ = false;
+    DebugLog debugLog_;
+    int traceStep_ = -1;
+    bool debugMode_ = false;
+    bool pauseBeforeFirst_ = true;
+    bool paused_ = false;
+    bool debugPermit_ = false;
+    bool continuous_ = false;
+    int nextDelayMs_ = 0;
+    Action action_;
+    qsizetype index_ = 0;
+    platform::Window target_ = 0;
+    bool busy_ = false;
+    quint64 runId_ = 0;
+    QTimer timer_;
+    QElapsedTimer pasteWait_;
+    QProcess script_;
+    std::unique_ptr<QTemporaryDir> scriptDirectory_;
+    QByteArray scriptError_;
+    std::function<bool(const QString&, QString&)> pageLoader_;
+};
+
+} // namespace ap

@@ -1,0 +1,855 @@
+#include "model.h"
+#include "quickcapture.h"
+#include "circlemodel.h"
+#include "gesturemodel.h"
+#include "hotkey.h"
+#include <QColor>
+#include "platform.h"
+#include "datamodules.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QSet>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QUuid>
+#include <QRegularExpression>
+#include <functional>
+#include <cmath>
+
+namespace ap {
+
+bool Step::operator==(const Step& other) const
+{
+    return type==other.type&&value==other.value&&arguments==other.arguments&&workingDirectory==other.workingDirectory
+        &&output==other.output&&secondaryOutput==other.secondaryOutput&&enabled==other.enabled&&children==other.children&&otherwise==other.otherwise
+        &&inputs==other.inputs&&outputs==other.outputs&&parameters==other.parameters&&postDelayMs==other.postDelayMs;
+}
+
+const QVector<StepType>& stepTypes()
+{
+    static const QVector<StepType> types{StepType::OpenProgram, StepType::OpenFolder,
+        StepType::OpenUrl, StepType::CopyText, StepType::PasteText, StepType::Wait,
+        StepType::OpenFile, StepType::SendKeys, StepType::RunScript, StepType::LoadPage,
+        StepType::Assign, StepType::If, StepType::Repeat, StepType::Each, StepType::Break, StepType::Continue,
+        StepType::Return, StepType::Group, StepType::Comment, StepType::CallSubprogram, StepType::GetClipboard,
+        StepType::GetClipboardText, StepType::GetClipboardImage, StepType::GetClipboardFiles,
+        StepType::SplitText, StepType::JoinList, StepType::ReplaceText, StepType::ProcessText, StepType::ListOperation,
+        StepType::DictionaryOperation, StepType::ReadTextFile, StepType::WriteTextFile,StepType::GetDateTime,StepType::StateStorage,
+        StepType::ScreenCapture, StepType::RecordInput, StepType::PlayInput, StepType::CheckPathExists,
+        StepType::CheckProcessExists, StepType::GetActiveProcessInfo, StepType::GetExplorerPath, StepType::GetWindowTitle,
+        StepType::WriteClipboard, StepType::FileToClipboard, StepType::ReadFile, StepType::GetImageInfo, StepType::WriteImageFile, StepType::ImageBase64, StepType::ImageProcess,
+        StepType::TempPath, StepType::PathInfo, StepType::BuildPath, StepType::SystemPath, StepType::GenerateGuid, StepType::RandomValue,
+        StepType::NumberCompare, StepType::NumberConvert, StepType::ColorOperation,
+        StepType::FileOperation, StepType::WindowOperation, StepType::SystemInfo, StepType::ClipboardWait,
+        StepType::HttpRequest, StepType::FileTransfer, StepType::WebSocketClient, StepType::SendEmail,
+        StepType::QrCode, StepType::OcrRecognize, StepType::ScreenFind,
+        StepType::ScriptExecute, StepType::BrowserControl, StepType::OfficeAutomation};
+    return types;
+}
+
+QString stepTypeKey(StepType type)
+{
+    switch (type) {
+    case StepType::StateStorage:return "stateStorage";
+    case StepType::ScreenCapture:return "screenCapture";
+    case StepType::RecordInput:return "recordInput";
+    case StepType::PlayInput:return "playInput";
+    case StepType::CheckPathExists:return "checkPathExists";
+    case StepType::CheckProcessExists:return "checkProcessExists";
+    case StepType::GetActiveProcessInfo:return "getActiveProcessInfo";
+    case StepType::GetExplorerPath:return "getExplorerPath";
+    case StepType::GetWindowTitle:return "getWindowTitle";
+    case StepType::GetDateTime:return "getDateTime";
+    case StepType::SplitText:return "splitText";
+    case StepType::JoinList:return "joinList";
+    case StepType::ReplaceText:return "replaceText";
+    case StepType::ProcessText:return "processText";
+    case StepType::ListOperation:return "listOperation";
+    case StepType::DictionaryOperation:return "dictionaryOperation";
+    case StepType::ReadTextFile:return "readTextFile";
+    case StepType::WriteTextFile:return "writeTextFile";
+    case StepType::WriteClipboard:return "writeClipboard";
+    case StepType::FileToClipboard:return "fileToClipboard";
+    case StepType::ReadFile:return "readFile";
+    case StepType::GetImageInfo:return "getImageInfo";
+    case StepType::WriteImageFile:return "writeImageFile";
+    case StepType::ImageBase64:return "imageBase64";
+    case StepType::ImageProcess:return "imageProcess";
+    case StepType::TempPath:return "tempPath";
+    case StepType::PathInfo:return "pathInfo";
+    case StepType::BuildPath:return "buildPath";
+    case StepType::SystemPath:return "systemPath";
+    case StepType::GenerateGuid:return "generateGuid";
+    case StepType::RandomValue:return "randomValue";
+    case StepType::NumberCompare:return "numberCompare";
+    case StepType::NumberConvert:return "numberConvert";
+    case StepType::ColorOperation:return "colorOperation";
+    case StepType::FileOperation:return "fileOperation";
+    case StepType::WindowOperation:return "windowOperation";
+    case StepType::SystemInfo:return "systemInfo";
+    case StepType::ClipboardWait:return "clipboardWait";
+    case StepType::HttpRequest:return "httpRequest";
+    case StepType::FileTransfer:return "fileTransfer";
+    case StepType::WebSocketClient:return "webSocketClient";
+    case StepType::SendEmail:return "sendEmail";
+    case StepType::QrCode:return "qrCode";
+    case StepType::OcrRecognize:return "ocrRecognize";
+    case StepType::ScreenFind:return "screenFind";
+    case StepType::ScriptExecute:return "scriptExecute";
+    case StepType::BrowserControl:return "browserControl";
+    case StepType::OfficeAutomation:return "officeAutomation";
+    case StepType::OpenProgram: return QStringLiteral("openProgram");
+    case StepType::OpenFolder: return QStringLiteral("openFolder");
+    case StepType::OpenUrl: return QStringLiteral("openUrl");
+    case StepType::CopyText: return QStringLiteral("copyText");
+    case StepType::PasteText: return QStringLiteral("pasteText");
+    case StepType::Wait: return QStringLiteral("wait");
+    case StepType::OpenFile: return QStringLiteral("openFile");
+    case StepType::SendKeys: return QStringLiteral("sendKeys");
+    case StepType::RunScript: return QStringLiteral("runScript");
+    case StepType::LoadPage: return QStringLiteral("loadPage");
+    case StepType::Assign: return QStringLiteral("assign");
+    case StepType::If: return QStringLiteral("if");
+    case StepType::Repeat: return QStringLiteral("repeat");
+    case StepType::Each: return QStringLiteral("each");
+    case StepType::Break: return QStringLiteral("break");
+    case StepType::Continue: return QStringLiteral("continue");
+    case StepType::Return: return QStringLiteral("return");
+    case StepType::Group: return QStringLiteral("group");
+    case StepType::Comment: return QStringLiteral("comment");
+    case StepType::CallSubprogram: return QStringLiteral("callSubprogram");
+    case StepType::GetClipboard: return QStringLiteral("getClipboard");
+    case StepType::GetClipboardText: return QStringLiteral("getClipboardText");
+    case StepType::GetClipboardImage: return QStringLiteral("getClipboardImage");
+    case StepType::GetClipboardFiles: return QStringLiteral("getClipboardFiles");
+    }
+    return {};
+}
+
+bool stepTypeFromKey(const QString& key,StepType& type)
+{
+    for(const auto candidate:stepTypes())if(stepTypeKey(candidate)==key){type=candidate;return true;}
+    if(key==QStringLiteral("imgToBase64")){type=StepType::ImageBase64;return true;}
+    return false;
+}
+
+QString stepTypeLabel(StepType type)
+{
+    switch (type) {
+    case StepType::StateStorage:return QStringLiteral("状态存取");
+    case StepType::ScreenCapture:return QStringLiteral("屏幕截图");
+    case StepType::RecordInput:return QStringLiteral("录制键鼠操作");
+    case StepType::PlayInput:return QStringLiteral("重放键鼠操作");
+    case StepType::CheckPathExists:return QStringLiteral("检查路径/获取文件信息");
+    case StepType::CheckProcessExists:return QStringLiteral("检查进程是否存在");
+    case StepType::GetActiveProcessInfo:return QStringLiteral("获取前台进程信息");
+    case StepType::GetExplorerPath:return QStringLiteral("获取资源管理器路径");
+    case StepType::GetWindowTitle:return QStringLiteral("获取窗口信息/查找窗口");
+    case StepType::GetDateTime:return QStringLiteral("获取日期时间");
+    case StepType::SplitText:return QStringLiteral("拆分文本为列表");
+    case StepType::JoinList:return QStringLiteral("列表合并成文本");
+    case StepType::ReplaceText:return QStringLiteral("替换文本");
+    case StepType::ProcessText:return QStringLiteral("文本处理");
+    case StepType::ListOperation:return QStringLiteral("列表操作");
+    case StepType::DictionaryOperation:return QStringLiteral("词典操作");
+    case StepType::ReadTextFile:return QStringLiteral("读取文本文件");
+    case StepType::WriteTextFile:return QStringLiteral("写入文本文件");
+    case StepType::WriteClipboard:return QStringLiteral("写入剪贴板");
+    case StepType::FileToClipboard:return QStringLiteral("文件放入剪贴板");
+    case StepType::ReadFile:return QStringLiteral("读取文件");
+    case StepType::GetImageInfo:return QStringLiteral("获取图片信息");
+    case StepType::WriteImageFile:return QStringLiteral("写入图片文件");
+    case StepType::ImageBase64:return QStringLiteral("图片/Base64 转换");
+    case StepType::ImageProcess:return QStringLiteral("图片处理");
+    case StepType::TempPath:return QStringLiteral("临时文件路径/目录");
+    case StepType::PathInfo:return QStringLiteral("路径信息提取");
+    case StepType::BuildPath:return QStringLiteral("路径生成与组合");
+    case StepType::SystemPath:return QStringLiteral("获取系统路径");
+    case StepType::GenerateGuid:return QStringLiteral("生成 GUID");
+    case StepType::RandomValue:return QStringLiteral("随机数/随机值");
+    case StepType::NumberCompare:return QStringLiteral("数字比较与范围判断");
+    case StepType::NumberConvert:return QStringLiteral("数字转换与格式化");
+    case StepType::ColorOperation:return QStringLiteral("颜色计算与转换");
+    case StepType::FileOperation:return QStringLiteral("文件与目录操作");
+    case StepType::WindowOperation:return QStringLiteral("窗口操作与消息");
+    case StepType::SystemInfo:return QStringLiteral("系统信息与控制");
+    case StepType::ClipboardWait:return QStringLiteral("等待剪贴板变化/内容检测");
+    case StepType::HttpRequest:return QStringLiteral("HTTP 请求");
+    case StepType::FileTransfer:return QStringLiteral("文件下载与上传");
+    case StepType::WebSocketClient:return QStringLiteral("WebSocket 通信");
+    case StepType::SendEmail:return QStringLiteral("发送 SMTP 邮件");
+    case StepType::QrCode:return QStringLiteral("二维码生成与识别");
+    case StepType::OcrRecognize:return QStringLiteral("OCR 文字识别");
+    case StepType::ScreenFind:return QStringLiteral("屏幕找色/找图/找字");
+    case StepType::ScriptExecute:return QStringLiteral("多语言脚本与 C# 执行");
+    case StepType::BrowserControl:return QStringLiteral("浏览器控制 (CDP)");
+    case StepType::OfficeAutomation:return QStringLiteral("表格与 Office/COM 自动化");
+    case StepType::OpenProgram: return QStringLiteral("启动程序");
+    case StepType::OpenFolder: return QStringLiteral("打开文件夹");
+    case StepType::OpenUrl: return QStringLiteral("打开网页");
+    case StepType::CopyText: return QStringLiteral("复制文本");
+    case StepType::PasteText: return QStringLiteral("粘贴文本");
+    case StepType::Wait: return QStringLiteral("等待");
+    case StepType::OpenFile: return QStringLiteral("打开文件");
+    case StepType::SendKeys: return QStringLiteral("模拟按键");
+    case StepType::RunScript: return QStringLiteral("执行脚本");
+    case StepType::LoadPage: return QStringLiteral("加载动作页");
+    case StepType::Assign: return QStringLiteral("赋值");
+    case StepType::If: return QStringLiteral("如果/否则");
+    case StepType::Repeat: return QStringLiteral("重复");
+    case StepType::Each: return QStringLiteral("每个");
+    case StepType::Break: return QStringLiteral("跳出循环");
+    case StepType::Continue: return QStringLiteral("跳过本次循环");
+    case StepType::Return: return QStringLiteral("停止/返回");
+    case StepType::Group: return QStringLiteral("步骤组");
+    case StepType::Comment: return QStringLiteral("注释");
+    case StepType::CallSubprogram: return QStringLiteral("调用子程序");
+    case StepType::GetClipboard: return QStringLiteral("获取剪贴板文本");
+    case StepType::GetClipboardText: return QStringLiteral("获取剪贴板文本");
+    case StepType::GetClipboardImage: return QStringLiteral("获取剪贴板图片");
+    case StepType::GetClipboardFiles: return QStringLiteral("获取剪贴板文件列表");
+    }
+    return {};
+}
+
+bool isContainer(StepType type) { return type==StepType::If || type==StepType::Repeat || type==StepType::Each || type==StepType::Group; }
+QString stepTypeCategory(StepType type)
+{
+    if(type==StepType::HttpRequest||type==StepType::FileTransfer||type==StepType::WebSocketClient||type==StepType::SendEmail
+        ||type==StepType::ScriptExecute||type==StepType::BrowserControl||type==StepType::OfficeAutomation)
+        return QStringLiteral("网络与服务");
+    if(type==StepType::ScreenCapture||type==StepType::GetImageInfo||type==StepType::WriteImageFile||type==StepType::ImageBase64||type==StepType::ImageProcess
+        ||type==StepType::QrCode||type==StepType::OcrRecognize||type==StepType::ScreenFind)return QStringLiteral("图片与系统");
+    if(type==StepType::RecordInput||type==StepType::PlayInput)return QStringLiteral("输入与自动化");
+    if(type==StepType::CheckPathExists||type==StepType::CheckProcessExists||type==StepType::GetActiveProcessInfo||type==StepType::GetExplorerPath||type==StepType::GetWindowTitle
+        ||type==StepType::WindowOperation||type==StepType::SystemInfo)
+        return QStringLiteral("图片与系统");
+    if(type==StepType::ReadTextFile||type==StepType::WriteTextFile||type==StepType::ReadFile||type==StepType::FileToClipboard||type==StepType::StateStorage
+        ||type==StepType::TempPath||type==StepType::PathInfo||type==StepType::BuildPath||type==StepType::SystemPath||type==StepType::FileOperation)return QStringLiteral("文件操作");
+    if(type==StepType::ListOperation||type==StepType::DictionaryOperation||type==StepType::GetDateTime
+        ||type==StepType::GenerateGuid||type==StepType::RandomValue||type==StepType::NumberCompare
+        ||type==StepType::NumberConvert||type==StepType::ColorOperation)return QStringLiteral("计算与变量");
+    if(isDataModule(type))return QStringLiteral("文本与剪贴板");
+    if(isContainer(type)||type==StepType::Break||type==StepType::Continue||type==StepType::Return||type==StepType::CallSubprogram)return QStringLiteral("程序流控制");
+    if(type==StepType::Assign)return QStringLiteral("计算与变量");
+    if(type==StepType::CopyText||type==StepType::PasteText||type==StepType::GetClipboard||type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles||type==StepType::WriteClipboard)
+        return QStringLiteral("文本与剪贴板");
+    return QStringLiteral("常用模块");
+}
+const QVector<VariableType>& variableTypes()
+{
+    static const QVector<VariableType> types{VariableType::Text,VariableType::Number,VariableType::Integer,VariableType::Boolean,VariableType::List,VariableType::Dictionary,VariableType::Object,VariableType::DateTime};return types;
+}
+QString variableTypeKey(VariableType type)
+{
+    static const QStringList keys{"text","number","integer","boolean","list","dictionary","object","datetime"};
+    const int index=static_cast<int>(type);return index>=0 && index<keys.size()?keys[index]:QString();
+}
+QString variableTypeLabel(VariableType type)
+{
+    static const QStringList labels{QStringLiteral("文本"),QStringLiteral("数字"),QStringLiteral("整数"),QStringLiteral("布尔"),QStringLiteral("列表"),QStringLiteral("词典"),QStringLiteral("对象"),QStringLiteral("日期时间")};
+    const int index=static_cast<int>(type);return index>=0 && index<labels.size()?labels[index]:QString();
+}
+bool validVariableName(const QString& name)
+{
+    static const QRegularExpression pattern(QStringLiteral("^[\\p{L}_][\\p{L}\\p{N}_]*$"));
+    return name.size()<=80 && pattern.match(name).hasMatch();
+}
+namespace {
+QJsonObject mappingJson(const QMap<QString,QString>& values)
+{
+    QJsonObject result;for(auto i=values.cbegin();i!=values.cend();++i)result.insert(i.key(),i.value());return result;
+}
+QJsonArray variablesJson(const QVector<Variable>& variables)
+{
+    QJsonArray result;for(const auto& v:variables)result.append(QJsonObject{{"name",v.name},{"type",variableTypeKey(v.type)},
+        {"initial",v.initial},{"description",v.description},{"input",v.input},{"output",v.output},{"state",v.state}});return result;
+}
+bool parseVariables(const QJsonValue& value,QVector<Variable>& variables,QString& error)
+{
+    if(value.isUndefined())return true;
+    if(!value.isArray()||value.toArray().size()>500){error=QStringLiteral("变量必须为数组，且不超过 500 个。");return false;}
+    QSet<QString> names;
+    for(const auto& entry:value.toArray()){
+        const auto v=entry.toObject();Variable variable;variable.name=v.value("name").toString();
+        if(!validVariableName(variable.name)||names.contains(variable.name)||!v.value("initial").isString()||!v.value("description").isString()){
+            error=QStringLiteral("变量格式无效或名称重复。");return false;
+        }
+        for(const auto* flag:{"input","output","state"})if(v.contains(flag)&&!v.value(flag).isBool()){error=QStringLiteral("变量标记需为布尔值。");return false;}
+        names.insert(variable.name);variable.initial=v.value("initial").toString();variable.description=v.value("description").toString();
+        variable.input=v.value("input").toBool();variable.output=v.value("output").toBool();variable.state=v.value("state").toBool();
+        bool found=false;for(auto type:variableTypes())if(variableTypeKey(type)==v.value("type").toString()){variable.type=type;found=true;break;}
+        if(!found){error=QStringLiteral("未知变量类型。");return false;}variables.append(variable);
+    }return true;
+}
+}
+QJsonArray serializeSteps(const QVector<Step>& steps)
+{
+    QJsonArray result;
+    for(const auto& step:steps)result.append(QJsonObject{{"type",stepTypeKey(step.type)},{"value",step.value},{"arguments",step.arguments},
+        {"workingDirectory",step.workingDirectory},{"output",step.output},{"secondaryOutput",step.secondaryOutput},
+        {"children",serializeSteps(step.children)},{"otherwise",serializeSteps(step.otherwise)},{"enabled",step.enabled},
+        {"inputs",mappingJson(step.inputs)},{"outputs",mappingJson(step.outputs)},{"parameters",mappingJson(step.parameters)},{"postDelayMs",step.postDelayMs}});
+    return result;
+}
+bool deserializeSteps(const QJsonArray& array,QVector<Step>& steps,QString& error)
+{
+    int count=0;
+    std::function<bool(const QJsonArray&,QVector<Step>&,int)> parse=[&](const QJsonArray& input,QVector<Step>& target,int depth){
+        if(depth>32){error=QStringLiteral("步骤嵌套超过 32 层。");return false;}
+        for(const auto& value:input){
+            if(++count>2000){error=QStringLiteral("步骤数量超过 2000。");return false;}
+            if(!value.isObject()){error=QStringLiteral("步骤必须是对象。");return false;}
+            const auto object=value.toObject();Step step;
+            const bool found=stepTypeFromKey(object.value("type").toString(),step.type);
+            if(!found){error=QStringLiteral("未知步骤类型：%1").arg(object.value("type").toString());return false;}
+            for(const auto* key:{"value","arguments","workingDirectory"})if(!object.value(QLatin1String(key)).isString()){error=QStringLiteral("步骤参数必须为字符串。");return false;}
+            for(const auto* key:{"output","secondaryOutput"})if(object.contains(QLatin1String(key)) && !object.value(QLatin1String(key)).isString()){error=QStringLiteral("输出变量必须为字符串。");return false;}
+            step.value=object.value("value").toString();step.arguments=object.value("arguments").toString();step.workingDirectory=object.value("workingDirectory").toString();
+            step.output=object.value("output").toString();step.secondaryOutput=object.value("secondaryOutput").toString();
+            if(object.contains("enabled") && !object.value("enabled").isBool()){error=QStringLiteral("enabled 必须为布尔值。");return false;}
+            step.enabled=object.value("enabled").toBool(true);
+            if(object.contains("postDelayMs")){
+                const auto delay=object.value("postDelayMs");const auto number=delay.toDouble(-1);
+                if(!delay.isDouble()||!std::isfinite(number)||std::floor(number)!=number||number<0||number>60000){error=QStringLiteral("后续延迟应为 0–60000 毫秒的整数。");return false;}
+                step.postDelayMs=static_cast<int>(number);
+            }
+            for(const auto* key:{"inputs","outputs","parameters"}){
+                if(!object.contains(key))continue;
+                if(!object.value(key).isObject()){error=QStringLiteral("子程序参数映射必须为对象。");return false;}
+                const auto mappings=object.value(key).toObject();auto& targetMap=QString(key)=="inputs"?step.inputs:QString(key)=="outputs"?step.outputs:step.parameters;
+                for(auto it=mappings.begin();it!=mappings.end();++it){
+                    if(!validVariableName(it.key())||!it.value().isString()){error=QStringLiteral("子程序参数映射无效。");return false;}targetMap.insert(it.key(),it.value().toString());
+                }
+            }
+            for(const auto* key:{"children","otherwise"})if(object.contains(QLatin1String(key)) && !object.value(QLatin1String(key)).isArray()){error=QStringLiteral("子步骤必须为数组。");return false;}
+            if(!parse(object.value("children").toArray(),step.children,depth+1)||!parse(object.value("otherwise").toArray(),step.otherwise,depth+1))return false;
+            if((!isContainer(step.type)&&!step.children.isEmpty()) || (step.type!=StepType::If&&!step.otherwise.isEmpty())){error=QStringLiteral("此模块不支持所保存的分支。");return false;}
+            target.append(step);
+        }return true;
+    };
+    QVector<Step> next;if(!parse(array,next,0))return false;steps=next;error.clear();return true;
+}
+
+QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+
+const Action* findAction(const Document& doc, const QString& id)
+{
+    for (const auto& action : doc.actions) if (action.id == id) return &action;
+    return nullptr;
+}
+Page* findPage(Document& doc, const QString& id)
+{
+    for (auto& page : doc.pages) if (page.id == id) return &page;
+    return nullptr;
+}
+const Page* findPage(const Document& doc, const QString& id)
+{
+    for (const auto& page : doc.pages) if (page.id == id) return &page;
+    return nullptr;
+}
+Profile* findProfile(Document& doc, const QString& id)
+{
+    for (auto& profile : doc.profiles) if (profile.id == id) return &profile;
+    return nullptr;
+}
+const Profile* findProfile(const Document& doc, const QString& id)
+{
+    for (const auto& profile : doc.profiles) if (profile.id == id) return &profile;
+    return nullptr;
+}
+QString profileForContext(const Document& doc, const QString& process, const QString& surface)
+{
+    if ((surface == "desktop" || surface == "taskbar")) {
+        if (const auto* profile = findProfile(doc, surface); profile && !profile->pageIds.isEmpty()) return surface;
+        return QStringLiteral("generic");
+    }
+    auto name = QFileInfo(process).fileName();
+    if (name.endsWith(".exe", Qt::CaseInsensitive)) name.chop(4);
+    if (!name.isEmpty()) for (const auto& profile : doc.profiles) {
+        if (profile.id == "global" || profile.id == "generic" || profile.id == "desktop" || profile.id == "taskbar"
+            || profile.pageIds.isEmpty()) continue;
+        for (auto alias : profile.processes.split(';', Qt::SkipEmptyParts)) {
+            alias = alias.trimmed();
+            if (alias.endsWith(".exe", Qt::CaseInsensitive)) alias.chop(4);
+            if (alias.compare(name, Qt::CaseInsensitive) == 0) return profile.id;
+        }
+    }
+    return QStringLiteral("generic");
+}
+void initializeLayout(Document& doc)
+{
+    if (!doc.profiles.isEmpty()) return;
+    doc.profiles = {{"global", QStringLiteral("全局"), {}, {}, false},
+        {"generic", QStringLiteral("通用"), {}, {}, false},
+        {"desktop", QStringLiteral("桌面"), {}, {}, false},
+        {"taskbar", QStringLiteral("任务栏"), {}, {}, false}};
+    for (const auto& action : doc.actions) placeInGlobal(doc, action.id);
+    for (const auto id : {QStringLiteral("global"), QStringLiteral("generic")}) {
+        auto* profile = findProfile(doc, id);
+        if (profile->pageIds.isEmpty()) {
+            Page page{newId(), QStringLiteral("第 1 页")};
+            profile->pageIds.append(page.id); doc.pages.append(page);
+        }
+    }
+}
+void placeInGlobal(Document& doc, const QString& id)
+{
+    auto* profile = findProfile(doc, "global");
+    if (!profile) return;
+    for (const auto& pageId : profile->pageIds) if (auto* page = findPage(doc, pageId)) {
+        for (int i=0;i<GlobalSlots;++i) if (page->actionIds[i].isEmpty()) { page->actionIds[i] = id; return; }
+    }
+    Page page{newId(), QStringLiteral("第 %1 页").arg(profile->pageIds.size() + 1)};
+    page.actionIds[0] = id; profile->pageIds.append(page.id); doc.pages.append(page);
+}
+void removePlacements(Document& doc, const QString& id)
+{
+    for (auto& page : doc.pages) for (auto& slot : page.actionIds) if (slot == id) slot.clear();
+    for (auto& profile : doc.profiles) for (auto& position : profile.circle.positions) {
+        if (position.actionId == id) { position.actionId.clear(); position.parameters.clear(); }
+        if(position.operation&&position.operation->type==QuickActionType::Action&&position.operation->content==id)position.operation.reset();
+        position.rules.removeIf([&id](const CircleKeyRule& rule) {
+            return rule.actionId == id || (rule.operation&&rule.operation->type==QuickActionType::Action&&rule.operation->content==id);
+        });
+    }
+    for (auto& profile : doc.profiles) for (auto& binding : profile.gestures.bindings) {
+        if (binding.direct.type == QuickActionType::Action && binding.direct.content == id) binding.direct = {};
+        binding.rules.removeIf([&id](const CircleKeyRule& rule) {
+            const auto operation = circleQuickAction(rule);
+            return operation.type == QuickActionType::Action && operation.content == id;
+        });
+    }
+}
+
+Document starterDocument()
+{
+    Document doc;
+    doc.actions = {
+        {newId(), QStringLiteral("日报模板"), QStringLiteral("将日报模板粘贴到刚才的窗口"), QStringLiteral("✎"),
+            {{StepType::CopyText, QStringLiteral("【今日完成】\n• \n\n【正在进行】\n• \n\n【需要协助】\n• "), {}, {}},
+             {StepType::PasteText, {}, {}, {}}}},
+        {newId(), QStringLiteral("记事本"), QStringLiteral("随手记录一个想法"), QStringLiteral("▤"),
+            {{StepType::OpenProgram, QStringLiteral("notepad.exe"), {}, {}}}},
+        {newId(), QStringLiteral("桌面文件夹"), QStringLiteral("在资源管理器中打开桌面"), QStringLiteral("▱"),
+            {{StepType::OpenFolder, QStandardPaths::writableLocation(QStandardPaths::DesktopLocation), {}, {}}}},
+        {newId(), QStringLiteral("开始工作"), QStringLiteral("打开桌面，等待片刻，再打开记事本"), QStringLiteral("✦"),
+            {{StepType::OpenFolder, QStandardPaths::writableLocation(QStandardPaths::DesktopLocation), {}, {}},
+             {StepType::Wait, QStringLiteral("350"), {}, {}},
+             {StepType::OpenProgram, QStringLiteral("notepad.exe"), {}, {}}}},
+        {newId(), QStringLiteral("Qt 文档"), QStringLiteral("在默认浏览器中查看 Qt 文档"), QStringLiteral("↗"),
+            {{StepType::OpenUrl, QStringLiteral("https://doc.qt.io/qt-6/"), {}, {}}}},
+        {newId(), QStringLiteral("复制回复"), QStringLiteral("把常用回复放入剪贴板"), QStringLiteral("❝"),
+            {{StepType::CopyText, QStringLiteral("收到，我会整理后回复你。"), {}, {}}}}
+    };
+    initializeLayout(doc);
+    return doc;
+}
+
+QString actionHotkeyKey(const QString& actionId, const QString& additionalId)
+{
+    if(additionalId.isEmpty())return actionId;
+    return QStringLiteral("hotkey/")+QString::fromLatin1(actionId.toUtf8().toHex())+'/'+QString::fromLatin1(additionalId.toUtf8().toHex());
+}
+
+QMap<QString, ActionHotkeyTarget> actionHotkeyTargets(const Document& document)
+{
+    QMap<QString,ActionHotkeyTarget> result;
+    for(const auto& action:document.actions){
+        result.insert(action.id,{action.id,{}, {action.hotkey,action.hotkeyWhitelist,action.hotkeyBlacklist,action.hotkeyWaitForRelease,action.hotkeyParameters}});
+        for(const auto& extra:action.additionalHotkeys)result.insert(actionHotkeyKey(action.id,extra.id),{action.id,extra.id,extra.binding});
+    }
+    return result;
+}
+
+QJsonArray serializeSubprograms(const QVector<Subprogram>& subprograms)
+{
+    QJsonArray result;for(const auto& sub:subprograms)result.append(QJsonObject{{"name",sub.name},
+        {"steps",serializeSteps(sub.steps)},{"variables",variablesJson(sub.variables)}});return result;
+}
+bool deserializeSubprograms(const QJsonArray& array,QVector<Subprogram>& subprograms,QString& error)
+{
+    error.clear();if(array.size()>100){error=QStringLiteral("子程序数量超过 100。");return false;}
+    QVector<Subprogram> next;QSet<QString> names;
+    for(const auto& entry:array){
+        const auto sub=entry.toObject();Subprogram program;program.name=sub.value("name").toString();
+        if(!validVariableName(program.name)||names.contains(program.name)||!sub.value("steps").isArray()){
+            error=QStringLiteral("子程序格式无效或名称重复。");return false;
+        }
+        names.insert(program.name);
+        if(!deserializeSteps(sub.value("steps").toArray(),program.steps,error)||!parseVariables(sub.value("variables"),program.variables,error))return false;
+        next.append(program);
+    }
+    subprograms=next;return true;
+}
+QJsonObject serialize(const Document& document)
+{
+    QJsonArray actions;
+    for (const auto& action : document.actions) {
+        const auto variables=variablesJson(action.variables);const auto subprograms=serializeSubprograms(action.subprograms);
+        QJsonArray additionalHotkeys;
+        for(const auto& extra:action.additionalHotkeys){const auto& binding=extra.binding;
+            additionalHotkeys.append(QJsonObject{{"id",extra.id},{"combination",binding.combination},{"whitelist",binding.whitelist},{"blacklist",binding.blacklist},
+                {"waitForRelease",binding.waitForRelease},{"parameters",binding.parameters}});}
+        actions.append(QJsonObject{{"id",action.id},{"title",action.title},{"description",action.description},{"icon",action.icon},
+            {"steps",serializeSteps(action.steps)},{"variables",variables},{"subprograms",subprograms},{"iconFile",action.iconFile},{"hotkey",action.hotkey},
+            {"hotkeyWhitelist",action.hotkeyWhitelist},{"hotkeyBlacklist",action.hotkeyBlacklist},{"hotkeyWaitForRelease",action.hotkeyWaitForRelease},
+            {"hotkeyParameters",action.hotkeyParameters},{"additionalHotkeys",additionalHotkeys}});
+    }
+    QJsonArray pages, profiles;
+    for (const auto& page : document.pages) {
+        QJsonArray cells;
+        for (const auto& id : page.actionIds) cells.append(id);
+        pages.append(QJsonObject{{"id", page.id}, {"title", page.title}, {"slots", cells}});
+    }
+    for (const auto& profile : document.profiles)
+        profiles.append(QJsonObject{{"id", profile.id}, {"title", profile.title}, {"processes", profile.processes},
+            {"pageIds", QJsonArray::fromStringList(profile.pageIds)}, {"returnToFirst", profile.returnToFirst},
+            {"circle", serializeCircleLayout(profile.circle)}, {"gestures", serializeGestureLayout(profile.gestures)}});
+    return {{"version", 4}, {"hotkey", document.hotkey}, {"actions", actions}, {"pages", pages}, {"profiles", profiles},
+        {"circle", serializeCircleSettings(document.circle)},
+        {"gestureSettings", serializeGestureSettings(document.gestureSettings)}, {"gestures", serializeGestureTraces(document.gestures)},
+        {"panel", QJsonObject{{"middleButton", document.panel.middleButton}, {"ctrlTap", document.panel.ctrlTap},
+            {"keyboardAtCursor", document.panel.keyboardAtCursor},
+            {"tileWidth",document.panel.tileWidth},{"tileHeight",document.panel.tileHeight},{"fontSize",document.panel.fontSize},
+            {"opacity",document.panel.opacity},{"backgroundColor",document.panel.backgroundColor},{"textColor",document.panel.textColor},
+            {"shrinkText",document.panel.shrinkText},{"hideNames",document.panel.hideNames},
+            {"buttonColor",document.panel.buttonColor},{"emptyButtonColor",document.panel.emptyButtonColor},{"toolbarColor",document.panel.toolbarColor},
+            {"buttonSpacing",document.panel.buttonSpacing},{"frameWidth",document.panel.frameWidth},{"cornerRadius",document.panel.cornerRadius},
+            {"fontFamily",document.panel.fontFamily},{"fontWeight",document.panel.fontWeight},{"iconColor",document.panel.iconColor},
+            {"toolbarTextColor",document.panel.toolbarTextColor},{"hoverColor",document.panel.hoverColor},{"emptyHoverColor",document.panel.emptyHoverColor},
+            {"backgroundImage",document.panel.backgroundImage},{"backgroundImageOpacity",document.panel.backgroundImageOpacity},{"fontFamily2",document.panel.fontFamily2},{"iconShadow",document.panel.iconShadow},
+            {"hoverZoom",document.panel.hoverZoom},{"glass",document.panel.glass},
+            {"quickCaptureEnabled",document.panel.quickCaptureEnabled},{"quickCaptureTrigger",document.panel.quickCaptureTrigger},
+            {"quickCaptureAdornKey",document.panel.quickCaptureAdornKey},{"quickCaptureLegacyHotkey",document.panel.quickCaptureLegacyHotkey},{"quickCaptureAutoCopy",document.panel.quickCaptureAutoCopy},
+            {"quickCaptureAutoSave",document.panel.quickCaptureAutoSave},{"quickCapturePinImage",document.panel.quickCapturePinImage},
+            {"quickCaptureAutoShowMenu",document.panel.quickCaptureAutoShowMenu},{"quickCaptureAutoRunAction",document.panel.quickCaptureAutoRunAction},
+            {"quickCaptureActionId",document.panel.quickCaptureActionId}}}};
+}
+
+bool deserialize(const QJsonObject& json, Document& document, QString& error)
+{
+    const auto fail = [&error](const QString& message) { error = message; return false; };
+    const auto version = json.value("version").toDouble(-1);
+    if (version != 1 && version != 2 && version != 3 && version != 4) return fail(QStringLiteral("配置版本不受支持（支持 version: 1、2、3、4）。"));
+    if (!json.value("hotkey").isString() || json.value("hotkey").toString().trimmed().isEmpty())
+        return fail(QStringLiteral("配置缺少 hotkey 字符串。"));
+    if (!json.value("actions").isArray()) return fail(QStringLiteral("actions 必须是数组。"));
+    if (json.value("actions").toArray().size() > 1000) return fail(QStringLiteral("动作数量超过 1000。"));
+    Document next;
+    next.hotkey = json.value("hotkey").toString();
+    QSet<QString> ids;
+    for (const auto& entry : json.value("actions").toArray()) {
+        if (!entry.isObject()) return fail(QStringLiteral("动作必须是对象。"));
+        const auto object = entry.toObject();
+        Action action;
+        for (const auto* key : {"id", "title", "description", "icon"})
+            if (!object.value(QLatin1String(key)).isString()) return fail(QStringLiteral("动作的 %1 必须是字符串。").arg(QLatin1String(key)));
+        action.id = object.value("id").toString();
+        if (action.id.isEmpty() || ids.contains(action.id)) return fail(QStringLiteral("动作 ID 为空或重复。"));
+        ids.insert(action.id);
+        action.title = object.value("title").toString();
+        action.description = object.value("description").toString();
+        action.icon = object.value("icon").toString();
+        if (object.contains("hotkey")) {
+            if (!object.value("hotkey").isString() || object.value("hotkey").toString().size() > 128)
+                return fail(QStringLiteral("动作快捷键必须是 128 字符以内的字符串。"));
+            action.hotkey = object.value("hotkey").toString().trimmed();
+            if (!action.hotkey.isEmpty()) {
+                HotkeySpec spec;
+                if (!parseHotkey(action.hotkey, spec, error)) return false;
+                action.hotkey = spec.text;
+            }
+        }
+        for (const auto* key : {"hotkeyWhitelist", "hotkeyBlacklist"}) {
+            if (object.contains(key) && (!object.value(key).isString() || object.value(key).toString().size() > 4096))
+                return fail(QStringLiteral("快捷键进程列表必须是 4096 字符以内的字符串。"));
+        }
+        action.hotkeyWhitelist = object.value("hotkeyWhitelist").toString().trimmed();
+        action.hotkeyBlacklist = object.value("hotkeyBlacklist").toString().trimmed();
+        if(object.contains("hotkeyWaitForRelease")&&!object.value("hotkeyWaitForRelease").isBool())return fail(QStringLiteral("等待快捷键抬起必须是布尔值。"));
+        action.hotkeyWaitForRelease=object.value("hotkeyWaitForRelease").toBool(false);
+        if(object.contains("hotkeyParameters")&&(!object.value("hotkeyParameters").isString()||object.value("hotkeyParameters").toString().size()>65536))
+            return fail(QStringLiteral("动作快捷键参数必须是 65536 字符以内的字符串。"));
+        action.hotkeyParameters=object.value("hotkeyParameters").toString();
+        if(object.contains("additionalHotkeys")&&!object.value("additionalHotkeys").isArray())return fail(QStringLiteral("附加快捷键必须是数组。"));
+        const auto extras=object.value("additionalHotkeys").toArray();
+        if(extras.size()>63)return fail(QStringLiteral("每个动作最多 64 组快捷键。"));
+        QSet<QString> extraIds;
+        for(const auto& extraValue:extras){
+            if(!extraValue.isObject())return fail(QStringLiteral("附加快捷键必须是对象。"));
+            const auto extra=extraValue.toObject();ActionHotkey record;
+            if(!extra.value("id").isString()||extra.value("id").toString().isEmpty()||extra.value("id").toString().size()>128||extraIds.contains(extra.value("id").toString()))
+                return fail(QStringLiteral("附加快捷键 ID 为空、重复或过长。"));
+            record.id=extra.value("id").toString();extraIds.insert(record.id);
+            for(const auto* key:{"combination","whitelist","blacklist","parameters"}){
+                const int limit=QString::fromLatin1(key)=="combination"?128:(QString::fromLatin1(key)=="parameters"?65536:4096);
+                if(extra.contains(key)&&(!extra.value(key).isString()||extra.value(key).toString().size()>limit))return fail(QStringLiteral("附加快捷键字段 %1 无效或过长。").arg(QString::fromLatin1(key)));
+            }
+            auto& binding=record.binding;binding.combination=extra.value("combination").toString().trimmed();
+            if(!binding.combination.isEmpty()){HotkeySpec spec;if(!parseHotkey(binding.combination,spec,error))return false;binding.combination=spec.text;}
+            binding.whitelist=extra.value("whitelist").toString().trimmed();binding.blacklist=extra.value("blacklist").toString().trimmed();binding.parameters=extra.value("parameters").toString();
+            if(extra.contains("waitForRelease")&&!extra.value("waitForRelease").isBool())return fail(QStringLiteral("等待快捷键抬起必须是布尔值。"));
+            binding.waitForRelease=extra.value("waitForRelease").toBool();action.additionalHotkeys.append(record);
+        }
+        if(object.contains("iconFile")){
+            if(!object.value("iconFile").isString()||object.value("iconFile").toString().size()>32767)return fail(QStringLiteral("动作图标路径无效。"));
+            action.iconFile=object.value("iconFile").toString();
+        }
+        if (!object.value("steps").isArray()) return fail(QStringLiteral("steps 必须是数组。"));
+        if(!deserializeSteps(object.value("steps").toArray(),action.steps,error))return false;
+        if(!parseVariables(object.value("variables"),action.variables,error))return false;
+        if(object.contains("subprograms")&&!object.value("subprograms").isArray())return fail(QStringLiteral("subprograms 必须为数组。"));
+        if(!deserializeSubprograms(object.value("subprograms").toArray(),action.subprograms,error))return false;
+        next.actions.append(action);
+    }
+    if (!deserializeGestureTraces(json.value("gestures"), next.gestures, error)) return false;
+    QSet<QString> traceIds;
+    for (const auto& trace : next.gestures) traceIds.insert(trace.id);
+    qsizetype bindingCount=next.actions.size();for(const auto& action:next.actions)bindingCount+=action.additionalHotkeys.size();
+    if(actionHotkeyTargets(next).size()!=bindingCount)return fail(QStringLiteral("动作与附加快捷键标识冲突。"));
+    if (version == 1) initializeLayout(next);
+    else {
+        if (!json.value("pages").isArray() || !json.value("profiles").isArray() || !json.value("panel").isObject())
+            return fail(QStringLiteral("配置缺少 pages、profiles 或 panel。"));
+        if (json.value("pages").toArray().size() > 1000 || json.value("profiles").toArray().size() > 200)
+            return fail(QStringLiteral("动作页或场景数量超出限制。"));
+        QSet<QString> pageIds, profileIds;
+        for (const auto& entry : json.value("pages").toArray()) {
+            const auto obj = entry.toObject();
+            if (!obj.value("id").isString() || obj.value("id").toString().isEmpty() || pageIds.contains(obj.value("id").toString())
+                || !obj.value("title").isString() || !obj.value("slots").isArray() || obj.value("slots").toArray().size() != (version<4?GlobalSlots:PageSlots))
+                return fail(QStringLiteral("动作页格式无效或 ID 重复；旧版需 12 个槽位，v4 需 16 个槽位。"));
+            Page page{obj.value("id").toString(), obj.value("title").toString()};
+            pageIds.insert(page.id);
+            const auto cells = obj.value("slots").toArray();
+            for (int i = 0; i < cells.size(); ++i) {
+                if (!cells[i].isString() || (!cells[i].toString().isEmpty() && !ids.contains(cells[i].toString())))
+                    return fail(QStringLiteral("动作页引用了不存在的动作。"));
+                page.actionIds[i] = cells[i].toString();
+            }
+            next.pages.append(page);
+        }
+        for (const auto& entry : json.value("profiles").toArray()) {
+            const auto obj = entry.toObject();
+            if (!obj.value("id").isString() || obj.value("id").toString().isEmpty() || profileIds.contains(obj.value("id").toString())
+                || !obj.value("title").isString() || !obj.value("processes").isString() || !obj.value("pageIds").isArray()
+                || !obj.value("returnToFirst").isBool()) return fail(QStringLiteral("场景格式无效或 ID 重复。"));
+            Profile profile{obj.value("id").toString(), obj.value("title").toString(), obj.value("processes").toString(), {}, obj.value("returnToFirst").toBool()};
+            if (!deserializeCircleLayout(obj.value("circle"), ids, profile.circle, error)) return false;
+            if (!deserializeGestureLayout(obj.value("gestures"), traceIds, ids, profile.gestures, error)) return false;
+            profileIds.insert(profile.id);
+            QSet<QString> used;
+            for (const auto& pageId : obj.value("pageIds").toArray()) {
+                if (!pageId.isString() || !pageIds.contains(pageId.toString()) || used.contains(pageId.toString()))
+                    return fail(QStringLiteral("场景引用了不存在或重复的动作页。"));
+                used.insert(pageId.toString()); profile.pageIds.append(pageId.toString());
+            }
+            next.profiles.append(profile);
+        }
+        for (const auto* id : {"global", "generic", "desktop", "taskbar"})
+            if (!profileIds.contains(QLatin1String(id))) return fail(QStringLiteral("缺少内置场景：%1").arg(QLatin1String(id)));
+        const auto panel = json.value("panel").toObject();
+        for (const auto* key : {"middleButton", "ctrlTap", "keyboardAtCursor"})
+            if (!panel.value(QLatin1String(key)).isBool()) return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(QLatin1String(key)));
+        next.panel = {panel.value("middleButton").toBool(), panel.value("ctrlTap").toBool(), panel.value("keyboardAtCursor").toBool()};
+        for(const auto& entry:{qMakePair(QString("tileWidth"),qMakePair(64,128)),qMakePair(QString("tileHeight"),qMakePair(64,128)),
+                              qMakePair(QString("fontSize"),qMakePair(9,24)),qMakePair(QString("opacity"),qMakePair(35,100)),
+                              qMakePair(QString("buttonSpacing"),qMakePair(0,16)),qMakePair(QString("frameWidth"),qMakePair(0,12)),
+                              qMakePair(QString("cornerRadius"),qMakePair(0,32)),qMakePair(QString("fontWeight"),qMakePair(100,900)),qMakePair(QString("backgroundImageOpacity"),qMakePair(0,100))}){
+            if(!panel.contains(entry.first))continue;const auto value=panel.value(entry.first);const auto number=value.toDouble(-1);
+            if(!value.isDouble()||number!=std::floor(number)||number<entry.second.first||number>entry.second.second)
+                return fail(QStringLiteral("面板设置 %1 超出范围。").arg(entry.first));
+            if(entry.first=="tileWidth")next.panel.tileWidth=static_cast<int>(number);else if(entry.first=="tileHeight")next.panel.tileHeight=static_cast<int>(number);
+            else if(entry.first=="fontSize")next.panel.fontSize=static_cast<int>(number);else if(entry.first=="opacity")next.panel.opacity=static_cast<int>(number);
+            else if(entry.first=="buttonSpacing")next.panel.buttonSpacing=static_cast<int>(number);else if(entry.first=="frameWidth")next.panel.frameWidth=static_cast<int>(number);
+            else if(entry.first=="cornerRadius")next.panel.cornerRadius=static_cast<int>(number);else if(entry.first=="fontWeight")next.panel.fontWeight=static_cast<int>(number);else next.panel.backgroundImageOpacity=static_cast<int>(number);
+        }
+        if(panel.contains("fontFamily")){
+            const auto family=panel.value("fontFamily");if(!family.isString()||family.toString().size()>128)
+                return fail(QStringLiteral("面板字体名称无效。"));
+            next.panel.fontFamily=family.toString();
+        }
+        for(const auto& key:{QString("fontFamily2"),QString("backgroundImage")})if(panel.contains(key)){
+            const auto value=panel.value(key);if(!value.isString()||value.toString().size()>(key=="fontFamily2"?128:32767))return fail(QStringLiteral("面板设置 %1 无效。").arg(key));
+            if(key=="fontFamily2")next.panel.fontFamily2=value.toString();else next.panel.backgroundImage=value.toString();
+        }
+        for(const auto& key:{QString("backgroundColor"),QString("textColor"),QString("buttonColor"),QString("emptyButtonColor"),QString("toolbarColor"),
+                            QString("iconColor"),QString("toolbarTextColor"),QString("hoverColor"),QString("emptyHoverColor")})if(panel.contains(key)){
+            const auto value=panel.value(key);if(!value.isString()||!QColor::isValidColorName(value.toString()))return fail(QStringLiteral("面板颜色 %1 无效。").arg(key));
+            if(key=="backgroundColor")next.panel.backgroundColor=value.toString();else if(key=="textColor")next.panel.textColor=value.toString();
+            else if(key=="buttonColor")next.panel.buttonColor=value.toString();else if(key=="emptyButtonColor")next.panel.emptyButtonColor=value.toString();
+            else if(key=="toolbarColor")next.panel.toolbarColor=value.toString();else if(key=="iconColor")next.panel.iconColor=value.toString();
+            else if(key=="toolbarTextColor")next.panel.toolbarTextColor=value.toString();else if(key=="hoverColor")next.panel.hoverColor=value.toString();else next.panel.emptyHoverColor=value.toString();
+        }
+        for(const auto& key:{QString("shrinkText"),QString("hideNames"),QString("iconShadow"),QString("hoverZoom"),QString("glass")})if(panel.contains(key)){
+            if(!panel.value(key).isBool())return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(key));
+            if(key=="shrinkText")next.panel.shrinkText=panel.value(key).toBool();else if(key=="hideNames")next.panel.hideNames=panel.value(key).toBool();
+            else if(key=="iconShadow")next.panel.iconShadow=panel.value(key).toBool();else if(key=="hoverZoom")next.panel.hoverZoom=panel.value(key).toBool();else next.panel.glass=panel.value(key).toBool();
+        }
+        for(const auto& key:{QString("quickCaptureEnabled"),QString("quickCaptureAutoCopy"),QString("quickCaptureAutoSave"),
+                            QString("quickCapturePinImage"),QString("quickCaptureAutoShowMenu"),QString("quickCaptureAutoRunAction")})if(panel.contains(key)){
+            if(!panel.value(key).isBool())return fail(QStringLiteral("快速截图设置 %1 必须为布尔值。").arg(key));
+            if(key=="quickCaptureEnabled")next.panel.quickCaptureEnabled=panel.value(key).toBool();
+            else if(key=="quickCaptureAutoCopy")next.panel.quickCaptureAutoCopy=panel.value(key).toBool();
+            else if(key=="quickCaptureAutoSave")next.panel.quickCaptureAutoSave=panel.value(key).toBool();
+            else if(key=="quickCapturePinImage")next.panel.quickCapturePinImage=panel.value(key).toBool();
+            else if(key=="quickCaptureAutoShowMenu")next.panel.quickCaptureAutoShowMenu=panel.value(key).toBool();
+            else next.panel.quickCaptureAutoRunAction=panel.value(key).toBool();
+        }
+        for(const auto& key:{QString("quickCaptureTrigger"),QString("quickCaptureAdornKey"),QString("quickCaptureLegacyHotkey"),QString("quickCaptureActionId")})if(panel.contains(key)){
+            if(!panel.value(key).isString()||panel.value(key).toString().size()>32767)return fail(QStringLiteral("快速截图设置 %1 无效。").arg(key));
+            if(key=="quickCaptureTrigger")next.panel.quickCaptureTrigger=panel.value(key).toString();
+            else if(key=="quickCaptureAdornKey")next.panel.quickCaptureAdornKey=panel.value(key).toString();
+            else if(key=="quickCaptureLegacyHotkey")next.panel.quickCaptureLegacyHotkey=panel.value(key).toString();
+            else next.panel.quickCaptureActionId=panel.value(key).toString();
+        }
+        if(!next.panel.quickCaptureTrigger.contains(QLatin1Char('+'))){
+            const auto trigger=normalizeQuickCaptureTrigger(next.panel.quickCaptureTrigger);
+            if(trigger.isEmpty())return fail(QStringLiteral("快速截图鼠标键无效。"));
+            next.panel.quickCaptureTrigger=trigger;
+        }
+        if(!next.panel.quickCaptureActionId.isEmpty()&&!ids.contains(next.panel.quickCaptureActionId))
+            return fail(QStringLiteral("快速截图引用的动作不存在。"));
+    }
+    if (!deserializeCircleSettings(json.value("circle"), next.circle, error)) return false;
+    if (!deserializeGestureSettings(json.value("gestureSettings"), next.gestureSettings, error)) return false;
+    document = next;
+    error.clear();
+    return true;
+}
+
+QString validateStep(const Step& step, bool allowDynamic)
+{
+    if(step.postDelayMs<0||step.postDelayMs>60000)return QStringLiteral("后续延迟应为 0–60000 毫秒的整数。");
+    if(!step.enabled)return {};
+    if(isDataModule(step.type))return validateDataModule(step);
+    const auto dynamic=[](const QString& value){return value.startsWith("$$")||value.startsWith("$=")||(value.startsWith('{')&&value.endsWith('}'));};
+    if(allowDynamic && dynamic(step.value) && (step.type==StepType::OpenProgram||step.type==StepType::OpenFolder||step.type==StepType::OpenFile||step.type==StepType::OpenUrl||step.type==StepType::Wait||step.type==StepType::SendKeys))return {};
+    switch (step.type) {
+    case StepType::Assign:
+    case StepType::GetClipboard:
+        if(!validVariableName(step.output))return QStringLiteral("请选择有效的输出变量。");
+        break;
+    case StepType::If:
+    case StepType::Repeat:
+    case StepType::Each:
+        if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");
+        break;
+    case StepType::CallSubprogram:
+        if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");
+        if(!QStringList{"true","false"}.contains(step.parameters.value("stopOnError","true")))
+            return QStringLiteral("失败后停止选项需要 true 或 false。");
+        break;
+    case StepType::Return:
+        if(!QStringList{"default","action"}.contains(step.parameters.value("operation","default")))
+            return QStringLiteral("停止操作类型无效。");
+        if(!QStringList{"true","false"}.contains(step.parameters.value("markError","false")))
+            return QStringLiteral("标记为出错选项需要 true 或 false。");
+        break;
+    case StepType::Group:
+        if(!QStringList{"true","false"}.contains(step.parameters.value("ignoreErrors","false")))
+            return QStringLiteral("忽略错误选项需要 true 或 false。");
+        if(!QStringList{"true","false"}.contains(step.parameters.value("skipDebugOutput","false")))
+            return QStringLiteral("跳过调试输出选项需要 true 或 false。");
+        break;
+    case StepType::Break:case StepType::Continue:case StepType::Comment:break;
+    case StepType::OpenProgram:
+        if (step.value.trimmed().isEmpty()) return QStringLiteral("请填写程序路径或程序名。");
+        if (step.value.contains(QChar::Null)) return QStringLiteral("程序路径包含无效字符。");
+        if (!step.workingDirectory.isEmpty() && !(allowDynamic&&dynamic(step.workingDirectory)) && !QFileInfo(step.workingDirectory).isDir())
+            return QStringLiteral("工作目录不存在：%1").arg(step.workingDirectory);
+        break;
+    case StepType::OpenFolder:
+        if (!QFileInfo(step.value).isDir()) return QStringLiteral("文件夹不存在：%1").arg(step.value);
+        break;
+    case StepType::OpenFile:
+        if (!QFileInfo(step.value).isFile()) return QStringLiteral("文件不存在：%1").arg(step.value);
+        break;
+    case StepType::SendKeys: {
+        QVector<QVector<quint16>> chords; QString error;
+        if (!platform::parseKeys(step.value, chords, error)) return error;
+        break;
+    }
+    case StepType::RunScript:
+        if (step.value.trimmed().isEmpty()) return QStringLiteral("请填写脚本内容。");
+        if (!QStringList{"powershell","cmd","python","javascript","vbscript"}.contains(step.arguments))
+            return QStringLiteral("请选择有效的脚本类型。");
+        if (!step.workingDirectory.isEmpty() && !(allowDynamic&&dynamic(step.workingDirectory)) && !QFileInfo(step.workingDirectory).isDir()) return QStringLiteral("脚本工作目录不存在。");
+        break;
+    case StepType::LoadPage:
+        if (step.value.isEmpty()) return QStringLiteral("请选择动作页。");
+        break;
+    case StepType::OpenUrl: {
+        const QUrl url(step.value, QUrl::StrictMode);
+        if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http"))
+            return QStringLiteral("请输入完整的 HTTP 或 HTTPS 网页地址。");
+        break;
+    }
+    case StepType::Wait: {
+        bool ok = false;
+        const int delay = step.value.toInt(&ok);
+        if (!ok || delay < 0 || delay > 60000) return QStringLiteral("等待时长应为 0–60000 毫秒的整数。");
+        break;
+    }
+    case StepType::CopyText:
+    case StepType::PasteText:
+        break;
+    default: return QStringLiteral("未知步骤类型。");
+    }
+    return {};
+}
+
+QString validateAction(const Action& action)
+{
+    if (action.title.trimmed().isEmpty()) return QStringLiteral("动作名称不能为空。");
+    if (action.steps.isEmpty()) return QStringLiteral("请至少添加一个步骤。");
+    QSet<QString> names,subs;
+    for(const auto& variable:action.variables){
+        if(!validVariableName(variable.name)||names.contains(variable.name))return QStringLiteral("变量名无效或重复：%1").arg(variable.name);
+        if(variable.state&&(variable.type==VariableType::Object||variable.name=="quicker_in_param"))return QStringLiteral("此变量不能作为状态使用：%1").arg(variable.name);
+        names.insert(variable.name);
+    }
+    for(const auto& sub:action.subprograms){
+        if(!validVariableName(sub.name)||subs.contains(sub.name))return QStringLiteral("子程序名无效或重复：%1").arg(sub.name);
+        subs.insert(sub.name);
+    }
+    std::function<QString(const QVector<Step>&,int,int)> check=[&](const QVector<Step>& steps,int loop,int depth)->QString{
+        if(depth>32)return QStringLiteral("步骤嵌套超过 32 层。");
+        for(qsizetype i=0;i<steps.size();++i){
+            const auto& step=steps[i];if(!step.enabled)continue;
+            auto message=validateStep(step);if(!message.isEmpty())return QStringLiteral("第 %1 步：%2").arg(i+1).arg(message);
+            if((step.type==StepType::Break||step.type==StepType::Continue)&&!loop)return QStringLiteral("跳出/继续步骤必须放在循环内。");
+            if(step.type==StepType::CallSubprogram&&!subs.contains(step.value))return QStringLiteral("子程序不存在：%1").arg(step.value);
+            if(step.type==StepType::CallSubprogram){
+                const Subprogram* target=nullptr;for(const auto& sub:action.subprograms)if(sub.name==step.value){target=&sub;break;}
+                for(int kind=0;kind<2;++kind){const auto& mapping=kind==0?step.inputs:step.outputs;
+                    for(auto it=mapping.cbegin();it!=mapping.cend();++it){
+                        bool found=false;for(const auto& v:target->variables)if(v.name==it.key()&&(kind==0?v.input:v.output)){found=true;break;}
+                        if(!found)return QStringLiteral("子程序输入/输出参数未定义：%1").arg(it.key());
+                        if(kind==1&&!names.contains(it.value()))return QStringLiteral("子程序输出目标未定义：%1").arg(it.value());
+                    }
+                }
+            }
+            for(const auto& output:{step.output,step.secondaryOutput})if(!output.isEmpty()&&!names.contains(output))return QStringLiteral("输出变量未定义：%1").arg(output);
+            if(isDataModule(step.type))for(const auto& field:dataModuleFields(step.type)){
+                if(field.kind!=ModuleFieldKind::Output&&field.kind!=ModuleFieldKind::Variable)continue;
+                const auto value=step.parameters.value(field.key,field.initial);
+                if(!value.isEmpty()&&!names.contains(value))return QStringLiteral("模块变量未定义：%1").arg(value);
+            }
+            const int childLoop=loop+((step.type==StepType::Repeat||step.type==StepType::Each)?1:0);
+            message=check(step.children,childLoop,depth+1);if(!message.isEmpty())return message;
+            message=check(step.otherwise,loop,depth+1);if(!message.isEmpty())return message;
+        }return {};
+    };
+    auto message=check(action.steps,0,0);if(!message.isEmpty())return message;
+    for(const auto& sub:action.subprograms){
+        names.clear();for(const auto& v:sub.variables){if(!validVariableName(v.name)||names.contains(v.name))return sub.name+QStringLiteral(": 变量名无效或重复。");if(v.state)return sub.name+QStringLiteral(": 暂仅主程序变量支持作为状态使用。");names.insert(v.name);}
+        message=check(sub.steps,0,0);if(!message.isEmpty())return sub.name+": "+message;
+    }
+    return {};
+}
+
+} // namespace ap

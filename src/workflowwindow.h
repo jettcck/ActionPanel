@@ -1,0 +1,144 @@
+#pragma once
+#include "model.h"
+#include <QMainWindow>
+#include <QTimer>
+#include <functional>
+class QCloseEvent;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QTableWidget;
+class QTreeWidget;
+class QTreeWidgetItem;
+namespace ap {
+class IconEditor;
+class WorkflowWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit WorkflowWindow(QWidget* parent = nullptr);
+    void setDocument(const Document& document, const QString& actionId = {});
+    const Document& document() const { return document_; }
+    void setBusy(bool busy);
+    void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {});
+    void setRuntimeValues(const QVariantMap& values, const QString& scope = {});
+    void setDebugLogPath(const QString& path);
+    void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
+signals:
+    void documentEdited(const ap::Document& document);
+    void runRequested(const QString& id, bool debug);
+    void autoDebugRequested(const QString& id);
+    void preparedRunRequested(const QString& id, bool debug);
+    void selectionRunRequested(const QString& id, const QVector<ap::Step>& steps, const QString& scope,
+                               const QVariantMap& values, bool debug);
+    void preparedSelectionRunRequested(const QString& id, const QVector<ap::Step>& steps, const QString& scope,
+                                       const QVariantMap& values, bool debug);
+    void continueRequested();
+    void stepRequested();
+    void cancelRequested();
+protected:
+    void closeEvent(QCloseEvent* event) override;
+private:
+    Action* action();
+    QVector<Step>* activeSteps();
+    QVector<Variable>* activeVariables();
+    void refresh();
+    void refreshTree();
+    void refreshVariables();
+    void filterVariables();
+    void sortVariables();
+    void cleanVariables();
+    void duplicateVariable(const QString& name);
+    void refreshModules();
+    void refreshSubprograms();
+    void openListedSubprogram();
+    void addModule(StepType type, bool edit = true);
+    void editStep();
+    void deleteStep();
+    void moveStep(int delta);
+    void editVariable(bool create, const Variable* prototype = nullptr);
+    void addSubprogram();
+    void showSubprogramMenu();
+    void showSubprogramMenu(const QString& name, const QPoint& position);
+    void highlightSubprogram(const QString& name);
+    void nameSubprogram(bool duplicate);
+    void deleteSubprogram();
+    void copySubprogram();
+    void pasteSubprogram();
+    void exportSubprogram();
+    void importSubprogram();
+    void cleanSubprograms();
+    void selectImportedSubprogram(const QString& name);
+    void copyStep();
+    void cutSteps();
+    void pasteStep();
+    void pasteBefore();
+    void toggleSteps();
+    void groupSteps(StepType type);
+    void ungroupSteps();
+    void expandSelected(bool expand);
+    void openSelected();
+    void insertWaits();
+    void adjustDelay(QTreeWidgetItem* item, int ticks, bool coarse);
+    void runSelected(bool debug, int delayMs = 0);
+    void prepareRun(bool debug, int delayMs);
+    void beginRunPreparation(bool debug, int delayMs, std::function<void()> request);
+    void stopRun();
+    void historyBack();
+    void historyForward();
+    void updateHistoryButtons();
+    void highlightModule();
+    void highlightVariable();
+    void updateHighlights();
+    void clearHighlights();
+    void commit();
+    void readTree();
+    void insertStep(Step step, QTreeWidgetItem* target);
+    void insertSteps(const QVector<Step>& steps, QTreeWidgetItem* target, bool before = false);
+    Document document_;
+    QString actionId_;
+    QString autoDebugActionId_;
+    bool loading_ = false;
+    bool busy_ = false;
+    bool restoreTreeFocus_ = false;
+    QTimer preparationTimer_;
+    bool preparingRun_ = false;
+    QTreeWidget* tree_;
+    QListWidget* modules_;
+    QLineEdit* moduleSearch_;
+    QComboBox* category_;
+    QComboBox* scope_;
+    QListWidget* subprograms_;
+    QLineEdit* subprogramSearch_;
+    QLabel* subprogramCount_;
+    QLineEdit* title_;
+    IconEditor* icon_;
+    QLineEdit* description_;
+    QLineEdit* actionHotkey_;
+    QPushButton* applyActionHotkey_;
+    QTableWidget* variables_;
+    QLineEdit* variableSearch_;
+    QPushButton* sortVariables_;
+    QPushButton* addVariable_;
+    QPushButton* cleanVariables_;
+    QLabel* debugStatus_;
+    QPushButton* run_;
+    QPushButton* debug_;
+    QPushButton* resume_;
+    QPushButton* step_;
+    QPushButton* stop_;
+    QPushButton* undo_;
+    QPushButton* redo_;
+    QPushButton* debugLogButton_;
+    QString debugLogPath_;
+    Document committed_;
+    QVector<Document> undoHistory_;
+    QVector<Document> redoHistory_;
+    QVariantMap runtimeValues_;
+    QString highlightedModule_;
+    QString highlightedVariable_;
+    QString highlightedSubprogram_;
+    QString highlightMessage_;
+};
+} // namespace ap

@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/badges">
+    <file>fontawesome-webfont.ttf</file>
+    <file>fontawesome-icons.json</file>
+  </qresource>
+</RCC>

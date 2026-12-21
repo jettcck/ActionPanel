@@ -1,0 +1,292 @@
+{
+    "actions": [
+        {
+            "id": "demo-loop",
+            "title": "循环累加",
+            "description": "循环累加 1 到 5，分支判断后复制结果",
+            "icon": "Σ",
+            "variables": [
+                {
+                    "name": "i",
+                    "type": "integer",
+                    "initial": "0",
+                    "description": "",
+                    "input": false,
+                    "output": false
+                },
+                {
+                    "name": "sum",
+                    "type": "integer",
+                    "initial": "0",
+                    "description": "",
+                    "input": false,
+                    "output": false
+                }
+            ],
+            "steps": [
+                {
+                    "type": "repeat",
+                    "value": "5",
+                    "arguments": "",
+                    "workingDirectory": "1",
+                    "output": "i",
+                    "children": [
+                        {
+                            "type": "assign",
+                            "value": "$= {sum}+{i}",
+                            "arguments": "",
+                            "workingDirectory": "",
+                            "output": "sum"
+                        }
+                    ]
+                },
+                {
+                    "type": "if",
+                    "value": "$= {sum}==15",
+                    "arguments": "",
+                    "workingDirectory": "",
+                    "children": [
+                        {
+                            "type": "copyText",
+                            "value": "$$1+2+3+4+5={sum}",
+                            "arguments": "",
+                            "workingDirectory": ""
+                        }
+                    ],
+                    "otherwise": [
+                        {
+                            "type": "copyText",
+                            "value": "unexpected",
+                            "arguments": "",
+                            "workingDirectory": ""
+                        }
+                    ]
+                }
+            ],
+            "subprograms": []
+        },
+        {
+            "id": "demo-subprogram",
+            "title": "独立子程序",
+            "description": "传入 7，返回 14；主程序同名变量保持 99",
+            "icon": "ƒ",
+            "variables": [
+                {
+                    "name": "n",
+                    "type": "integer",
+                    "initial": "99",
+                    "description": "",
+                    "input": false,
+                    "output": false
+                },
+                {
+                    "name": "result",
+                    "type": "integer",
+                    "initial": "0",
+                    "description": "",
+                    "input": false,
+                    "output": false
+                }
+            ],
+            "steps": [
+                {
+                    "type": "callSubprogram",
+                    "value": "double",
+                    "arguments": "",
+                    "workingDirectory": "",
+                    "inputs": {
+                        "n": "7"
+                    },
+                    "outputs": {
+                        "n": "result"
+                    }
+                },
+                {
+                    "type": "copyText",
+                    "value": "$$返回值={result}；主程序n={n}",
+                    "arguments": "",
+                    "workingDirectory": ""
+                }
+            ],
+            "subprograms": [
+                {
+                    "name": "double",
+                    "variables": [
+                        {
+                            "name": "n",
+                            "type": "integer",
+                            "initial": "0",
+                            "description": "",
+                            "input": true,
+                            "output": true
+                        }
+                    ],
+                    "steps": [
+                        {
+                            "type": "assign",
+                            "value": "$= {n}*2",
+                            "arguments": "",
+                            "workingDirectory": "",
+                            "output": "n"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "demo-data",
+            "title": "列表整理",
+            "description": "拆分、去重、自然排序、合并并复制文件名列表",
+            "icon": "≡",
+            "variables": [
+                {
+                    "name": "items",
+                    "type": "list",
+                    "initial": "",
+                    "description": ""
+                },
+                {
+                    "name": "text",
+                    "type": "text",
+                    "initial": "",
+                    "description": ""
+                }
+            ],
+            "subprograms": [],
+            "steps": [
+                {
+                    "type": "splitText",
+                    "value": "",
+                    "arguments": "",
+                    "workingDirectory": "",
+                    "parameters": {
+                        "input": "file11\nfile2\nfile2",
+                        "separator": "\\n",
+                        "escape": "true",
+                        "skipEmpty": "true",
+                        "result": "items"
+                    }
+                },
+                {
+                    "type": "listOperation",
+                    "value": "",
+                    "arguments": "",
+                    "workingDirectory": "",
+                    "parameters": {
+                        "list": "items",
+                        "operation": "distinct",
+                        "result": "items"
+                    }
+                },
+                {
+                    "type": "listOperation",
+                    "value": "",
+                    "arguments": "",
+                    "workingDirectory": "",
+                    "parameters": {
+                        "list": "items",
+                        "operation": "naturalSort",
+                        "result": "items"
+                    }
+                },
+                {
+                    "type": "joinList",
+                    "value": "",
+                    "arguments": "",
+                    "workingDirectory": "",
+                    "parameters": {
+                        "input": "{items}",
+                        "separator": "\\r\\n",
+                        "escape": "true",
+                        "result": "text"
+                    }
+                },
+                {
+                    "type": "copyText",
+                    "value": "{text}",
+                    "arguments": "",
+                    "workingDirectory": ""
+                }
+            ]
+        }
+    ],
+    "hotkey": "Ctrl+Alt+F11",
+    "pages": [
+        {
+            "id": "b0dbd181-1b40-4b0b-8ad7-4a6eab77616c",
+            "slots": [
+                "demo-loop",
+                "demo-subprogram",
+                "demo-data",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+            ],
+            "title": "第 1 页"
+        },
+        {
+            "id": "eb8ba195-eb75-4525-8a71-3461c2cd53cf",
+            "slots": [
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+            ],
+            "title": "第 1 页"
+        }
+    ],
+    "panel": {
+        "middleButton": false,
+        "ctrlTap": false,
+        "keyboardAtCursor": false
+    },
+    "profiles": [
+        {
+            "id": "global",
+            "pageIds": [
+                "b0dbd181-1b40-4b0b-8ad7-4a6eab77616c"
+            ],
+            "processes": "",
+            "returnToFirst": false,
+            "title": "全局"
+        },
+        {
+            "id": "generic",
+            "pageIds": [
+                "eb8ba195-eb75-4525-8a71-3461c2cd53cf"
+            ],
+            "processes": "",
+            "returnToFirst": false,
+            "title": "通用"
+        },
+        {
+            "id": "desktop",
+            "pageIds": [],
+            "processes": "",
+            "returnToFirst": false,
+            "title": "桌面"
+        },
+        {
+            "id": "taskbar",
+            "pageIds": [],
+            "processes": "",
+            "returnToFirst": false,
+            "title": "任务栏"
+        }
+    ],
+    "version": 3
+}

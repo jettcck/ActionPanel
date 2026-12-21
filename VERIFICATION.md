@@ -1,0 +1,656 @@
+# 0.50.0+ 边界优化、设置管理页、实时运行接入与零警告重打包（2026-12-21）
+
+针对上轮标注的可收敛本地边界完成专项补齐、集成接线与全量复验：
+- **工作流模块边界升级**：
+  - `TempPath`（`src/utilitymodules.h/.cpp`）：新增 `autoClean` 退出自动清理开关与线程安全追踪表（`registerAutoCleanTempPath` / `cleanupAutoTempPaths`），并在 `Controller::shutdown()` 自动清理退出前创建的临时文件与目录。
+  - `FileOperation`（`src/systemmodules.cpp`、`src/workflowwindow.cpp`）：新增 `"watch"` 目录变更监视操作与 `watchTimeoutMs` 参数，采用 Win32 `FindFirstChangeNotificationW` + 50ms 可取消轮询。
+  - `ScreenFind`（`src/visionmodules.cpp`、`src/workflowwindow.cpp`）：新增多尺度模板找图（`scaleMin`/`scaleMax`/`scaleStep`，支持 `0.5–2.0` 缩放范围），输出命中 `scale`、`width`、`height`、`score` 并做非极大值抑制。
+  - `WebSocketClient`（`src/networkmodules.cpp`）：新增 `maxRetries`（`0–5`）与 `retryDelayMs`（`10–30000`）连接失败自动重试与取消检查。
+- **SettingsWindow 交互式管理页**（`src/settingswindow.h/.cpp`）：在保持原有 0–7 页索引完全兼容的基础上，新增 3 个可视化配置页：
+  - 页 8（常规 · `自动化触发`）：文本指令、扩展热键、自动触发规则表格与增删/保存（持久化至 `automation-triggers.json`）。
+  - 页 9（常规 · `悬浮窗管理`）：动作按钮/文本便签/触发浮标表格、进程绑定、坐标/尺寸/透明度/置顶配置与保存（持久化至 `floating-widgets.json`）。
+  - 页 10（维护 · `备份与维护`）：开机自启动开关、动作包导入/导出、备份列表（创建/恢复）、动作回收站列表（恢复/清空）。
+- **Controller 实时运行接线**（`src/controller.h/.cpp`）：
+  - 接入 `AutomationTriggerEngine` 实况触发（启动触发、前台进程切换 `WindowActivated`、剪贴板变更 `ClipboardChanged`、1s 定时/周期调度）。
+  - 接入实时 `FloatingWindow` 窗口池（按当前进程自动显隐、拖动位置自动回写、点击执行动作、退出自动销毁）。
+  - 接入 `Controller::updateDocument()` 动作删除自动归档回收站并即时刷新设置页列表，同时支持测试隔离的 `startupRegSubKey_`。
+
+验证与最新发行包结果：
+1. `.\scripts\build.ps1 -Package` 全工程 MSVC `/W4 /permissive-` Release **零编译告警**，CTest **7/7 全绿**（耗时 56.20s）。
+2. Windows 11 原生平台运行新增边界专项：`ActionPanelDataModuleTests` 6 passed / 0 failed（`artifacts/boundary-modules-windows-final.txt`，覆盖 `TempPath::autoClean`、`FileOperation::watch`、`ScreenFind` 多尺度匹配、`WebSocketClient` 断连重试恢复）；`ActionPanelUiTests` 3 passed / 0 failed（`artifacts/boundary-ui-windows-final.txt`，端到端覆盖 Settings 页 8/9/10、实时悬浮窗创建、隔离注册表开机启动、备份创建、删除自动入回收站与恢复、动作包导入导出）。
+3. **清环境发行包实机冒烟验证**（移除 Qt 开发环境变量，`PATH` 仅保留 Windows 系统目录，证据 `artifacts/package-final.json`）：
+   - `dist\ActionPanel\ActionPanel.exe --version` 输出 `ActionPanel 0.50.0`（退出码 0）。
+   - `dist\ActionPanel\ActionPanel.exe --config <temp> --run-action smoke-cn -c` 返回 `{"accepted":true,"actionId":"smoke-cn","completed":true,"error":"","result":"壹佰贰拾叁元肆角伍分","success":true,"timedOut":false}`（退出码 0）。
+   - `build\Release\ActionPanel.exe`、`dist\ActionPanel\ActionPanel.exe` 与 `dist\ActionPanel-0.50.0-win-x64.zip` 内 EXE 逐字节一致（SHA256 `F9DD0ABBAE364F15AB702166CB96A636DE61390343F4ACFE8D24D4C17A6E38CE`）。
+   - 最终发行压缩包 `dist\ActionPanel-0.50.0-win-x64.zip` 共 `13,904,849` 字节 / 37 个文件（SHA256 `11015C55EC7647C793185BFF1F832E2E486B293B4866704E0E96B1C8D2EF658E`），EXE 与 `ALIGNMENT.md` 均与源码/部署目录逐字节一致。
+
+剩余未覆盖项（纯外部或云端边界）：本地 Quicker 1.45.5.0 同 DPI 逐像素交互对照、公网 HTTPS/STARTTLS 真实邮局与代理实测、云端同步/在线动作库服务端、全局低级键盘钩子实时文本指令接管。
+
+# 0.50.0+ 拼音搜索、悬浮窗、自动化触发、维护管理与零警告发行打包（2026-12-21）
+
+完成 `PLAN.md` 第 9.6–9.7 节核心能力并完成最终优化与可部署发行包验收：
+- **拼音首字母与相关性排序搜索**（`src/pinyinsearch.h/.cpp` 接入 `src/palettewindow.cpp`）：支持 GB2312/CP936 中文拼音首字母提取（含常用二级字）、按精确标题 > 前缀 > 标题包含 > 拼音首字母 > 说明 > 步骤目标（URL/路径）排序。
+- **悬浮窗组件**（`src/floatingwindow.h/.cpp`）：支持动作按钮（`ActionButton`）、文本便签（`TextNote`）、触发浮标（`TriggerOrb`）无边框半透明置顶窗、拖动定位、点击触发动作、进程绑定过滤、右键置顶/关闭菜单及 JSON 往返。
+- **自动化触发引擎**（`src/automationtriggers.h/.cpp`）：支持文本指令（缩写缓冲、退格/回车重置、进程过滤）、扩展热键（双击键、长按键、顺序组合键）、自动触发（启动/周期/每日定时/窗口激活/剪贴板变化/文件修改）及 1 秒调度器与 JSON 往返。
+- **备份、回收站、动作包与开机启动**（`src/maintenance.h/.cpp`）：实现校验备份/滚动保留/原子恢复（含 `.pre-restore.bak` 安全副本）、动作回收站（`trash_*.json` + ID 冲突重分配恢复 + 清空）、`.apkg.json` 防篡改 SHA256 导入导出（`Rename`/`Overwrite`/`Skip` 策略）及 Win32 `HKCU\...\Run` 开机启动管理。
+- **编译优化**：清除 `src/gesturemodel.cpp`（C4457）与 `src/settingswindow.cpp`（C4456）存量告警，全工程 MSVC `/W4 /permissive-` Release 零警告编译。
+
+验证与发行包结果：
+1. `.\scripts\build.ps1 -Package` 全量编译零警告，CTest **7/7 全绿**（`core`、`circle`、`gesture`、`actionClipboard`、`dataModules`、`workflow`、`ui`，耗时 51.85s）。
+2. Windows 11 原生平台运行新增平台与 UI 专项：`ActionPanelTests` 5 passed / 0 failed（`artifacts/platform-features-windows-final.txt`），`ActionPanelUiTests` 4 passed / 0 failed（`artifacts/platform-features-ui-windows-final.txt`）。
+3. **清环境发行包实机冒烟验证**（移除 Qt 开发环境变量，`PATH` 仅保留 Windows 系统目录，证据 `artifacts/package-final.json`）：
+   - `dist\ActionPanel\ActionPanel.exe --version` 输出 `ActionPanel 0.50.0`（退出码 0）。
+   - 外部执行 `dist\ActionPanel\ActionPanel.exe --config <temp> --run-action smoke-action-1 --wait 8`（串联运行 `numberConvert` 中文大写金额转换并返回），返回 `{"accepted":true,"completed":true,"success":true,"result":"壹佰贰拾叁元肆角伍分"}`（退出码 0），测试后台进程 PID `67884` 已核对清理。
+   - `build\Release\ActionPanel.exe`、`dist\ActionPanel\ActionPanel.exe` 与 `dist\ActionPanel-0.50.0-win-x64.zip` 内 EXE 逐字节一致（SHA256 `b2c63a4cdd32e9420a985ac2a79715710544c3138eb57ea7df244750379947cd`）。
+   - 最终发行压缩包 `dist\ActionPanel-0.50.0-win-x64.zip` 共 `13,821,967` 字节（SHA256 `611c38fedfe826ef8daae10f827f89aecf2809a15f12e18ec5ce71017faa6f1f`），完整包含 Qt6 DLL、TLS 插件（`tls/qschannelbackend.dll`）、MSVC CRT 运行库、文档及许可证，所有附带文档与源码逐字节一致。
+
+未覆盖项（已如实标注于 `ALIGNMENT.md` 与 `PLAN.md`）：本地 Quicker 1.45.5.0 同 DPI 逐像素交互对照、公网 HTTPS/STARTTLS 真实邮局与代理实测、云端同步/在线动作库服务端、部分辅助触发与维护功能的图形化设置向导页。
+
+# 0.50.0+ 多语言脚本/C#、浏览器 CDP 与 Office/COM 宿主模块批次（2026-12-20）
+
+完成 `PLAN.md` 第 9.5 节 3 类宿主集成工作流模块：`ScriptExecute`（支持 PowerShell、Python、Node.js、WSH JScript/VBScript、CMD 及基于 `csc.exe` SHA256 编译缓存的 C# 脚本，支持工作流变量 JSON 双向注入/回写、程序集引用、工作目录、编码、超时强杀与取消）、`BrowserControl`（基于 Chrome/Edge DevTools Protocol HTTP + RFC 6455 WebSocket 实现标签页列表/新建/激活/关闭、页面跳转、JS 执行与取值、Cookie 读取及 PNG 截图）及 `OfficeAutomation`（支持 RFC 4180 CSV/TSV 读写与 `A1` 单元格定位，以及通用 Win32 COM `IDispatch` 宿主属性/方法调用）。总步骤类型增至 72 类。
+
+首轮测试暴露 `ScriptExecute` 将单变量名 `inputVars`/`outputVars` 误走变量求值以及 PowerShell 5.1 默认写入 UTF-8 BOM 导致回写 JSON 解析跳过；改为读取原始变量名列表并去 BOM 后修复。最终 `scripts/build.ps1` 编译零新增警告，CTest **7/7 全绿**。Windows 11 原生平台运行宿主专项 5 passed / 0 failed（`artifacts/host-modules-windows-final.txt`，真实执行 PowerShell、Python、Node.js、C# 首次编译+缓存命中、本地 CDP 模拟与真实 Win32 COM `Scripting.FileSystemObject`）及参数窗专项 3 passed / 0 failed（`artifacts/host-modules-ui-windows-final.txt`）。未覆盖项：NuGet 自动依赖下载与特定宿主（Excel/AutoCAD/Rhino）专用高级向导。
+
+# 0.50.0+ 视觉与识别模块批次（二维码/WinRT OCR/找色找图找字）（2026-12-20）
+
+完成 `PLAN.md` 第 9.4 节视觉识别部分 3 类工作流模块：`QrCode`（无第三方依赖独立实现 ISO/IEC 18004 V1–V10 二维码编码与定位解码，含 GF(256) Berlekamp-Massey + Forney Reed-Solomon 纠错、自定义前景/背景/静区/保存/剪贴板）、`OcrRecognize`（调用 Windows 原生 WinRT `Windows.Media.Ocr.OcrEngine`，支持自动/指定语言、图片变量/文件/剪贴板/全屏/区域、输出全文及带坐标的行/词列表）及 `ScreenFind`（支持单色容差查找、多点偏移特征找色、粗到细模板匹配+非极大值抑制找图、基于 WinRT OCR 的屏幕找字，并支持虚拟多显示器坐标偏移与取消）。总步骤类型增至 69 类。
+
+首轮测试验证 QR 编解码及 16×16 遮挡损毁纠错一次通过，同时暴露 `QT_QPA_PLATFORM=offscreen` 下 `QPainter::drawText` 因离屏字体目录缺失未绘制字形；将 OCR 测试样本绘制改为 Win32 GDI `DrawTextW` 并修复 `visionmodules.cpp` 一处 C4457 变量遮蔽告警后，最终 `scripts/build.ps1` 编译零新增警告，CTest **7/7 全绿**。Windows 11 原生平台运行视觉专项 5 passed / 0 failed（`artifacts/vision-modules-windows-final.txt`）及参数窗专项 3 passed / 0 failed（`artifacts/vision-modules-ui-windows-final.txt`）。未覆盖项：V11–V40 大容量二维码、强透视畸变二维码与多尺度缩放模板找图。
+
+# 0.50.0+ 网络与服务模块批次（HTTP/文件传输/WebSocket/SMTP）（2026-12-20）
+
+完成 `PLAN.md` 第 9.4 节网络部分全部 4 类工作流模块：`HttpRequest`（多 HTTP 方法、查询参数、请求头、Cookie、JSON/表单/文本正文、自动编码回退、代理、SSL 忽略选项、自动重定向、超时、5xx 自动重试、取消与状态码/JSON/响应头/Cookie 输出）、`FileTransfer`（下载、`.part` 临时文件与 `Range` 206 断点续传、`overwrite/skip/fail/resume` 策略、SHA256 校验与不匹配清理、原始流与 Multipart 表单上传）、`WebSocketClient`（基于 `QSslSocket` 的 RFC 6455 握手、`Sec-WebSocket-Accept` 校验、客户端掩码帧、自动 Pong、分片重组、优雅关闭与自定义握手头）及 `SendEmail`（基于 `QSslSocket` 的 SMTP、`STARTTLS`/`SSL`/明文、`AUTH PLAIN/LOGIN`、RFC 2047 UTF-8 主题与 MIME Base64 多附件）。均已接入 `StepType`（总计 66 类步骤）、`网络与服务` 模块分类、`WorkflowWindow` 动态条件参数弹窗及本地 `QTcpServer` 零外网依赖回环测试。
+
+首轮测试暴露 `HttpRequest` JSON 字面量正文（如 `{"k":"v"}`）被 `ExecutionContext::resolve` 按 `{var}` 变量语法解析报错；在 `networkmodules.cpp` 的 `NetOp::value` 中对合法 JSON 对象字面量做直通保留后修复。最终 `scripts/build.ps1` 编译零新增警告，CTest **7/7 全绿**。Windows 11 原生平台运行新增网络专项 6 passed / 0 failed（`artifacts/network-modules-windows-final.txt`）及参数窗专项 3 passed / 0 failed（`artifacts/network-modules-ui-windows-final.txt`）。未覆盖项：真实公网 HTTPS/STARTTLS 证书与代理实测、WebSocket 长连接事件/自动重连及文件传输实时进度反馈。
+
+# 0.50.0+ 文件目录、窗口操作、系统信息与剪贴板等待模块批次（2026-12-20）
+
+完成 `PLAN.md` 第 9.3 节 4 类系统与文件工作流模块：`FileOperation`（创建/复制/移动/重命名/删除/回收站/枚举筛选排序/文件属性/Windows `.lnk` 快捷方式解析）、`WindowOperation`（句柄/前台/条件查找、激活/最小化/最大化/还原/显示隐藏/关闭/移动缩放/置顶切换/透明度/标题/`SendMessageTimeoutW`/`PostMessageW`/子窗口枚举）、`SystemInfo`（OS/CPU/内存概览、显示器与分辨率、电源电池、网络接口 IP、环境变量、注册表读写删、Core Audio 主音量读写与静音）、`ClipboardWait`（剪贴板内容类型检测、HTML/自定义格式读取、基于 `GetClipboardSequenceNumber` 的等待变化与取消）。同时在 `CheckPathExists` 中接入了真实 `.lnk` 目标与参数解析。
+
+`scripts/build.ps1` 一次性编译零新增警告，CTest **7/7 全绿**。Windows 11 原生平台运行新增核心专项 6 passed / 0 failed（`artifacts/system-modules-windows-final.txt`，包含真实 Win32 窗口消息与几何操作、真实 COM `.lnk` 创建与解析、真实 `HKCU` 注册表读写删及 Win32 剪贴板序列号变化触发）及参数窗专项 3 passed / 0 failed（`artifacts/system-modules-ui-windows-final.txt`）。未覆盖项：目录变更监视、高级控件自动化与剪贴板内容类型菜单。
+
+# 0.50.0+ 基础工具与路径/数值/颜色模块批次（2026-12-20）
+
+完成 `PLAN.md` 第 0 节功能对照矩阵（`reference/feature-matrix.md`）与第 9.2 节全部 9 个工作流工具模块：`TempPath`（临时文件路径/目录）、`PathInfo`（路径信息提取）、`BuildPath`（路径生成与组合）、`SystemPath`（获取系统路径）、`GenerateGuid`（生成 GUID）、`RandomValue`（随机数/随机值）、`NumberCompare`（数字比较与范围判断）、`NumberConvert`（数字转换与格式化，含进制转换与人民币中文大写）、`ColorOperation`（颜色解析、格式转换、混合、明暗、反色、灰度与透明度）。均已接入 `StepType`、序列化、变量改名、`ActionRunner` 及 `WorkflowWindow` 动态条件参数弹窗。
+
+首轮完整编译零警告，CTest 6/7 通过，仅 `DataModuleTests::colorOperationModuleParsesConvertsMixesAdjustsAndValidates` 暴露 `hsl(120, 100%, 50%)` 因整数 0–255 量化（`qRound(127.5)=128`）产生 `#01FF01` 而非 `#00FF00`；改为 `QColor::fromHslF`/`fromHsvF` 与 `getHslF` 浮点计算后修复。最终 `scripts/build.ps1` 构建与 CTest **7/7 全绿**（`core`、`circle`、`gesture`、`actionClipboard`、`dataModules`、`workflow`、`ui`）；Windows 11 原生平台运行新增核心专项 9 passed / 0 failed（`artifacts/utility-modules-windows-final.txt`）及参数窗专项 3 passed / 0 failed（`artifacts/utility-modules-ui-windows-final.txt`）。未覆盖项：临时路径自动清理与原版参数窗像素级核验。
+
+# 快速操作参数与显示器亮度（进行中）
+
+本轮先接通 `QuickAction` 从执行器到控制器的完整信号传递，增加指定场景/进程别名的面板呼出和首动作页选择、预置搜索词，以及按鼠标位置窗口上下文与场景参数呼出点击式轮盘。参数编辑器随操作类型显示“场景标识”或“预置搜索词”及本地参考提示。显示器亮度实现读取 `root\\WMI` 的 `WmiMonitorBrightness` 与 `WmiMonitorBrightnessMethods`，按本地 IL 的 ±0.05 调节并优先选择相邻 `Level` 档位，设备不提供档位时按百分点调整；缺少受控显示器的当前运行表现尚未实测。
+
+新增回归覆盖完整参数信号、场景/轮盘/搜索路由、点击选择和亮度档位边界。Release 构建通过。该节完整测试记录仍待全量 CTest 复验。
+
+# 0.50.0 轮盘菜单（2026-12-19）
+
+最终 Release 构建、部署及打包通过，CTest 6/6，完整 UI 92 passed / 0 failed。Windows 原生轮盘核心21/0，设置保存/外部合并/双向场景入口/Controller专项6/0，计数均包含初始化和清理。证据为 `artifacts/build-0.50.0-package.txt`、`circle-core-windows-final.txt`、`circle-ui-windows-final.txt` 和 `build/ui-test-results.txt`。轮盘运行及管理截图为 `circle-runtime-windows.png`、`circle-manager-windows.png`，测试实际保存配置为 `circle-persisted-windows.json`。
+
+覆盖场景覆盖/回退、内圈8及外圈8/16与全局扩展8、直接动作引用和参数、键盘/鼠标/滚轮规则、Any实际键名、精确规则优先、重复执行、菜单/连续调试、取消/超时/屏幕边缘、位置交换及Ctrl复制引用、面板/管理拖入、设置保存失败回滚与草稿合并。hook回调测试覆盖实际按钮身份、抬起消费配对、暂停/配置变化失效排队事件、快速连续手势，以及窗口已显示且抬起已入队时的取消。修正用手势序号归属排队事件，旧回调只结束所属手势。最终修复记录为 `build-circle-queued-final.txt`。
+
+清除 Qt 开发变量，PATH 仅 Windows，以原生测试保存的配置从发行 EXE 的外部动作入口执行轮盘位置0引用。首次和重启后分别返回 `wheel parameter` 与 `second call / 中文参数`，四次均 accepted/completed/success，配置 SHA256 始终为 `a6652f4d6f0ce680cc2a8a1595bc8e84cf084f49975d31ebb220f013c277fad0`。见 `artifacts/verify-circle.py`、`circle-release-first.txt`、`circle-release-restarted.txt` 和 `circle-execution-release/results.json`。首轮 PID68764 与重启 PID51816 均按 EXE 路径和配置命令行核对后停止。该执行记录验证已保存的引用、参数和发行依赖，真实物理输入触发尚未执行。
+
+另以独立配置启动发行设置窗口 PID68716，通过真实界面打开轮盘管理，切换全局，点击内圈位置0，确认直接动作为“日报模板”、参数为 `wheel parameter`。Esc取消后，从轮盘管理打开场景与动作管理，显示全局场景及返回轮盘管理入口。观察记录为 `artifacts/circle-desktop-manager-ui.txt`、`circle-desktop-position-ui.txt`、`circle-desktop-profiles-ui.txt`。添加规则按钮的索引调用返回 `element 30 is not available in cached app state for ActionPanel.exe`，未完成真实桌面规则编辑。首次移动窗口终点越界，重新观察后在界内拖动成功。原版Quicker钉住面板仍可在截图中看到，窗口枚举未返回其可选对象。完成后核对 EXE 路径及配置停止 PID68716，记录 `circle-desktop-stopped.json`。桌面配置与测试保存配置的 SHA256 相同。
+
+EXE版本资源和清环境 `--version` 均为0.50.0。ZIP为13,647,822字节，SHA256 `35057e840d891a9a0866242b11a2579e8cd14b2cfac1801ba1a49d92ccd2aecf`，见 `artifacts/package-0.50.0.json`。ZIP EXE与构建/部署EXE逐字节一致，README/ALIGNMENT/THIRD_PARTY及两份Font Awesome许可与源码一致。windeployqt中文路径翻译警告保留，清环境运行通过。
+
+本项目当前阈值、尺寸、键名和容量选择见 `reference/circle-implementation.md`。真实物理鼠标/键盘端到端、多DPI、原版轮盘像素/几何/阈值、完整快速操作及高级触发仍未完成。完整功能与界面1∶1目标继续进行。
+
+# 0.49.0 动作系统剪贴板（2026-12-18）
+
+首轮Release构建及完整CTest5/5通过，完整UI88 passed / 0 failed。Windows原生剪贴板核心9/0，四个新增UI用例加初始化和清理6/0。证据为 `artifacts/build-0.49.0-tests-second.txt`、`ctest-0.49.0-first.txt`、`action-clipboard-core-windows-first.txt`、`action-clipboard-ui-windows-first.txt`。构建初期Qt的slots宏与局部变量冲突，改名positions后通过；热键测试夹具按实际HotkeyBinding字段顺序修正。
+
+覆盖完整动作快照、主/附加热键、MIME及文本往返、同会话剪切保留ID及成功后转复制、跨配置/会话独立副本、过期来源/同位置/无效目标、剪贴板覆盖、畸形格式/容量失败事务和未完成草稿。UI覆盖面板/管理菜单与Ctrl+C/X/V双向互通、搜索复制、文本框快捷键、忙碌保护、菜单打开后的剪贴板变化，以及Controller同步、ActionStore保存/重载和状态隔离。生成配置为 `artifacts/action-clipboard-persisted-windows.json` 和 `action-clipboard-persisted-offscreen.json`。
+
+最终 `scripts/build.ps1 -Package` 构建/部署/打包及CTest5/5通过，完整UI88/0，见 `artifacts/build-0.49.0-package.txt`。清除Qt开发环境变量、PATH仅Windows，以Windows剪贴板UI用例实际生成并保存的配置运行发行程序。源动作1、副本1、副本2、源动作2，2.3秒后各自状态保存2；重启后两者分别恢复并累加到3，配置SHA256始终为 `5b8296cb1fd10996970e64483e6aa63c884cffd238d03d6de083fea24c44bc3d`。首轮PID56536和重启PID47512均核对EXE路径及配置命令行后停止。首次核对因Qt将命令行路径标准化为斜杠而未通过，统一分隔符后继续。见 `artifacts/verify-action-clipboard.py`、`action-clipboard-release-first.txt`、`action-clipboard-release-restarted.txt`、`action-clipboard-execution-release/results.json` 及两份execution-process记录。
+
+发行EXE文件版本和清环境--version均为0.49.0；ZIP为13,583,008字节，SHA256 `1cf0fd17c3ab6473ec945f67ce98d6d9f129679397bf5fbd0d84224552b25c01`，见 `artifacts/package-0.49.0.json`。ZIP EXE与构建/部署逐字节一致，README/ALIGNMENT/THIRD_PARTY和两份Font Awesome许可与源文件一致。windeployqt的中文路径翻译警告保留，清环境运行通过。
+
+行为与当前实现选择见 `reference/action-clipboard.md`。原版复制名称、热键/状态、占用目标、跨会话边界及真实桌面跨进程剪贴板互通尚未执行。本轮重新枚举当前窗口仍未返回Quicker。整体功能和界面1∶1仍未完成。
+
+# 0.48.0：Ctrl动作复制和跨窗口拖动（2026-12-18）
+
+Release构建、部署和打包通过，最终CTest4/4、完整UI84 passed / 0 failed（`artifacts/build-0.48.0-final-package.txt`、`build/ui-test-results.txt`）。Windows原生拖动/控制器/管理/悬停专项10/0，导出真实投放后配置专项3/0，见 `slot-drag-ui-windows-final.txt`、`slot-drag-artifact-windows-final.txt`。新增5个UI用例并保留原交换回归，验证Ctrl独立副本、热键清除、源/目标定义保留、状态隔离、空目标、Ctrl中途切换、忙碌/畸形/过期/原地/动作上限拒绝、跨区域/双窗口双向投放、链接页与配置保存。UI超时上限由30增至60秒，保留原有完整回归。来源与未核验边界见 `reference/action-slot-drag.md`。
+
+首次Windows拖动专项5/2，因重建控件尚未显示和未钉住面板失焦隐藏；等待控件显示并钉住后7/0，记录 `slot-drag-ui-windows-first.txt`、`slot-drag-ui-windows-second.txt`。首次完整offscreen83/1，Controller测试定位管理下拉框时发现其缺少pageId，已补属性；另修正Controller打开管理窗口无条件隐藏已钉住面板的行为，并断言两窗口共存。修正后完整84/0，见 `slot-drag-ui-offscreen-first.txt`、`build-0.48.0-package.txt`、`build-0.48.0-package-fixed.txt`。Windows完整回归83/1，唯一失败为旧悬停用例tile->underMouse()；其余含全部新增拖动通过，专项重跑悬停和拖动10/0。保留 `slot-drag-ui-windows-full-first.txt`，不宣称Windows完整回归全绿。
+
+用Windows真实Ctrl投放用例生成并经ActionStore保存/重载的配置启动发行EXE，清除Qt开发变量、PATH仅Windows。源动作1、副本1、副本2、源动作2，各自计数隔离，2.3秒后两份状态均保存2；PID65700按路径/配置核对后停止。重启PID51880，两者分别恢复并累加到3，配置SHA256始终 `cf897713e729c612b838872490c4211d60614a195fa6a02fc7fa91a4e32c1090`。首轮执行通过但包校验发现构建EXE较部署目录新（最后重建造成），重新运行完整构建/测试/部署/压缩后重启验证及包一致性通过。证据 `artifacts/verify-slot-drag.py`、`slot-drag-release-first.txt`、`slot-drag-release-restarted.txt`、`slot-drag-execution-release/results.json`、`slot-drag-execution-process-first.json`、`slot-drag-execution-process-restarted.json`。两实例完成后均按路径和命令行核对停止。
+
+EXE版本及清环境--version为0.48.0，ZIP13,574,547字节，SHA256 `015d259c4e17fa2413fd8a036ae4cd2a999f018c2c07bda7801d2a2dd349c0b7`。ZIP EXE与构建/部署目录逐字节相同，README/ALIGNMENT/THIRD_PARTY及两份Font Awesome许可与源码相同，见 `artifacts/package-0.48.0.json`。windeployqt中文路径翻译警告保留，独立运行通过。
+
+computer-use重新枚举未见Quicker，显式启动后返回“登录Quicker”窗口，未操作认证。发行面板启动PID65504也未被工具枚举；显式launch_app再次报 `launched app did not expose a targetable window: process:C:\Users\王锦楠\Documents\ActionPanel\dist\ActionPanel\ActionPanel.exe`。因此真实桌面拖动及原版复制边界未执行，使用投放事件/原生测试及真实发行执行补证。辅助PID65504和显式启动产生的默认配置PID60792已核对路径/命令行后停止，见 `slot-drag-desktop-process.json`、`slot-drag-default-process.json`。原版界面尺寸/设置/管理布局、复制占用目标策略和跨进程/拖动翻页仍未齐，全量1:1继续进行。
+
+# 0.47.0：两秒状态缓存（2026-12-18）
+
+Release 构建、部署和打包通过，CTest 4/4，完整 UI 79 passed / 0 failed。Windows 原生完整核心52/0、工作流63/0、UI退出/动作数据专项4/0（含初始化/清理）。新增3个缓存核心、2个运行器和1个退出UI用例；原输出状态测试在断言磁盘前显式刷新，缓存可见性与真实两秒延迟由新增用例验证。证据 `artifacts/build-0.47.0-first.txt`、`build-0.47.0-tests.txt`、`ctest-0.47.0-first.txt`、`build-0.47.0-package.txt`、`state-cache-core-windows-final.txt`、`state-cache-workflow-windows-final.txt`、`state-cache-ui-windows-final.txt`、`build/ui-test-results.txt`。首轮Windows全核心48/4，因同时启动的发行验证实例注册Ctrl+Alt+Shift+F23而失败；缓存新用例均通过。核对发行实例PID52436路径与配置并停止后串行重跑通过，未改变热键语义，首轮记录 `state-cache-core-windows-first.txt`。首次构建C4189未使用变量已移除，最终构建无该警告。
+
+依据官方状态页 `artifacts/statestorage.txt:226`、`:269`–`:271`，运行器持有共享缓存，读写和变量输出立即更新内存，所有状态最后一次写入满两秒才刷新。刷新锁内读取最新磁盘，仅合并修改键和删除标记，原子替换；损坏/锁定失败保留待写值并每两秒重试。正常退出先取消动作并刷新，失败不退出；Shift打开先刷新该动作；清除事务反馈实际移除状态后失效缓存，避免复活。单文件8MiB、缓存128文件/64MiB序列化数据，逐出干净旧项，待写满时拒绝新增。完整语义和原版未核验边界见 `reference/state-cache.md`。
+
+清除Qt开发变量、PATH仅Windows的发行包验证：冷启动写10、热读10和B读全局值时文件尚不存在；新写20后1.1秒仍无文件，2.3秒后状态/手动键20及B独立0保存。连续3次每秒写入后，3.3秒磁盘仍20；停止更新两秒后、动作仍忙时已保存23。标错前输出41先留缓存，2.3秒后落盘。重启读取A=41/B=0和共享global。首次PID52436按路径与配置核对停止；重启PID5424由回执和配置锁记录，最终进程清单已无该实例，未另发停止命令。配置SHA256始终 `f75470d9a381e4ef5cb64c02a3b74e24356c971d5c07a96efed95f86dca60d26`。证据 `artifacts/verify-state-cache.py`、`state-cache-release-first.txt`、`state-cache-release-restarted.txt`、`state-cache-release/results.json`、`state-cache-release-process-first.json`。
+
+EXE FileVersion/ProductVersion和清环境--version为0.47.0。修正README下载路径后重新压缩并复核，ZIP13,569,623字节，SHA256 `282c15455039432b54fadb3ab4eb3d1cce27cd7a61c2272f5b3a790ca4ee2d00`；包内EXE与构建/部署目录相同，README/ALIGNMENT/THIRD_PARTY及Font Awesome两份许可与源码相同，见 `artifacts/package-0.47.0.json`。windeployqt中文路径翻译警告仍存在，独立运行验证通过。本轮缓存计时原版实际行为、表单/子程序独立状态、附加菜单和完整1:1仍未完成，总目标保持进行。
+
+# 0.46.0：模块输出时更新状态变量（2026-12-18）
+
+Release 构建、部署和打包成功，CTest 4/4、完整 UI 78 passed / 0 failed。Windows 原生环境完整工作流 61/0、变量状态编辑及动作数据管理 UI 专项 4/0（含初始化/清理）。新增四个工作流用例，专项首次8/0。证据 `artifacts/build-0.46.0-first.txt`、`build-0.46.0-second.txt`、`ctest-0.46.0-first.txt`、`build-0.46.0-final.txt`、`variable-output-workflow-windows-first.txt`、`variable-outputs-workflow-windows-final.txt`、`variable-outputs-ui-windows-final.txt`、`build/ui-test-results.txt`。
+
+采用官方状态页的具体行为：`artifacts/statestorage.txt:286`–`:289` 描述模块输出/表单更新和结束保存；变量页仅描述正常结束。ExecutionContext 记录成功赋值名，初始化/状态恢复/参数完成后清空；完整动作主程序的模块输出只保存本次实际赋值且勾选 state 的变量，同值赋值也保存。覆盖数据模块、列表/词典修改、日期、循环当前项/计数和子程序返回映射；副本转换/存储全部成功才提交上下文。失败或取消保留此前成功输出，局部运行仍不自动保存。子程序局部值、未输出参数覆盖、转换失败的部分映射均不写入主状态。运行中损坏文件的保存失败保持变量和破损文件。旧回归中“成功赋值后再失败仍保持上次运行值”的预期已按来源改为保留本次成功输出；未改变失败赋值本身不提交的语义。
+
+清除 Qt 开发变量、PATH 仅 Windows，发行目录首次9场景通过：赋值/状态模块/子程序返回/循环输出后故意标错，磁盘分别保存10/21/25/27；列表修改的后续输出类型失败时文件仍只有 n=27；3.5秒等待配1秒外部超时，completed=false 时 n=30 已落盘，运行中重复调用拒绝；完成后恢复30，B独立为0。核对路径和配置后关闭 PID55104，重启 PID57228，再4场景读取30、子程序新输出41后故意错误仍保存41、再读41、B仍0。配置 SHA256 始终 `dafc39c4b59f5fa9a66ae2890a1217610ab3af21538e4bdcd744531f2160a2cb`。首轮脚本漏写子程序变量必填 description，配置以退出码2拒绝，未启动后台实例；补全字段并归档失败目录后重跑成功。证据 `artifacts/verify-variable-outputs.py`、`variable-outputs-release-first.txt`、`variable-outputs-release-first-fixed.txt`、`variable-outputs-release-restarted.txt`、`variable-outputs-release/results.json`；失败配置保留于 `variable-outputs-release-initial-failed`。完成后核对路径/配置关闭 PID57228。
+
+EXE FileVersion/ProductVersion 和清环境 --version 均为0.46.0。ZIP 13,559,612字节，SHA256 `cebb5f4088975961c4933ba22cae150f2f0dd845339d3d1996e236563fe2a23e`。ZIP中的 EXE 与构建/部署目录逐字节一致，README/ALIGNMENT/THIRD_PARTY及 Font Awesome 两份许可另与源码比较，见 `artifacts/package-0.46.0.json`。windeployqt 中文路径翻译警告仍存在，独立运行通过。本轮未执行真实桌面交互和原版同版本输出边界核验。两秒缓存、表单模块、子程序独立状态、附加菜单和完整1:1继续未完成；同步落盘和外部副作用不回滚的界限见 `reference/variable-state-outputs.md`。总目标保持进行中。
+
+# 0.45.0：动作数据管理（2026-12-18）
+
+Release 构建、部署及打包通过，CTest 4/4，完整 UI 78 passed / 0 failed。Windows 原生平台再运行核心专项 4/0、完整 UI 78/0（含初始化/清理）。覆盖动作/全局隔离、整个动作状态及徽标清除、未知修饰字段保留、缺失无操作、同文件锁、Windows 无删除共享句柄、损坏修饰不覆盖和损坏状态可清除；全局区/上下文区/搜索共用菜单、点击时 Shift、默认“否”、取消、确认、确认期间外部启动动作后拒绝清除、即时徽标刷新、下次运行默认值及配置不变。证据：`artifacts/build-0.45.0-final-verified.txt`、`action-data-core-windows-final.txt`、`action-data-ui-windows-final.txt`、`build/ui-test-results.txt`。
+
+保留首轮失败：测试最初统计到待删除按钮；菜单触发时 QWidget 键盘事件及 SetKeyboardState 未更新 Qt 全局修饰状态，曾进入删除确认，修正为 QWindow QtTest 输入并读取实际触发时 Shift，测试加入 2 秒弹窗守卫。新增忙碌竞态测试把 Wait 误写为 Delay（C2065），修正后暴露面板重建后按钮尚未显示导致测试空指针 QWidget::rect；改为等待可见按钮后通过。未为测试改变生产 Shift 语义。原记录 `artifacts/action-data-ui-windows-first.txt`、`action-data-ui-menu.txt`、`build-0.45.0-final.txt`、`build-0.45.0-final-fixed.txt`、`action-data-ui-race-first.txt`、`action-data-ui-race-second.txt`；专项修正通过记录 `action-data-ui-menu-fourth.txt`、`action-data-ui-controller-fourth.txt`。
+
+发行目录清除 Qt 开发变量且 PATH 仅 Windows 后，独立配置首次三场景通过：A 写手动状态/全局键并返回 1，热读返回 2，B 无 A 手动键且读取同全局值返回 1。核对进程路径/命令行后关闭 PID47292，重启 PID61484，A/B 分别恢复为3/2，对应状态和徽标均吻合。配置 SHA256 始终 `74b30ae12499d1d89f8ccae5dead5a98de54b9900e85f5079ce6f6bdb50ee36c`。验证脚本初次把全局键名与空变量 shared 混用，继而返回文本漏写插值前缀 $$，两次只修正脚本、停掉已核对实例并归档失败配置，再重新运行成功。证据：`artifacts/verify-action-data.py`、`action-data-release-first.txt`、`action-data-release-first-fixed.txt`、`action-data-release-first-final.txt`、`action-data-release-restarted.txt`、`action-data-release/results.json`，失败目录 `action-data-release-initial-failed`、`action-data-release-interpolation-failed`。发行调用只验证状态和徽标集成，删除交互由 Windows UI 测试覆盖。
+
+computer-use 技能检查窗口清单，未列出 Quicker 或 ActionPanel。向已有配置发送显示面板请求返回码0，清单仍没有目标；显式 launch_app 仍返回 `launched app did not expose a targetable window: process:C:\Users\王锦楠\Documents\ActionPanel\dist\ActionPanel\ActionPanel.exe`。真实发行菜单点击和原版菜单对照未执行；未通过其他应用窗口操作。实际启动的辅助默认实例 PID57888 与测试实例 PID61484，完成后按路径和命令行核对关闭。
+
+EXE FileVersion/ProductVersion 及独立 --version 均为0.45.0。ZIP 13,557,187 字节，SHA256 `ec359eee068d058b1d9df15ee2304aaeef6c135591c1b079d1e5f4e392dbfb91`。包内 EXE 与部署和构建目录逐字节一致，README/ALIGNMENT/THIRD_PARTY 和 Font Awesome 两份许可另与源码目录比较，见 `artifacts/package-0.45.0.json`。windeployqt 中文路径翻译警告保留，独立运行已通过。跨状态/徽标两个文件不具备崩溃原子性，暂存恢复路径与限制见 `reference/action-data.md`。当前仍31类步骤；附加菜单、两秒缓存、子程序独立状态与全量1:1尚未完成，总目标继续。
+
+# 0.44.0：动作文字和图标徽标（2026-12-18）
+
+Release 构建、部署与打包成功，CTest 4/4，完整 UI 76 passed / 0 failed。Windows 数据专项 4/0、工作流专项 3/0、界面专项 6/0（均含初始化/清理）。覆盖文字/图标合并与独立清除、其他动作和未知字段保留、默认颜色、无效颜色/名称和损坏文件不覆盖、success 输出预校验、成功持久化后通知、子程序使用主动作 ID、后续失败不回滚、变量改名；面板/上下文/搜索、隐藏名称时像素颜色、原按钮身份保持、控制器实时刷新与重建恢复、参数窗条件字段和历史。证据 `artifacts/badges-data-windows-first.txt`、`badges-workflow-windows-first.txt`、`badges-ui-windows-first.txt`、`build-0.44.0-final.txt` 和 `build/ui-test-results.txt`。
+
+初次构建因 QJsonObject 使用 cbegin/cend 报错，改为 constBegin/constEnd 后通过，原日志 `artifacts/build-0.44.0-first.txt`、修正构建 `build-0.44.0-second.txt`。Font Awesome 官方 v4.7.0 字体及 CSS 实际下载，786 个名称/别名生成映射并编译进资源；字体 name 表证实 Copyright Dave Gandy 2016，项目 README 与许可页确认字体 OFL1.1、CSS MIT。OFL 正文直链返回 HTTP403 后改从 google/fonts 仓库公开 OFL 正文取得；最终字体/映射许可随发行包附带。证据 `artifacts/font-awesome-4.7.0.css`、`font-awesome-4.7.0-README.md`、`font-awesome-license.html`，源字体 `assets/fontawesome-webfont.ttf`。
+
+清除 Qt 开发变量并仅保留 Windows PATH，发行目录 11 个场景通过：写文字12、加勾选图标、其他动作B、更新文字99保留图标、无效颜色/名称 success=false 且文件字节不变、写ON后故意错误仍保留、分别清除文字/图标、恢复42与图标。核对路径/配置命令行后关闭 PID58128，重启 PID59456 两场景成功：改为星形图标仍保留42，另一个动作改为B2。配置 SHA256 全程 `3be923e06eb27514d278207e2536dcd412c9522ad62615231ae4167f190c63e6`。证据 `artifacts/verify-badges.py`、`badges-release-first.txt`、`badges-release-restarted.txt`、独立目录 `artifacts/badges-release/results.json` 及 `states/_action_adorn.json`。
+
+computer-use 技能检查真实发行编辑器并尝试呼出面板；窗口列表只保留编辑器，截图中原版 Quicker 面板置顶覆盖中部。一次 UIA 点击返回 `point (1108, 554) is over Quicker.exe "Quicker面板窗口", not target window ActionPanel.exe "ActionPanel · 动作编辑器"; activate the target or take a fresh screenshot before retrying`；激活/刷新后改用可见按钮坐标点击仍未捕获 ActionPanel 面板。因此真实发行面板徽标视觉未核验，原版未被操作；Windows 像素专项和 Controller 恢复专项是本轮视觉证据。配置哈希保持。
+
+EXE FileVersion/ProductVersion 和独立 --version 均为0.44.0。ZIP 13,553,448字节，SHA256 `33fd00be93555d0ee3efeec1a4c499af2ad21626937b7989ba493e196127f821`；包内 EXE/README/ALIGNMENT/THIRD_PARTY 与 Font Awesome 两份许可逐字节核验，见 `artifacts/package-0.44.0.json`。windeployqt 中文路径翻译警告仍存在，独立运行通过。当前31类步骤，徽标属于状态存取新操作；附加菜单、动作数据管理、两秒缓存、完整图标库和本地逐像素对齐仍待补，见 `reference/action-badges.md`，总目标继续。
+
+# 0.43.0：状态存取模块（2026-12-18）
+
+Release 构建、部署和打包通过，CTest 4/4，完整 UI 73 passed / 0 failed。Windows 数据专项 5/0、工作流专项 7/0（含变量状态回归）、界面专项 3/0。覆盖动作隔离、全局共享、默认值与存在空串区别、删除、变量键共存、输入一次保存、输入拒绝/运行器取消、原子输出转换、损坏文件不覆盖及成功标记、子程序共用动作状态、后续步骤失败保留显式写入、引用改名、配置往返、字段切换及撤销重做。证据：`artifacts/build-0.43.0-final.txt`、`state-module-data-windows-first.txt`、`state-module-workflow-windows-final.txt`、`state-module-ui-windows-final.txt`。首轮测试错误保留：工作流往返替换动作 ID 未更新页面引用，界面查错 workflowSteps 导致空指针崩溃；修正测试身份和控件名 workflowTree 后通过，生产实现未为这两处错误改动。首轮记录在 `state-module-workflow-windows-first.txt`、`state-module-ui-windows-first.txt`。
+
+清除 Qt 开发变量、只保留 Windows PATH，发行目录执行 12 个场景，并重启执行 2 个场景。缺失键返回 fallback；动作 A 写入 stored 后 A 可读，B 仍 fallback；A 写入全局 shared 后 B 可读；删除动作键后回退默认，写入空串后保留键并 empty=true；写入 survives-error 后故意标记错误，显式键保留、自动变量 n 保持 8，后续成功运行读出并更新为 9。重启后 A 继续为 10、B 全局读取 shared 并继续为 3。首轮 PID 58192，重启 PID 45856；停止前实际核对 EXE 路径和命令行，最初校验因 Qt 命令行使用正斜杠而未匹配，统一分隔符后通过。配置 SHA256 始终 `c3d2d26f0786741884f24ae7b1696fb5ce9abcaf74255829491c9e3b188475c6`。见 `artifacts/verify-state-module.py`、`state-module-release-first.txt`、`state-module-release-restarted.txt` 和独立目录 `artifacts/state-module-release/results.json`。
+
+使用 computer-use 技能通过实际发行窗口打开组合动作、双击嵌套的状态存取步骤，确认读取动作状态、键 {key}、默认 fallback、成功 ok / 值 text / 为空 empty；Esc 取消后配置哈希保持。真实修改保存未执行，自动 UI 专项覆盖。原版置顶面板仍遮挡中部且未列为独立可操作窗口；未通过其他窗口操作原版。证据 `artifacts/release-0.43.0-state-module-dialog-ui.txt`。
+
+EXE FileVersion/ProductVersion 和独立 --version 为 0.43.0。ZIP 13,429,518 字节，SHA256 `bc5d674537277aff6da745a6424e1ee8ceec1059efe2bd4082ad8069c7f9e41d`；包内 EXE/README/ALIGNMENT 与发行目录逐字节一致，文档另与源码比较，见 `artifacts/package-0.43.0.json`。windeployqt 中文路径翻译警告仍存在，独立运行通过。31 类步骤，当前状态写入即时落盘；两秒缓存、变量模块输出即时状态更新、徽标和附加菜单、动作数据管理、子程序独立变量状态与全量 1:1 仍未完成，见 `reference/state-storage.md`。
+
+# 0.42.0：变量作为状态使用（2026-12-18）
+
+Release 构建、部署、打包及 CTest 4/4 通过，完整 UI 72 passed / 0 failed。Windows 工作流专项 5/0、界面专项 3/0（含初始化/清理），覆盖文本/整数/布尔/含时区毫秒日期/列表/词典往返、动作隔离、运行器重建、参数覆盖、改名新键、损坏 JSON/非文本值/类型错误读取事务、已有键保留、路径字符隔离、失败/取消/局部运行不保存、保存失败与嵌套停止恢复主程序值、状态清理保留、配置往返和开关撤销重做。证据：`artifacts/build-0.42.0-final.txt`、`variable-state-workflow-windows-final.txt`、`variable-state-ui-windows-first.txt`。首轮测试错误地要求保存拒绝格式正确但旧变量类型不匹配的 JSON；保存允许更新旧值，将损坏文件保存保护改为实际破损 JSON 后通过，未修改生产实现。失败保留在 `variable-state-workflow-windows-first.txt`。
+
+清除 Qt 开发变量、仅 Windows PATH，真实发行目录计数器冷/热调用返回 1/2，参数覆盖后为 11，故意以 n=99 进入标记错误返回码 4 后磁盘值仍为 11，下一次返回 12。首轮 PID 60236，核对 EXE 路径与配置后关闭并重启；新 PID 59940 返回 13/14，证实跨进程恢复。冷启动 0.781/0.500 秒，热调用 0.172–0.203 秒；原始配置 SHA256 `0438c8a40a4d4acb9168061a433371c46230cdabb3b1206011fc93a2ff57949c` 保持。见 `artifacts/verify-variable-state.py`、`variable-state-release-first.txt`、`variable-state-release-restarted.txt`、`variable-state-release-results.json`、`release-0.42.0.json` 及独立 `artifacts/states/state_e9254d5d67ca61f78fb0348cb10a7a1ad0f83783016d3d6b27831e70cb88a868.json`。
+
+真实发行窗口双击变量 n，看到勾选的“作为状态使用”；点击原版置顶面板左侧未遮挡的复选框后取消勾选，Enter 保存，配置 state=false，撤销启用。两次外部调用均返回 1，状态文件仍为 14、字节哈希不变。点击撤销恢复 state=true，两次调用返回 15/16 并落盘；PID 59940 保持。界面序列化后配置 SHA256 为 `a83a5a6e053e017712476e49d6bcf595d2ff30d091f7a08aacf701d4adaadccf`，撤销后为 `8e5c514eab875976ac565134aa6e18c8a72e72794ee6c62218d96d0ae10d7750`；相较手写配置增加缺省字段，动作语义由字段及调用核对。观察和回执：`artifacts/release-0.42.0-variable-state-ui.txt`、`release-0.42.0-state-disabled-ui.txt`、`release-0.42.0-state-undo-ui.txt`、`variable-state-ui-release-results.json`。真实重做未执行，Windows 界面专项覆盖。
+
+EXE FileVersion/ProductVersion 和清环境 --version 均为 0.42.0；ZIP 13,421,056 字节，SHA256 `26919652ad5525d5208dda55ca363e3b4123f6ab7b524f7e43f209ad13cdac67`，包内 EXE/README/ALIGNMENT 与发行目录逐字节一致，文档另与源码目录比较，见 `artifacts/package-0.42.0.json`。windeployqt 中文路径翻译警告仍存在，独立发行目录已运行。本轮按官方变量页实现正常结束保存，原版状态页描述的模块输出即时更新/两秒缓存、独立状态模块、全局/子程序状态和完整界面对照尚未完成，见 `reference/variable-state.md`；总目标继续。
+
+# 0.41.0：日期时间变量、表达式与获取日期时间（2026-12-18）
+
+Release 构建、部署、打包及 CTest 4/4 通过，完整 UI 71 passed / 0 failed。Windows 日期工作流专项 5/0、数据模块专项 4/0、界面专项 3/0（均含初始化/清理），覆盖闰年月末、UTC/时区、日期默认值与参数事务、日期/间隔表达式和短路、子程序类型保持、变量引用更新及配置往返；模块五种来源、多输出事务、文化格式、负时间戳、本地钟面时间戳夏令时季节、条件输入和撤销重做。证据：`artifacts/build-0.41.0-final.txt`、`datetime-workflow-windows-first.txt`、`datetime-module-windows-first.txt`、`datetime-ui-windows-first.txt`、`build/ui-test-results.txt`。
+
+清除 Qt 开发变量、仅 Windows PATH，从发行目录运行八个外部场景；冷启动 0.484 秒、热调用 0.157–0.187 秒，PID 46712 保持。默认 2024-01-31 加一月得到 2024-02-29，子程序加一天得到 2024-03-01；时间戳 1709208000、周四 4、年第 60 天、总跨度 30 天。外部日期参数切为 2025 后得到 2025-02-28/03-01，随后普通运行恢复默认；Unix 毫秒 -1234 得到 1969-12-31 23:59:58.766，零值回到 UTC epoch。无效 2023-02-29 在受理前返回码 2，随后运行正常。配置 SHA256 始终为 `2bdd4b63f3b46ed42c425643c047ee81b5ef32223383e30871373cb45155fefe`。首轮生成配置遗漏必需步骤字段及用了不合法子程序名，修正验证脚本；另将无效外部参数的预期返回码从 4 改为既有受理拒绝的 2，未修改生产行为。证据：`artifacts/verify-datetime.py`、`datetime-release-results.json`、`datetime-release-verification-first.txt`、`datetime-release-verification.txt`、`release-0.41.0.json`。
+
+真实发行编辑器通过双击步骤打开“获取日期时间”，可见时间变量 seed、UTC、月数 1、各增量/格式/输出选择。桌面点击后焦点仍报告后续延迟，set_value 返回 `element 141 is not available in cached app state for ActionPanel.exe`；未输入替换文本，Esc 取消，配置哈希保持。真实桌面修改保存未执行成功，Windows 界面专项覆盖。观察文本：`artifacts/release-0.41.0-date-module-dialog-ui.txt`、`release-0.41.0-date-module-cancelled-ui.txt`。原版日期模块窗口、精确文化/错误/时区边界尚未本地实测。
+
+EXE FileVersion/ProductVersion、清环境 --version 均为 0.41.0；ZIP 13,415,455 字节，SHA256 `44adad4b02ce9d8569a98bd973cbe79b9e48d1d9a77a7ea694a71ce085adb2f4`，包内 EXE/README/ALIGNMENT 已与发行目录逐字节比较，文档另与源码目录比较，见 `artifacts/package-0.41.0.json`。windeployqt 中文路径翻译警告保留，独立运行通过。完整 .NET 日期/TimeSpan、图片/持久状态与完整 1:1 功能及界面对照仍在推进；当前兼容范围见 `reference/datetime.md`。
+
+# 0.40.0：顺序初始化默认值表达式（2026-12-18）
+
+Release 构建、部署及打包通过，CTest 4/4，完整 UI 70 passed / 0 failed；Windows 工作流专项 6/0、界面专项 5/0（含初始化/清理）。覆盖 `$=`/`$$`、顺序依赖、数字/布尔/列表/词典/对象、普通字面量和多行列表、错误类型/语法/除零/自引用/向后引用、重复名和失败上下文不变；重复运行及子程序隔离、默认值改名与配置往返；编辑器完整范围校验、失败不提交后修正、依赖改名/新增及撤销重做，回归清理和复制。证据：`artifacts/build-0.40.0-final.txt`、`variable-defaults-workflow-windows-final.txt`、`variable-defaults-ui-windows.txt`。
+
+首轮专项发现表达式列表被数值转换当作空字符串后写成 0，修正列表/词典转数字/整数/布尔的路径，最终专项及全套通过；失败记录保留于 `artifacts/variable-defaults-workflow-windows.txt`。原动态步骤输入测试使用 `$=invalid` 默认文本，现在会在初始化提前失败；将测试值改成普通 not-a-number，继续验证步骤解析后的输入校验，默认表达式错误另有新增用例。
+
+清除 Qt 开发变量、仅 Windows PATH，真实发行目录冷/热调用 0.781/0.172 秒返回 `n=7; label=seed=3; items=2`，PID 49316。真实编辑窗口显示 `$= 2+1`；set_value 返回“element 128 is not available in cached app state for ActionPanel.exe”，坐标点击/Tab/Ctrl+A 后焦点报告仍为 variableName，未输入替换文本，Esc 关闭，保存配置保持原表达式。桌面修改保存未完成，Windows 界面专项覆盖该交互；观察见 `artifacts/release-0.40.0-default-edit-observation-ui.txt`。
+
+核对路径和配置后关闭 PID 49316，直接修改独立测试配置为 `$= 3+1` 后重启；冷/热调用 0.500/0.172 秒均返回 `n=9; label=seed=4; items=2`，PID 51516。配置 SHA256 从 `66dbec8b3c932f4817eedc460b7afa6a153fccb6eb1c03847e4ede7b96423c11` 变为 `5ccdcbf6a843a972c6ac310a0d63918bc3c01c24c7d368cf78aecd0cfcdc77f5`。证据：`artifacts/verify-variable-defaults.py`、`variable-defaults-release-results.json`、`release-0.40.0.json`。
+
+EXE FileVersion/ProductVersion 与清环境 --version 均 0.40.0；ZIP 13,390,774 字节，SHA256 `2df188a9ff2ebe39f54be12c455f03e96118060cb1c33af3c9a0aa1727441229`；包内 EXE/README/ALIGNMENT 已逐字节比对，见 `artifacts/package-0.40.0.json`。windeployqt 中文路径翻译警告仍存在，发行目录运行通过。原版默认值完整语法、日期/图片/状态、精确布局及其余 1:1 功能继续推进，见 `reference/variable-defaults.md`。
+
+# 0.39.0：清理变量与拖到加号创建类似变量（2026-12-18）
+
+Release 构建、部署与打包通过，CTest 4/4，完整 UI 69 passed / 0 failed；Windows 界面专项 6/0、工作流专项 3/0（含初始化/清理）。覆盖清理当前范围的全部变量、嵌套/otherwise/停用引用、参数标记、调用键、默认依赖传递及孤立循环、范围隔离、取消/无候选、运行值保留、保存/撤销重做；拖到加号覆盖定义预填、碰撞名称、运行值不复制、取消/保存、失效/跨动作/范围/格式/大小/忙碌拒绝，并回归拖入步骤和排序。证据：`artifacts/build-0.39.0-final.txt`、`variable-tools-ui-windows-first.txt`、`variable-cleanup-workflow-windows-final.txt`。首轮工作流测试遗漏 mapped 的子程序输入标记，补正后通过，未修改生产校验；失败保留于 `variable-cleanup-workflow-windows.txt`。
+
+真实发行窗口将 z0 拖到“＋”，sky.drag 返回后追加点击落点，打开创建窗口预填 z0_副本、value0 和备注 0；Enter 保存后定义字段一致、变量数为十二。清理窗口显示十个候选，详情索引点击返回“element 353 is not available in cached app state for ActionPanel.exe”，未展开详情；刷新后用 y 确认测试配置清理，剩 n/text，撤销启用且自动保存。步骤及子程序逐项对比不变。证据：`artifacts/release-0.39.0-variable-copy-dialog-ui.txt`、`release-0.39.0-variable-copied-ui.txt`、`release-0.39.0-variable-cleanup-confirm-ui.txt`、`release-0.39.0-variable-cleaned-ui.txt`。
+
+清除 Qt 开发变量、仅 Windows PATH，复制前冷/热调用 0.734/0.187 秒、复制后 0.204/0.218 秒、清理后两次 0.203 秒，六次均返回 7，PID 41684 保持。配置 SHA256 依次为 `aac8809e7fc9d21db6f094fd42e640e3e2fc06045ac5353a407dc6a08d8420c7`、`1a363a3f36852cc050a68b41589eeb215ddc1f77243e22b8d447e3adb7573d05`、`e852e233881a9b1dc06e4c8b88c490928d198e8917874d342e33c2a00cd9697a`。证据：`artifacts/verify-variable-tools.py`、`variable-tools-release-results.json`、`release-0.39.0.json`。读取不存在的 build/workflow-test-results.txt 报路径不存在；工作流结果以 CTest 和专项文件为准。
+
+EXE FileVersion/ProductVersion、清环境 --version 均 0.39.0；ZIP 13,390,300 字节，SHA256 `421f2a3d59b9e660bf0957920aafad3e93df99f6b71cb781a860798bdee2dfdf`，包内 EXE/README/ALIGNMENT 已逐字节比对，见 `artifacts/package-0.39.0.json`。windeployqt 中文路径翻译警告仍出现，发行目录运行通过。真实桌面取消/撤销操作未执行，Windows 测试覆盖。原版精确清理判定、复制字段及完整布局尚未核验，完整变量类型、默认表达式和持久状态继续补齐，见 `reference/variable-tools.md`。
+
+# 0.38.0：变量列表筛选与排序（2026-12-18）
+
+Release 构建、部署及打包通过，CTest 4/4，完整 UI 67 passed / 0 failed；Windows 专项 6/0（含初始化/清理），并回归拖入步骤。覆盖超过十项显示筛选、名称/说明匹配、筛选后编辑删除的身份保持、运行值刷新、范围切换、名称排序、表内前后投放、配置往返、撤销重做以及忙碌和失效引用拒绝。证据：`artifacts/build-0.38.0-final.txt`、`variable-list-windows-first.txt`。
+
+真实发行窗口十一变量时显示筛选框，输入 Z3 仅保留 z3，筛选未启用撤销；清空后按名称排序，顺序为 items、markup、n、text、z0…z6；表内将 z0 拖到首行后自动保存并保持选择。sky.drag 返回后追加点击当前落点才完成投放。证据：`artifacts/release-0.38.0-variable-filter-ui.txt`、`release-0.38.0-variable-sorted-ui.txt`、`release-0.38.0-variable-moved-ui.txt`。清除 Qt 开发变量后，排序前、排序后和拖动后共六次冷/热外部调用全部返回 7，PID 45452 保持。配置 SHA256 依次为 `e37adf650cf6f87566d8bb23862d019f9c4bd0bbbd3b257906a2d881d3272e52`、`4ecef9f18745179bffdcf44c2d3c24be9ea35a574eae7d68733be0042135a9fe`、`bad122f5c7f2659cc626cc8fe8ca369d8e1966ea70f8b4f7104040bc61580dc0`，见 `artifacts/variable-list-release-results.json`、`verify-variable-list.py`。
+
+EXE FileVersion/ProductVersion 和清环境 --version 均为 0.38.0。ZIP 13,384,001 字节，SHA256 `7f0ac7447783f7ee93d989a0cc755354b11e1efa3d35c42c2e4c71fb334edb9b`；包内 EXE/README/ALIGNMENT 已逐字节比对，见 `artifacts/package-0.38.0.json`。windeployqt 中文路径翻译警告仍存在，发行目录运行通过。原版筛选字段、排序规则和精确布局尚未本地核验；清理未使用变量、拖到加号及完整变量类型/状态仍待补。
+
+# 0.37.0：变量拖入步骤（2026-12-18）
+
+Release 构建、部署和打包通过，CTest 4/4，完整 UI 65 passed / 0 failed；Windows 原生专项 4/0（含初始化/清理）。覆盖变量表 MIME、赋值/列表 Ctrl 循环、Ctrl 非列表回退、前后/嵌套分支插入、一次提交、撤销重做、配置往返、主程序/子程序隔离、跨动作/改名/格式/长度错误拒绝及忙碌禁用；生成循环填入计数体后实际遍历两项。证据：`artifacts/build-0.37.0-final.txt`、`variable-drag-windows-first.txt`。来源、空输入和循环输出默认选择见 `reference/variable-drag.md`，原版具体初始参数未实测。
+
+清除 Qt 开发变量、仅 Windows PATH，发行目录冷/热调用 0.718/0.157 秒返回 7。真实窗口从 text 变量拖入步骤组前，出现“赋值 → text”、撤销启用并自动保存。第一次拖动跨越原版置顶面板未提交，Esc 清理后沿右侧未遮挡区域拖动；sky.drag 返回后仍处于拖动状态，追加点击当前落点才完成投放。真实 Ctrl 列表拖入未执行，Windows 投放事件覆盖。证据：`artifacts/release-0.37.0-variable-drag-ui.txt`。配置新增一条空输入赋值，输出 text；随后两次调用 0.219/0.187 秒返回 7，PID 56948 保持。配置 SHA256 从 `8b99d0f370a984ccbae3e340648e1b21775bd9fca4779e036c351cb62d152f56` 变为 `2f1ff5495122991e7ea1f75854c3608ff9a27617cdc980a06ea3dc257ae738d6`。证据：`artifacts/verify-variable-drag.py`、`variable-drag-release-results.json`、`release-0.37.0.json`。
+
+EXE FileVersion/ProductVersion 与清环境 --version 均为 0.37.0。ZIP 13,374,642 字节，SHA256 `E189F68492F031AA114D682F8B095B5586909C3C36D516B863AAA7CA6F1C922C`；包内 EXE/README/ALIGNMENT 已逐字节比对，见 `artifacts/package-0.37.0.json`。windeployqt 中文路径翻译警告继续保留，发行目录运行通过。变量筛选/排序/清理、拖到加号及完整原版界面对照仍待补。
+
+# 0.36.0：面板左右 Shift 入口（2026-12-18）
+
+Release 构建、部署和打包通过，CTest 4/4、完整 UI 63 passed / 0 failed；Windows 原生专项 4/0（含初始化/清理）。覆盖全局区、上下文区和搜索结果普通运行/左 Shift 编辑/右 Shift 连续调试/双 Shift 优先调试、释放后恢复、忙碌禁用和配置不变；控制器生成一次完整日志，随后普通运行不新增日志。证据：`artifacts/build-0.36.0-final.txt`、`shift-debug-windows-second.txt`。首轮测试默认通用页为空、随后搜索布局尚未处理事件，分别补充测试槽位与事件处理后通过；生产代码未为测试放宽行为。失败记录保留于 `shift-debug-first.txt`、`shift-debug-windows.txt`。
+
+真实发行目录清除 Qt 开发变量，仅 Windows PATH，冷启动普通运行 0.828 秒、热调试 0.281 秒、随后普通运行 0.203 秒，均返回 7，只有调试新增 HTML。PID 50268 保持，配置 SHA256 始终为 `f8e9b51c2acf80b988c44adc6aecf37662ac2db0d135fd085767dc058174fd06`。证据：`artifacts/shift-debug-release-results.json`、`release-0.36.0.json`。Windows 测试通过线程键盘状态构造左右 Shift，真实桌面右 Shift 加鼠标点击未执行；sky 当前未单独列出工具式面板，不把其它窗口下的原版面板当成可操作目标。
+
+EXE FileVersion/ProductVersion 与清环境 --version 均 0.36.0；ZIP 13,371,380 字节，SHA256 `A7E8DC23FCC48E90BE8712F7644ABAD048EEC5CEC3AFCB6F15661E6A74FB693E`，包内 EXE/README/ALIGNMENT 已逐字节比对。证据：`artifacts/package-0.36.0.json`。已知 windeployqt 中文路径翻译警告仍出现，独立部署运行通过。原版具体左右键细节、悬浮动作、自定义右键菜单和完整对齐尚未完成，见 `reference/auto-debug.md`。
+
+# 0.35.0：步骤组内部调试输出开关（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过，完整 UI 61 passed / 0 failed。Windows 工作流专项 4/0、步骤组参数窗专项 3/0（含初始化/清理）。覆盖嵌套组/循环/子程序输出抑制、组自身前后变量与外层记录保留、忽略错误和取消恢复、随后运行清理、明确单步仍暂停、配置往返与非法参数、界面缺省/取消/保存/撤销重做。证据：`artifacts/build-0.35.0-final.txt`、`group-debug-workflow-windows.txt`、`group-debug-ui-windows.txt`。首次往返测试替换动作时未保留原 ID，造成槽位无效引用；修正测试 ID 后通过，未改变配置校验规则。失败证据保留于 `build-0.35.0-first.txt`、`group-debug-workflow-first.txt`。
+
+清除 Qt 开发变量、仅 Windows PATH，真实发行目录冷启动调试 0.875 秒/热调用 0.250 秒均返回 7；跳过组内日志时每次只有步骤组和停止两条记录。真实参数窗可见“调试运行时不输出调试内容”并勾选；索引点击返回缓存元素不可用，刷新后通过未遮挡截图坐标取消勾选，Enter 提交。自动保存后 skipDebugOutput=false、撤销启用；再两次调试 0.266/0.375 秒仍返回 7，恢复六条，含 outer→inner 与赋值。前后 PID 60128 保持。配置 SHA256 从 `75f51eb1e56abbad74a99f4f4982b27cf252a7eca7f6f5bdfc207612e830154c` 变为 `f8e9b51c2acf80b988c44adc6aecf37662ac2db0d135fd085767dc058174fd06`，仅验证配置被编辑。证据：`artifacts/verify-group-debug.py`、`group-debug-release-results.json`、`release-0.35.0-group-debug-ui.txt`、`release-0.35.0.json`。
+
+EXE FileVersion/ProductVersion 为 0.35.0；清环境 --version、ZIP 大小和 SHA256 见 `artifacts/package-0.35.0.json`。windeployqt 中文路径翻译警告仍出现，发行目录运行通过。本实现按官方“忽略内部步骤调试输出”保留组记录和变量快照，原版精确日志边界尚未本地实测；组多线程/WaitAny、完整日志结构和完整界面对照仍在推进。参见 `reference/group.md`。
+
+# 0.34.0：外部连续调试（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过，完整 UI 61 passed / 0 failed。Windows 命令解析/通信专项 4/0、控制器界面专项 3/0（含初始化/清理）。覆盖 debugaction 与 actionpanel: 前缀、中文带空格名称、原始参数、旧 JSON 缺省 debug=false、非法类型/命令事务拒绝、IPC 往返与完成回执、连续执行不暂停、错误和普通运行恢复、配置不变。首次新增测试把运行错误等同于原始返回值，实际既有错误会加“主程序/1: ”位置；修正预期并另断言原始 result 后通过，未修改执行错误语义。失败证据：`artifacts/external-debug-ui-first.txt`、`build-0.34.0-first.txt`；最终：`build-0.34.0-final.txt`、`external-debug-codec-windows.txt`、`external-debug-ui-windows.txt`。
+
+清除 Qt 开发变量、仅 Windows PATH，从真实发行目录冷启动 --debug-action，传 n=5 后嵌套结果 11（0.875 秒）；热调用按中文名称 debugaction 返回 5，actionpanel:debugaction: 返回 9，各生成一份日志。标记错误动作返回退出码 4、原始中文空格参数和带步骤位置错误，生成错误日志。随后的普通运行返回 7 且无新日志。混用两个选择器、混用选项与位置命令均返回退出码 2 且无日志。七次验证 PID 57296 保持，配置 SHA256 始终为 `382f279e176662a13cb787b12a4dade0693a0532a2ca2f446b1f0cc25f713cde`。证据：`artifacts/verify-external-debug.py`、`external-debug-release-results.json`、`release-0.34.0.json`，activity.log 的 07:45:38–07:45:39。
+
+EXE FileVersion/ProductVersion 为 0.34.0；清环境 --version 与 ZIP 校验见 `artifacts/package-0.34.0.json`。windeployqt 中文路径翻译警告继续出现，实际发行目录运行通过。命令文本支持 actionpanel: 前缀，系统 URI 注册未执行；右 Shift 调试、完整日志页面和其余 1:1 功能继续推进。
+
+# 0.33.0：会话自动调试与面板调试入口（2026-12-18）
+
+Release 构建、部署、打包与 CTest 4/4 通过，完整 UI 60 passed / 0 failed；Windows 界面专项 5/0、连续日志执行工作流专项 3/0（含初始化/清理）。覆盖面板一次调试、单动作选择/替换/关闭、菜单勾选同步、热键参数、外部完成回执、基础编辑器/面板/所选步骤运行、显式单步仍暂停、配置字节与撤销历史不变、删除并恢复动作时清除选择、新控制器重启失效。证据：`artifacts/build-0.33.0-second.txt`、`auto-debug-windows-final.txt`、`auto-debug-workflow-windows.txt`、`core-0.33.0-results.txt`。首次完整测试 core 失败，验证实例占用 Ctrl+Alt+Shift+F23；关闭已核实路径的 0.32 验证实例后核心 46/0 与后续两次完整套件通过。首次失败保留于 `build-0.33.0-first.txt`。读取正在写入的 UI 日志曾遇到文件共享错误，测试结束后可正常读取。
+
+发行目录清除 Qt 开发环境、仅 Windows PATH，初版冷启动 0.765 秒/热调用 0.172 秒返回 7；补充组合编辑器菜单后，当前 PID 55800 的普通基线两次返回 7 且不生成日志。实际运行菜单勾选自动调试后，两次外部调用 0.297/0.360 秒返回 7，各生成五步嵌套日志；变量 n=7、撤销禁用，菜单再次打开可见勾选。点击关闭后两次 0.188/0.203 秒返回 7 且不生成新日志。此过程 PID 55800 稳定，配置 SHA256 始终为 `0cfb41508c7ba87f5bfd218156bef391418fbc03116f7895231edc75521564a6`。证据：`artifacts/verify-auto-debug.py`、`auto-debug-release-results.json`、`release-0.33.0-auto-debug-completed-ui.txt`、activity.log 的 07:37:58–07:39:14。面板为工具式窗口，未单独出现在 sky 窗口列表，实际面板菜单鼠标核验未完成；由 Windows QtTest 覆盖。未用其它窗口句柄操作原版 Quicker。真实进程在开启状态下重启的核验未执行，新控制器测试已覆盖状态不持久化。
+
+重新运行 before 脚本遇到旧锁文件断言，随后打开编辑器的新实例自行恢复；后来“停止验证进程并删除锁”的组合命令被自动审批以 blocked by policy 拒绝，未执行该组合命令，改用当前实例继续基线与功能核验。EXE FileVersion/ProductVersion 为 0.33.0，清环境命令版本与最终发行包校验见 `artifacts/package-0.33.0.json`。windeployqt 的中文路径翻译警告仍出现，发行版独立运行通过。右 Shift 点击、外部 debugaction、跳过日志输出、完整原版页面和界面对照仍待补齐，完整对齐目标继续；范围见 `reference/auto-debug.md`。
+
+# 0.32.0：HTML 调试过程日志（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过，完整 UI 58 passed / 0 failed。工作流 offscreen 专项 5/0、Windows 专项 5/0，嵌套取消 Windows 专项 3/0，日志界面 offscreen/Windows 专项各 3/0（均含初始化/清理）。覆盖嵌套调用输出归属、忽略错误、HTML 转义、等待耗时、取消、异步脚本失败、下一次运行清理、2000 步容量上限、中文路径原子保存与保存失败、自动打开和重新打开、不修改配置或撤销历史。证据：`artifacts/build-0.32.0-final.txt`、`debug-log-workflow-python.txt`、`debug-log-workflow-windows.txt`、`debug-log-nested-windows.txt`、`debug-log-ui-second.txt`、`debug-log-ui-windows.txt`。首次直接运行测试未指定插件目录，两进程无日志且未退出；核实路径后关闭并设置明确的 QT_PLUGIN_PATH，后续通过，具体原因未定位。等待模块改为定时器结束才完成该步，以记录实际等待耗时，完整回归通过。
+
+发行目录清除 Qt 开发变量、仅 Windows PATH，冷启动 0.860 秒、热调用 0.187 秒均返回 7。真实 F6 暂停后继续，变量 n=7，撤销/重做禁用；生成五步 HTML，记录 outer→inner、n=3→6→7，特殊字符转义，无未结束步骤。默认 Edge 自动打开，点击日志按钮新增第二个同文件页签；全部折叠隐藏变量表、筛选“子程序/inner/1”只保留一条、清空与全部展开恢复五条，均已实测。按索引/坐标点击筛选框后焦点报告仍为地址栏，未输入文本，改用该页面返回的可编辑元素 set_value 成功触发筛选。操作后两次外部调用 0.219/0.234 秒均返回 7，PID 53704 不变；配置 SHA256 始终为 `6d00357cd67da3b6aac03491289f9f565262b5f6b6824f0f2309fb3cb6a6fbca`。证据：`artifacts/debug-log-release-results.json`、`debug-log-0.32.0-file-evidence.json`、`release-0.32.0-debug-completed-ui.txt`、`release-0.32.0-log-filter-ui.txt`、`release-0.32.0-log-expanded-ui.txt`。日志文件 4716 字节，SHA256 `08a451c83b0d5c09acc8f5891d30ba10ef36e22e852b8819478d5154a11b3487`。
+
+EXE FileVersion/ProductVersion 与清环境 --version 均为 0.32.0。发行包校验见 `artifacts/package-0.32.0.json`。windeployqt 中文路径翻译警告仍出现，独立发行目录运行通过。原版完整日志结构、自动调试、跳过输出和完整本地界面对照仍待补齐；本轮只是完整对齐目标中的一项，具体范围见 `reference/debug-log.md`。
+
+# 0.31.0：延迟快捷键与所选步骤准备（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过，完整 UI 57 passed / 0 failed；offscreen 专项 4/0、Windows 原生专项 5/0（含初始化/清理）。覆盖 Ctrl+F5、步骤/运行按钮两种菜单 Ctrl/Shift、子程序范围、非全部步骤及当前变量快照、停止/关闭取消、不修改文档和历史。证据：`artifacts/build-0.31.0-second.txt`、`run-preparation-shortcuts-focused.txt`、`run-preparation-shortcuts-windows.txt`。首版新增测试聚合初始化括号错误导致 C1075，改为显式局部对象；首次测试的计时边界和菜单修饰键残留、全套取消测试的启动修饰键问题，分别以单调时钟复核、显式释放修饰键与 NoModifier 点击修正。失败记录保留在 `build-run-preparation-shortcuts.txt`、`run-preparation-shortcuts-first-results.txt`、`build-0.31.0.txt`、`run-preparation-shortcuts-full-first.txt`。这不等同于定位了 0.30 的旧间歇失败。
+
+发行目录清除 Qt 开发变量、仅 Windows PATH，冷启动 0.859 秒及热调用 0.188 秒返回 7。真实 UI 按 Ctrl+F5 后窗口最小化，文件写入比输入记录晚 2127ms，还原后变量 n=7、撤销禁用。操作后两次调用均约 0.219 秒返回 7，PID 49392 不变，配置 SHA256 始终为 `4a5a36fd859fe2f9bcdeb6f773c22b53247d38c8bf89e861f186af559b081d60`。证据：`artifacts/run-preparation-0.31.0-release-results.json`、`run-preparation-0.31.0-ui-evidence.json`、`release-0.31.0-ctrl-f5-ui.txt`。真实 UI 的 Ctrl/Shift 菜单鼠标操作和目标窗口按键/粘贴未执行；菜单行为由 Windows 原生 QtTest 覆盖。
+
+EXE FileVersion/ProductVersion 与 --version 均为 0.31.0。ZIP 13,352,044 字节，SHA256 `81BB5F88E77C8D985CC0172A1AA4F06DCBDC2CB169777F8C15524A4A7B8A6497`。windeployqt 中文路径翻译警告仍存在，实际发行目录可运行。完整调试日志、自动调试和本地原版入口/像素对照仍待补齐；完整对齐目标继续。
+
+# 0.30.0：运行准备与调试暂停还原（2026-12-18）
+
+Release 构建、部署、打包及 CTest 4/4 通过，完整 UI 为 56 passed / 0 failed；Windows 原生专项为 6 passed / 0 failed（含初始化/清理）。覆盖普通运行等待 3 秒、F5 等待 2 秒、Ctrl/Shift 修饰键、运行按钮菜单、所选步骤、停止/换动作/文档变化/外部忙碌/关闭取消、调试暂停自动还原，不产生文档修改或撤销记录。证据：`artifacts/build-0.30.0-release.txt`、`run-preparation-windows-final-results.txt`、`build/ui-test-results.txt`。早期核心测试热键被本项目旧验证实例占用，核实路径与配置后关闭该实例；取消测试缺少窗口还原前置，已修正。两次中间整套 UI 间歇失败没有断言输出，单独完整运行及后续整套通过，但原因仍未定位；CMake 现保留 UI 文本日志，旧失败记录保留在 `build-0.30.0.txt`、`build-0.30.0-final.txt`。
+
+发行目录清除 Qt 开发变量、仅 Windows PATH，冷启动 0.656 秒、热调用 0.188 秒返回 7。真实 UI 点击运行后窗口最小化，文件写入时间比点击记录晚 3141ms，变量最终为 7；F5 后窗口再次最小化，暂停在主程序/1 时自动还原，写入文件时间未变化，继续后写入并返回 7。操作后外部调用 0.328/0.203 秒仍返回 7，PID 58412 保持不变，配置 SHA256 始终为 `eb3e86bc5a3b304e11173f91fe3457b4ef5ecddf1d903f12c760795c7af03df5`。证据：`artifacts/verify-run-preparation.py`、`run-preparation-release-results.json`、`run-preparation-ui-evidence.json`、`release-0.30.0-run-ui.txt`、`release-0.30.0-f5-paused-ui.txt`、`release-0.30.0-continued-ui.txt`，及 activity.log 的 06:38:35、06:38:58–06:39:19 记录。首次脚本生成的文件步骤缺少通用必填字段，启动时被拒绝；补齐 value/arguments/workingDirectory 后通过。真实 UI 未验证目标窗口按键/粘贴和等待取消，此部分不因文件写入而计为已测。
+
+EXE FileVersion/ProductVersion 与 --version 均为 0.30.0。ZIP 13,349,876 字节，SHA256 `C467C1FA2D19A47E269AD5A78EB5F8FF2D39E4B01D9990C17F6F2A29687E6854`。windeployqt 中文路径翻译警告继续出现，实际独立部署运行通过。本地原版运行入口细节、像素对照尚未实测；菜单 Ctrl 延迟所选步骤、完整调试日志及自动调试仍待补齐，见 `reference/editor-run-preparation.md`。完整对齐目标继续。
+
+# 0.29.0：子程序列表、导航与调用投放（2026-12-18）
+
+Release 构建、部署、打包及 CTest 4/4 通过；Windows 原生与 offscreen 新增专项各 5 passed / 0 failed（含初始化/清理）。覆盖名称筛选/计数、双击和两种 Enter 导航、当前范围标记、直接调用高亮、修改及撤销/重做刷新；同动作调用投放覆盖嵌套分支、前后位置、撤销/重做，拒绝跨动作、失效名称和运行期间投放。证据：`artifacts/build-0.29.0.txt`、`subprogram-list-windows-results.txt`、`subprogram-list-focused-results.txt`、`subprogram-list-windows.png`。首轮用例错误给 Group 创建 otherwise，修正为 If；随后修正离屏菜单关闭后窗口失活与双击前缺少单击状态的问题，失败记录保留。
+
+发行目录清空 Qt 开发变量、仅 Windows PATH，冷启动 1.031 秒、热调用 0.266 秒均返回 7。真实界面将筛选设为 OUT，显示 2 / 4；右键高亮主程序 outer 调用，状态显示 1 个调用步骤；双击进入 outer，显示 inner 调用并清除高亮；Ctrl+F 切回模块页并聚焦搜索。撤销保持禁用。操作后两次调用各 0.203 秒返回 7，PID 51316 保持不变，配置 SHA256 前后均为 `72ee3c255e0f1f6375e3a3e482e04c7d9293837ff4d4ecb133ee1731e9508c13`。证据：`artifacts/verify-subprogram-list.py`、`subprogram-list-release-results.json`、`release-0.29.0-highlight-ui.txt`、`release-0.29.0-navigation-ui.txt`、`release-0.29.0-search-ui.txt`。真实鼠标拖放未执行，该范围由 Windows 原生投放事件测试覆盖。
+
+EXE FileVersion/ProductVersion 为 0.29.0。ZIP 13,344,547 字节，SHA256 `EBD2CBFF2C5571C52CE7AE2E1BF2588FA33CA1072933283D716B324DA5CEB614`。windeployqt 中文路径翻译警告仍存在，实际独立部署运行通过。本地原版列表布局/过滤细节未实测，公共/网络子程序、列表/词典引用语义仍待补齐；完整对齐目标继续。
+
+# 0.28.0：子程序文件与未使用清理（2026-12-18）
+
+Release 构建、部署、打包及 CTest 4/4 通过；Windows 原生界面专项 3 项通过（含初始化/清理）。覆盖中文文件往返、原子保存、无效包保留原文件、缺失目录/文件、损坏 JSON、错误根/结构和 8 MiB 上限；清理保留主程序可达依赖及停用/嵌套引用，移除不可达递归环。界面覆盖导入/导出取消、确认否/是、无候选不提交、范围恢复、撤销/重做与错误文件事务。证据：`artifacts/build-0.28.0.txt`、`build-subprogram-files-first.txt`、`subprogram-files-windows-results.txt`。
+
+发行目录清除 Qt 开发变量、仅 Windows PATH，冷启动 0.922 秒与热调用 0.203 秒均返回 7。真实 UI 导出 outer，生成 2,842 字节 UTF-8 包并包含 inner；再从该文件导入，同名自动创建 outer_副本、inner_副本 并自动保存，新的 outer 调用新的 inner。独立配置中改主程序调用副本，将原 inner 改为 99，冷启动 0.609 秒及热调用 0.188 秒仍返回 7，证明文件导入依赖独立。证据：`artifacts/verify-subprogram-files.py`、`subprogram-files-release-results.json`、`subprogram-0.28.0.apsub.json`、`release-0.28.0.json`、`release-0.28.0-imported.json`、`release-0.28.0-files-ui.txt`。
+
+默认系统保存框已实际打开，但 sky 元素缓存不可用，按键焦点回到置顶面板；未声称原生保存提交通过。仅验证实例改用 Qt 官方 `windows:dialogs=none` 平台参数后，文件导出/导入真实操作通过，产品默认设置保留。一次 Start-Process Hidden 启动的窗口未列出，核实测试配置后关闭并使用正常 Python 子进程启动；未改动 Quicker。清理的确认提交和撤销由 Windows 原生 QtTest 覆盖，桌面手动流未执行。
+
+EXE FileVersion/ProductVersion 与 --version 均 0.28.0。ZIP 13,337,951 字节，SHA256 `B4883B8DEF565B7799450D8ADA99DB6F3EE2BEEA5E33A7747A5FAFE30E3E47F4`。已知 windeployqt 中文路径翻译警告保留，部署中文及实际运行结果通过。文件格式和清理可达语义为本项目选择，不兼容原版私有子程序文件；公共/网络及完整列表界面仍待补。完整对齐目标继续。
+
+# 0.27.0：跨动作子程序复制粘贴（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过；Windows 原生专项 3 项通过（含初始化/清理）。工作流测试覆盖传递依赖、自递归/互相递归、停用/嵌套/otherwise 调用、名称冲突与本批名称预留、保留目标既有调用、重复导入、副本独立执行与配置往返；格式/版本/入口/依赖/变量/重名/数量错误均事务失败。界面测试在两个动作之间复制粘贴、纯 JSON 文本传输、范围切换、一次提交和撤销/重做，错误粘贴及运行时阻止修改已测。首轮 UI 测试把默认配置第二项误当作新建目标，改为保存 append 前索引后通过；失败记录保留。证据：`artifacts/build-0.27.0.txt`、`build-subprogram-transfer-first.txt`、`ui-transfer-first-results.txt`、`subprogram-transfer-windows-results.txt`。
+
+发行目录仅 Windows PATH、清空 Qt 开发变量，原调用冷启动 1.000 秒、热启动 0.203 秒返回 7。真实 UI 复制 outer，状态显示携带 1 个依赖；粘贴得到 outer_副本、inner_副本 并自动保存，原调用关系保留。读取保存配置，确认新 outer 调用新 inner；在独立配置中将主程序改为调用副本，把原 inner 改为 99，冷启动 0.610 秒及热调用 0.187 秒仍返回 7。证据：`artifacts/verify-subprogram-transfer.py`、`subprogram-transfer-release-results.json`、`release-0.27.0.json`、`release-0.27.0-imported.json`、`release-0.27.0-transfer-ui.txt`。真实界面做同动作碰撞粘贴，跨动作部分由 Windows 原生测试覆盖；原版具体剪贴板结构未核验。
+
+EXE FileVersion 与 --version 均 0.27.0。ZIP 13,333,215 字节，SHA256 `21B5D1A31484A79B7BEBF1910AD305C0D03B2C81194DE9D1A6F6A38CA0731DDD`。windeployqt 中文路径翻译警告仍存在，部署启动及中文运行结果通过。包内路径/页面 ID 等外部资源不迁移，不兼容原版私有剪贴板；公共/网络、文件导入导出、清理和完整列表 UI 待补，见 `reference/subprogram-management.md`。完整对齐目标继续。
+
+# 0.26.0：动作内子程序管理（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过，Windows 原生专项 4 项通过（含初始化/清理）。新增测试覆盖改名同步主程序/跨子程序/自递归/嵌套/otherwise/停用调用，保留普通文本及参数映射；无效/重复/不存在失败事务，副本深复制与自调用重定向，100 个上限，删除外部引用保护与自身递归可删除，实际运行和配置往返；界面覆盖主程序禁用、取消、重名提示、选择范围更新、复制名称、副本和删除确认、撤销/重做。证据：`artifacts/build-0.26.0.txt`、`core-subprogram-results.txt`、`subprogram-windows-results.txt`。首次完整测试核心组失败，旧验证实例占用测试热键；核实路径和配置关闭 PID 52968 后，核心 46 项与完整套件通过，首轮记录保留于 `build-0.26.0-first.txt`。
+
+发行目录清除 Qt 开发变量、仅 Windows PATH 后冷启动及已有实例调用通过，首次 0.969 秒、后续 0.203 秒。实际菜单把 child 改为 childRenamed，再创建 childRenamed_副本，配置中的调用目标随改名更新；之后两次调用 0.203/0.234 秒均返回 `count=4 / 中文`，PID 50372 保持不变。副本未改变原调用方。证据：`artifacts/verify-subprogram-management.py`、`subprogram-release-results.json`、`release-0.26.0.json`、`release-0.26.0-subprogram-ui.txt`。UI 索引点击有缓存/遮挡偏移，程序范围与菜单改用刷新截图坐标；第一次双击调用行打开参数，Esc 取消后从范围栏切换，未假定双击完成范围跳转。
+
+EXE FileVersion/ProductVersion 和 --version 均为 0.26.0。ZIP 13,326,231 字节，SHA256 `10BEB863982C227B67A5AEBC8BE72032AF5CFB7BF569170E6FAE674DE1C04B5C`。windeployqt 的中文路径翻译警告仍存在，实际中文显示和独立部署运行通过。本地原版精确改名/副本/删除语义未实测，公共/网络子程序、跨动作复制粘贴/导入、清理及完整列表 UI 待补，规则见 `reference/subprogram-management.md`。完整对齐目标继续。
+
+# 0.25.0：步骤后续延迟（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过；Windows 原生编辑器专项 4 项通过（含初始化/清理）。新增配置往返/旧字段缺省/非法类型与范围事务、叶步骤和等待累加、If/Group/Repeat/Each/Call 完成边界、空分支/零次循环/空调用、错误恢复、脚本异步完成、单步调试、取消后重跑、Break/Continue/Return、停用步骤、悬停行/细滚轮/范围钳制、参数窗取消与撤销/重做。证据：`artifacts/build-0.25.0.txt`、`workflow-delay-results.txt`、`ui-delay-first.txt`、`delay-windows-results.txt`、`editor-delay-windows.png`、`editor-delay-offscreen.png`。首轮测试有两处数据问题：变量解析失败在 progress 前发生，修正计时记录索引；列表默认值需 json: 前缀，修正后全套通过，失败记录保留。
+
+实际发行目录清空 Qt 开发变量且仅 Windows PATH，冷启动 1.266 秒、已有实例 0.640 秒，均返回 `count=4 / 中文`。配置包含 450 ms 总等待；停用步骤的 60000 ms 延迟被跳过。在实际参数窗口用 Up 将子程序后延迟由 150 改为 200 ms，Enter 提交自动保存；配置及摘要同步变更，之后两次调用 0.703/0.688 秒返回相同结果，PID 52968 保持不变。证据：`artifacts/verify-editor-delay.py`、`delay-release-results.json`、`release-0.25.0.json`、`release-0.25.0-delay-ui.txt`。元素操作曾落在原版置顶面板下，刷新后从未遮挡的模块名打开参数；set_value 缓存不可用，改用已聚焦 spinbox 的 Up/Enter 验证成功。原版面板仍覆盖部分区域且未出现在 sky 窗口列表，原版具体增量和像素对照未执行。
+
+命令行 --version 原先仍为 0.22.0，本轮同步为 0.25.0；EXE FileVersion/ProductVersion 同为 0.25.0。包 `dist/ActionPanel-0.25.0-win-x64.zip`，13,320,676 字节，SHA256 `90F8D9B9F89C2D500F34AE25EBCFDE7048C98DBAE6AC36D852552575B4377824`。部署继续出现已知 windeployqt 中文路径翻译警告，发行目录实际运行通过。行为界限见 `reference/editor-delay.md`，完整对齐继续。
+
+# 0.24.0：步骤和变量引用高亮（2026-12-18）
+
+Release 构建、部署、打包及 CTest 4/4 通过；Windows 平台高亮专项 3 项通过（含初始化/清理）。覆盖相同模块、变量输入/输出、表达式/常量边界、嵌套/停用步骤、H 键开关、两类右键入口、作用域/动作切换、运行时刷新、删除变量与撤销恢复，不产生配置修改或撤销记录。像素检查要求实际渲染出现黄色高亮，避免只验证数据角色。证据：`artifacts/build-0.24.0.txt`、`highlight-windows-results.txt`、`editor-highlight-windows.png`、`editor-highlight-offscreen.png`、`workflow-highlight-results.txt`。
+
+实际发行目录清空 Qt 开发变量且仅 Windows PATH，冷启动和 UI 操作后均返回 `count=4 / 中文`，PID 49540 不变。中文输入法状态下，点击 ntotal 行后按 h 显示“变量 ntotal：3 个步骤”，三个步骤呈黄色，停用步骤计入；再次 h 清除。撤销按钮保持禁用，前后配置 SHA256 均为 `95259b1f2cedb78810ea294eee803fe1da957fde5b3c7da4a7e9314da80271b7`。证据：`artifacts/verify-editor-highlight.py`、`highlight-release-results.json`、`release-0.24.0-variable-ui.txt`、`release-0.24.0-clear-ui.txt`。
+
+验证过程中修正三项问题：离屏右键菜单关闭后测试窗口失活，加入激活检查；步骤项边框样式遮住背景角色，移除该边框并加入像素断言；变量单元格仍带可编辑标记导致中文输入法截获 h，清除单元格可编辑标记，真实按键复测通过。仅设置 WA_InputMethodEnabled=false 未解决，未保留该做法。初始模块快捷键显示两项匹配、变量右键显示三项匹配；初始包已由修正后同版本包替换。
+
+EXE FileVersion/ProductVersion 为 0.24.0。最终包 `dist/ActionPanel-0.24.0-win-x64.zip`，13,317,843 字节，SHA256 `B612024A9080993A49E96511CE34E8678C4C9F74B6D76D6A7194DBB7F2F19823`。原版面板仍置顶覆盖部分窗口，原版颜色/开关细节和完整界面对照未执行；未计入完成。实现范围见 `reference/editor-highlight.md`。完整对齐目标继续。
+
+# 0.23.0：变量改名与作用域引用更新（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过。新增工作流专项 4 项、界面专项 3 项、Windows 平台界面专项 3 项通过（含初始化/清理）。覆盖主程序与子程序作用域隔离、调用映射键/值、递归、嵌套/停用步骤、数据模块字段、中文名、表达式标识符/成员/字符串/指数、冲突拒绝与配置往返，取消、重复名拦截和一次撤销/重做。证据：`artifacts/workflow-rename-first.txt`、`ui-rename-first.txt`、`rename-windows-results.txt`、`build/Testing/Temporary/LastTest.log`。后两项保留字限制加入后通过全套 CTest 和 Windows 专项。
+
+发行目录清空 Qt 开发环境且仅 Windows PATH，冷启动动作返回 `count=4 / 中文`（1.250 秒）；实际界面编辑已有变量，将主程序 n 改为 ntotal，步骤文本和子程序调用映射同步更新，子程序同名局部 n 保留；之后外部调用 0.187 秒返回相同结果，PID 45952 保持不变。配置、回执与界面证据：`artifacts/verify-variable-rename.py`、`rename-release-results.json`、`release-0.23.0.json`、`release-0.23.0-ui.txt`。首次脚本误用页面字段 actionIds 导致 KeyError，在执行启动前改为实际 slots 字段；UI 的索引 set_value 缓存不可用，刷新后以键盘输入，Ctrl+A 未生效使实际名称成为 ntotal，已按保存值核验。
+
+原版仍置顶覆盖部分窗口，本地原版改名语义和像素对齐未执行，未计入完成。动态拼接、二次插值和外部参数键未自动改写；说明见 `reference/variable-rename.md`。EXE FileVersion/ProductVersion 均为 0.23.0。包 `dist/ActionPanel-0.23.0-win-x64.zip`，13,314,784 字节，SHA256 `8D0910786E787BFA5135C0482E9DE437F3D368E42EEA16714D78F226F7B329B6`。完整对齐目标继续。
+
+# 0.22.0：步骤组忽略错误（2026-12-18）
+
+Release 构建、部署、打包与 CTest 4/4 通过。核心 46 项、工作流 23 项、界面 42 项、Windows 参数窗专项 5 项通过（含初始化/清理）。覆盖组内错误跳过剩余步骤、保留已完成变量写入、缺省关闭、嵌套最近组、循环设置失败、子程序输出/上下文恢复、继续调用优先级、默认返回不穿过调用边界、显式全动作停止、用户取消、脚本异步失败后运行下一脚本、调试暂停、配置往返及界面取消/撤销/重做。首次核心回归有两项热键注册失败，确认是本轮 0.21 验证进程占用 F24；核实进程路径和配置后关闭，重跑全套通过。证据：`artifacts/core-group-first-results.txt`、`core-group-results.txt`、`workflow-group-results.txt`、`ui-group-results.txt`、`group-windows-results.txt`。
+
+清除 Qt 开发变量、仅 Windows PATH，发行目录真实进程冷启动及后续 8 次调用通过。首次 0.937 秒成功，已有实例调用 0.172–0.360 秒；运行/标记错误/默认停止/嵌套/脚本/子程序失败均正确恢复，关闭忽略和显式停止返回退出码 4。重复首项结果一致，后台 PID 56828 不变。EXE 文件和产品版本均为 0.22.0。证据：`artifacts/verify-group-errors.py`、`group-errors-0.22.0-results.json`、`release-0.22.0.json` 和 activity.log 的 04:06:59–04:07:01 记录。
+
+发行版实际步骤组参数窗中“忽略错误”可见且勾选，可访问性 ID 为 `groupIgnoreErrors`；Esc 取消后撤销/重做仍禁用。证据：`artifacts/release-0.22.0-ui.txt`。原版置顶面板仍覆盖部分窗口；未认定像素对齐。界面选择期间索引点击未选中预期行，并触发测试配置的排序；滚动后改用截图坐标准确选择，影响仅限 release 测试配置。
+
+官方来源及实现边界见 `reference/group.md`；组的多线程、WaitAny、调试输出开关，以及跨调用边界的本地原版细节仍待补齐/核验。包：`dist/ActionPanel-0.22.0-win-x64.zip`，13,308,231 字节，SHA256 `51FF9A830EE52566A7B97E60DFCCADD544C466D00050C48A50ABD9A0ACA40F6F`。完整对齐目标继续。
+
+# 0.21.0：子程序失败策略与冷启动回执修复（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过。工作流 20 项、界面 41 项、Windows 专项 4 项通过（含初始化/清理）。覆盖缺省终止、失败继续、输入解析/输出转换、循环和脚本异步失败、最近可恢复的嵌套调用、失败输出隔离、取消/显式停止整个动作、调试上下文恢复、配置往返及参数窗取消/撤销/重做。证据：`artifacts/workflow-call-failure-results.txt`、`ui-call-failure-results.txt`、`call-failure-windows-results.txt`。新增 UI 测试曾因撤销/重做后的选中项变化留下延迟回调，导致下一项旧测试崩溃；定时器绑定设计器生命周期并恢复当前项后，全套通过。
+
+发行版冷启动验证首次失败，返回退出码 3“等待实例回执超时”，已有实例调用成功。独立配置按 ID 调用同样复现：冷启动 6.157 秒失败、热调用 0.172 秒成功。新增回归测试确认不存在的本地服务等待了 5998ms；原因是 Windows 的同步连接错误在事件循环启动前触发，quit 后仍调用 exec。加入已结束状态判断后，启动失败即时返回并允许原有连接重试；已提交的动作仍不自动重试。IPC 专项 5 项通过，含分片、等待、超时及断连；证据：`cold-diagnostic-before.json`、`ipc-startup-before.txt`、`ipc-startup-after.txt`。
+
+修复后清除 Qt 开发变量、仅 Windows PATH，发行目录真实进程冷启动和后续 8 次调用全部通过。标记出错/运行错误/脚本错误/嵌套错误/输出转换错误均按开关继续；缺省失败与显式全动作停止返回退出码 4；成功输出正确复制。重复首项无状态残留，后台 PID 57324 保持不变。证据：`artifacts/verify-call-failure.py`、`call-failure-0.21.0-results.json`、`release-0.21.0.json`，以及 activity.log 的 03:58:59–03:59:01 记录。EXE 文件和产品版本均为 0.21.0。
+
+通过实际发行版界面打开“子程序 标记出错继续”的调用步骤，可访问性树读到 `callStopOnError`“失败后停止”和 value→result 输出映射。Esc 取消后撤销/重做仍禁用，未提交修改。证据：`artifacts/release-0.21.0-ui.txt`。
+
+包：`dist/ActionPanel-0.21.0-win-x64.zip`，13,306,780 字节，SHA256 `07350B918BF88AC99993EECFC236C80391C460124CF5F5D69C72D5FB5814FE9D`。原版失败输出细节、忽略错误步骤组和完整界面仍待对照/补齐，完整目标继续。
+
+# 0.20.0：停止整个调用链与标记出错（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过。核心 45 项、数据模块 38 项通过；工作流 17 项、界面 40 项、Windows 专项 4 项通过（含初始化/清理）。证据：`artifacts/workflow-stop-options-results.txt`、`ui-stop-options-results.txt`、`stop-options-windows-results.txt`。覆盖嵌套停止整个动作、默认子程序返回、主程序上下文恢复、错误消息/空消息、非法参数、配置往返、取消与撤销/重做。
+
+发行目录真实进程调用通过：嵌套子程序停止调用链并返回中文文本，显式标记出错返回结果和退出码 4；冷启动/已有实例传参、运行错误、一秒等待超时后继续、忙碌拒绝、晚到回调隔离、非法等待参数和旧受理回执均通过。后台 PID 45576 保持稳定，Responding=True，版本 0.20.0。证据：`artifacts/verify-stop-options.py`、`stop-options-0.20.0-results.json`、`release-0.20.0.json`，以及 activity.log 的 03:43:30–35 记录。
+
+实际组合动作窗口打开“标记出错验证”的停止步骤，可访问性树读到 `returnOperation` 操作类型、`returnMarkError` 标记为出错、返回值输入。保存文本 `artifacts/release-0.20.0-ui.txt`。按索引取消曾返回缓存元素不可用，刷新后按 Esc 关闭成功，撤销按钮保持禁用；未提交修改。原版面板遮挡仍存在，未据此认定像素对齐。
+
+包：`dist/ActionPanel-0.20.0-win-x64.zip`，13,304,315 字节，SHA256 `D10DEB52C8F1251AD54FC3A0A3F8488511AC743B8991A6D85A67A53ED05F0481`。忽略错误步骤组、调用方失败后停止开关与完整界面仍待补，完整对齐继续。
+
+# 0.19.0：外部动作完成状态与返回值（2026-12-18）
+
+Release 构建、部署、打包和 CTest 4/4 通过。核心 45 项、工作流 16 项、界面 39 项、Windows 专项 5 项通过（含初始化/清理）。证据：`artifacts/core-external-return-results.txt`、`workflow-external-return-results.txt`、`ui-external-return-results.txt`、`external-return-windows-results.txt`。覆盖异步完成、Unicode 返回、超时后晚到回调、调用方断连、超限回执、忙碌不覆盖回调、运行失败与取消只回调一次、子程序返回隔离与新运行清空结果。
+
+清除 Qt 开发变量、仅 Windows PATH，通过发行目录实际执行冷启动和已有实例调用。原始中文/加号/百分号/空格/换行返回一致；QueryString 类型参数正确。执行失败返回退出码 4；等待一秒超时返回 5，动作仍忙碌直到正常结束；后续动作结果不受晚到回调影响。非法等待参数返回 2，未指定等待仍只返回受理状态。后台 PID 45936 始终不变、Responding=True、版本 0.19.0。首次验证脚本使用空面板热键被配置校验拒绝，已将脚本修正为有效组合后重跑通过；未改动配置约束。
+
+证据：`artifacts/verify-external-results.py`、`external-results-0.19.0-results.json`、`release-0.19.0.json`，以及 activity.log 的 03:38:39–43 记录。
+
+包：`dist/ActionPanel-0.19.0-win-x64.zip`，13,302,058 字节，SHA256 `A185F0A9172894DA8A993B6C6F465EE390A4D3F3886C36F851C4D52C77F32734`。URI、原版 -c/-cN 别名、外部调试与完整界面仍待补，完整对齐继续。
+
+# 0.18.0：外部动作启动与实例转发（2026-12-18）
+
+Release 构建、部署、打包与 CTest 4/4 通过。核心 44 项、界面 38 项、Windows 专项 5 项通过（含初始化/清理）。证据：`artifacts/core-external-results.txt`、`ui-external-results.txt`、`external-windows-results.txt`。覆盖 ID 优先/唯一名称/歧义、编解码事务、分片传输、无效/超长请求、通信超时、重复监听、参数预校验、忙碌/保存失败拒绝和旧快捷键分发回归。
+
+清除 Qt 开发变量、只保留 Windows PATH，在独立发行目录执行真实进程调用：冷启动中文含空格名称、已有实例 ID 与 QueryString、长中文 JSON、原始空格/换行保留均成功；忙碌、重名、未知动作、错误整数参数返回退出码 2。调用进程正常退出，后台 PID 54684 保持不变，Responding=True，版本 0.18.0；输出文件 23,079 字节内容与预期一致。实际验证发现并修复后台继承输出句柄导致调用方不退出的问题；Windows 创建后台进程时关闭句柄继承。冷启动读取失败改为返回错误。设置唤起通过，新窗口控件记录已保存。
+
+证据：`artifacts/verify-external-launch.py`、`external-launch-0.18.0-results.json`、`release-0.18.0.json`、`external-output-0.18.0.txt`、`release-0.18.0-ui.txt`，以及 activity.log 的 03:28:38–41 START/RUN/EXTERNAL_ACCEPT/EXTERNAL_REJECT/OK。
+
+包：`dist/ActionPanel-0.18.0-win-x64.zip`，13,297,596 字节，SHA256 `6312E673D2570238378F9E9E44AFA994B61194B8E8B60D7F3B0045E3BDCDBD9B`。回执只表示受理；URI、等待动作返回值、外部调试和完整界面仍待补。原版置顶面板仍遮挡本程序截图，不能据此声明像素对齐；完整目标继续。
+
+# 0.17.0：同一动作多组快捷键（2026-12-18）
+
+Release 构建、打包及 CTest 4/4 通过。核心 42 项、界面 37 项、Windows 专项 5 项通过（含初始化/清理）。证据：`artifacts/core-multiple-hotkeys-results.txt`、`ui-multiple-hotkeys-results.txt`、`multiple-hotkeys-windows-results.txt`。
+
+覆盖旧配置缺省、多组往返、稳定标识与字段类型/长度/数量拒绝；新增/删除/逐字段草稿在外部更新后保留，重复组合、系统冲突、独占文件锁保存失败恢复原注册；单组范围外释放、触发再次检查、等待选项与不同参数分发；删除释放组合，动作副本清除所有组合。
+
+发行版清除 Qt 环境、仅 Windows PATH 启动，PID 58188、Responding=True、文件版本 0.17.0。实际界面添加第二组 Ctrl+Alt+F10、独立参数 SECOND 并应用，JSON 保留主组 F8/FIRST。专用记事本依次触发，保存输出 `ActionPanel 0.17.0: [FIRST][SECOND]`；03:09:39 和 03:10:10 日志均含 HOTKEY_WAIT/ACTION_HOTKEY/RUN/OK。证据：`artifacts/release-0.17.0-ui.txt`、`release-0.17.0.json`、`hotkey-target-0.17.0.txt/.jpg`。
+
+包：`dist/ActionPanel-0.17.0-win-x64.zip`，13,286,194 字节，SHA256 `BC61E11FA95AAD7AC69D764A218D3D9F0DF8407454558535A4073499830FD7F3`。完整原版快捷键对话框、按 ID/唯一名目标配置、进程拾取、外部入口参数仍待补；完整对齐目标继续。
+
+# 0.16.0：动作快捷键参数（2026-12-18）
+
+Release 构建、打包和 CTest 4/4 通过。核心 41 项、界面 35 项、工作流 15 项，Windows 专项 4 项通过（含初始化/清理）。证据：`artifacts/core-parameters-results.txt`、`ui-parameters-results.txt`、`workflow-parameters-results.txt`、`parameters-windows-results.txt`。
+
+覆盖原始文本和空格保留、中文/加号/百分号解码、QueryString 开关、原始及 URL 编码 JSON、列表类型、未知字段忽略、类型错误不执行且不覆盖现有运行值、重复运行清空参数、局部调试保留当前值。设置覆盖真实文件锁保存失败回退、外部编辑刷新保留参数草稿、搜索和长度拒绝；即时和等待抬键触发均将参数传入，普通运行传空文本。
+
+发行版清除 Qt 变量、仅 Windows PATH 启动，PID 57412、Responding=True，文件版本 0.16.0。实际设置界面输入 `write_to_vars=true&message=Hello+%E4%B8%96%E7%95%8C%2B` 并应用，读取 JSON 一致；专用记事本 Ctrl+Alt+F8 后插入原始参数及“变量=Hello 世界+”，保存成功。日志 02:53:54–55 记录 HOTKEY_WAIT/ACTION_HOTKEY/RUN/OK。证据：`artifacts/release-0.16.0-ui.txt`、`release-0.16.0.json`、`hotkey-target-0.16.0.txt`、`hotkey-target-0.16.0.jpg`。
+
+包：`dist/ActionPanel-0.16.0-win-x64.zip`，13,268,111 字节，SHA256 `F2F617E6F603330355C48BC4B720716FAD0512DA9367732D3C078A01E4C42997`。多组合、外部/其他触发入口参数、子程序自动参数变量与完整原版界面待补；目标继续。
+
+# 0.15.0：等待抬键与面板快捷键入口（2026-12-18）
+
+Release 构建、部署与 CTest 4/4 通过；核心 40 项、界面 34 项，Windows 专项 4 项通过（含初始化/清理）。证据：`artifacts/core-hotkey-release-results.txt`、`ui-hotkey-release-results.txt`、`hotkey-release-windows-results.txt`。注入抬键状态验证异步等待、替换待执行项、取消和只执行一次；验证旧配置缺省、非法布尔字段拒绝、勾选持久化，以及面板右键菜单定位指定动作。
+
+独立发行版清除 Qt 变量、仅 Windows PATH 启动，PID 53324、Responding=True。实际界面勾选“日报模板”的等待抬键并应用，JSON 中 hotkeyWaitForRelease=true；专用记事本文档按 Ctrl+Alt+F8 后模板插入并保存。活动日志 02:38:57 记录 HOTKEY_WAIT → ACTION_HOTKEY → RUN → OK。证据：`artifacts/release-0.15.0-ui.txt`、`release-0.15.0.json`、`hotkey-target-0.15.0.txt`、`hotkey-target-0.15.0.jpg`。持续物理按住修饰键、实际按住期间切换窗口未执行；相应等待/取消行为由注入状态测试覆盖。
+
+包：`dist/ActionPanel-0.15.0-win-x64.zip`，13,260,427 字节，SHA256 `F83677BFA06817B3D47AA2828215C5E30476043EB5C6FEFD82E50F13DCA25BD6`。多组合、动作参数与原版完整界面待补，1:1 目标继续。
+
+# 0.14.0：统一动作快捷键管理与进程范围（2026-12-18）
+
+Release 构建、部署与 CTest 4/4 通过；核心 39 项、界面 33 项，Windows 专项 5 项通过（含初始化/清理）。证据：`artifacts/core-scope-results.txt`、`ui-scope-results.txt`、`unified-hotkeys-windows-results.txt`。
+
+统一管理页可按动作/ID/组合/进程搜索，编辑组合和黑白名单、清除绑定，显示已保存配置的注册状态。白名单优先；进程名称忽略大小写和 .exe 后缀。前台进程每 50ms 刷新，范围外注销，触发时再次校验；冲突显示错误并重试。覆盖旧字段缺省、无效配置事务拒绝、系统组合释放/恢复、独占文件锁导致保存失败回退、重复组合、外部编辑刷新保留未提交外观及进程草稿、删除动作刷新。
+
+独立发行版清除 Qt 变量且仅 Windows PATH 启动，PID 48556、Responding=True。通过真实 UI 为“日报模板”同时设置白名单 notepad.exe 和黑名单 notepad，保存后 JSON 一致，设置窗口前台状态为“进程范围外”。在该窗口按 Ctrl+Alt+F8，活动日志无运行记录；专用记事本文档聚焦后按相同组合，模板插入并成功保存，日志 02:28:22 记录 ACTION_HOTKEY/RUN/OK，验证白名单优先及前台目标捕获。证据：`artifacts/release-0.14.0-ui.txt`、`release-0.14.0.json`、`hotkey-target-0.14.0.txt`、`hotkey-target-0.14.0.jpg`、`activity.log`。
+
+包：`dist/ActionPanel-0.14.0-win-x64.zip`，13,256,750 字节，SHA256 `1510F08F876F6C5857D898D386177EB664EF87C9F73A77B6824BF148497FE015`。轮询切换有短暂延迟；每动作多组合、动作参数、等待抬键和原版完整界面仍待实现。目标继续，尚未达到 1:1。
+
+# ActionPanel 验证记录
+
+## 0.13.0：动作独立全局快捷键（2026-12-18）
+
+Release 构建、部署与 CTest 4/4 通过；核心 38 项、界面 32 项、Windows 专项 5 项通过（含初始化/清理）。证据：`artifacts/core-hotkeys-results.txt`、`ui-hotkeys-results.txt`、`hotkeys-windows-results.txt`。
+
+两种编辑器可应用/清除动作快捷键，v4 可选字段 hotkey 缺省为空；无效类型/语法事务拒绝。注册采用独立 ID，按组合复用以支持交换绑定；新增组合全部成功后才注销旧组合。覆盖重复/系统冲突、部分注册回退、清除/删除注销、编辑器忙碌禁用与组合动作撤销重做。真实独占文件锁验证保存失败后文档和原热键仍有效，新组合已释放。
+
+发行版清除 Qt 环境、仅 Windows PATH 启动，PID 54984、Responding=True。实际 UI 把“记事本”快捷键由 Ctrl+Alt+F8 改为 F9，读取 JSON 确认保存；通过真实键盘输入 Ctrl+Alt+F9 运行后记事本出现，日志记录 ACTION_HOTKEY / RUN / OK。再为“日报模板”设置 Ctrl+Alt+F8，在专用记事本测试文档中触发，文本成功插入并保存，读取文件与模板一致，验证本次外部前台窗口捕获。证据：`artifacts/release-0.13.0-ui.txt`、`release-0.13.0.json`、`hotkey-target-0.13.0.txt`、`hotkey-target-0.13.0.jpg` 及 activity.log 对应记录。
+
+发布包：`dist/ActionPanel-0.13.0-win-x64.zip`，13,240,314 字节，SHA256 `0827D0EE7C19BD524FA038BB0C81684F28080B4163DC5507C1F9E19267170F49`。当前每动作一个组合；进程黑白名单、统一管理、参数、额外等待抬键选项和原版完整界面尚未对齐。尚未达到 1:1。
+
+## 0.12.0：悬停放大与系统玻璃背景（2026-12-18）
+
+Release 构建、部署与 CTest 4/4 通过；核心 35 项、界面 30 项、Windows 专项 6 项通过（含初始化/清理）。证据：`artifacts/core-effects-results.txt`、`ui-effects-results.txt`、`effects-windows-results.txt`、`hover-zoom-windows.png`。
+
+悬停预览放大 12%，保持原按钮布局和命中区域，预览本身不接收鼠标、不抢焦点。覆盖点击/空格执行、移开、禁用与恢复、搜索、重建/关闭清理；原有拖动交换及悬停颜色回归通过。一次 Windows 测试发现禁用后恢复的预览未及时刷新，修正为启用/尺寸变化后重新检查；原有悬停测试改为钉住，避免桌面焦点变化导致假失败，最终专项全部通过。
+
+玻璃背景使用 Windows 11 22H2+ 的 DWM transient backdrop。实际桌面检查发现直接在 Qt 分层窗口设置 DWM 属性虽返回成功，仍透出清晰文字；改为独立、非激活的 Win32 背景层置于面板正下方。测试确认原生背景不是 WS_EX_LAYERED、含 WS_EX_NOACTIVATE，DWM 属性开启为 3、关闭为 1，位置和面板一致，钉住切换后保持正确层次，关闭设置或隐藏面板销毁原生窗口。系统不支持时保留普通透明背景。
+
+独立发行版在清除 Qt 环境变量、仅 Windows PATH 后运行，最终 PID 11448、Responding=True。实际设置窗口关闭玻璃并应用后，读取 JSON 确认 false；再次开启并保存确认 true，hoverZoom=true。修正后的桌面截图中，面板下方的设置文字不再清晰透出。证据：`artifacts/release-0.12.0-ui.txt`、`release-0.12.0.json`、`glass-release-0.12.0.png`。截图只能证明当前环境的合成显示，不代表原版材质/倍率/动画已经对齐；多屏 DPI、不同系统主题仍待验收。
+
+发布包：`dist/ActionPanel-0.12.0-win-x64.zip`，13,230,434 字节，SHA256 `E738B1B9DF2B9091A77AA862534AAD799FCD2ACC73383AEBFAAEF7ADAA16AE2C`。尚未完成 1:1；完整差异见 `ALIGNMENT.md`。
+
+## 0.11.0：图片与程序图标（2026-12-18）
+
+Release 构建及 CTest 4/4 通过。核心 35 项、界面 28 项、最终 Windows 图标/编辑器专项 6 项全部通过（包括初始化/清理）；证据：`artifacts/core-icons-results.txt`、`ui-icons-results.txt`、`icons-windows-results.txt`、`icons-windows.png`。
+
+本地透明 PNG、SVG、EXE/DLL 首个资源图标已实际读取。覆盖中文路径、透明像素、等比缩放、失效/损坏/超限文件、面板绘制、有图片时隐藏名称、符号回退、程序图标按钮、组合动作撤销/重做和运行中禁用编辑。`iconFile` 为可选 v4 字段，验证旧配置缺省、往返以及错误类型拒绝后原文档不变。图标缓存按路径/大小/修改时间区分，总量 16 MB。
+
+截图发现新增图标区挤压原有参数控件，已改为可滚动编辑区；1040×760 下参数控件保持最小高度并可滚动到达，Windows 专项通过。图标仍按路径引用，文件迁移、图标库、绘制/裁剪、多资源选择尚未实现。
+
+独立发行版在清除 Qt 环境变量、仅 Windows PATH 后启动，PID 53484，Responding=True；部署目录含 Qt6Svg.dll。实际界面将 `artifacts/icon-demo.svg` 设为“日报模板”图标，读取独立配置确认保存；选择“记事本”并点击“使用程序图标”，预览显示图片，配置写入 `C:/Windows/System32/notepad.exe`。再打开面板，截图中可观察到 SVG 与记事本图片。界面文本证据：`artifacts/release-0.11.0-ui.txt`，配置：`artifacts/release-0.11.0.json`。
+
+发布包：`dist/ActionPanel-0.11.0-win-x64.zip`，13,225,619 字节，SHA256 `B179CF7ACB6CA4CE63862AAFB903AC66F7185FF2A30ED5DE56A569DF4D1A053E`。主面板、设置、编辑器与完整功能仍未达到 1:1；差异继续按 `ALIGNMENT.md` 追踪。
+
+## 0.10.0：本地背景图片与双字体（2026-12-18）
+
+Release 编译及 CTest 4/4 通过。核心 34 项、界面 27 项、Windows 专项 9 项全部通过（包括初始化/清理）；证据为 `artifacts/core-background-results.txt`、`ui-background-results.txt`、`background-windows-results.txt`。
+
+新增本地背景图选择/清除、图片透明度、双字体回退和图标阴影。实际 PNG 渲染验证图片→背景色→按钮的合成颜色和 alpha；缺失/损坏图片回退、无效新图片阻止应用、3000 像素图片缩至 2048、清除与恢复均有覆盖。两个字体都留空可保存，显示使用应用默认字体。
+
+独立发行版清除 Qt 环境变量、仅 Windows PATH 后直接启动，PID 49768，Responding=True。设置界面填写本地 PNG，透明度 45%，点击应用显示“设置已保存并应用”，读取 `artifacts/release-0.10.0.json` 确认落盘；随后清空图片并还原 100%，关闭后读取确认保存。界面证据：`artifacts/release-0.10.0-ui.txt`。隐藏启动命令曾被自动审批策略拦截，已改为直接启动完成核验。
+
+发布包：`dist/ActionPanel-0.10.0-win-x64.zip`，12,930,574 字节，SHA256 `FCA0A296E9F8F0B50E269DFEEAFCB7DE76CDA772332AC95ADBD8A36CAC5A36DC`。尚未完成毛玻璃、悬停放大、完整图标编辑和其余功能对齐；当前不是 1:1 完成版。
+
+## 0.9.0：间距、圆角、字体与悬停色（2026-12-18）
+
+Release 编译及 CTest 4/4 通过。核心 34 项、界面 26 项、Windows 专项 9 项全部通过（包括初始化/清理）；证据为 `artifacts/core-appearance-results.txt`、`ui-appearance-results.txt`、`appearance-windows-results.txt`。
+
+新增按钮间距、面板边框宽度、按钮圆角、名称字体/字重、独立图标/工具栏文字色，以及动作/空槽悬停色。参数作为 v4 可选字段持久化，旧配置沿用默认值。测试验证间距 5、边框 6 时面板 331×653，28 格与底栏完整；圆角外透出底色，悬停像素按指定颜色绘制；带间距搜索保留第四列。
+
+无界面字体列表不包含 Arial 的情况已复现并修正：保存填写的字体名称，渲染按系统回退，避免保存时替换配置。Windows 悬停检查把测试窗口放到左侧，避开原版置顶面板，并等待实际鼠标进入事件；不把被遮挡造成的未进入判为渲染失败。
+
+独立发行版清除 Qt 环境变量、仅 Windows PATH 后启动，PID 53516，Responding=True。通过设置界面输入间距 3、圆角 10，应用后读取 `artifacts/release-0.9.0.json` 确认保存；随后还原 0/0 并关闭，读取确认关闭保存生效。界面记录：`artifacts/release-0.9.0-ui.txt`。
+
+发布包：`dist/ActionPanel-0.9.0-win-x64.zip`，12,925,728 字节，SHA256 `C30311F67140B19D85210B2461390CB2225F5677BC73DE42AAC8824D77036833`。背景图片、双字体、模糊等外观项与其余完整功能继续推进，尚未完成 1:1。
+
+## 0.8.0：28 槽与分层外观（2026-12-18）
+
+Release 编译和 CTest 4/4 通过。导出结果：核心 34 项、界面 25 项、Windows 面板/设置专项 8 项，均 0 failed（包括初始化/清理）。证据：`artifacts/core-layout-results.txt`、`ui-layout-results.txt`、`layout-windows-results.txt`。
+
+- 本地 Quicker 的 `PopupWindow` IL 确认全局 3×4、上下文 4×4；已将下方区域修正为 16 槽，总计 28 槽。对照来源、方法 RVA 和复现命令见 `reference/local-ui-evidence.md`。
+- 默认面板 308×620，腰栏容纳两区分页点，底栏提供场景入口；动作、空槽和工具栏支持带透明度的独立颜色。合成像素、底栏位置和第 16 个上下文槽的运行信号已验证。
+- 格式升级为 v4，旧版 12 槽补齐至 16 槽；v1/v2/v3 首次保存前保留原始字节。全局自动放置只使用前 12 槽。
+- 搜索结果按滚动视口宽度排列，结果较多时第四列保持可见。
+
+发行目录在清除 Qt 环境变量、仅 Windows PATH 下实际启动，PID 46816。设置界面输入 `#80ffffff` 并点击“应用设置”，显示“设置已保存并应用”；读取独立配置确认 v3→v4，两页均为 16 槽。`.v3.bak` 与 `examples/workflow-demo.json` 的 SHA256 同为 `D0DBF29BDC733CEB771AFE99B7A17B886D15E2D4C30190AEBA7EFEE157A334A6`。随后输入 `#ffffff`，切换“关于”触发保存，配置已恢复；关于页实际显示 `ActionPanel 0.8.0`。界面记录：`artifacts/release-0.8.0-ui.txt`。
+
+发布物：`dist/ActionPanel/ActionPanel.exe`；`dist/ActionPanel-0.8.0-win-x64.zip`，12,920,317 字节，SHA256 `AD6B8708AC5BE3F8D3C9266C2C348C68E0F02F7BB03EC862094FBBFB9EAB9149`。
+
+原版主面板持续显示在截图中，但未出现在工具窗口枚举内，设置/编辑器尚未采集。当前按钮间距、字体选择、圆角、图片、模糊和完整功能仍有差异，未完成 1:1。`windeployqt` 中文 SDK 路径翻译警告仍存在；独立目录启动已核验。
+
+## 0.7.0：分类设置与面板外观（2026-12-18）
+
+Release 编译与 CTest 四组通过。导出结果：核心 32 项、界面 23 项、Windows 设置/面板专项 6 项，均 0 failed（包括初始化/清理）。
+
+- 设置窗口提供分类、页搜索、滚轮切分类、切页/关闭保存、帮助和应用；支持中键/Ctrl/热键、键盘跟随鼠标及实际数据目录入口。
+- 外观项包含按钮宽高、字号、背景/文字色、不透明度、长名称缩小、有图标隐藏名称和仅恢复默认外观。旧 v3 未包含这些可选字段时按默认值读取。
+- 90×84 按钮得到 376×592 面板，24 槽位不越界，运行状态下取消按钮可见；无效颜色阻止切页和关闭。
+- 使用 Win32 独占文件锁制造真实保存失败，验证配置内容和面板不变，旧热键仍占用、新热键已释放；解除锁后应用成功。并非只使用模拟回调。
+- 增加 `--settings` 直达设置，也通过单实例通道支持唤起已有设置窗口。
+
+证据：`artifacts/core-settings-results.txt`、`ui-settings-results.txt`、`settings-windows-results.txt`、`settings-windows.png`。
+
+发布目录清除 Qt 环境变量、仅 Windows PATH 后启动 PID 47560。实际设置宽 90、高 84，点击维护分类后提示“设置已保存并应用”，读取 `artifacts/release-0.7.0.json` 确认落盘；随后还原 76×70 并关闭窗口，读取确认还原值已保存。界面文字证据 `artifacts/release-0.7.0-ui.txt`。此前实例 PID 53420 的全局快捷键事件已记入日志，但工具未捕获其面板窗口，不将事件等同于面板完整交互验收。
+
+本地 Quicker 主面板作为置顶遮挡窗口出现在 ActionPanel 截图中，已保存 `artifacts/quicker-pinned-reference.png` 与裁剪图 `quicker-panel-reference.png`。画面可确认灰色标题栏、白色四列三行动作区、腰栏分页点、空场景与底部状态栏；原版仍未在工具窗口枚举中返回，设置/编辑器没有完成本地采集。截图中面板约 308×623 像素，仅为该次捕获估计，不能当作跨 DPI 固定尺寸。
+
+发布物：`dist/ActionPanel/ActionPanel.exe`；`dist/ActionPanel-0.7.0-win-x64.zip`，12,917,008 字节，SHA256 `52383FA60CEC4B8ED66F7FB3566F846661547E75F1AF6DF7D6DE90C61A6F6681`。
+
+`windeployqt` 中文路径翻译警告仍存在；程序不依赖开发环境启动已验证。分层颜色、图片、字体选择、模糊、全部设置页和全量功能/像素对照仍未完成。
+
+## 0.6.0：所选步骤运行与调试（2026-12-17）
+
+Release 编译、CTest 四组通过。工作流 14 项、界面 21 项通过，Windows 局部运行专项 3 项通过（均包括初始化/清理）。
+
+- 局部运行沿用当前变量，首次使用默认值；忽略未选中的草稿步骤和未调用子程序，实际调用的子程序保留并验证。
+- 子程序内局部调试时保持局部变量范围，嵌套调用进入/返回后范围与值正确；错误值、无效范围、离开循环的 break 拒绝运行。
+- 设计器 R/Shift+R 实际连接执行器；父子同时选中不重复运行，动作定义保持不变，结束后恢复树焦点，支持连续快捷操作。
+
+证据：`artifacts/workflow-selection-results.txt`、`ui-selection-results.txt`、`selection-windows-results.txt`。
+
+部署包在清除 Qt 环境变量、仅 Windows PATH 下直接启动，PID 47164。实际选择循环模块按 R 两次，sum 从 0→15→30，未执行后续复制步骤；Shift+R 在主程序/1 暂停，继续后 sum=45。日志三次 `RUN_SELECTION demo-loop (1 steps)` 均记录完成；界面证据 `artifacts/release-0.6.0-ui.txt`。测试使用独立配置 `artifacts/release-0.6.0.json`。
+
+发布物：`dist/ActionPanel/ActionPanel.exe`；`dist/ActionPanel-0.6.0-win-x64.zip`，12,901,442 字节，SHA256 `ACB266F7B5F3DE81CB3111EAF2E8132C165EBC9394B252EA9A59A2813C373533`。
+
+局部步骤的位置使用截取后的序号；断点、调用栈、从指定位置连续运行到末尾仍未实现。完整原版界面和其他功能对齐继续进行。
+
+## 0.5.0：组合动作编辑交互（2026-12-17）
+
+Release 编译和 CTest 四组通过。界面 20 项通过，新增四个界面用例覆盖主要编辑交互；Windows 专项 6 项通过（均包括初始化/清理）。
+
+- 多选父步骤及其后代时只复制父步骤一次，保持嵌套结构和文档顺序；系统剪贴板在两个设计器之间复制。
+- 多选剪切只发出一次变更，前方粘贴、完整结构撤销/重做、修改后重做清空、外部修改和切换动作清空旧历史。
+- 批量上下移、连续步骤分组/解组、停用组解散后子步骤保持停用，非连续分组保持文档不变。
+- 变量默认值和动作名称可撤销；运行期间阻止粘贴、删除和撤销。
+- 多选步骤之间插入等待且不重复，Alt+点击停用，F2 展开/折叠或进入子程序，F6 调试和 Ctrl+F6 运行信号。
+
+证据：`artifacts/ui-editor-results.txt`、`editor-windows-results.txt`、`editor-windows.png`。真实鼠标多选拖动另行核验；窗口间拖动按复制处理，不删除源步骤。
+
+部署包清除 Qt 环境变量、仅 Windows PATH 后直接启动，PID 47436、Responding=True。实际打开组合动作窗口，Ctrl+G 将循环装入步骤组、Ctrl+Z 恢复、Ctrl+Y 重做，再撤销回原流程；工具栏状态与步骤树同步。Ctrl+F6 实际运行循环示例，i=5、sum=15，日志记录完成。界面记录：`artifacts/release-0.5.0-ui.txt`。首次以隐藏启动选项启动时窗口不可见，改为直接启动已验证；不将隐藏启动作为界面验收。
+
+发布物：`dist/ActionPanel/ActionPanel.exe`；`dist/ActionPanel-0.5.0-win-x64.zip`，12,898,002 字节，SHA256 `338936A258D947AFA3D70ECF77C2DE2052B7FD9B318058748546DF11CBC93C29`。
+
+本轮没有完成原版像素对照、所有模块、完整调试和辅助触发。步骤复制不自动补入变量/子程序；撤销历史仅在当前会话中保存最近 100 次，详见 README 和 ALIGNMENT。
+
+## 0.4.0：数据模块（2026-12-17）
+
+Release 编译及 CTest 四组全部通过。导出 QtTest 结果包括初始化和清理：核心 31 项、工作流 12 项、数据模块 **38 项**、界面 **16 项**，均 0 failed。Windows 专项 4 项通过。
+
+- 按官方说明实现八类模块的参数窗；选择操作时仅显示相关参数，所有参数持久化在步骤中。
+- 文本拆分/合并、普通/批量/正则替换、24 组文本处理输入输出，负序号和错误边界。
+- 列表修改原变量，排序/筛选/去重等生成结果；负序号、自然排序、原输入不变均有验证。
+- 词典类型保持、忽略大小写、缺失键成功标记、翻转、查询字符串编解码。
+- 真实临时文件 UTF-8、UTF-8 BOM、UTF-16 LE/BE、GB18030 中文及 emoji 往返，BOM 自动读取；输入失败保留文件和变量值。
+- 完整嵌套流程执行“拆分→去重→合并→写文件→读回→剪贴板”；JSON 往返保留模块参数。
+- 发布示例增加列表整理动作，验证去重/自然排序/合并得到 `file2\r\nfile11`。
+
+证据：`artifacts/data-module-results.txt`、`ui-data-results.txt`、`data-windows-results.txt`；`artifacts/data-modules-windows.png`。
+
+发布包清除 Qt 开发环境变量、仅 Windows PATH 后实际启动 PID 55136，Responding=True。通过真实编辑器打开“列表整理”组合动作，点击“调试”在主程序/1 暂停，“单步”后 items 为 `["file11","file2","file2"]`，再点“继续”结束，items 为 `["file2","file11"]`。拆分参数窗实际打开核验。`artifacts/activity.log` 记录 `START 0.4.0`、`RUN demo-data` 和 `OK “列表整理”已完成`；最终 UI 文本保存至 `artifacts/release-0.4.0-ui.txt`。
+
+发布物：`dist/ActionPanel/ActionPanel.exe`；`dist/ActionPanel-0.4.0-win-x64.zip`，12,881,767 字节，SHA256 `3D6E642179DAC42FE3535653B2C9AF4954FE989D24819825FE9DA82920C8CBE3`。
+
+剩余：图片文件、金额中文转换、任意编码转换、拼音筛选、复杂对象共享引用、完整 .NET 正则语义均未完成。文本文件步骤当前同步执行，读取上限 64 MB。全部功能与界面仍未达到 1:1，详见 `ALIGNMENT.md`。
+
+## 0.3.0：组合动作核心（2026-12-17）
+
+实际执行 `scripts/build.ps1`，Release 编译、CTest 三组全部通过。导出结果包括初始化和清理：核心 **31 passed**、工作流 **12 passed**、界面 **15 passed**；Windows 平台专项 **5 passed**，均 0 failed。
+
+- 七种变量、类型校验、插值/二次插值、表达式短路、动态参数解析后校验。
+- 嵌套 if/else、repeat/each、中止条件、break/continue/return、禁用步骤、无限空循环响应取消。
+- 子程序每次初始化、同名变量隔离、嵌套调用、输入输出映射、错误时恢复主程序上下文。
+- 设计器模块投放、嵌套步骤复制保留修改、变量范围、参数对话框、调试暂停/单步/继续与变量显示。
+- v1/v2 首次保存前按原始字节备份；v3 嵌套结构/变量/调用映射往返。
+- `examples/workflow-demo.json` 两个动作均实际执行，剪贴板结果分别为 `1+2+3+4+5=15` 和 `返回值=14；主程序n=99`。
+
+证据：`artifacts/core-workflow-results.txt`、`workflow-results.txt`、`ui-workflow-results.txt`、`workflow-windows-results.txt`；Windows 渲染截图 `artifacts/workflow-windows.png`。
+
+表达式为已列语法子集，复杂对象按值传递；公共/网络子程序、断点、完整模块库未实现。offscreen 平台有字体/窗口提示，文字显示由 Windows 平台截图核验。整体仍未达到 1:1。
+
+## 0.2.0：面板/场景与基础动作（2026-12-17）
+
+构建环境：Windows 11 x64，MSVC 19.44，Windows SDK 10.0.26100，Qt 6.8.3，CMake 4.4.4。
+
+实际执行：
+
+```powershell
+.\scripts\build.ps1 -Package
+```
+
+Release 构建与 CTest 2/2 通过。独立导出的 QtTest 结果：核心 **30 passed / 0 failed**，界面 **12 passed / 0 failed**，均包括初始化和清理；数据驱动的脚本用例按解释器分别计数。Windows 平台面板渲染用例 **3 passed / 0 failed**。
+
+| 检查 | 本轮结果与证据 |
+| --- | --- |
+| 旧版动作迁移、v2 往返、原文件备份 | 已测，`migrateVersionOnePreservesActionsAndPlacement`、`migrationKeepsOriginalFileBackup` |
+| 错误配置、无效引用、原子保存与旧文件保留 | 已测，核心结果中对应用例 |
+| 进程别名、通用回退、桌面/任务栏场景匹配 | 已测模型逻辑；真实鼠标触发待测 |
+| 两区域独立翻页、上下文锁定与解锁 | 已测 UI 事件；`contextLockAndIndependentPaging` |
+| 槽位交换、链接页共享编辑、页复制/排序/移除 | 已测 UI 事件；实际鼠标拖动未执行 |
+| 四列双区域共 24 槽位不越界 | 已测 offscreen 及 Windows 平台；`compactPanelRendersAllSlots` |
+| 搜索正确动作、忙碌状态、搜索与取消控件不越界 | 已测；`searchAndRunCorrectAction`、`searchAndBusyStateFitPanel` |
+| 脚本工作目录、异步等待、失败中止、取消后再次运行 | 已用真实 CMD 解释器执行，输出临时文件验证 |
+| PowerShell/CMD/Python/JavaScript/VBScript | 五种解释器均实际执行通过；PowerShell 中文 UTF-8 文件内容已核验 |
+| 按键序列解析 | 已测组合键、多组、F5、无效输入；SendInput 发往真实目标未执行 |
+| 加载动作页 | 已测执行器回调成功/失败、界面临时页、无效页；完整面板操作待测 |
+| 新增脚本类型与页下拉参数 | 已测编辑器文档持久化值；`basicActionScriptAndPageParameters` |
+| Windows 界面实际显示 | 已观察编辑器与紧凑工具窗，中文和图标可显示；原版像素对比未执行 |
+| 独立发布目录启动 | 清除 Qt 环境变量、仅 Windows PATH 后启动 PID 38612；进程 Responding=True，标题“ActionPanel · 动作编辑器”，日志 START 0.2.0 |
+
+可查文件：
+
+- `artifacts/core-alignment-results.txt`
+- `artifacts/ui-alignment-results.txt`
+- `artifacts/panel-windows-results.txt`
+- `artifacts/panel-windows.png`：Windows 平台渲染，含系统缩放。
+- `artifacts/panel-offscreen.png`：offscreen 无字体，不能作为字体/文字显示验收。
+
+本轮测试在 `artifacts/alignment-desktop.json`、`artifacts/release-0.2.0.json` 和临时目录中进行，未修改 Quicker 安装目录或其用户配置。发布版测试实例使用独立配置。
+
+发布物：`dist/ActionPanel/ActionPanel.exe`；`dist/ActionPanel-0.2.0-win-x64.zip`。运行需要保留同目录 DLL 和插件。
+
+ZIP 大小 **12,714,338 字节**，SHA256：
+
+```text
+141D2C93DDA6F36FA249274300A39BBA62805EF9D555354E2732D3BDDF62007A
+```
+
+尚未执行：中键/轻按 Ctrl 真实输入、侧键等其余触发方式、全部菜单逐项操作、真实跨应用场景切换、真实按键发送、任意文件关联打开、管理员窗口、多屏 DPI、另一台无开发环境机器。Quicker 本地完整界面尚未采集，不能据此声称 1:1；完整差异见 `ALIGNMENT.md`。
+
+`windeployqt` 仍在中文 SDK 路径输出翻译路径警告；Qt DLL、平台插件和程序中文已部署并实际启动。
+
+## 0.1.0 历史验证
+
+首版曾通过核心 18 项和界面 6 项。实际桌面验证过全局热键呼出、启动记事本、将日报模板粘贴到专用空白测试文档、再次启动唤起已有实例。此记录只证明首版行为，不替代 0.2.0 对相同交互的端到端复测。

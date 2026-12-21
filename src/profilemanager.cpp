@@ -1,0 +1,182 @@
+#include "profilemanager.h"
+#include "actionicon.h"
+#include "actionslotdrag.h"
+#include "actionclipboard.h"
+#include <QKeyEvent>
+#include <QMenu>
+#include <QToolTip>
+#include <QIcon>
+#include <QPixmap>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace ap {
+namespace {
+bool builtin(const QString& id){return id=="global" || id=="generic" || id=="desktop" || id=="taskbar";}
+QPushButton* button(const QString& text,const char* name,QBoxLayout* layout){auto* b=new QPushButton(text);b->setObjectName(name);layout->addWidget(b);return b;}
+}
+ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
+{
+    setWindowTitle(QStringLiteral("ActionPanel · 场景与动作管理")); resize(900,700);
+    auto* root=new QHBoxLayout(this);
+    auto* left=new QVBoxLayout; left->addWidget(new QLabel(QStringLiteral("应用场景")));
+    profiles_=new QListWidget;profiles_->setObjectName("profilesList");profiles_->setMinimumWidth(180);left->addWidget(profiles_);
+    auto* profileButtons=new QHBoxLayout;
+    connect(button(QStringLiteral("＋"),"addProfile",profileButtons),&QPushButton::clicked,this,&ProfileManager::addProfile);
+    connect(button(QStringLiteral("删除"),"deleteProfile",profileButtons),&QPushButton::clicked,this,&ProfileManager::deleteProfile);
+    connect(button(QStringLiteral("轮盘动作管理"),"manageProfileCircle",left),&QPushButton::clicked,this,[this]{emit manageCircleRequested(profileId());});
+    left->addLayout(profileButtons); root->addLayout(left,1);
+    auto* right=new QVBoxLayout; root->addLayout(right,3);
+    auto* form=new QFormLayout;
+    profileTitle_=new QLineEdit; profileTitle_->setObjectName("profileTitle");form->addRow(QStringLiteral("场景名称"),profileTitle_);
+    processes_=new QLineEdit;processes_->setObjectName("profileProcesses");processes_->setPlaceholderText("notepad;code;devenv");form->addRow(QStringLiteral("关联进程"),processes_);
+    auto* hint=new QLabel(QStringLiteral("填写程序文件名（可省略 .exe），多个程序用英文分号分隔。")); hint->setWordWrap(true);form->addRow(hint);
+    returnToFirst_=new QCheckBox(QStringLiteral("每次呼出自动返回第一页"));returnToFirst_->setObjectName("returnToFirst");form->addRow(returnToFirst_);
+    right->addLayout(form);
+    auto* pageButtons=new QHBoxLayout;
+    connect(button(QStringLiteral("添加动作页"),"addPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(0);});
+    connect(button(QStringLiteral("复制页"),"copyPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(1);});
+    connect(button(QStringLiteral("链接已有页"),"linkPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(2);});
+    connect(button(QStringLiteral("↑"),"pageUp",pageButtons),&QPushButton::clicked,this,[this]{movePage(-1);});
+    connect(button(QStringLiteral("↓"),"pageDown",pageButtons),&QPushButton::clicked,this,[this]{movePage(1);});
+    connect(button(QStringLiteral("移除页"),"removePage",pageButtons),&QPushButton::clicked,this,&ProfileManager::deletePage);
+    right->addLayout(pageButtons);
+    pages_=new QListWidget; pages_->setObjectName("pagesList");pages_->setMaximumHeight(150);
+    pages_->setDragDropMode(QAbstractItemView::InternalMove);pages_->setDefaultDropAction(Qt::MoveAction);right->addWidget(pages_);
+    auto* pageForm=new QFormLayout;pageTitle_=new QLineEdit;pageTitle_->setObjectName("pageTitle");pageForm->addRow(QStringLiteral("动作页标题"),pageTitle_);right->addLayout(pageForm);
+    auto* move=new QHBoxLayout;auto* destination=new QComboBox;destination->setObjectName("pageDestination");move->addWidget(destination,1);
+    connect(button(QStringLiteral("移动到场景"),"movePage",move),&QPushButton::clicked,this,[this,destination]{
+        const auto id=pageId();const auto source=profileId();const auto targetId=destination->currentData().toString();
+        if(id.isEmpty() || source==targetId) return;
+        auto* target=findProfile(document_,targetId);auto* from=findProfile(document_,source);if(!target || !from) return;
+        if(!target->pageIds.contains(id))target->pageIds.append(id);from->pageIds.removeAll(id);refreshPages();commit();
+    });right->addLayout(move);
+    cells_=new QGridLayout;right->addLayout(cells_);right->addStretch();
+    connect(profiles_,&QListWidget::currentRowChanged,this,[this,destination]{
+        if(loading_)return;
+        const auto* profile=findProfile(document_,profileId());if(!profile)return;
+        loading_=true;profileTitle_->setText(profile->title);processes_->setText(profile->processes);processes_->setEnabled(!builtin(profile->id));
+        returnToFirst_->setChecked(profile->returnToFirst);destination->clear();for(const auto& p:document_.profiles)if(p.id!=profile->id)destination->addItem(p.title,p.id);
+        loading_=false;refreshPages();
+    });
+    connect(pages_,&QListWidget::currentRowChanged,this,[this]{if(!loading_)refreshSlots();});
+    connect(profileTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->title=text;if(profiles_->currentItem())profiles_->currentItem()->setText(text);commit();}});
+    connect(processes_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->processes=text;commit();}});
+    connect(returnToFirst_,&QCheckBox::toggled,this,[this](bool on){if(!loading_)if(auto* p=findProfile(document_,profileId())){p->returnToFirst=on;commit();}});
+    connect(pageTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* page=findPage(document_,pageId())){page->title=text;if(pages_->currentItem())pages_->currentItem()->setText(text);commit();}});
+    connect(pages_->model(),&QAbstractItemModel::rowsMoved,this,[this]{
+        if(loading_)return;auto* profile=findProfile(document_,profileId());if(!profile)return;profile->pageIds.clear();
+        for(int i=0;i<pages_->count();++i)profile->pageIds.append(pages_->item(i)->data(Qt::UserRole).toString());commit();
+    });
+}
+QString ProfileManager::profileId() const{return profiles_->currentItem()?profiles_->currentItem()->data(Qt::UserRole).toString():QString();}
+QString ProfileManager::pageId() const{return pages_->currentItem()?pages_->currentItem()->data(Qt::UserRole).toString():QString();}
+void ProfileManager::setDocument(const Document& doc){const auto id=profileId();const auto page=pageId();document_=doc;refreshProfiles(id);refreshPages(page);}
+void ProfileManager::selectProfile(const QString& id){for(int i=0;i<profiles_->count();++i)if(profiles_->item(i)->data(Qt::UserRole)==id){profiles_->setCurrentRow(i);return;}}
+void ProfileManager::refreshProfiles(const QString& selected)
+{
+    loading_=true;profiles_->clear();int row=0;
+    for(const auto& profile:document_.profiles){auto* item=new QListWidgetItem(profile.title,profiles_);item->setData(Qt::UserRole,profile.id);if(profile.id==selected)row=profiles_->count()-1;}
+    loading_=false;profiles_->setCurrentRow(row);
+}
+void ProfileManager::refreshPages(const QString& selected)
+{
+    loading_=true;pages_->clear();int row=0;
+    if(const auto* profile=findProfile(document_,profileId()))for(const auto& id:profile->pageIds)if(const auto* page=findPage(document_,id)){
+        auto* item=new QListWidgetItem(page->title,pages_);item->setData(Qt::UserRole,id);item->setToolTip(id);if(id==selected)row=pages_->count()-1;
+    }
+    pages_->setCurrentRow(pages_->count()?row:-1);loading_=false;refreshSlots();
+}
+void ProfileManager::refreshSlots()
+{
+    while(auto* item=cells_->takeAt(0)){if(item->widget()){item->widget()->hide();item->widget()->deleteLater();}delete item;}
+    const auto* page=findPage(document_,pageId());pageTitle_->setEnabled(page!=nullptr);pageTitle_->setText(page?page->title:QString());if(!page)return;
+    const auto id=page->id;
+    for(int i=0;i<(profileId()=="global"?GlobalSlots:PageSlots);++i){
+        auto* cell=new QWidget;auto* box=new QVBoxLayout(cell);box->setContentsMargins(1,1,1,1);box->setSpacing(2);
+        auto* choices=new QComboBox;choices->setObjectName("slotAction");choices->setProperty("slot",i);choices->setProperty("pageId",id);choices->setMaximumWidth(132);
+        choices->addItem(QStringLiteral("%1 · 空槽位").arg(i+1),QString());for(const auto& action:document_.actions)choices->addItem(actionIcon(action.iconFile,action.icon),action.title,action.id);
+        choices->setCurrentIndex(choices->findData(page->actionIds[i]));box->addWidget(choices);
+        auto* edit=new QPushButton(QStringLiteral("编辑"));edit->setEnabled(!page->actionIds[i].isEmpty());box->addWidget(edit);
+        edit->setObjectName("slotDragHandle");edit->setProperty("pageId",id);edit->setProperty("slot",i);edit->setToolTip(QStringLiteral("拖动交换位置；按住 Ctrl 拖动创建副本。"));
+        ActionSlotDrag::attach(edit,id,i,[this]()->const Document&{return document_;},[this,id](Document next){document_=std::move(next);refreshPages(id);commit();});
+        cell->setProperty("pageId",id);cell->setProperty("slot",i);
+        ActionSlotDrag::attach(cell,id,i,[this]()->const Document&{return document_;},[this,id](Document next){document_=std::move(next);refreshPages(id);commit();},false);
+        ActionSlotDrag::attach(choices,id,i,[this]()->const Document&{return document_;},[this,id](Document next){document_=std::move(next);refreshPages(id);commit();},false);
+        for(auto* widget:QList<QWidget*>{cell,edit,choices}){
+            widget->installEventFilter(this);widget->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(widget,&QWidget::customContextMenuRequested,this,[this,id,i,widget](const QPoint& point){slotMenu(id,i,widget->mapToGlobal(point));});
+        }
+        connect(choices,&QComboBox::currentIndexChanged,this,[this,id,i,choices,edit]{
+            if(auto* p=findPage(document_,id)){p->actionIds[i]=choices->currentData().toString();edit->setEnabled(!p->actionIds[i].isEmpty());commit();}
+        });
+        connect(edit,&QPushButton::clicked,this,[this,id,i]{if(const auto* p=findPage(document_,id))emit editActionRequested(p->actionIds[i]);});
+        cells_->addWidget(cell,i/4,i%4);
+    }
+}
+void ProfileManager::clipboardAction(const QString& pageId,int slot,int operation)
+{
+    const auto* page=findPage(document_,pageId);if(!page||slot<0||slot>=page->actionIds.size())return;QString error;
+    if(operation==2){if(ActionClipboard::paste(document_,clipboardScope_,pageId,slot,error)){refreshPages(pageId);commit();}else QToolTip::showText(QCursor::pos(),error,this);}
+    else if(!ActionClipboard::copy(document_,page->actionIds[slot],clipboardScope_,pageId,slot,operation==1,error))QToolTip::showText(QCursor::pos(),error,this);
+}
+void ProfileManager::slotMenu(const QString& pageId,int slot,const QPoint& position)
+{
+    const auto* page=findPage(document_,pageId);if(!page||slot<0||slot>=page->actionIds.size())return;const bool hasAction=findAction(document_,page->actionIds[slot]);QMenu menu(this);
+    menu.addAction(QStringLiteral("复制"),this,[this,pageId,slot]{clipboardAction(pageId,slot,0);})->setEnabled(hasAction);
+    menu.addAction(QStringLiteral("剪切"),this,[this,pageId,slot]{clipboardAction(pageId,slot,1);})->setEnabled(hasAction);
+    menu.addAction(QStringLiteral("粘贴"),this,[this,pageId,slot]{clipboardAction(pageId,slot,2);})->setEnabled(ActionClipboard::available());
+    menu.exec(position);
+}
+bool ProfileManager::eventFilter(QObject* watched,QEvent* event)
+{
+    if(event->type()==QEvent::KeyPress&&watched->property("slot").isValid()){
+        auto* key=static_cast<QKeyEvent*>(event);const int operation=key->matches(QKeySequence::Copy)?0:key->matches(QKeySequence::Cut)?1:key->matches(QKeySequence::Paste)?2:-1;
+        if(operation>=0){clipboardAction(watched->property("pageId").toString(),watched->property("slot").toInt(),operation);return true;}
+    }
+    return QDialog::eventFilter(watched,event);
+}
+void ProfileManager::addProfile()
+{
+    if(document_.profiles.size()>=200 || document_.pages.size()>=1000)return;bool ok=false;const auto title=QInputDialog::getText(this,QStringLiteral("添加场景"),QStringLiteral("场景名称"),QLineEdit::Normal,{},&ok).trimmed();if(!ok||title.isEmpty())return;
+    Profile profile{newId(),title,{}, {},false};Page page{newId(),QStringLiteral("第 1 页")};profile.pageIds.append(page.id);document_.pages.append(page);document_.profiles.append(profile);refreshProfiles(profile.id);commit();processes_->setFocus();
+}
+void ProfileManager::deleteProfile()
+{
+    const auto id=profileId();if(id.isEmpty()||builtin(id))return;
+    if(QMessageBox::question(this,QStringLiteral("删除场景"),QStringLiteral("删除此场景及其页面关联？动作仍保留在动作库。"))!=QMessageBox::Yes)return;
+    for(qsizetype i=0;i<document_.profiles.size();++i)if(document_.profiles[i].id==id){document_.profiles.removeAt(i);break;}refreshProfiles();commit();
+}
+void ProfileManager::addPage(int mode)
+{
+    auto* profile=findProfile(document_,profileId());if(!profile||document_.pages.size()>=1000)return;
+    Page page{newId(),QStringLiteral("第 %1 页").arg(profile->pageIds.size()+1)};
+    if(mode==1){const auto* source=findPage(document_,pageId());if(!source)return;page.actionIds=source->actionIds;page.title=source->title+QStringLiteral(" 副本");}
+    if(mode==2){
+        QStringList labels,ids;for(const auto& p:document_.pages)if(!profile->pageIds.contains(p.id)){labels.append(p.title+" · "+p.id.left(8));ids.append(p.id);}
+        if(ids.isEmpty())return;bool ok=false;const auto selected=QInputDialog::getItem(this,QStringLiteral("链接已有动作页"),QStringLiteral("来源页（修改将在所有场景生效）"),labels,0,false,&ok);if(!ok)return;
+        page.id=ids[labels.indexOf(selected)];
+    }else document_.pages.append(page);
+    profile->pageIds.append(page.id);refreshPages(page.id);commit();
+}
+void ProfileManager::deletePage()
+{
+    auto* profile=findProfile(document_,profileId());const auto id=pageId();if(!profile||id.isEmpty())return;
+    profile->pageIds.removeAll(id);refreshPages();commit();
+}
+void ProfileManager::movePage(int delta)
+{
+    auto* profile=findProfile(document_,profileId());const int row=pages_->currentRow(),next=row+delta;if(!profile||row<0||next<0||next>=profile->pageIds.size())return;
+    const auto id=pageId();profile->pageIds.move(row,next);refreshPages(id);commit();
+}
+void ProfileManager::commit(){emit documentEdited(document_);}
+} // namespace ap

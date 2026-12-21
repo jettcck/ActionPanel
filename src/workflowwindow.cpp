@@ -1,0 +1,1280 @@
+#include "workflowwindow.h"
+#include "hotkey.h"
+#include "iconeditor.h"
+#include "executioncontext.h"
+#include "datamodules.h"
+#include "workflowrefactor.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDialog>
+#include <QDesktopServices>
+#include <QDialogButtonBox>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QElapsedTimer>
+#include <QFormLayout>
+#include <QFileDialog>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QPersistentModelIndex>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+#include <functional>
+#include <algorithm>
+
+namespace ap {
+namespace {
+constexpr int StepRole=Qt::UserRole+1;
+constexpr int BranchRole=Qt::UserRole+2;
+constexpr auto ModuleMime="application/x-actionpanel-module";
+constexpr auto WorkflowMime="application/x-actionpanel-step";
+constexpr auto SubprogramMime="application/x-actionpanel-subprograms";
+constexpr auto SubprogramCallMime="application/x-actionpanel-subprogram-call";
+constexpr auto VariableMime="application/x-actionpanel-variable";
+QJsonObject clipboardSubprogramBundle()
+{
+    const auto* mime=QApplication::clipboard()->mimeData();if(!mime)return {};
+    const auto bytes=mime->hasFormat(SubprogramMime)?mime->data(SubprogramMime):mime->text().toUtf8();
+    if(bytes.size()>8*1024*1024)return {};
+    const auto json=QJsonDocument::fromJson(bytes);if(!json.isObject()||json.object().value("format")!="actionpanel-subprograms")return {};
+    return json.object();
+}
+QPushButton* button(const QString& text,const char* name,QBoxLayout* layout){auto* result=new QPushButton(text);result->setObjectName(name);layout->addWidget(result);return result;}
+QVector<Step> readItems(QTreeWidgetItem* root);
+Step itemStep(QTreeWidgetItem* item)
+{
+    auto step=item->data(0,StepRole).value<Step>();
+    step.enabled=item->checkState(0)==Qt::Checked;step.children.clear();step.otherwise.clear();
+    for(int i=0;i<item->childCount();++i){auto* branch=item->child(i);
+        if(branch->data(0,BranchRole).toString()=="children")step.children=readItems(branch);
+        else if(branch->data(0,BranchRole).toString()=="otherwise")step.otherwise=readItems(branch);
+    }
+    return step;
+}
+QVector<QTreeWidgetItem*> selectedRoots(QTreeWidget* tree)
+{
+    QVector<QTreeWidgetItem*> result;
+    std::function<void(QTreeWidgetItem*,bool)> visit=[&](QTreeWidgetItem* item,bool selectedParent){
+        const bool selected=item->isSelected()&&!item->data(0,BranchRole).isValid();
+        if(selected&&!selectedParent)result.append(item);
+        for(int i=0;i<item->childCount();++i)visit(item->child(i),selectedParent||selected);
+    };
+    for(int i=0;i<tree->topLevelItemCount();++i)visit(tree->topLevelItem(i),false);return result;
+}
+QVector<Step> clipboardSteps()
+{
+    const auto* mime=QApplication::clipboard()->mimeData();if(!mime)return {};
+    const auto bytes=mime->hasFormat(WorkflowMime)?mime->data(WorkflowMime):mime->text().toUtf8();
+    if(bytes.size()>8*1024*1024)return {};
+    const auto json=QJsonDocument::fromJson(bytes);if(!json.isArray())return {};
+    QVector<Step> steps;QString error;if(!deserializeSteps(json.array(),steps,error))return {};return steps;
+}
+QVector<Step> readItems(QTreeWidgetItem* root)
+{
+    QVector<Step> steps;
+    for(int i=0;i<root->childCount();++i){
+        auto* item=root->child(i);if(item->data(0,BranchRole).isValid())continue;
+        steps.append(itemStep(item));
+    }return steps;
+}
+void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
+{
+    for(const auto& step:steps){
+        auto* item=new QTreeWidgetItem(root);item->setData(0,StepRole,QVariant::fromValue(step));
+        item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsUserCheckable|Qt::ItemIsDragEnabled);
+        item->setCheckState(0,step.enabled?Qt::Checked:Qt::Unchecked);
+        const auto outputName=isDataModule(step.type)?step.parameters.value("result"):step.output;
+        const auto output=outputName.isEmpty()?QString():QStringLiteral(" → ")+outputName;
+        auto detail=step.value;
+        if(isDataModule(step.type)){
+            const auto fields=dataModuleFields(step.type);QString operation;
+            for(const auto& field:fields){
+                if(field.key=="operation"||field.key=="method"||field.key=="security"||field.key=="engine"||field.key=="mode"||field.key=="kind"||field.key=="folder"||field.key=="base"||field.key=="format"){
+                    for(const auto& choice:field.choices)if(choice.second==step.parameters.value(field.key,field.initial)){operation=choice.first;break;}
+                    if(!operation.isEmpty())break;
+                }
+            }
+            detail=step.parameters.value("input",step.parameters.value("list",step.parameters.value("dictionary",
+                step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
+                step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
+                step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
+            if(!operation.isEmpty())detail=detail.isEmpty()?operation:(operation+QStringLiteral(" · ")+detail);
+        }
+        const auto delay=step.postDelayMs?QStringLiteral("  · 后续延迟 %1 ms").arg(step.postDelayMs):QString();
+        item->setText(0,stepTypeLabel(step.type)+output);item->setText(1,detail.simplified().left(140)+delay);
+        item->setToolTip(1,detail);if(!step.enabled){item->setForeground(0,QColor("#9299a3"));item->setForeground(1,QColor("#9299a3"));}
+        if(isContainer(step.type)){
+            auto* children=new QTreeWidgetItem(item);children->setData(0,BranchRole,"children");children->setText(0,step.type==StepType::If?QStringLiteral("如果成立"):QStringLiteral("执行步骤"));
+            children->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsDropEnabled);appendItems(children,step.children);
+            if(step.type==StepType::If){auto* otherwise=new QTreeWidgetItem(item);otherwise->setData(0,BranchRole,"otherwise");otherwise->setText(0,QStringLiteral("否则"));otherwise->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsDropEnabled);appendItems(otherwise,step.otherwise);}
+        }
+    }
+}
+class ModuleList:public QListWidget {
+public:
+    using QListWidget::QListWidget;
+protected:
+    void startDrag(Qt::DropActions)override{
+        if(!currentItem())return;auto* drag=new QDrag(this);auto* mime=new QMimeData;
+        mime->setData(ModuleMime,currentItem()->data(Qt::UserRole).toByteArray());drag->setMimeData(mime);drag->exec(Qt::CopyAction);
+    }
+};
+class SubprogramList:public QListWidget {
+public:
+    using QListWidget::QListWidget;
+    QString actionId;
+protected:
+    QMimeData* mimeData(const QList<QListWidgetItem*>& items)const override{
+        auto* mime=new QMimeData;if(items.size()!=1||actionId.isEmpty())return mime;
+        mime->setData(SubprogramCallMime,QJsonDocument(QJsonObject{{"actionId",actionId},{"name",items[0]->data(Qt::UserRole).toString()}}).toJson(QJsonDocument::Compact));return mime;
+    }
+    void startDrag(Qt::DropActions)override{
+        if(!isEnabled()||!currentItem())return;QDrag drag(this);drag.setMimeData(mimeData({currentItem()}));drag.exec(Qt::CopyAction);
+    }
+};
+class VariableTable:public QTableWidget {
+public:
+    using QTableWidget::QTableWidget;
+    QString actionId,scope;
+    std::function<bool(const QString&,const QString&,bool)> moveVariable;
+protected:
+    QStringList mimeTypes()const override{return {VariableMime};}
+    QMimeData* mimeData(const QList<QTableWidgetItem*>& items)const override{
+        auto* mime=new QMimeData;if(!dragEnabled()||actionId.isEmpty()||items.isEmpty())return mime;
+        const int row=items[0]->row();for(auto* cell:items)if(cell->row()!=row)return mime;
+        const auto* nameItem=item(row,0);if(!nameItem)return mime;
+        const auto name=nameItem->data(Qt::UserRole).toString();if(name.isEmpty())return mime;
+        mime->setData(VariableMime,QJsonDocument(QJsonObject{{"actionId",actionId},{"scope",scope},{"name",name}}).toJson(QJsonDocument::Compact));return mime;
+    }
+    void startDrag(Qt::DropActions)override{
+        if(!dragEnabled()||selectedItems().isEmpty())return;
+        auto* mime=mimeData(selectedItems());if(!mime->hasFormat(VariableMime)){delete mime;return;}
+        QDrag drag(this);drag.setMimeData(mime);drag.exec(Qt::CopyAction|Qt::MoveAction,Qt::CopyAction);
+    }
+    void dragEnterEvent(QDragEnterEvent* event)override{
+        if(acceptsMove(event->mimeData())){event->setDropAction(Qt::MoveAction);event->accept();}else event->ignore();
+    }
+    void dragMoveEvent(QDragMoveEvent* event)override{
+        if(acceptsMove(event->mimeData())){event->setDropAction(Qt::MoveAction);event->accept();}else event->ignore();
+    }
+    void dropEvent(QDropEvent* event)override{
+        QString name;if(!acceptsMove(event->mimeData(),&name)||!moveVariable){event->ignore();return;}
+        const auto* target=itemAt(event->position().toPoint());
+        const auto targetName=target?item(target->row(),0)->data(Qt::UserRole).toString():QString();
+        const bool before=target&&event->position().y()<visualItemRect(target).center().y();
+        if(moveVariable(name,targetName,before)){event->setDropAction(Qt::MoveAction);event->accept();}else event->ignore();
+    }
+private:
+    bool acceptsMove(const QMimeData* mime,QString* name=nullptr)const{
+        if(!dragEnabled()||!mime->hasFormat(VariableMime))return false;
+        const auto bytes=mime->data(VariableMime);if(bytes.size()>4096)return false;
+        const auto value=QJsonDocument::fromJson(bytes).object();
+        if(!value.value("actionId").isString()||!value.value("scope").isString()||!value.value("name").isString()||
+            value.value("actionId").toString()!=actionId||value.value("scope").toString()!=scope)return false;
+        const auto selected=value.value("name").toString();if(selected.isEmpty())return false;
+        for(int row=0;row<rowCount();++row)if(item(row,0)&&item(row,0)->data(Qt::UserRole).toString()==selected){if(name)*name=selected;return true;}
+        return false;
+    }
+};
+class VariableCopyButton:public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    std::function<bool(const QMimeData*,bool)> receive;
+protected:
+    void dragEnterEvent(QDragEnterEvent* event)override{
+        if(isEnabled()&&receive&&receive(event->mimeData(),false)){event->setDropAction(Qt::CopyAction);event->accept();}else event->ignore();
+    }
+    void dragMoveEvent(QDragMoveEvent* event)override{
+        if(isEnabled()&&receive&&receive(event->mimeData(),false)){event->setDropAction(Qt::CopyAction);event->accept();}else event->ignore();
+    }
+    void dropEvent(QDropEvent* event)override{
+        if(isEnabled()&&receive&&receive(event->mimeData(),true)){event->setDropAction(Qt::CopyAction);event->accept();}else event->ignore();
+    }
+};
+class StepTree:public QTreeWidget {
+public:
+    using QTreeWidget::QTreeWidget;
+    std::function<void(QVector<Step>,QTreeWidgetItem*,bool)> insert;
+    std::function<void(QTreeWidgetItem*)> altClick;
+    std::function<void(QTreeWidgetItem*,int,bool)> adjustDelay;
+    std::function<bool(const QString&,const QString&)> acceptsSubprogram;
+    std::function<bool(const QString&,const QString&,const QString&,bool,Step&)> createVariableStep;
+protected:
+    void wheelEvent(QWheelEvent* event)override{
+        const auto modifiers=event->modifiers();
+        if(isEnabled()&&(modifiers==Qt::ControlModifier||modifiers==(Qt::ControlModifier|Qt::ShiftModifier))&&event->angleDelta().y()!=0){
+            auto* item=itemAt(event->position().toPoint());
+            if(item&&!item->data(0,BranchRole).isValid()&&adjustDelay){
+                const QPersistentModelIndex target=indexFromItem(item);const bool coarse=modifiers.testFlag(Qt::ShiftModifier);
+                if(target!=wheelTarget_||coarse!=wheelCoarse_){wheelRemainder_=0;wheelTarget_=target;wheelCoarse_=coarse;}
+                wheelRemainder_+=event->angleDelta().y();const int ticks=wheelRemainder_/120;wheelRemainder_%=120;
+                if(ticks)adjustDelay(item,ticks,coarse);event->accept();return;
+            }
+        }
+        wheelRemainder_=0;wheelTarget_=QPersistentModelIndex();QTreeWidget::wheelEvent(event);
+    }
+    void mousePressEvent(QMouseEvent* event)override{
+        if(isEnabled()&&event->button()==Qt::LeftButton&&event->modifiers().testFlag(Qt::AltModifier)){
+            auto* item=itemAt(event->position().toPoint());if(item&&!item->data(0,BranchRole).isValid()&&altClick){altClick(item);event->accept();return;}
+        }QTreeWidget::mousePressEvent(event);
+    }
+    void startDrag(Qt::DropActions)override{
+        dragging_=selectedRoots(this);if(dragging_.isEmpty())return;
+        QVector<Step> steps;for(auto* item:dragging_)steps.append(itemStep(item));
+        auto* drag=new QDrag(this);auto* mime=new QMimeData;mime->setData(WorkflowMime,QJsonDocument(serializeSteps(steps)).toJson(QJsonDocument::Compact));drag->setMimeData(mime);
+        drag->exec(Qt::MoveAction|Qt::CopyAction,Qt::MoveAction);dragging_.clear();
+    }
+    void dragEnterEvent(QDragEnterEvent* event)override{
+        Step call;if(isEnabled()&&(event->mimeData()->hasFormat(ModuleMime)||event->mimeData()->hasFormat(WorkflowMime)||subprogramCall(event->mimeData(),call)||variableStep(event->mimeData(),event->modifiers(),call))){if(event->source()!=this)event->setDropAction(Qt::CopyAction);event->accept();}
+    }
+    void dragMoveEvent(QDragMoveEvent* event)override{
+        if(!isEnabled()){event->ignore();return;}
+        Step variable;if(event->mimeData()->hasFormat(VariableMime)&&!variableStep(event->mimeData(),event->modifiers(),variable)){event->ignore();return;}
+        auto* target=itemAt(event->position().toPoint());if(event->source()==this){for(auto* p=target;p;p=p->parent())if(dragging_.contains(p)){event->ignore();return;}}
+        if(event->source()!=this)event->setDropAction(Qt::CopyAction);event->accept();
+    }
+    void dropEvent(QDropEvent* event)override{
+        if(!isEnabled()){event->ignore();return;}auto* target=itemAt(event->position().toPoint());
+        if(event->source()==this){for(auto* p=target;p;p=p->parent())if(dragging_.contains(p)){event->ignore();return;}}
+        QVector<Step> steps;
+        if(event->mimeData()->hasFormat(VariableMime)){
+            Step step;if(!variableStep(event->mimeData(),event->modifiers(),step))return;steps.append(step);
+        }else if(event->mimeData()->hasFormat(SubprogramCallMime)){
+            Step call;if(!subprogramCall(event->mimeData(),call))return;steps.append(call);
+        }else if(event->mimeData()->hasFormat(ModuleMime)){
+            Step step;
+            bool found=false;for(auto type:stepTypes())if(stepTypeKey(type).toUtf8()==event->mimeData()->data(ModuleMime)){step.type=type;found=true;break;}if(!found)return;
+            if(step.type==StepType::Repeat)step.value="3";if(step.type==StepType::If)step.value="true";if(step.type==StepType::RunScript)step.arguments="powershell";
+            steps.append(step);
+        }else{
+            QString error;if(!deserializeSteps(QJsonDocument::fromJson(event->mimeData()->data(WorkflowMime)).array(),steps,error)||steps.isEmpty())return;
+        }
+        const bool before=target&&!target->data(0,BranchRole).isValid()&&event->position().y()<visualItemRect(target).center().y();
+        if(event->source()==this && event->proposedAction()==Qt::MoveAction){for(auto* item:dragging_)delete item;dragging_.clear();}
+        if(insert)insert(steps,target,before);if(event->source()!=this)event->setDropAction(Qt::CopyAction);event->accept();
+    }
+private:
+    bool variableStep(const QMimeData* mime,Qt::KeyboardModifiers modifiers,Step& step)const{
+        if(!mime->hasFormat(VariableMime)||!createVariableStep)return false;
+        const auto bytes=mime->data(VariableMime);if(bytes.size()>4096)return false;
+        const auto value=QJsonDocument::fromJson(bytes).object();
+        if(!value.value("actionId").isString()||!value.value("scope").isString()||!value.value("name").isString())return false;
+        return createVariableStep(value.value("actionId").toString(),value.value("scope").toString(),value.value("name").toString(),modifiers.testFlag(Qt::ControlModifier),step);
+    }
+    bool subprogramCall(const QMimeData* mime,Step& step)const{
+        if(!mime->hasFormat(SubprogramCallMime))return false;const auto bytes=mime->data(SubprogramCallMime);if(bytes.size()>4096)return false;
+        const auto value=QJsonDocument::fromJson(bytes).object();const auto actionId=value.value("actionId").toString(),name=value.value("name").toString();
+        if(actionId.isEmpty()||name.isEmpty()||!acceptsSubprogram||!acceptsSubprogram(actionId,name))return false;
+        step.type=StepType::CallSubprogram;step.value=name;return true;
+    }
+    QVector<QTreeWidgetItem*> dragging_;
+    QPersistentModelIndex wheelTarget_;
+    int wheelRemainder_=0;
+    bool wheelCoarse_=false;
+};
+class StepDialog:public QDialog {
+public:
+    Step result;
+    QMap<QString,QLineEdit*> inputFields;
+    QMap<QString,QComboBox*> outputFields;
+    StepDialog(const Step& source,const Action& action,const Document& document,QWidget* parent):QDialog(parent),result(source)
+    {
+        setWindowTitle(stepTypeLabel(source.type));resize(590,430);auto* layout=new QVBoxLayout(this);auto* form=new QFormLayout;
+        auto* postDelay=new QSpinBox;postDelay->setObjectName("stepPostDelay");postDelay->setRange(0,60000);postDelay->setSingleStep(50);postDelay->setSuffix(QStringLiteral(" ms"));postDelay->setValue(source.postDelayMs);
+        form->addRow(QStringLiteral("后续延迟"),postDelay);
+        if(isDataModule(source.type)){
+            auto* enabled=new QCheckBox(QStringLiteral("启用此步骤"));enabled->setChecked(source.enabled);form->addRow(enabled);
+            QMap<QString,QWidget*> fields;const auto definitions=dataModuleFields(source.type);
+            for(const auto& f:definitions){
+                const auto initial=source.parameters.value(f.key,f.initial);QWidget* widget=nullptr;
+                if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
+                    auto* choice=new QComboBox;
+                    if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
+                    else{choice->addItem(QStringLiteral("不选择"),QString());for(const auto& v:action.variables)choice->addItem(v.name,v.name);}
+                    choice->setCurrentIndex(std::max(0,choice->findData(initial)));widget=choice;
+                }else if(f.kind==ModuleFieldKind::Boolean){auto* check=new QCheckBox;check->setChecked(initial=="true");widget=check;}
+                else if(f.kind==ModuleFieldKind::Multiline){auto* text=new QPlainTextEdit(initial);text->setMaximumHeight(90);widget=text;}
+                else widget=new QLineEdit(initial);
+                widget->setObjectName("parameter_"+f.key);fields.insert(f.key,widget);form->addRow(f.label,widget);
+            }
+            const auto refreshFields=[fields,form,type=source.type]{
+                const auto operationKey=type==StepType::ImageProcess?QStringLiteral("type"):QStringLiteral("operation");
+                auto* operation=qobject_cast<QComboBox*>(fields.value(operationKey));const auto method=operation?operation->currentData().toString():QString();
+                const auto visible=[&](const QString& key,bool show){if(auto* widget=fields.value(key)){widget->setVisible(show);if(auto* label=form->labelForField(widget))label->setVisible(show);}};
+                if(type==StepType::ReplaceText){visible("find",method=="single");visible("replacement",method=="single");visible("pairs",method=="batch");
+                    const bool regex=qobject_cast<QCheckBox*>(fields.value("regex"))->isChecked();visible("multiline",regex);visible("singleline",regex);}
+                if(type==StepType::ProcessText){
+                    visible("index",method=="substring"||method=="insert"||method=="remove");visible("length",method=="substring"||method=="remove"||method=="padLeft"||method=="padRight");
+                    visible("content",method=="insert"||method=="append"||method=="padLeft"||method=="padRight");
+                }
+                if(type==StepType::ListOperation){
+                    visible("index",method=="get"||method=="insert"||method=="set"||method=="removeAt"||method=="slice");visible("length",method=="slice");
+                    visible("value",method=="add"||method=="insert"||method=="set"||method=="removeValue"||method=="indexOf"||method=="filter");
+                    visible("list2",method=="concat");visible("pattern",method=="removeRegex"||method=="keepRegex"||method=="filterRegex");
+                }
+                if(type==StepType::DictionaryOperation){visible("dictionary",method!="fromQuery");visible("key",method=="get"||method=="set"||method=="setText"||method=="remove");
+                    visible("value",method=="set"||method=="setText"||method=="fromQuery");visible("ignoreCase",method=="get"||method=="set"||method=="setText"||method=="remove");}
+                if(type==StepType::GetDateTime){
+                    const auto timeSource=qobject_cast<QComboBox*>(fields.value("source"))->currentData().toString();
+                    visible("input",timeSource!="now"&&timeSource!="variable");visible("variable",timeSource=="variable");visible("parseFormat",timeSource=="text");visible("parseCulture",timeSource=="text");
+                }
+                if(type==StepType::ScreenCapture){
+                    const auto source=qobject_cast<QComboBox*>(fields.value("source"));
+                    const bool region=source&&source->currentData().toString()=="region";
+                    visible("x",region);visible("y",region);visible("width",region);visible("height",region);
+                }
+                if(type==StepType::ImageBase64){
+                    visible("img",method=="imgToBase64");visible("addHeader",method=="imgToBase64");visible("code",method=="imgToBase64");
+                    visible("base64",method=="base64ToImg");visible("imgOutput",method=="base64ToImg");
+                }
+                if(type==StepType::ImageProcess){
+                    visible("rotation",method=="Rotate");visible("resizePercent",method=="resize_percent");
+                    visible("maxWidth",method=="resize_pixel");visible("maxHeight",method=="resize_pixel");
+                    visible("adjustment",method=="Brightness"||method=="Contrast"||method=="Saturation");
+                    visible("alpha",method=="Alpha");visible("filterIndex",method=="Filter");
+                    visible("flipHorizontal",method=="Flip");visible("filterParams",method=="Filters");
+                    visible("iconSize",method=="GenerateIco");visible("iconFilePath",method=="GenerateIco");
+                    visible("result",method!="GenerateIco");
+                }
+                if(type==StepType::StateStorage){
+                    const bool read=method.startsWith("read"),write=method.startsWith("write");visible("key",read||write);visible("default",read);visible("prompt",read);
+                    visible("title",read&&qobject_cast<QCheckBox*>(fields.value("prompt"))->isChecked());
+                    visible("value",write);visible("result",read);visible("empty",read);
+                    visible("badgeText",method=="setBadgeText");visible("badgeBackground",method=="setBadgeText");visible("badgeForeground",method=="setBadgeText");visible("badgeIcon",method=="setBadgeIcon");
+                }
+                if(type==StepType::TempPath){
+                    const auto kind=qobject_cast<QComboBox*>(fields.value("kind"))->currentData().toString();
+                    visible("extension",kind=="file");
+                }
+                if(type==StepType::BuildPath){
+                    const auto base=qobject_cast<QComboBox*>(fields.value("base"))->currentData().toString();
+                    visible("basePath",base=="custom");
+                }
+                if(type==StepType::SystemPath){
+                    const auto folder=qobject_cast<QComboBox*>(fields.value("folder"))->currentData().toString();
+                    visible("envName",folder=="envVar");
+                }
+                if(type==StepType::RandomValue){
+                    const auto mode=qobject_cast<QComboBox*>(fields.value("mode"))->currentData().toString();
+                    const auto charset=qobject_cast<QComboBox*>(fields.value("charset"))->currentData().toString();
+                    visible("min",mode=="integer"||mode=="decimal");visible("max",mode=="integer"||mode=="decimal");
+                    visible("decimals",mode=="decimal");
+                    visible("length",mode=="text");visible("charset",mode=="text");
+                    visible("customChars",mode=="text"&&charset=="custom");
+                    visible("list",mode=="listItem");
+                    visible("unique",mode=="integer"||mode=="listItem");
+                }
+                if(type==StepType::NumberCompare){
+                    const bool range=method=="betweenInclusive"||method=="betweenExclusive"||method=="outsideRange";
+                    visible("right",!range);visible("min",range);visible("max",range);
+                }
+                if(type==StepType::NumberConvert){
+                    const bool baseConv=method=="baseConvert",chinese=method=="chineseAmount";
+                    visible("fromBase",baseConv);visible("toBase",baseConv);visible("uppercase",baseConv);
+                    visible("decimals",!baseConv&&!chinese&&method!="integer");
+                    visible("roundingMode",!baseConv&&!chinese);
+                    const bool fmtNum=method=="format"||method=="integer"||method=="decimal"||method=="percent"||method=="currency";
+                    visible("thousands",fmtNum);visible("culture",fmtNum);
+                    visible("currencySymbol",method=="currency");
+                }
+                if(type==StepType::ColorOperation){
+                    visible("color2",method=="mix");visible("ratio",method=="mix");
+                    visible("amount",method=="lighten"||method=="darken");
+                    visible("alpha",method=="setAlpha");
+                }
+                if(type==StepType::FileOperation){
+                    const bool needsDest=method=="copy"||method=="move"||method=="rename";
+                    const bool isList=method=="list";
+                    const bool isAttrs=method=="setAttributes";
+                    const bool isWatch=method=="watch";
+                    visible("destination",needsDest);
+                    visible("overwrite",needsDest||method=="createFile");
+                    visible("recursive",method=="copy"||method=="delete"||isList||isWatch);
+                    visible("entryFilter",isList);visible("filter",isList);visible("useRegex",isList);
+                    visible("sortBy",isList);visible("descending",isList);
+                    visible("attrHidden",isAttrs);visible("attrReadonly",isAttrs);visible("attrSystem",isAttrs);
+                    visible("watchTimeoutMs",isWatch);
+                    visible("listResult",isList);visible("count",isList||isWatch);
+                    visible("lnkArguments",method=="resolveShortcut");visible("lnkWorkDir",method=="resolveShortcut");
+                }
+                if(type==StepType::WindowOperation){
+                    const auto target=qobject_cast<QComboBox*>(fields.value("targetMode"))->currentData().toString();
+                    visible("hWnd",target=="handle");
+                    visible("windowName",target=="find");visible("classFilter",target=="find");
+                    visible("procIdOrName",target=="find");visible("useRegex",target=="find");visible("onlyVisible",target=="find");
+                    const bool moveResize=method=="moveResize";
+                    visible("x",moveResize);visible("y",moveResize);visible("width",moveResize);visible("height",moveResize);
+                    visible("alpha",method=="setAlpha");
+                    visible("newTitle",method=="setTitle");
+                    const bool msg=method=="sendMessage"||method=="postMessage";
+                    visible("message",msg);visible("wParam",msg);visible("lParam",msg);
+                    visible("timeoutMs",method=="sendMessage");
+                    visible("messageResult",msg);
+                    visible("listResult",method=="getChildWindows");
+                }
+                if(type==StepType::SystemInfo){
+                    visible("envName",method=="envGet");
+                    const bool isReg=method=="regRead"||method=="regWrite"||method=="regDelete";
+                    visible("regRoot",isReg);visible("regPath",isReg);visible("regName",isReg);
+                    visible("regType",method=="regWrite");visible("regValue",method=="regWrite");
+                    visible("volumeLevel",method=="volumeSet");visible("muteMode",method=="volumeSet");
+                }
+                if(type==StepType::ClipboardWait){
+                    visible("customFormat",method=="getFormat");
+                    visible("timeoutMs",method=="waitChange");
+                    visible("pollIntervalMs",method=="waitChange");
+                }
+                if(type==StepType::HttpRequest){
+                    const auto httpMethod=qobject_cast<QComboBox*>(fields.value("method"))->currentData().toString();
+                    const bool hasBody=httpMethod!="GET"&&httpMethod!="HEAD";
+                    visible("contentType",hasBody);visible("body",hasBody);
+                }
+                if(type==StepType::FileTransfer){
+                    const bool isDownload=method=="download";
+                    visible("overwrite",isDownload);visible("expectedSha256",isDownload);
+                    visible("uploadMethod",!isDownload);
+                    visible("fieldName",method=="uploadMultipart");visible("extraFields",method=="uploadMultipart");
+                }
+                if(type==StepType::WebSocketClient){
+                    visible("message",method!="receiveOnly");
+                    visible("maxMessages",method!="sendOnly");
+                }
+                if(type==StepType::QrCode){
+                    const bool gen=method=="generate";
+                    const auto srcType=qobject_cast<QComboBox*>(fields.value("sourceType"))->currentData().toString();
+                    visible("text",gen);visible("ecLevel",gen);visible("size",gen);visible("margin",gen);
+                    visible("foreground",gen);visible("background",gen);visible("savePath",gen);
+                    visible("copyToClipboard",gen);visible("imageOutput",gen);
+                    visible("sourceType",!gen);
+                    visible("imageSource",!gen&&(srcType=="variable"||srcType=="file"));
+                    visible("region",!gen&&srcType=="region");
+                }
+                if(type==StepType::OcrRecognize){
+                    const auto srcType=qobject_cast<QComboBox*>(fields.value("sourceType"))->currentData().toString();
+                    visible("imageSource",srcType=="variable"||srcType=="file");
+                    visible("region",srcType=="region");
+                }
+                if(type==StepType::ScreenFind){
+                    const auto srcType=qobject_cast<QComboBox*>(fields.value("sourceType"))->currentData().toString();
+                    visible("imageSource",srcType=="variable"||srcType=="file");
+                    visible("region",srcType=="region");
+                    const bool colorOp=method=="findColor"||method=="findMultiColor";
+                    visible("color",colorOp);visible("tolerance",colorOp);
+                    visible("colorOffsets",method=="findMultiColor");
+                    visible("templateSource",method=="findImage");visible("similarity",method=="findImage");
+                    visible("scaleMin",method=="findImage");visible("scaleMax",method=="findImage");visible("scaleStep",method=="findImage");
+                    const bool textOp=method=="findText";
+                    visible("searchText",textOp);visible("useRegex",textOp);visible("ignoreCase",textOp);visible("language",textOp);
+                }
+                if(type==StepType::ScriptExecute){
+                    const auto eng=qobject_cast<QComboBox*>(fields.value("engine"))->currentData().toString();
+                    visible("references",eng=="csharp");
+                }
+                if(type==StepType::BrowserControl){
+                    visible("tabMatch",method!="listTabs"&&method!="newTab");
+                    visible("url",method=="newTab"||method=="navigate");
+                    visible("script",method=="evalJs");
+                    visible("savePath",method=="screenshot");
+                    visible("imageOutput",method=="screenshot");
+                }
+                if(type==StepType::OfficeAutomation){
+                    const bool isCom=method=="comInvoke";
+                    visible("filePath",!isCom);visible("delimiter",!isCom);
+                    visible("cellRef",method=="csvGetCell"||method=="csvSetCell");
+                    visible("cellValue",method=="csvWrite"||method=="csvSetCell");
+                    visible("progId",isCom);visible("comAction",isCom);visible("memberName",isCom);visible("comArgs",isCom);
+                }
+            };
+            for(const auto* comboKey:{"operation","type","source","sourceType","kind","base","folder","mode","charset","targetMode","method","engine"}){
+                if(auto* combo=qobject_cast<QComboBox*>(fields.value(QLatin1String(comboKey))))connect(combo,&QComboBox::currentIndexChanged,this,refreshFields);
+            }
+            if(auto* prompt=qobject_cast<QCheckBox*>(fields.value("prompt")))connect(prompt,&QCheckBox::toggled,this,refreshFields);
+            if(auto* regex=qobject_cast<QCheckBox*>(fields.value("regex")))connect(regex,&QCheckBox::toggled,this,refreshFields);refreshFields();
+            auto* content=new QWidget;content->setLayout(form);auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(content);layout->addWidget(scroll,1);
+            auto* hint=new QLabel(QStringLiteral("文本参数支持 {变量}、$$ 插值及 $= 表达式。"));hint->setWordWrap(true);layout->addWidget(hint);
+            auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+            connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
+            connect(buttons,&QDialogButtonBox::accepted,this,[=,this]{
+                auto next=result;next.parameters.clear();next.enabled=enabled->isChecked();next.postDelayMs=postDelay->value();
+                for(const auto& f:definitions){auto* widget=fields.value(f.key);QString value;
+                    if(auto* combo=qobject_cast<QComboBox*>(widget))value=combo->currentData().toString();
+                    else if(auto* check=qobject_cast<QCheckBox*>(widget))value=check->isChecked()?"true":"false";
+                    else if(auto* text=qobject_cast<QPlainTextEdit*>(widget))value=text->toPlainText();
+                    else value=qobject_cast<QLineEdit*>(widget)->text();next.parameters.insert(f.key,value);
+                }
+                const auto message=validateDataModule(next);if(!message.isEmpty()){error->setText(message);return;}result=next;accept();
+            });resize(650,680);return;
+        }
+        auto* enabled=new QCheckBox(QStringLiteral("启用此步骤"));enabled->setObjectName("stepEnabled");enabled->setChecked(source.enabled);form->addRow(enabled);
+        auto* value=new QPlainTextEdit(source.value);value->setObjectName("workflowValue");value->setMinimumHeight(95);form->addRow(QStringLiteral("输入"),value);
+        auto* args=new QLineEdit(source.arguments);args->setObjectName("workflowArguments");form->addRow(QStringLiteral("参数"),args);
+        auto* directory=new QLineEdit(source.workingDirectory);directory->setObjectName("workflowDirectory");form->addRow(QStringLiteral("工作目录"),directory);
+        auto* output=new QComboBox;output->setObjectName("workflowOutput");output->addItem(QStringLiteral("不输出"),QString());
+        auto* second=new QComboBox;second->setObjectName("workflowIndexOutput");second->addItem(QStringLiteral("不输出"),QString());
+        for(const auto& variable:action.variables){output->addItem(variable.name,variable.name);second->addItem(variable.name,variable.name);}
+        output->setCurrentIndex(output->findData(source.output));second->setCurrentIndex(second->findData(source.secondaryOutput));form->addRow(QStringLiteral("输出变量"),output);form->addRow(QStringLiteral("序号变量"),second);
+        auto* choice=new QComboBox;choice->setObjectName("workflowChoice");form->addRow(QStringLiteral("选择"),choice);
+        const auto type=source.type;
+        const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard||type==StepType::Repeat||type==StepType::Each;
+        output->setVisible(hasOutput);form->labelForField(output)->setVisible(hasOutput);second->setVisible(type==StepType::Each);form->labelForField(second)->setVisible(type==StepType::Each);
+        args->setVisible(type==StepType::OpenProgram||type==StepType::Repeat);form->labelForField(args)->setVisible(args->isVisibleTo(this));
+        directory->setVisible(type==StepType::OpenProgram||type==StepType::RunScript||type==StepType::Repeat);form->labelForField(directory)->setVisible(directory->isVisibleTo(this));
+        choice->hide();form->labelForField(choice)->hide();
+        if(type==StepType::RunScript){
+            for(const auto& pair:{qMakePair(QString("PowerShell"),QString("powershell")),qMakePair(QString("CMD"),QString("cmd")),qMakePair(QString("Python"),QString("python")),qMakePair(QString("JavaScript"),QString("javascript")),qMakePair(QString("VBScript"),QString("vbscript"))})choice->addItem(pair.first,pair.second);
+            choice->setCurrentIndex(choice->findData(source.arguments));choice->show();form->labelForField(choice)->show();
+        }
+        if(type==StepType::LoadPage||type==StepType::CallSubprogram){
+            choice->addItem(QStringLiteral("请选择"),QString());
+            if(type==StepType::LoadPage)for(const auto& page:document.pages)choice->addItem(page.title+" · "+page.id.left(8),page.id);
+            else for(const auto& sub:action.subprograms)choice->addItem(sub.name,sub.name);
+            choice->setCurrentIndex(choice->findData(source.value));choice->show();form->labelForField(choice)->show();value->hide();form->labelForField(value)->hide();
+        }
+        auto* parameterWidget=new QWidget;auto* callParameters=new QFormLayout(parameterWidget);callParameters->setContentsMargins(0,0,0,0);
+        const auto refreshParameters=[this,callParameters,type,choice,action,source]{
+            while(callParameters->count()){auto* field=callParameters->takeAt(0);delete field->widget();delete field;}
+            inputFields.clear();outputFields.clear();
+            if(type!=StepType::CallSubprogram)return;
+            for(const auto& sub:action.subprograms)if(sub.name==choice->currentData().toString())for(const auto& v:sub.variables){
+                if(v.input){auto* field=new QLineEdit(source.inputs.value(v.name));field->setObjectName("subInput_"+v.name);field->setPlaceholderText(v.initial);inputFields.insert(v.name,field);callParameters->addRow(QStringLiteral("输入 · ")+v.name,field);}
+                if(v.output){auto* field=new QComboBox;field->setObjectName("subOutput_"+v.name);field->addItem(QStringLiteral("不输出"),QString());
+                    for(const auto& target:action.variables)field->addItem(target.name,target.name);field->setCurrentIndex(std::max(0,field->findData(source.outputs.value(v.name))));outputFields.insert(v.name,field);callParameters->addRow(QStringLiteral("输出 · ")+v.name,field);}
+            }
+        };
+        QCheckBox* callStopOnError=nullptr;
+        if(type==StepType::CallSubprogram){
+            connect(choice,&QComboBox::currentIndexChanged,this,refreshParameters);refreshParameters();
+            callStopOnError=new QCheckBox(QStringLiteral("失败后停止"));callStopOnError->setObjectName("callStopOnError");
+            callStopOnError->setChecked(source.parameters.value("stopOnError","true")=="true");
+            callStopOnError->setToolTip(QStringLiteral("取消勾选后，子程序运行失败时回到调用方继续，不复制失败子程序的输出。"));
+            form->addRow(callStopOnError);
+        }
+        QCheckBox* groupIgnoreErrors=nullptr;QCheckBox* groupSkipDebugOutput=nullptr;
+        if(type==StepType::Group){
+            groupIgnoreErrors=new QCheckBox(QStringLiteral("忽略错误"));groupIgnoreErrors->setObjectName("groupIgnoreErrors");
+            groupIgnoreErrors->setChecked(source.parameters.value("ignoreErrors","false")=="true");
+            groupIgnoreErrors->setToolTip(QStringLiteral("内部步骤失败或默认停止时，跳过本组剩余步骤并继续组后的步骤。已完成的修改保留。"));
+            form->addRow(groupIgnoreErrors);
+            groupSkipDebugOutput=new QCheckBox(QStringLiteral("调试运行时不输出调试内容"));groupSkipDebugOutput->setObjectName("groupSkipDebugOutput");
+            groupSkipDebugOutput->setChecked(source.parameters.value("skipDebugOutput","false")=="true");
+            groupSkipDebugOutput->setToolTip(QStringLiteral("不记录组内步骤（包含嵌套流程和调用）的调试日志；保留组的前后变量和结果，不改变执行与单步暂停。"));
+            form->addRow(groupSkipDebugOutput);
+        }
+        parameterWidget->setVisible(type==StepType::CallSubprogram);form->addRow(parameterWidget);
+        if(type==StepType::Repeat){form->labelForField(value)->setProperty("text",QStringLiteral("循环次数"));qobject_cast<QLabel*>(form->labelForField(args))->setText(QStringLiteral("中止条件"));qobject_cast<QLabel*>(form->labelForField(directory))->setText(QStringLiteral("计数开始值"));}
+        if(type==StepType::Each){qobject_cast<QLabel*>(form->labelForField(value))->setText(QStringLiteral("列表变量或表达式"));qobject_cast<QLabel*>(form->labelForField(output))->setText(QStringLiteral("当前项变量"));}
+        QComboBox* returnOperation=nullptr;QCheckBox* returnError=nullptr;
+        if(type==StepType::Return){
+            qobject_cast<QLabel*>(form->labelForField(value))->setText(QStringLiteral("返回值"));
+            value->setPlaceholderText(QStringLiteral("结束动作时返回给外部调用方；标记为出错时作为错误消息。支持变量或表达式。"));
+            returnOperation=new QComboBox;returnOperation->setObjectName("returnOperation");
+            returnOperation->addItem(QStringLiteral("默认（从当前子程序返回）"),"default");
+            returnOperation->addItem(QStringLiteral("停止动作（包括整个调用链）"),"action");
+            returnOperation->setCurrentIndex(std::max(0,returnOperation->findData(source.parameters.value("operation","default"))));
+            form->insertRow(1,QStringLiteral("操作类型"),returnOperation);
+            returnError=new QCheckBox(QStringLiteral("标记为出错"));returnError->setObjectName("returnMarkError");
+            returnError->setChecked(source.parameters.value("markError","false")=="true");form->addRow(returnError);
+        }
+        const bool noInput=type==StepType::Break||type==StepType::Continue||type==StepType::GetClipboard;
+        if(noInput){value->hide();form->labelForField(value)->hide();}
+        layout->addLayout(form);auto* hint=new QLabel(QStringLiteral("变量输入可写 {变量名}；$$ 开头插入变量；$= 开头计算表达式。"));hint->setWordWrap(true);layout->addWidget(hint);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
+        connect(buttons,&QDialogButtonBox::accepted,this,[=,this]{
+            result.postDelayMs=postDelay->value();
+            result.value=(type==StepType::LoadPage||type==StepType::CallSubprogram)?choice->currentData().toString():value->toPlainText();
+            result.arguments=type==StepType::RunScript?choice->currentData().toString():args->text();result.workingDirectory=directory->text();
+            result.output=hasOutput?output->currentData().toString():QString();result.secondaryOutput=type==StepType::Each?second->currentData().toString():QString();result.enabled=enabled->isChecked();
+            if(type==StepType::Return){result.parameters.insert("operation",returnOperation->currentData().toString());result.parameters.insert("markError",returnError->isChecked()?"true":"false");}
+            if(type==StepType::Group){result.parameters.insert("ignoreErrors",groupIgnoreErrors->isChecked()?"true":"false");result.parameters.insert("skipDebugOutput",groupSkipDebugOutput->isChecked()?"true":"false");}
+            if(type==StepType::CallSubprogram){result.inputs.clear();result.outputs.clear();
+                result.parameters.insert("stopOnError",callStopOnError->isChecked()?"true":"false");
+                for(auto it=inputFields.cbegin();it!=inputFields.cend();++it)if(!it.value()->text().isEmpty())result.inputs.insert(it.key(),it.value()->text());
+                for(auto it=outputFields.cbegin();it!=outputFields.cend();++it)if(!it.value()->currentData().toString().isEmpty())result.outputs.insert(it.key(),it.value()->currentData().toString());
+            }accept();
+        });
+    }
+};
+}
+
+WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
+{
+    setWindowTitle(QStringLiteral("ActionPanel · 组合动作"));resize(1220,800);setMinimumSize(980,650);setObjectName("workflowDesigner");
+    setStyleSheet(QStringLiteral("QMainWindow#workflowDesigner { background:#f3f3f3; } QTreeWidget#workflowTree { background:white; border:1px solid #d6d6d6; } QTreeWidget#workflowTree::item { padding:9px 4px; } QListWidget#moduleList::item { padding:7px; }"));
+    auto* root=new QWidget;setCentralWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(8,8,8,5);layout->setSpacing(7);
+    auto* toolbar=new QHBoxLayout;
+    run_=button(QStringLiteral("▶ 运行"),"workflowRun",toolbar);debug_=button(QStringLiteral("调试"),"workflowDebug",toolbar);resume_=button(QStringLiteral("继续"),"workflowContinue",toolbar);step_=button(QStringLiteral("单步"),"workflowStep",toolbar);stop_=button(QStringLiteral("停止"),"workflowStop",toolbar);
+    undo_=button(QStringLiteral("撤销"),"workflowUndo",toolbar);redo_=button(QStringLiteral("重做"),"workflowRedo",toolbar);
+    debugLogButton_=button(QStringLiteral("调试日志"),"workflowDebugLog",toolbar);debugLogButton_->setEnabled(false);
+    connect(debugLogButton_,&QPushButton::clicked,this,[this]{if(!debugLogPath_.isEmpty())QDesktopServices::openUrl(QUrl::fromLocalFile(debugLogPath_));});
+    connect(undo_,&QPushButton::clicked,this,&WorkflowWindow::historyBack);connect(redo_,&QPushButton::clicked,this,&WorkflowWindow::historyForward);
+    toolbar->addStretch();auto* expand=button(QStringLiteral("全部展开"),"expandWorkflow",toolbar);auto* collapse=button(QStringLiteral("全部折叠"),"collapseWorkflow",toolbar);layout->addLayout(toolbar);
+    auto* split=new QSplitter;layout->addWidget(split,1);
+    auto* toolbox=new QWidget;auto* tools=new QVBoxLayout(toolbox);tools->setContentsMargins(0,0,5,0);tools->addWidget(new QLabel(QStringLiteral("模块工具箱")));
+    moduleSearch_=new QLineEdit;moduleSearch_->setObjectName("moduleSearch");moduleSearch_->setPlaceholderText(QStringLiteral("搜索模块…"));moduleSearch_->setClearButtonEnabled(true);tools->addWidget(moduleSearch_);
+    category_=new QComboBox;category_->setObjectName("moduleCategory");category_->addItem(QStringLiteral("全部模块"),QString());
+    for(const auto& category:{QStringLiteral("常用模块"),QStringLiteral("程序流控制"),QStringLiteral("计算与变量"),QStringLiteral("文本与剪贴板"),QStringLiteral("文件操作")})category_->addItem(category,category);tools->addWidget(category_);
+    modules_=new ModuleList;modules_->setObjectName("moduleList");modules_->setDragEnabled(true);tools->addWidget(modules_,1);
+    auto* toolHint=new QLabel(QStringLiteral("双击添加；拖动到分支中插入。"));toolHint->setWordWrap(true);tools->addWidget(toolHint);
+    auto* tabs=new QTabWidget;tabs->setObjectName("workflowToolTabs");tabs->addTab(toolbox,QStringLiteral("模块"));
+    auto* subprogramPane=new QWidget;auto* subprogramLayout=new QVBoxLayout(subprogramPane);subprogramLayout->setContentsMargins(4,5,4,0);
+    subprogramLayout->addWidget(new QLabel(QStringLiteral("动作内子程序")));
+    subprogramSearch_=new QLineEdit;subprogramSearch_->setObjectName("workflowSubprogramSearch");subprogramSearch_->setPlaceholderText(QStringLiteral("筛选子程序…"));subprogramSearch_->setClearButtonEnabled(true);subprogramLayout->addWidget(subprogramSearch_);
+    subprogramCount_=new QLabel;subprogramCount_->setObjectName("workflowSubprogramCount");subprogramLayout->addWidget(subprogramCount_);
+    subprograms_=new SubprogramList;subprograms_->setObjectName("workflowSubprogramList");subprograms_->setEditTriggers(QAbstractItemView::NoEditTriggers);subprograms_->setDragEnabled(true);subprograms_->setContextMenuPolicy(Qt::CustomContextMenu);subprogramLayout->addWidget(subprograms_,1);
+    auto* subprogramTools=new QHBoxLayout;auto* openSub=button(QStringLiteral("编辑"),"openListedSubprogram",subprogramTools);
+    auto* createSub=button(QStringLiteral("创建"),"createListedSubprogram",subprogramTools);subprogramLayout->addLayout(subprogramTools);
+    auto* subprogramFiles=new QHBoxLayout;auto* importSub=button(QStringLiteral("导入…"),"importListedSubprogram",subprogramFiles);
+    auto* cleanSub=button(QStringLiteral("清理…"),"cleanListedSubprogram",subprogramFiles);subprogramLayout->addLayout(subprogramFiles);
+    auto* subprogramHint=new QLabel(QStringLiteral("拖入步骤添加调用；双击编辑；右键管理。"));subprogramHint->setWordWrap(true);subprogramLayout->addWidget(subprogramHint);
+    tabs->addTab(subprogramPane,QStringLiteral("子程序"));split->addWidget(tabs);
+    connect(subprogramSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshSubprograms);
+    connect(subprograms_,&QListWidget::itemDoubleClicked,this,[this]{openListedSubprogram();});
+    connect(openSub,&QPushButton::clicked,this,&WorkflowWindow::openListedSubprogram);
+    connect(createSub,&QPushButton::clicked,this,&WorkflowWindow::addSubprogram);
+    connect(importSub,&QPushButton::clicked,this,&WorkflowWindow::importSubprogram);
+    connect(cleanSub,&QPushButton::clicked,this,&WorkflowWindow::cleanSubprograms);
+    connect(subprograms_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        const auto* item=subprograms_->itemAt(point);subprograms_->setCurrentRow(item?subprograms_->row(item):-1);
+        showSubprogramMenu(item?item->data(Qt::UserRole).toString():QString(),subprograms_->viewport()->mapToGlobal(point));
+    });
+    auto* middle=new QWidget;auto* center=new QVBoxLayout(middle);center->setContentsMargins(0,0,0,0);
+    auto* scopeBar=new QHBoxLayout;scope_=new QComboBox;scope_->setObjectName("workflowScope");scopeBar->addWidget(scope_,1);
+    auto* addSub=button(QStringLiteral("＋ 子程序"),"addSubprogram",scopeBar);
+    auto* subMenu=button(QStringLiteral("⋯"),"workflowSubprogramMenu",scopeBar);subMenu->setToolTip(QStringLiteral("子程序操作"));
+    connect(subMenu,&QPushButton::clicked,this,[this]{showSubprogramMenu();});
+    scope_->setContextMenuPolicy(Qt::CustomContextMenu);connect(scope_,&QWidget::customContextMenuRequested,this,[this]{showSubprogramMenu();});center->addLayout(scopeBar);
+    auto* tree=new StepTree;tree_=tree;tree_->setObjectName("workflowTree");tree_->setHeaderLabels({QStringLiteral("动作步骤"),QStringLiteral("输入 / 说明")});tree_->setColumnWidth(0,210);tree_->setDragEnabled(true);tree_->setAcceptDrops(true);tree_->setDropIndicatorShown(true);tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);center->addWidget(tree_,1);
+    auto* stepTools=new QHBoxLayout;
+    connect(button(QStringLiteral("编辑"),"editWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::editStep);
+    connect(button(QStringLiteral("删除"),"deleteWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::deleteStep);
+    connect(button(QStringLiteral("↑"),"workflowUp",stepTools),&QPushButton::clicked,this,[this]{moveStep(-1);});
+    connect(button(QStringLiteral("↓"),"workflowDown",stepTools),&QPushButton::clicked,this,[this]{moveStep(1);});
+    connect(button(QStringLiteral("复制"),"copyWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::copyStep);
+    connect(button(QStringLiteral("粘贴"),"pasteWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::pasteStep);center->addLayout(stepTools);split->addWidget(middle);
+    auto* right=new QWidget;auto* side=new QVBoxLayout(right);side->setContentsMargins(5,0,0,0);side->addWidget(new QLabel(QStringLiteral("动作外观")));
+    auto* form=new QFormLayout;title_=new QLineEdit;title_->setObjectName("workflowTitle");icon_=new IconEditor("workflow");description_=new QLineEdit;description_->setObjectName("workflowDescription");
+    form->addRow(QStringLiteral("名称"),title_);form->addRow(QStringLiteral("图标"),icon_);form->addRow(QStringLiteral("说明"),description_);
+    auto* hotkeyRow=new QWidget;auto* hotkeyLayout=new QHBoxLayout(hotkeyRow);hotkeyLayout->setContentsMargins(0,0,0,0);
+    actionHotkey_=new QLineEdit;actionHotkey_->setObjectName("workflowHotkey");actionHotkey_->setMaxLength(128);actionHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+F8；留空取消"));hotkeyLayout->addWidget(actionHotkey_);
+    applyActionHotkey_=button(QStringLiteral("应用"),"applyWorkflowHotkey",hotkeyLayout);form->addRow(QStringLiteral("快捷键"),hotkeyRow);side->addLayout(form);
+    connect(applyActionHotkey_,&QPushButton::clicked,this,[this]{
+        auto* a=action();if(loading_||busy_||!a)return;QString value=actionHotkey_->text().trimmed(),error;HotkeySpec spec;
+        if(!value.isEmpty()){if(!parseHotkey(value,spec,error)){statusBar()->showMessage(error);return;}value=spec.text;}
+        actionHotkey_->setText(value);if(a->hotkey==value)return;a->hotkey=value;commit();
+    });
+    auto* varsBar=new QHBoxLayout;varsBar->addWidget(new QLabel(QStringLiteral("变量")));varsBar->addStretch();
+    auto* addVariable=new VariableCopyButton(QStringLiteral("＋"));addVariable_=addVariable;addVariable->setObjectName("addVariable");addVariable->setAcceptDrops(true);addVariable->setToolTip(QStringLiteral("创建变量；拖入变量创建类似变量"));varsBar->addWidget(addVariable);
+    auto* editVariableButton=button(QStringLiteral("编辑"),"editVariable",varsBar);auto* deleteVariable=button(QStringLiteral("删除"),"deleteVariable",varsBar);side->addLayout(varsBar);
+    variableSearch_=new QLineEdit;variableSearch_->setObjectName("workflowVariableSearch");variableSearch_->setPlaceholderText(QStringLiteral("筛选变量名称或说明…"));variableSearch_->setClearButtonEnabled(true);variableSearch_->hide();side->addWidget(variableSearch_);
+    auto* variableTools=new QHBoxLayout;sortVariables_=button(QStringLiteral("按名称排序"),"workflowSortVariables",variableTools);cleanVariables_=button(QStringLiteral("清理未使用"),"workflowCleanVariables",variableTools);variableTools->addStretch();side->addLayout(variableTools);
+    variables_=new VariableTable;variables_->setObjectName("workflowVariables");variables_->setColumnCount(3);variables_->setHorizontalHeaderLabels({QStringLiteral("变量"),QStringLiteral("类型"),QStringLiteral("当前值 / 默认值")});variables_->horizontalHeader()->setStretchLastSection(true);variables_->setColumnWidth(0,80);variables_->setColumnWidth(1,55);variables_->setSelectionBehavior(QAbstractItemView::SelectRows);variables_->setSelectionMode(QAbstractItemView::SingleSelection);variables_->setEditTriggers(QAbstractItemView::NoEditTriggers);variables_->setDragDropMode(QAbstractItemView::DragOnly);variables_->setDragEnabled(true);variables_->setToolTip(QStringLiteral("拖入步骤创建赋值；按 Ctrl 拖入列表变量创建“每个”循环。"));side->addWidget(variables_,1);
+    variables_->setDragDropMode(QAbstractItemView::DragDrop);variables_->setAcceptDrops(true);variables_->setDropIndicatorShown(true);
+    connect(variableSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::filterVariables);connect(sortVariables_,&QPushButton::clicked,this,&WorkflowWindow::sortVariables);
+    connect(cleanVariables_,&QPushButton::clicked,this,&WorkflowWindow::cleanVariables);
+    addVariable->receive=[this](const QMimeData* mime,bool create){
+        const auto* a=action();const auto* vars=activeVariables();if(busy_||!a||!vars||!mime->hasFormat(VariableMime))return false;
+        const auto bytes=mime->data(VariableMime);if(bytes.size()>4096)return false;const auto value=QJsonDocument::fromJson(bytes).object();
+        if(!value.value("actionId").isString()||!value.value("scope").isString()||!value.value("name").isString()||
+            value.value("actionId").toString()!=a->id||value.value("scope").toString()!=scope_->currentData().toString())return false;
+        const auto name=value.value("name").toString();
+        for(const auto& variable:*vars)if(!name.isEmpty()&&variable.name==name){
+            if(create)QTimer::singleShot(0,this,[this,id=a->id,scope=scope_->currentData().toString(),name]{
+                if(action()&&action()->id==id&&scope_->currentData().toString()==scope)duplicateVariable(name);
+            });return true;
+        }return false;
+    };
+    static_cast<VariableTable*>(variables_)->moveVariable=[this](const QString& name,const QString& target,bool before){
+        if(busy_)return false;auto* vars=activeVariables();if(!vars)return false;
+        int from=-1,to=static_cast<int>(vars->size());
+        for(int i=0;i<vars->size();++i){if((*vars)[i].name==name)from=i;if(!target.isEmpty()&&(*vars)[i].name==target)to=i+(before?0:1);}
+        if(from<0)return false;if(to>from)--to;
+        if(to!=from){vars->move(from,to);refreshVariables();variables_->selectRow(to);commit();}return true;
+    };
+    variables_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(variables_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        if(auto* item=variables_->itemAt(point))variables_->setCurrentCell(item->row(),0);else return;
+        QMenu menu(this);menu.addAction(QStringLiteral("高亮使用此变量的步骤"),this,&WorkflowWindow::highlightVariable);
+        menu.addAction(QStringLiteral("清除高亮"),this,&WorkflowWindow::clearHighlights);menu.exec(variables_->viewport()->mapToGlobal(point));
+    });
+    auto* variableHighlight=new QShortcut(QKeySequence("H"),variables_);variableHighlight->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(variableHighlight,&QShortcut::activated,this,&WorkflowWindow::highlightVariable);
+    debugStatus_=new QLabel(QStringLiteral("准备就绪"));debugStatus_->setWordWrap(true);debugStatus_->setObjectName("workflowDebugStatus");side->addWidget(debugStatus_);split->addWidget(right);split->setSizes({225,660,310});
+    tree->insert=[this](QVector<Step> steps,QTreeWidgetItem* target,bool before){insertSteps(steps,target,before);};
+    tree->acceptsSubprogram=[this](const QString& id,const QString& name){const auto* a=action();return !busy_&&a&&a->id==id&&std::any_of(a->subprograms.cbegin(),a->subprograms.cend(),[&](const auto& sub){return sub.name==name;});};
+    tree->createVariableStep=[this](const QString& id,const QString& scope,const QString& name,bool loop,Step& step){
+        const auto* a=action();const auto* vars=activeVariables();if(busy_||!a||a->id!=id||scope!=scope_->currentData().toString()||!vars)return false;
+        for(const auto& variable:*vars)if(variable.name==name){
+            step=Step{};
+            if(loop&&variable.type==VariableType::List){step.type=StepType::Each;step.value='{'+name+'}';}
+            else {step.type=StepType::Assign;step.output=name;}
+            return true;
+        }return false;
+    };
+    tree->altClick=[this](QTreeWidgetItem* item){tree_->clearSelection();tree_->setCurrentItem(item);toggleSteps();};
+    tree->adjustDelay=[this](QTreeWidgetItem* item,int ticks,bool coarse){adjustDelay(item,ticks,coarse);};
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tree_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        if(busy_)return;auto* item=tree_->itemAt(point);if(!item){tree_->clearSelection();tree_->setCurrentItem(nullptr);}else if(!item->isSelected())tree_->setCurrentItem(item);else tree_->setCurrentItem(item,0,QItemSelectionModel::NoUpdate);
+        QMenu menu(this);const bool selected=!selectedRoots(tree_).isEmpty();
+        menu.addAction(QStringLiteral("编辑"),this,&WorkflowWindow::editStep)->setEnabled(selected);
+        menu.addAction(QStringLiteral("剪切"),this,&WorkflowWindow::cutSteps)->setEnabled(selected);
+        menu.addAction(QStringLiteral("复制"),this,&WorkflowWindow::copyStep)->setEnabled(selected);
+        menu.addAction(QStringLiteral("运行选中步骤"),this,[this]{runSelected(QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier),QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("调试选中步骤"),this,[this]{runSelected(true,QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("高亮相同模块"),this,&WorkflowWindow::highlightModule)->setEnabled(selected);
+        menu.addAction(QStringLiteral("清除高亮"),this,&WorkflowWindow::clearHighlights);
+        menu.addAction(QStringLiteral("在后面粘贴"),this,&WorkflowWindow::pasteStep)->setEnabled(!clipboardSteps().isEmpty());
+        menu.addAction(QStringLiteral("在前面粘贴"),this,&WorkflowWindow::pasteBefore)->setEnabled(!clipboardSteps().isEmpty());
+        menu.addSeparator();menu.addAction(QStringLiteral("停用 / 启用"),this,&WorkflowWindow::toggleSteps)->setEnabled(selected);
+        auto* group=menu.addMenu(QStringLiteral("放入…"));group->setEnabled(selected);
+        for(const auto type:{StepType::Group,StepType::If,StepType::Repeat})group->addAction(stepTypeLabel(type),this,[this,type]{groupSteps(type);});
+        menu.addAction(QStringLiteral("解散步骤组"),this,&WorkflowWindow::ungroupSteps)->setEnabled(selected);
+        menu.addAction(QStringLiteral("展开"),this,[this]{expandSelected(true);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("折叠"),this,[this]{expandSelected(false);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("插入等待时间"),this,&WorkflowWindow::insertWaits);
+        menu.addSeparator();menu.addAction(QStringLiteral("删除"),this,&WorkflowWindow::deleteStep)->setEnabled(selected);
+        menu.exec(tree_->viewport()->mapToGlobal(point));
+    });
+    connect(moduleSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshModules);connect(category_,&QComboBox::currentIndexChanged,this,&WorkflowWindow::refreshModules);
+    connect(modules_,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem* item){for(auto type:stepTypes())if(stepTypeKey(type)==item->data(Qt::UserRole).toString()){addModule(type);return;}});
+    connect(tree_,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem* item){if(!item->data(0,BranchRole).isValid())editStep();});
+    connect(tree_,&QTreeWidget::itemChanged,this,[this]{if(!loading_){readTree();commit();}});
+    connect(scope_,&QComboBox::currentIndexChanged,this,[this]{if(!loading_){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();variableSearch_->clear();runtimeValues_.clear();refreshTree();refreshVariables();refreshSubprograms();
+        for(int row=0;row<subprograms_->count();++row)if(subprograms_->item(row)->data(Qt::UserRole)==scope_->currentData()){subprograms_->setCurrentRow(row);break;}}});
+    connect(addSub,&QPushButton::clicked,this,&WorkflowWindow::addSubprogram);
+    connect(addVariable,&QPushButton::clicked,this,[this]{editVariable(true);});connect(editVariableButton,&QPushButton::clicked,this,[this]{editVariable(false);});
+    connect(variables_,&QTableWidget::cellDoubleClicked,this,[this]{editVariable(false);});
+    connect(deleteVariable,&QPushButton::clicked,this,[this]{if(busy_)return;if(auto* vars=activeVariables()){const int row=variables_->currentRow();if(row>=0&&row<vars->size()){vars->removeAt(row);refreshVariables();commit();}}});
+    const auto metadata=[this]{if(!loading_&&!busy_)if(auto* a=action()){a->title=title_->text();a->icon=icon_->symbol();a->iconFile=icon_->file();a->description=description_->text();commit();}};
+    connect(title_,&QLineEdit::textEdited,this,metadata);connect(icon_,&IconEditor::changed,this,metadata);connect(description_,&QLineEdit::textEdited,this,metadata);
+    preparationTimer_.setSingleShot(true);preparationTimer_.setTimerType(Qt::PreciseTimer);
+    connect(run_,&QPushButton::clicked,this,[this]{const auto modifiers=QApplication::keyboardModifiers();prepareRun(modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::ControlModifier)?0:3000);});
+    run_->setToolTip(QStringLiteral("运行：最小化并等待 3 秒；Shift：调试；Ctrl：立即执行"));
+    debug_->setToolTip(QStringLiteral("立即调试（F6）；F5 最小化并等待 2 秒"));
+    connect(debug_,&QPushButton::clicked,this,[this]{prepareRun(true,0);});
+    run_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(run_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        if(busy_)return;if(QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)){prepareRun(true,0);return;}
+        QMenu menu(this);const bool selected=!selectedRoots(tree_).isEmpty();
+        menu.addAction(QStringLiteral("立即运行"),this,[this]{prepareRun(false,0);})->setEnabled(action()!=nullptr);
+        menu.addAction(QStringLiteral("立即调试"),this,[this]{prepareRun(true,0);})->setEnabled(action()!=nullptr);
+        menu.addAction(QStringLiteral("延迟 3 秒运行"),this,[this]{prepareRun(false,3000);})->setEnabled(action()!=nullptr);
+        menu.addAction(QStringLiteral("延迟 3 秒调试"),this,[this]{prepareRun(true,3000);})->setEnabled(action()!=nullptr);
+        auto* autoDebug=menu.addAction(QStringLiteral("自动调试"),this,[this]{emit autoDebugRequested(actionId_);});
+        autoDebug->setCheckable(true);autoDebug->setChecked(autoDebugActionId_==actionId_&&!actionId_.isEmpty());autoDebug->setEnabled(action()!=nullptr);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("运行选中步骤"),this,[this]{runSelected(QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier),QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
+        menu.addAction(QStringLiteral("调试选中步骤"),this,[this]{runSelected(true,QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)?3000:0);})->setEnabled(selected);
+        menu.exec(run_->mapToGlobal(point));
+    });
+    connect(resume_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);emit continueRequested();});connect(step_,&QPushButton::clicked,this,[this]{resume_->setEnabled(false);step_->setEnabled(false);emit stepRequested();});connect(stop_,&QPushButton::clicked,this,&WorkflowWindow::stopRun);
+    connect(expand,&QPushButton::clicked,tree_,&QTreeWidget::expandAll);connect(collapse,&QPushButton::clicked,tree_,&QTreeWidget::collapseAll);
+    auto* search=new QShortcut(QKeySequence::Find,this);connect(search,&QShortcut::activated,this,[this,tabs]{tabs->setCurrentIndex(0);moduleSearch_->setFocus();});
+    for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){auto* subprogramOpen=new QShortcut(QKeySequence(key),subprograms_);subprogramOpen->setContext(Qt::WidgetWithChildrenShortcut);connect(subprogramOpen,&QShortcut::activated,this,&WorkflowWindow::openListedSubprogram);}
+    auto* save=new QShortcut(QKeySequence::Save,this);connect(save,&QShortcut::activated,this,&WorkflowWindow::commit);
+    auto* remove=new QShortcut(QKeySequence::Delete,tree_);remove->setContext(Qt::WidgetWithChildrenShortcut);connect(remove,&QShortcut::activated,this,&WorkflowWindow::deleteStep);
+    const auto shortcut=[this](const QKeySequence& keys,const std::function<void()>& callback){auto* action=new QShortcut(keys,tree_);action->setContext(Qt::WidgetWithChildrenShortcut);connect(action,&QShortcut::activated,this,callback);};
+    shortcut(QKeySequence::Copy,[this]{copyStep();});shortcut(QKeySequence::Cut,[this]{cutSteps();});shortcut(QKeySequence::Paste,[this]{pasteStep();});
+    shortcut(QKeySequence("Ctrl+G"),[this]{groupSteps(StepType::Group);});shortcut(QKeySequence("Ctrl+Shift+G"),[this]{ungroupSteps();});
+    shortcut(QKeySequence("Ctrl+I"),[this]{groupSteps(StepType::If);});shortcut(QKeySequence("Ctrl+R"),[this]{groupSteps(StepType::Repeat);});
+    shortcut(QKeySequence("Alt+Up"),[this]{moveStep(-1);});shortcut(QKeySequence("Alt+Down"),[this]{moveStep(1);});
+    shortcut(QKeySequence("T"),[this]{toggleSteps();});shortcut(QKeySequence("E"),[this]{editStep();});
+    shortcut(QKeySequence("H"),[this]{highlightModule();});
+    shortcut(QKeySequence("D"),[this]{deleteStep();});shortcut(QKeySequence("F2"),[this]{openSelected();});
+    shortcut(QKeySequence("R"),[this]{runSelected(false);});shortcut(QKeySequence("Shift+R"),[this]{runSelected(true);});
+    shortcut(QKeySequence("/"),[this]{if(busy_)return;insertSteps({Step{StepType::Comment,{},{},{}}},tree_->currentItem(),true);editStep();});
+    auto* debugKey=new QShortcut(QKeySequence("F6"),this);connect(debugKey,&QShortcut::activated,this,[this]{if(!busy_&&action())emit runRequested(actionId_,true);});
+    auto* delayedDebugKey=new QShortcut(QKeySequence("F5"),this);connect(delayedDebugKey,&QShortcut::activated,this,[this]{prepareRun(true,2000);});
+    auto* delayedRunKey=new QShortcut(QKeySequence("Ctrl+F5"),this);connect(delayedRunKey,&QShortcut::activated,this,[this]{prepareRun(false,2000);});
+    auto* runKey=new QShortcut(QKeySequence("Ctrl+F6"),this);connect(runKey,&QShortcut::activated,this,[this]{if(!busy_&&action())emit runRequested(actionId_,false);});
+    auto* undoKey=new QShortcut(QKeySequence::Undo,this);connect(undoKey,&QShortcut::activated,this,&WorkflowWindow::historyBack);
+    auto* redoKey=new QShortcut(QKeySequence::Redo,this);connect(redoKey,&QShortcut::activated,this,&WorkflowWindow::historyForward);
+    refreshModules();setBusy(false);
+}
+Action* WorkflowWindow::action(){for(auto& a:document_.actions)if(a.id==actionId_)return &a;return nullptr;}
+QVector<Step>* WorkflowWindow::activeSteps(){auto* a=action();if(!a)return nullptr;const auto scope=scope_->currentData().toString();if(scope.isEmpty())return &a->steps;for(auto& sub:a->subprograms)if(sub.name==scope)return &sub.steps;return nullptr;}
+QVector<Variable>* WorkflowWindow::activeVariables(){auto* a=action();if(!a)return nullptr;const auto scope=scope_->currentData().toString();if(scope.isEmpty())return &a->variables;for(auto& sub:a->subprograms)if(sub.name==scope)return &sub.variables;return nullptr;}
+void WorkflowWindow::setDocument(const Document& document,const QString& id){
+    const bool changedAction=!id.isEmpty()&&actionId_!=id;
+    if(preparingRun_&&(changedAction||!(document==document_)))stopRun();
+    if(changedAction||!(document==document_)){undoHistory_.clear();redoHistory_.clear();}
+    document_=document;committed_=document;
+    if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);}refresh();updateHistoryButtons();
+}
+void WorkflowWindow::refresh()
+{
+    loading_=true;const auto selected=scope_->currentData().toString();scope_->clear();scope_->addItem(QStringLiteral("主程序"),QString());
+    if(const auto* a=action()){title_->setText(a->title);icon_->setIcon(a->icon,a->iconFile);QString program;for(const auto& step:a->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);description_->setText(a->description);for(const auto& sub:a->subprograms)scope_->addItem(sub.name,sub.name);}
+    actionHotkey_->setText(action()?action()->hotkey:QString());
+    scope_->setCurrentIndex(std::max(0,scope_->findData(selected)));loading_=false;refreshSubprograms();refreshTree();refreshVariables();
+}
+void WorkflowWindow::refreshSubprograms()
+{
+    const auto selected=subprograms_->currentItem()?subprograms_->currentItem()->data(Qt::UserRole).toString():QString();
+    const QSignalBlocker blocker(subprograms_);subprograms_->clear();const auto* a=action();
+    static_cast<SubprogramList*>(subprograms_)->actionId=a?a->id:QString();
+    const auto query=subprogramSearch_->text().trimmed();int total=0,shown=0;
+    if(a)for(const auto& sub:a->subprograms){++total;if(!sub.name.contains(query,Qt::CaseInsensitive))continue;
+        auto* item=new QListWidgetItem(sub.name,subprograms_);item->setData(Qt::UserRole,sub.name);
+        item->setToolTip(QStringLiteral("%1 个顶层步骤 · %2 个变量").arg(sub.steps.size()).arg(sub.variables.size()));
+        if(sub.name==scope_->currentData().toString()){auto font=item->font();font.setBold(true);item->setFont(font);}
+        if(sub.name==selected)subprograms_->setCurrentItem(item);++shown;
+    }
+    if(!subprograms_->currentItem())for(int row=0;row<subprograms_->count();++row)
+        if(subprograms_->item(row)->data(Qt::UserRole)==scope_->currentData()){subprograms_->setCurrentRow(row);break;}
+    subprogramCount_->setText(QStringLiteral("显示 %1 / %2 个子程序").arg(shown).arg(total));
+    if(!highlightedSubprogram_.isEmpty()&&(!a||std::none_of(a->subprograms.cbegin(),a->subprograms.cend(),[this](const auto& sub){return sub.name==highlightedSubprogram_;})))highlightedSubprogram_.clear();
+}
+void WorkflowWindow::openListedSubprogram()
+{
+    const auto* item=subprograms_->currentItem();if(!item)return;const int index=scope_->findData(item->data(Qt::UserRole));
+    if(index>0){scope_->setCurrentIndex(index);tree_->setFocus();}
+}
+void WorkflowWindow::refreshModules()
+{
+    modules_->clear();const auto query=moduleSearch_->text().trimmed();const auto category=category_->currentData().toString();
+    for(auto type:stepTypes())if((category.isEmpty()||stepTypeCategory(type)==category)&&(stepTypeLabel(type)+stepTypeKey(type)).contains(query,Qt::CaseInsensitive)){
+        auto* item=new QListWidgetItem(stepTypeLabel(type),modules_);item->setData(Qt::UserRole,stepTypeKey(type));item->setToolTip(stepTypeCategory(type)+" · "+stepTypeLabel(type));
+    }
+}
+void WorkflowWindow::refreshTree(){loading_=true;tree_->clear();if(const auto* steps=activeSteps())appendItems(tree_->invisibleRootItem(),*steps);tree_->expandAll();loading_=false;updateHighlights();}
+void WorkflowWindow::readTree(){if(auto* steps=activeSteps())*steps=readItems(tree_->invisibleRootItem());updateHighlights();}
+void WorkflowWindow::insertStep(Step step,QTreeWidgetItem* target)
+{insertSteps({step},target);}
+void WorkflowWindow::insertSteps(const QVector<Step>& steps,QTreeWidgetItem* target,bool before)
+{
+    if(busy_||!action())return;loading_=true;auto* parent=tree_->invisibleRootItem();int index=parent->childCount();
+    if(target){if(target->data(0,BranchRole).isValid()){parent=target;index=before?0:parent->childCount();}else{parent=target->parent()?target->parent():tree_->invisibleRootItem();index=parent->indexOfChild(target)+(before?0:1);}}
+    tree_->clearSelection();QTreeWidgetItem* first=nullptr;for(const auto& step:steps){auto* temporary=new QTreeWidgetItem;appendItems(temporary,{step});auto* inserted=temporary->takeChild(0);delete temporary;parent->insertChild(index++,inserted);inserted->setSelected(true);if(!first)first=inserted;}
+    if(first)tree_->setCurrentItem(first,0,QItemSelectionModel::NoUpdate);
+    tree_->expandAll();loading_=false;readTree();commit();
+}
+void WorkflowWindow::addModule(StepType type,bool edit)
+{
+    Step step;step.type=type;if(type==StepType::If)step.value="true";if(type==StepType::Repeat)step.value="3";if(type==StepType::RunScript)step.arguments="powershell";
+    insertStep(step,tree_->currentItem());if(edit)editStep();
+}
+void WorkflowWindow::editStep()
+{
+    if(busy_)return;auto* item=tree_->currentItem();auto* a=action();if(!item||!a||item->data(0,BranchRole).isValid())return;
+    auto scoped=*a;if(const auto* vars=activeVariables())scoped.variables=*vars;
+    StepDialog dialog(itemStep(item),scoped,document_,this);if(dialog.exec()!=QDialog::Accepted)return;
+    loading_=true;item->setData(0,StepRole,QVariant::fromValue(dialog.result));item->setCheckState(0,dialog.result.enabled?Qt::Checked:Qt::Unchecked);loading_=false;readTree();refreshTree();commit();
+}
+void WorkflowWindow::deleteStep()
+{
+    if(busy_)return;const auto items=selectedRoots(tree_);if(items.isEmpty())return;
+    loading_=true;for(auto* item:items)delete item;loading_=false;readTree();commit();
+}
+void WorkflowWindow::moveStep(int delta)
+{
+    if(busy_)return;auto items=selectedRoots(tree_);if(items.isEmpty())return;auto* current=tree_->currentItem();
+    if(delta>0)std::reverse(items.begin(),items.end());loading_=true;
+    for(auto* item:items){auto* parent=item->parent()?item->parent():tree_->invisibleRootItem();const int index=parent->indexOfChild(item),next=index+delta;
+        if(next<0||next>=parent->childCount()||items.contains(parent->child(next)))continue;
+        parent->takeChild(index);parent->insertChild(next,item);
+    }
+    tree_->clearSelection();for(auto* item:items)item->setSelected(true);if(current)tree_->setCurrentItem(current,0,QItemSelectionModel::NoUpdate);
+    loading_=false;readTree();commit();
+}
+void WorkflowWindow::copyStep()
+{
+    QVector<Step> steps;for(auto* item:selectedRoots(tree_))steps.append(itemStep(item));if(steps.isEmpty())return;
+    auto* mime=new QMimeData;const auto bytes=QJsonDocument(serializeSteps(steps)).toJson(QJsonDocument::Indented);
+    mime->setData(WorkflowMime,bytes);mime->setText(QString::fromUtf8(bytes));QApplication::clipboard()->setMimeData(mime);
+}
+void WorkflowWindow::cutSteps(){if(busy_||selectedRoots(tree_).isEmpty())return;copyStep();deleteStep();}
+void WorkflowWindow::pasteStep(){const auto steps=clipboardSteps();if(!steps.isEmpty())insertSteps(steps,tree_->currentItem());}
+void WorkflowWindow::pasteBefore(){const auto steps=clipboardSteps();if(!steps.isEmpty())insertSteps(steps,tree_->currentItem(),true);}
+void WorkflowWindow::toggleSteps()
+{
+    if(busy_)return;const auto items=selectedRoots(tree_);if(items.isEmpty())return;
+    const bool enable=std::none_of(items.cbegin(),items.cend(),[](auto* item){return item->checkState(0)==Qt::Checked;});
+    loading_=true;for(auto* item:items){item->setCheckState(0,enable?Qt::Checked:Qt::Unchecked);
+        for(int column=0;column<2;++column)item->setForeground(column,enable?QBrush():QBrush(QColor("#9299a3")));}
+    loading_=false;readTree();commit();
+}
+void WorkflowWindow::groupSteps(StepType type)
+{
+    if(busy_||(type!=StepType::Group&&type!=StepType::If&&type!=StepType::Repeat))return;
+    const auto items=selectedRoots(tree_);if(items.isEmpty())return;auto* parent=items.first()->parent()?items.first()->parent():tree_->invisibleRootItem();
+    const int index=parent->indexOfChild(items.first());
+    for(int i=0;i<items.size();++i)if(parent->indexOfChild(items[i])!=index+i){statusBar()->showMessage(QStringLiteral("请选择同一分支内连续的步骤。"));return;}
+    Step group;group.type=type;if(type==StepType::If)group.value="true";if(type==StepType::Repeat)group.value="3";
+    for(auto* item:items)group.children.append(itemStep(item));loading_=true;
+    for(auto* item:items)delete item;auto* temporary=new QTreeWidgetItem;appendItems(temporary,{group});auto* inserted=temporary->takeChild(0);delete temporary;
+    parent->insertChild(index,inserted);tree_->clearSelection();tree_->setCurrentItem(inserted);tree_->expandAll();loading_=false;readTree();commit();
+}
+void WorkflowWindow::ungroupSteps()
+{
+    if(busy_)return;const auto items=selectedRoots(tree_);loading_=true;QVector<QTreeWidgetItem*> unwrapped;
+    for(auto* item:items){auto group=itemStep(item);if(group.type!=StepType::Group)continue;
+        auto* parent=item->parent()?item->parent():tree_->invisibleRootItem();int index=parent->indexOfChild(item);delete item;
+        if(!group.enabled)for(auto& step:group.children)step.enabled=false;
+        auto* temporary=new QTreeWidgetItem;appendItems(temporary,group.children);
+        while(temporary->childCount()){auto* child=temporary->takeChild(0);parent->insertChild(index++,child);unwrapped.append(child);}delete temporary;
+    }
+    tree_->clearSelection();for(auto* item:unwrapped)item->setSelected(true);if(!unwrapped.isEmpty())tree_->setCurrentItem(unwrapped.first(),0,QItemSelectionModel::NoUpdate);
+    tree_->expandAll();loading_=false;readTree();commit();
+}
+void WorkflowWindow::historyBack()
+{
+    if(busy_||undoHistory_.isEmpty())return;redoHistory_.append(committed_);document_=undoHistory_.takeLast();committed_=document_;
+    runtimeValues_.clear();refresh();updateHistoryButtons();emit documentEdited(document_);
+}
+void WorkflowWindow::runSelected(bool debug,int delayMs)
+{
+    if(busy_||!action())return;QVector<Step> steps;for(auto* item:selectedRoots(tree_))steps.append(itemStep(item));
+    if(steps.isEmpty())return;
+    const auto scope=scope_->currentData().toString();const auto values=runtimeValues_;
+    if(delayMs==0){emit selectionRunRequested(actionId_,steps,scope,values,debug);return;}
+    beginRunPreparation(debug,delayMs,[this,id=actionId_,steps,scope,values,debug]{emit preparedSelectionRunRequested(id,steps,scope,values,debug);});
+}
+void WorkflowWindow::prepareRun(bool debug,int delayMs)
+{
+    if(busy_||!action())return;
+    if(delayMs==0){emit runRequested(actionId_,debug);return;}
+    beginRunPreparation(debug,delayMs,[this,id=actionId_,debug]{emit preparedRunRequested(id,debug);});
+}
+void WorkflowWindow::beginRunPreparation(bool debug,int delayMs,std::function<void()> request)
+{
+    if(busy_||!action())return;
+    const auto values=runtimeValues_;const auto scope=scope_->currentData().toString();
+    setBusy(true);setRuntimeValues(values,scope);preparingRun_=true;
+    debugStatus_->setText(QStringLiteral("等待 %1 秒后%2；可还原窗口点击停止取消").arg(delayMs/1000).arg(debug?QStringLiteral("调试"):QStringLiteral("运行")));
+    preparationTimer_.disconnect(this);
+    QElapsedTimer elapsed;elapsed.start();
+    connect(&preparationTimer_,&QTimer::timeout,this,[this,id=actionId_,request=std::move(request),elapsed,delayMs]{
+        if(!preparingRun_)return;
+        const auto remaining=delayMs-elapsed.elapsed();if(remaining>0){preparationTimer_.start(static_cast<int>(remaining));return;}
+        preparingRun_=false;setBusy(false);
+        if(id==actionId_&&action())request();
+    });
+    preparationTimer_.start(delayMs);showMinimized();
+}
+void WorkflowWindow::stopRun()
+{
+    if(preparingRun_){preparingRun_=false;preparationTimer_.stop();setBusy(false);debugStatus_->setText(QStringLiteral("已取消等待"));return;}
+    emit cancelRequested();
+}
+void WorkflowWindow::expandSelected(bool expand)
+{
+    std::function<void(QTreeWidgetItem*)> visit=[&](QTreeWidgetItem* item){item->setExpanded(expand);for(int i=0;i<item->childCount();++i)visit(item->child(i));};
+    for(auto* item:selectedRoots(tree_))visit(item);
+}
+void WorkflowWindow::openSelected()
+{
+    auto* item=tree_->currentItem();if(!item||item->data(0,BranchRole).isValid())return;const auto step=itemStep(item);
+    if(step.type==StepType::CallSubprogram){const int index=scope_->findData(step.value);if(index>=0)scope_->setCurrentIndex(index);}
+    else if(isContainer(step.type))item->setExpanded(!item->isExpanded());
+}
+void WorkflowWindow::insertWaits()
+{
+    if(busy_||!action())return;const auto items=selectedRoots(tree_);
+    if(items.size()<2){insertStep(Step{StepType::Wait,"500",{},{}},tree_->currentItem());return;}
+    loading_=true;
+    for(int i=0;i<items.size()-1;++i){auto* item=items[i];auto* parent=item->parent()?item->parent():tree_->invisibleRootItem();const int index=parent->indexOfChild(item)+1;
+        if(itemStep(item).type==StepType::Wait)continue;
+        if(index<parent->childCount()&&itemStep(parent->child(index)).type==StepType::Wait)continue;
+        // Only insert between selected steps that belong to this same branch.
+        if(std::none_of(items.cbegin()+i+1,items.cend(),[item](auto* next){return next->parent()==item->parent();}))continue;
+        auto* temporary=new QTreeWidgetItem;appendItems(temporary,{Step{StepType::Wait,"500",{},{}}});auto* wait=temporary->takeChild(0);delete temporary;parent->insertChild(index,wait);
+    }loading_=false;readTree();commit();
+}
+void WorkflowWindow::adjustDelay(QTreeWidgetItem* item,int ticks,bool coarse)
+{
+    if(busy_||!item||item->data(0,BranchRole).isValid())return;auto next=itemStep(item);
+    const bool wait=next.type==StepType::Wait;int initial=next.postDelayMs;
+    if(wait){bool ok=false;initial=next.value.toInt(&ok);
+        if(!ok||initial<0||initial>60000){statusBar()->showMessage(QStringLiteral("等待时间包含变量或表达式，请在参数窗口编辑。"));return;}}
+    const auto value=static_cast<int>(std::clamp<qint64>(static_cast<qint64>(initial)+static_cast<qint64>(ticks)*(coarse?500:50),0,60000));
+    if(value==initial)return;if(wait)next.value=QString::number(value);else next.postDelayMs=value;
+    {QSignalBlocker blocker(tree_);item->setData(0,StepRole,QVariant::fromValue(next));
+        const auto delay=next.postDelayMs?QStringLiteral("  · 后续延迟 %1 ms").arg(next.postDelayMs):QString();
+        if(wait)item->setToolTip(1,next.value);
+        const auto detail=wait?next.value:item->toolTip(1);item->setText(1,detail.simplified().left(140)+delay);}
+    readTree();commit();statusBar()->showMessage((wait?QStringLiteral("等待时间：%1 ms"):QStringLiteral("后续延迟：%1 ms")).arg(value));
+}
+void WorkflowWindow::historyForward()
+{
+    if(busy_||redoHistory_.isEmpty())return;undoHistory_.append(committed_);document_=redoHistory_.takeLast();committed_=document_;
+    runtimeValues_.clear();refresh();updateHistoryButtons();emit documentEdited(document_);
+}
+void WorkflowWindow::updateHistoryButtons(){undo_->setEnabled(!busy_&&!undoHistory_.isEmpty());redo_->setEnabled(!busy_&&!redoHistory_.isEmpty());}
+void WorkflowWindow::refreshVariables()
+{
+    const auto selected=variables_->currentRow()>=0&&variables_->item(variables_->currentRow(),0)?variables_->item(variables_->currentRow(),0)->data(Qt::UserRole).toString():QString();
+    auto* table=static_cast<VariableTable*>(variables_);table->actionId=action()?action()->id:QString();table->scope=scope_->currentData().toString();table->setDragEnabled(!busy_);
+    variables_->setRowCount(0);const auto* vars=activeVariables();addVariable_->setEnabled(!busy_&&vars);cleanVariables_->setEnabled(!busy_&&vars&&!vars->isEmpty());if(!vars){filterVariables();sortVariables_->setEnabled(false);return;}
+    for(const auto& variable:*vars){const int row=variables_->rowCount();variables_->insertRow(row);variables_->setItem(row,0,new QTableWidgetItem(variable.name));variables_->setItem(row,1,new QTableWidgetItem(variableTypeLabel(variable.type)));
+        variables_->item(row,0)->setData(Qt::UserRole,variable.name);
+        QStringList details;if(!variable.description.isEmpty())details.append(variable.description);if(variable.input)details.append(QStringLiteral("子程序输入参数"));if(variable.output)details.append(QStringLiteral("子程序输出参数"));if(variable.state)details.append(QStringLiteral("作为状态使用"));variables_->item(row,0)->setToolTip(details.join('\n'));
+        variables_->setItem(row,2,new QTableWidgetItem(runtimeValues_.contains(variable.name)?ExecutionContext::text(runtimeValues_.value(variable.name)):variable.initial));
+        for(int column=0;column<variables_->columnCount();++column)variables_->item(row,column)->setFlags(variables_->item(row,column)->flags()&~Qt::ItemIsEditable);}
+    for(int row=0;row<vars->size();++row)if((*vars)[row].name==selected){variables_->selectRow(row);break;}
+    filterVariables();sortVariables_->setEnabled(!busy_&&vars->size()>1);
+    if(!highlightedVariable_.isEmpty()&&std::none_of(vars->cbegin(),vars->cend(),[this](const auto& v){return v.name==highlightedVariable_;}))clearHighlights();
+}
+void WorkflowWindow::filterVariables()
+{
+    const auto* vars=activeVariables();const auto query=variableSearch_->text().trimmed();
+    variableSearch_->setVisible((vars&&vars->size()>10)||!query.isEmpty());
+    for(int row=0;row<variables_->rowCount();++row){
+        const auto* name=variables_->item(row,0);const bool match=name&&(name->text()+' '+name->toolTip()).contains(query,Qt::CaseInsensitive);
+        variables_->setRowHidden(row,!match);
+        if(!match&&variables_->currentRow()==row){variables_->clearSelection();variables_->setCurrentCell(-1,-1);}
+    }
+}
+void WorkflowWindow::sortVariables()
+{
+    if(busy_)return;auto* vars=activeVariables();if(!vars||vars->size()<2)return;const auto previous=*vars;
+    std::stable_sort(vars->begin(),vars->end(),[](const Variable& left,const Variable& right){return QString::compare(left.name,right.name,Qt::CaseInsensitive)<0;});
+    if(*vars==previous)return;refreshVariables();commit();
+}
+void WorkflowWindow::cleanVariables()
+{
+    if(busy_||!action())return;const auto id=action()->id;const auto scope=scope_->currentData().toString();const auto unused=unusedWorkflowVariables(*action(),scope);
+    if(unused.isEmpty()){statusBar()->showMessage(QStringLiteral("没有未使用的变量。"));return;}
+    QMessageBox confirm(QMessageBox::Question,QStringLiteral("清理未使用变量"),
+        QStringLiteral("移除当前程序中 %1 个未使用变量？可通过撤销恢复。").arg(unused.size()),QMessageBox::Yes|QMessageBox::No,this);
+    confirm.setObjectName("workflowCleanVariablesConfirm");confirm.setDetailedText(unused.join('\n'));confirm.setDefaultButton(QMessageBox::No);
+    if(confirm.exec()!=QMessageBox::Yes||busy_||!action()||action()->id!=id||scope_->currentData().toString()!=scope||unusedWorkflowVariables(*action(),scope)!=unused)return;
+    removeUnusedWorkflowVariables(*action(),scope);for(const auto& name:unused)runtimeValues_.remove(name);
+    refreshVariables();commit();
+}
+void WorkflowWindow::duplicateVariable(const QString& name)
+{
+    if(busy_)return;const auto* vars=activeVariables();if(!vars)return;
+    for(const auto& variable:*vars)if(variable.name==name){
+        auto copy=variable;const auto base=name.left(68)+QStringLiteral("_副本");copy.name=base;int suffix=2;
+        const auto exists=[&](const QString& candidate){for(const auto& value:*vars)if(value.name==candidate)return true;return false;};
+        while(exists(copy.name))copy.name=base+QString::number(suffix++);
+        editVariable(true,&copy);return;
+    }
+}
+void WorkflowWindow::highlightModule()
+{
+    auto* item=tree_->currentItem();if(!item||item->data(0,BranchRole).isValid())return;
+    const auto key=stepTypeKey(item->data(0,StepRole).value<Step>().type);
+    if(highlightedModule_==key&&highlightedVariable_.isEmpty()&&highlightedSubprogram_.isEmpty()){clearHighlights();return;}
+    highlightedModule_=key;highlightedVariable_.clear();highlightedSubprogram_.clear();updateHighlights();
+}
+void WorkflowWindow::highlightVariable()
+{
+    const auto* vars=activeVariables();const int row=variables_->currentRow();if(!vars||row<0||row>=vars->size())return;
+    const auto name=(*vars)[row].name;if(highlightedVariable_==name){clearHighlights();return;}
+    highlightedVariable_=name;highlightedModule_.clear();highlightedSubprogram_.clear();updateHighlights();
+}
+void WorkflowWindow::highlightSubprogram(const QString& name)
+{
+    if(name.isEmpty())return;if(highlightedSubprogram_==name){clearHighlights();return;}
+    highlightedSubprogram_=name;highlightedModule_.clear();highlightedVariable_.clear();updateHighlights();
+}
+void WorkflowWindow::clearHighlights(){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();updateHighlights();}
+void WorkflowWindow::updateHighlights()
+{
+    const QSignalBlocker blocker(tree_);int count=0;
+    std::function<void(QTreeWidgetItem*)> visit=[&](QTreeWidgetItem* item){
+        bool match=false;if(!item->data(0,BranchRole).isValid()){
+            const auto step=item->data(0,StepRole).value<Step>();
+            match=(!highlightedModule_.isEmpty()&&stepTypeKey(step.type)==highlightedModule_)||
+                (!highlightedVariable_.isEmpty()&&stepUsesVariable(step,highlightedVariable_))||
+                (!highlightedSubprogram_.isEmpty()&&step.type==StepType::CallSubprogram&&step.value==highlightedSubprogram_);
+            if(match)++count;
+        }
+        for(int column=0;column<tree_->columnCount();++column)item->setBackground(column,match?QBrush(QColor("#ffe7a0")):QBrush());
+        for(int i=0;i<item->childCount();++i)visit(item->child(i));
+    };
+    for(int i=0;i<tree_->topLevelItemCount();++i)visit(tree_->topLevelItem(i));
+    QString message;
+    if(!highlightedSubprogram_.isEmpty())message=QStringLiteral("子程序 %1：%2 个调用步骤").arg(highlightedSubprogram_).arg(count);
+    else if(!highlightedVariable_.isEmpty())message=QStringLiteral("变量 %1：%2 个步骤；再次按 H 清除").arg(highlightedVariable_).arg(count);
+    else if(!highlightedModule_.isEmpty())message=QStringLiteral("相同模块：%1 个步骤；再次按 H 清除").arg(count);
+    if(!message.isEmpty())statusBar()->showMessage(message);
+    else if(!highlightMessage_.isEmpty()&&statusBar()->currentMessage()==highlightMessage_)statusBar()->clearMessage();
+    highlightMessage_=message;
+}
+void WorkflowWindow::editVariable(bool create,const Variable* prototype)
+{
+    if(busy_)return;auto* vars=activeVariables();if(!vars)return;const int row=variables_->currentRow();if(!create&&(row<0||row>=vars->size()))return;
+    const auto existing=create?(prototype?*prototype:Variable{}):(*vars)[row];QDialog dialog(this);dialog.setWindowTitle(create?QStringLiteral("创建变量"):QStringLiteral("编辑变量"));dialog.resize(460,350);auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;
+    auto* name=new QLineEdit(existing.name);name->setObjectName("variableName");form->addRow(QStringLiteral("变量名"),name);auto* type=new QComboBox;type->setObjectName("variableType");for(auto t:variableTypes())type->addItem(variableTypeLabel(t),static_cast<int>(t));type->setCurrentIndex(type->findData(static_cast<int>(existing.type)));form->addRow(QStringLiteral("类型"),type);
+    if(!create){auto* hint=new QLabel(QStringLiteral("改名会同步更新当前范围内的引用及子程序参数映射。"));hint->setWordWrap(true);layout->addWidget(hint);}
+    auto* initial=new QPlainTextEdit(existing.initial);initial->setObjectName("variableInitial");initial->setPlaceholderText(QStringLiteral("支持 $= 表达式、$$ 插值，可引用排在前面的变量"));form->addRow(QStringLiteral("默认值"),initial);auto* description=new QLineEdit(existing.description);description->setObjectName("variableDescription");form->addRow(QStringLiteral("说明"),description);layout->addLayout(form);
+    auto* input=new QCheckBox(QStringLiteral("子程序输入参数"));input->setObjectName("variableInput");input->setChecked(existing.input);auto* output=new QCheckBox(QStringLiteral("子程序输出参数"));output->setObjectName("variableOutput");output->setChecked(existing.output);
+    if(!scope_->currentData().toString().isEmpty()){layout->addWidget(input);layout->addWidget(output);}else{input->setParent(&dialog);output->setParent(&dialog);input->hide();output->hide();}
+    auto* state=new QCheckBox(QStringLiteral("作为状态使用"),&dialog);state->setObjectName("variableState");state->setChecked(existing.state);state->setToolTip(QStringLiteral("模块输出时更新状态，正常结束时再保存；下次运行恢复，改名后使用新的状态键。"));
+    if(scope_->currentData().toString().isEmpty())layout->addWidget(state);else state->hide();
+    auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        const auto value=name->text().trimmed();if(!validVariableName(value)){error->setText(QStringLiteral("变量名需以字母、中文或下划线开始，只含字母、数字或下划线。"));return;}
+        for(int i=0;i<vars->size();++i)if((create||i!=row)&&(*vars)[i].name==value){error->setText(QStringLiteral("变量名已存在。"));return;}
+        Variable next{value,static_cast<VariableType>(type->currentData().toInt()),initial->toPlainText(),description->text()};
+        next.input=input->isChecked();next.output=output->isChecked();next.state=state->isChecked();auto proposed=*action();QString message;const auto scope=scope_->currentData().toString();
+        if(next.state&&(next.type==VariableType::Object||value=="quicker_in_param")){error->setText(QStringLiteral("此变量不能作为状态使用。"));return;}
+        if(!create&&value!=existing.name&&!renameWorkflowVariable(proposed,scope,existing.name,value,message)){error->setText(message);return;}
+        auto* proposedVariables=scope.isEmpty()?&proposed.variables:nullptr;
+        for(auto& sub:proposed.subprograms)if(!scope.isEmpty()&&sub.name==scope){proposedVariables=&sub.variables;break;}
+        if(!proposedVariables)return;
+        if(!create&&value!=existing.name&&(next.initial.startsWith("$=")||next.initial.startsWith("$$")))next.initial=renamedVariableReference(next.initial,existing.name,value);
+        if(create)proposedVariables->append(next);else (*proposedVariables)[row]=next;
+        ExecutionContext check;if(!check.initialize(*proposedVariables,message)){error->setText(message);return;}
+        *action()=std::move(proposed);dialog.accept();
+    });
+    if(dialog.exec()==QDialog::Accepted){runtimeValues_.clear();refreshTree();refreshVariables();variables_->selectRow(create?activeVariables()->size()-1:row);commit();}
+}
+void WorkflowWindow::addSubprogram()
+{
+    if(busy_)return;auto* a=action();if(!a)return;
+    if(a->subprograms.size()>=100){statusBar()->showMessage(QStringLiteral("子程序数量超过 100。"));return;}
+    bool ok=false;const auto name=QInputDialog::getText(this,QStringLiteral("创建子程序"),QStringLiteral("名称"),QLineEdit::Normal,{},&ok).trimmed();if(!ok||!validVariableName(name))return;
+    for(const auto& sub:a->subprograms)if(sub.name==name)return;a->subprograms.append({name,{}});subprogramSearch_->clear();refresh();scope_->setCurrentIndex(scope_->findData(name));commit();
+}
+void WorkflowWindow::showSubprogramMenu()
+{
+    showSubprogramMenu(scope_->currentData().toString(),scope_->mapToGlobal(QPoint(0,scope_->height())));
+}
+void WorkflowWindow::showSubprogramMenu(const QString& name,const QPoint& position)
+{
+    if(busy_||!action())return;const bool selected=!name.isEmpty()&&scope_->findData(name)>0;
+    const auto inScope=[this,name](const std::function<void()>& callback){const int index=scope_->findData(name);if(index>0){scope_->setCurrentIndex(index);callback();}};
+    QMenu menu(this);menu.addAction(QStringLiteral("高亮调用步骤"),this,[this,name]{highlightSubprogram(name);})->setEnabled(selected);
+    menu.addAction(QStringLiteral("重命名子程序"),this,[this,inScope]{inScope([this]{nameSubprogram(false);});})->setEnabled(selected);
+    menu.addAction(QStringLiteral("创建副本"),this,[this,inScope]{inScope([this]{nameSubprogram(true);});})->setEnabled(selected);
+    menu.addAction(QStringLiteral("复制子程序"),this,[this,inScope]{inScope([this]{copySubprogram();});})->setEnabled(selected);
+    menu.addAction(QStringLiteral("粘贴子程序"),this,&WorkflowWindow::pasteSubprogram)->setEnabled(!clipboardSubprogramBundle().isEmpty());
+    menu.addAction(QStringLiteral("复制名称"),this,[name]{QApplication::clipboard()->setText(name);})->setEnabled(selected);
+    menu.addSeparator();menu.addAction(QStringLiteral("导出子程序…"),this,[this,inScope]{inScope([this]{exportSubprogram();});})->setEnabled(selected);
+    menu.addAction(QStringLiteral("从文件导入…"),this,&WorkflowWindow::importSubprogram);
+    menu.addAction(QStringLiteral("清理未使用子程序…"),this,&WorkflowWindow::cleanSubprograms)->setEnabled(!action()->subprograms.isEmpty());
+    menu.addSeparator();menu.addAction(QStringLiteral("删除子程序"),this,[this,inScope]{inScope([this]{deleteSubprogram();});})->setEnabled(selected);
+    menu.exec(position);
+}
+void WorkflowWindow::copySubprogram()
+{
+    if(busy_||!action())return;const auto name=scope_->currentData().toString();if(name.isEmpty())return;
+    QString error;const auto bundle=workflowSubprogramBundle(*action(),name,error);
+    if(bundle.isEmpty()){statusBar()->showMessage(error);return;}
+    const auto bytes=QJsonDocument(bundle).toJson(QJsonDocument::Indented);
+    if(bytes.size()>8*1024*1024){statusBar()->showMessage(QStringLiteral("子程序剪贴板数据超过 8 MiB。"));return;}
+    auto* mime=new QMimeData;mime->setData(SubprogramMime,bytes);mime->setText(QString::fromUtf8(bytes));QApplication::clipboard()->setMimeData(mime);
+    statusBar()->showMessage(QStringLiteral("已复制子程序及 %1 个依赖，可粘贴到其他动作。").arg(bundle.value("subprograms").toArray().size()-1));
+}
+void WorkflowWindow::pasteSubprogram()
+{
+    if(busy_||!action())return;QString selected,error;
+    if(!importWorkflowSubprogramBundle(*action(),clipboardSubprogramBundle(),selected,error)){statusBar()->showMessage(error);return;}
+    selectImportedSubprogram(selected);
+}
+void WorkflowWindow::selectImportedSubprogram(const QString& name)
+{
+    runtimeValues_.clear();highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();subprogramSearch_->clear();refresh();scope_->setCurrentIndex(std::max(0,scope_->findData(name)));commit();
+}
+void WorkflowWindow::exportSubprogram()
+{
+    if(busy_||!action())return;const auto name=scope_->currentData().toString();if(name.isEmpty())return;
+    QString error;const auto bundle=workflowSubprogramBundle(*action(),name,error);
+    if(bundle.isEmpty()){statusBar()->showMessage(error);return;}
+    const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出子程序"),name+".apsub.json",QStringLiteral("ActionPanel 子程序 (*.apsub.json);;JSON 文件 (*.json)"));
+    if(path.isEmpty())return;
+    if(!saveWorkflowSubprogramBundle(path,bundle,error)){statusBar()->showMessage(error);return;}
+    statusBar()->showMessage(QStringLiteral("已导出子程序及依赖：%1").arg(path));
+}
+void WorkflowWindow::importSubprogram()
+{
+    if(busy_||!action())return;
+    const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("导入子程序"),{},QStringLiteral("ActionPanel 子程序 (*.apsub.json);;JSON 文件 (*.json)"));
+    if(path.isEmpty())return;QJsonObject bundle;QString selected,error;
+    if(!loadWorkflowSubprogramBundle(path,bundle,error)||!importWorkflowSubprogramBundle(*action(),bundle,selected,error)){
+        statusBar()->showMessage(error);return;
+    }
+    selectImportedSubprogram(selected);
+}
+void WorkflowWindow::cleanSubprograms()
+{
+    if(busy_||!action())return;const auto unused=unusedWorkflowSubprograms(*action());
+    if(unused.isEmpty()){statusBar()->showMessage(QStringLiteral("没有未使用的子程序（含停用调用）。"));return;}
+    QMessageBox confirm(QMessageBox::Question,QStringLiteral("清理未使用子程序"),
+        QStringLiteral("移除 %1 个从主程序不可达的子程序？可通过撤销恢复。").arg(unused.size()),QMessageBox::Yes|QMessageBox::No,this);
+    confirm.setInformativeText(QStringLiteral("停用步骤引用的子程序也会保留。"));confirm.setDetailedText(unused.join('\n'));confirm.setDefaultButton(QMessageBox::No);
+    if(confirm.exec()!=QMessageBox::Yes)return;
+    removeUnusedWorkflowSubprograms(*action());selectImportedSubprogram(scope_->currentData().toString());
+}
+void WorkflowWindow::nameSubprogram(bool duplicate)
+{
+    if(busy_||!action())return;const auto oldName=scope_->currentData().toString();if(oldName.isEmpty())return;
+    QDialog dialog(this);dialog.setWindowTitle(duplicate?QStringLiteral("创建子程序副本"):QStringLiteral("重命名子程序"));dialog.resize(440,180);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;auto* name=new QLineEdit(oldName);name->setObjectName("subprogramName");
+    if(duplicate){auto base=oldName.left(70)+QStringLiteral("_副本");auto candidate=base;int number=2;
+        const auto exists=[this](const QString& value){for(const auto& sub:action()->subprograms)if(sub.name==value)return true;return false;};
+        while(exists(candidate))candidate=base+QString::number(number++);name->setText(candidate);}
+    name->setMaxLength(80);form->addRow(QStringLiteral("名称"),name);layout->addLayout(form);
+    auto* error=new QLabel;error->setObjectName("subprogramNameError");error->setWordWrap(true);layout->addWidget(error);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QString selected=oldName;connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        selected=name->text().trimmed();QString message;
+        if(!(duplicate?duplicateWorkflowSubprogram(*action(),oldName,selected,message):renameWorkflowSubprogram(*action(),oldName,selected,message))){error->setText(message);return;}
+        dialog.accept();});
+    name->selectAll();name->setFocus();if(dialog.exec()!=QDialog::Accepted)return;
+    runtimeValues_.clear();highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();subprogramSearch_->clear();refresh();scope_->setCurrentIndex(scope_->findData(selected));commit();
+}
+void WorkflowWindow::deleteSubprogram()
+{
+    if(busy_||!action())return;const auto name=scope_->currentData().toString();if(name.isEmpty())return;
+    auto next=*action();QString error;if(!removeWorkflowSubprogram(next,name,error)){statusBar()->showMessage(error);return;}
+    if(QMessageBox::question(this,QStringLiteral("删除子程序"),QStringLiteral("删除“%1”及其步骤和变量？可通过撤销恢复。").arg(name),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+    *action()=next;runtimeValues_.clear();highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();refresh();commit();
+}
+void WorkflowWindow::commit()
+{
+    if(loading_||busy_||document_==committed_)return;
+    undoHistory_.append(committed_);if(undoHistory_.size()>100)undoHistory_.removeFirst();redoHistory_.clear();committed_=document_;
+    updateHistoryButtons();statusBar()->showMessage(QStringLiteral("修改已提交自动保存"));emit documentEdited(document_);
+}
+void WorkflowWindow::setBusy(bool busy)
+{
+    // A runner starting elsewhere or completing supersedes a pending editor run.
+    if(preparingRun_){preparingRun_=false;preparationTimer_.stop();}
+    const bool wasBusy=busy_;if(busy&&!wasBusy)restoreTreeFocus_=tree_->hasFocus();
+    busy_=busy;tree_->setEnabled(!busy);modules_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
+    variables_->setDragEnabled(!busy);
+    sortVariables_->setEnabled(!busy&&activeVariables()&&activeVariables()->size()>1);
+    addVariable_->setEnabled(!busy&&activeVariables());cleanVariables_->setEnabled(!busy&&activeVariables()&&!activeVariables()->isEmpty());
+    actionHotkey_->setReadOnly(busy);applyActionHotkey_->setEnabled(!busy);
+    run_->setEnabled(!busy);debug_->setEnabled(!busy);resume_->setEnabled(false);step_->setEnabled(false);stop_->setEnabled(busy);updateHistoryButtons();
+    if(busy){runtimeValues_.clear();refreshVariables();}else if(wasBusy&&restoreTreeFocus_&&isActiveWindow())tree_->setFocus();
+    debugStatus_->setText(busy?QStringLiteral("运行中"):QStringLiteral("准备就绪"));
+}
+void WorkflowWindow::setDebugState(const QString& location,const QVariantMap& values,const QString& scope){setRuntimeValues(values,scope);debugStatus_->setText(QStringLiteral("已暂停：")+location);resume_->setEnabled(true);step_->setEnabled(true);if(isMinimized()){showNormal();raise();activateWindow();}}
+void WorkflowWindow::setRuntimeValues(const QVariantMap& values,const QString& scope){const int index=scope_->findData(scope);if(index>=0&&index!=scope_->currentIndex())scope_->setCurrentIndex(index);runtimeValues_=values;refreshVariables();}
+void WorkflowWindow::setDebugLogPath(const QString& path){debugLogPath_=path;debugLogButton_->setEnabled(!path.isEmpty());debugLogButton_->setToolTip(path);}
+void WorkflowWindow::closeEvent(QCloseEvent* event){if(preparingRun_)stopRun();event->ignore();hide();}
+} // namespace ap

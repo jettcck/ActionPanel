@@ -1,0 +1,323 @@
+#include "platform.h"
+
+#include <windows.h>
+#include <shellapi.h>
+#include <dwmapi.h>
+#include <QDir>
+#include <QFileInfo>
+#include <QCoreApplication>
+#include <QUrl>
+#include <string>
+#include <QKeySequence>
+#include <QHash>
+
+namespace ap::platform {
+
+bool registerUriProtocol(QString& error)
+{
+    const auto executable = QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
+    if (executable.empty()) {
+        error = QStringLiteral("无法确定 ActionPanel 可执行文件路径。");
+        return false;
+    }
+    const auto command = L"\"" + executable + L"\" \"%1\"";
+    HKEY protocol = nullptr;
+    DWORD disposition = 0;
+    const auto open = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\actionpanel", 0, nullptr,
+        REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &protocol, &disposition);
+    if (open != ERROR_SUCCESS) {
+        error = QStringLiteral("注册 actionpanel 协议失败（Windows %1）。").arg(open);
+        return false;
+    }
+    const auto setString = [protocol](const wchar_t* name, const std::wstring& value) {
+        return RegSetValueExW(protocol, name, 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(value.c_str()), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    };
+    const auto display = std::wstring(L"URL:ActionPanel Protocol");
+    auto result = setString(nullptr, display);
+    if (result == ERROR_SUCCESS) {
+        result = RegSetValueExW(protocol, L"URL Protocol", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(L""), sizeof(wchar_t));
+    }
+    RegCloseKey(protocol);
+    if (result != ERROR_SUCCESS) {
+        error = QStringLiteral("注册 actionpanel 协议值失败（Windows %1）。").arg(result);
+        return false;
+    }
+
+    HKEY commandKey = nullptr;
+    const auto commandOpen = RegCreateKeyExW(HKEY_CURRENT_USER,
+        L"Software\\Classes\\actionpanel\\shell\\open\\command", 0, nullptr,
+        REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &commandKey, &disposition);
+    if (commandOpen != ERROR_SUCCESS) {
+        error = QStringLiteral("注册 actionpanel 启动命令失败（Windows %1）。").arg(commandOpen);
+        return false;
+    }
+    const auto commandResult = RegSetValueExW(commandKey, nullptr, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(commandKey);
+    if (commandResult != ERROR_SUCCESS) {
+        error = QStringLiteral("写入 actionpanel 启动命令失败（Windows %1）。").arg(commandResult);
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+bool setWindowGlass(Window window, bool enabled, QString& error)
+{
+    const auto hwnd=reinterpret_cast<HWND>(window);
+    if(!hwnd||!IsWindow(hwnd)){error=QStringLiteral("玻璃背景窗口无效。");return false;}
+    // DWMWA_SYSTEMBACKDROP_TYPE and DWMSBT_TRANSIENTWINDOW (Windows 11 22H2+).
+    constexpr auto backdropAttribute=static_cast<DWMWINDOWATTRIBUTE>(38);
+    const int backdrop=enabled?3:1;
+    const auto result=DwmSetWindowAttribute(hwnd,backdropAttribute,&backdrop,sizeof(backdrop));
+    if(FAILED(result)){
+        error=QStringLiteral("系统未启用玻璃背景（0x%1）。").arg(static_cast<quint32>(result),8,16,QLatin1Char('0'));return false;
+    }
+    const MARGINS margins=enabled?MARGINS{-1,-1,-1,-1}:MARGINS{0,0,0,0};
+    const auto frameResult=DwmExtendFrameIntoClientArea(hwnd,&margins);
+    if(FAILED(frameResult)){
+        const int none=1;DwmSetWindowAttribute(hwnd,backdropAttribute,&none,sizeof(none));
+        error=QStringLiteral("玻璃背景边框设置失败（0x%1）。").arg(static_cast<quint32>(frameResult),8,16,QLatin1Char('0'));return false;
+    }
+    error.clear();return true;
+}
+
+Window createGlassBackdrop(Window panel, QString& error)
+{
+    // DWM backdrops do not render through Qt's WS_EX_LAYERED surface. Keep a
+    // non-activating native surface immediately underneath the transparent panel.
+    const auto instance=GetModuleHandleW(nullptr);
+    static const wchar_t* name=L"ActionPanelGlassBackdrop";
+    static const ATOM registered=[&]{
+        WNDCLASSW windowClass{};windowClass.hInstance=instance;windowClass.lpszClassName=name;
+        windowClass.hbrBackground=static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        windowClass.lpfnWndProc=[](HWND hwnd,UINT message,WPARAM w,LPARAM l)->LRESULT{
+            if(message==WM_NCHITTEST)return HTTRANSPARENT;
+            if(message==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+            return DefWindowProcW(hwnd,message,w,l);
+        };return RegisterClassW(&windowClass);
+    }();
+    if(!registered){error=QStringLiteral("玻璃背景窗口类注册失败：%1").arg(GetLastError());return 0;}
+    const auto hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,name,L"ActionPanel Glass",WS_POPUP,
+        0,0,0,0,nullptr,nullptr,instance,nullptr);
+    if(!hwnd){error=QStringLiteral("玻璃背景窗口创建失败：%1").arg(GetLastError());return 0;}
+    const auto result=reinterpret_cast<Window>(hwnd);
+    if(!setWindowGlass(result,true,error)){DestroyWindow(hwnd);return 0;}
+    positionGlassBackdrop(result,panel);return result;
+}
+void positionGlassBackdrop(Window backdrop,Window panel)
+{
+    const auto hwnd=reinterpret_cast<HWND>(backdrop),target=reinterpret_cast<HWND>(panel);RECT rect{};
+    if(!hwnd||!IsWindow(target)||!GetWindowRect(target,&rect))return;
+    if(!IsWindowVisible(target)||IsIconic(target)){ShowWindow(hwnd,SW_HIDE);return;}
+    SetWindowPos(hwnd,target,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOOWNERZORDER);
+}
+void destroyGlassBackdrop(Window backdrop)
+{
+    if(backdrop)DestroyWindow(reinterpret_cast<HWND>(backdrop));
+}
+
+Window foregroundWindow() { return reinterpret_cast<Window>(GetForegroundWindow()); }
+
+bool isExternalWindow(Window window)
+{
+    const auto hwnd = reinterpret_cast<HWND>(window);
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    DWORD process = 0;
+    GetWindowThreadProcessId(hwnd, &process);
+    return process && process != GetCurrentProcessId();
+}
+
+QString processName(Window window)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(reinterpret_cast<HWND>(window), &pid);
+    if (!pid) return {};
+    const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return {};
+    wchar_t path[32768]{}; DWORD length = 32768;
+    const bool ok = QueryFullProcessImageNameW(process, 0, path, &length);
+    CloseHandle(process);
+    return ok ? QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).completeBaseName() : QString();
+}
+
+QString windowSurface(Window window)
+{
+    wchar_t className[256]{};
+    GetClassNameW(reinterpret_cast<HWND>(window), className, 256);
+    const auto name = QString::fromWCharArray(className);
+    if (name == "Progman" || name == "WorkerW") return QStringLiteral("desktop");
+    if (name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd") return QStringLiteral("taskbar");
+    return {};
+}
+
+bool restoreWindow(Window window)
+{
+    if (!isExternalWindow(window)) return false;
+    const auto hwnd = reinterpret_cast<HWND>(window);
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    return SetForegroundWindow(hwnd) || isForeground(window);
+}
+
+bool isForeground(Window window) { return window && foregroundWindow() == window; }
+
+bool modifiersReleased()
+{
+    for (const auto key : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN})
+        if (GetAsyncKeyState(key) & 0x8000) return false;
+    return true;
+}
+bool hotkeyModifiersReleased()
+{
+    for(const auto key:{VK_CONTROL,VK_SHIFT,VK_MENU})if(GetAsyncKeyState(key)&0x8000)return false;
+    return true;
+}
+bool rightShiftPressed()
+{
+    // Match the modifier state at the input message being handled, including
+    // mouse activation after Shift was pressed while another window had focus.
+    return (GetKeyState(VK_RSHIFT)&0x8000)!=0;
+}
+
+bool paste(Window window, QString& error)
+{
+    if (!isExternalWindow(window) || !isForeground(window) || !modifiersReleased()) {
+        error = QStringLiteral("目标焦点或修饰键状态已变化，未发送粘贴按键。");
+        return false;
+    }
+    INPUT events[4]{};
+    for (auto& event : events) event.type = INPUT_KEYBOARD;
+    events[0].ki.wVk = VK_CONTROL;
+    events[1].ki.wVk = 'V';
+    events[2].ki.wVk = 'V';
+    events[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    events[3].ki.wVk = VK_CONTROL;
+    events[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    const UINT sent = SendInput(4, events, sizeof(INPUT));
+    if (sent != 4) {
+        if (sent > 0) {
+            INPUT release[2] = {events[2], events[3]};
+            SendInput(2, release, sizeof(INPUT));
+        }
+        error = QStringLiteral("Windows 未接受完整粘贴输入（%1/4）；目标窗口可能以管理员权限运行。").arg(sent);
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+bool openTarget(const QString& source, QString& error)
+{
+    const auto input = source.trimmed().toStdWString();
+    auto size = ExpandEnvironmentStringsW(input.c_str(), nullptr, 0);
+    if (size == 0) { error = QStringLiteral("展开 Windows 环境变量失败。"); return false; }
+    std::wstring expanded;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        expanded.resize(size);
+        const auto written = ExpandEnvironmentStringsW(input.c_str(), expanded.data(), size);
+        if (written == 0) { error = QStringLiteral("展开 Windows 环境变量失败。"); return false; }
+        if (written <= size) break;
+        if (attempt == 2) { error = QStringLiteral("Windows 环境变量在展开时持续变化。"); return false; }
+        size = written;
+    }
+    const QString text = QString::fromWCharArray(expanded.c_str());
+    QString target = text;
+    QString arguments;
+    if (text.startsWith('"')) {
+        const auto end = text.indexOf('"', 1);
+        if (end < 0) { error = QStringLiteral("运行目标的双引号未闭合。"); return false; }
+        target = text.mid(1, end - 1);
+        arguments = text.mid(end + 1).trimmed();
+    } else if (!QFileInfo::exists(text) && (QDir::isAbsolutePath(text) || QUrl(text).scheme().isEmpty())) {
+        const auto space = text.indexOf(' ');
+        if (space > 0) {
+            auto end = space;
+            while (end > 0 && !QFileInfo(text.left(end)).isFile()) end = text.indexOf(' ', end + 1);
+            if (end < 0) end = space;
+            target = text.left(end);
+            arguments = text.mid(end + 1).trimmed();
+        }
+    }
+    const auto file = target.toStdWString();
+    const auto params = arguments.toStdWString();
+    const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", file.c_str(),
+        params.empty() ? nullptr : params.c_str(), nullptr, SW_SHOWNORMAL));
+    if (result <= 32) { error = QStringLiteral("系统打开或运行失败（%1）。").arg(result); return false; }
+    error.clear();
+    return true;
+}
+
+QStringList splitArguments(const QString& text)
+{
+    if (text.trimmed().isEmpty()) return {};
+    const auto command = (QStringLiteral("ActionPanelDummy.exe ") + text).toStdWString();
+    int count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(command.c_str(), &count);
+    QStringList result;
+    if (arguments) {
+        for (int i = 1; i < count; ++i) result << QString::fromWCharArray(arguments[i]);
+        LocalFree(arguments);
+    }
+    return result;
+}
+
+bool parseKeys(const QString& text, QVector<QVector<quint16>>& chords, QString& error)
+{
+    const auto fail=[&error]{error=QStringLiteral("按键格式无效，例如 Ctrl+C、Alt+F4 或 Ctrl+K, Ctrl+D（最多四组）。");return false;};
+    if(text.trimmed().isEmpty() || text.count(',')>3) return fail();
+    const auto sequence=QKeySequence::fromString(text,QKeySequence::PortableText);
+    if(sequence.isEmpty()) return fail();
+    const QHash<int,quint16> special{{Qt::Key_Space,VK_SPACE},{Qt::Key_Tab,VK_TAB},{Qt::Key_Return,VK_RETURN},
+        {Qt::Key_Enter,VK_RETURN},{Qt::Key_Escape,VK_ESCAPE},{Qt::Key_Backspace,VK_BACK},{Qt::Key_Delete,VK_DELETE},
+        {Qt::Key_Insert,VK_INSERT},{Qt::Key_Home,VK_HOME},{Qt::Key_End,VK_END},{Qt::Key_PageUp,VK_PRIOR},
+        {Qt::Key_PageDown,VK_NEXT},{Qt::Key_Left,VK_LEFT},{Qt::Key_Right,VK_RIGHT},{Qt::Key_Up,VK_UP},{Qt::Key_Down,VK_DOWN},
+        {Qt::Key_Menu,VK_APPS},{Qt::Key_Print,VK_SNAPSHOT},{Qt::Key_Pause,VK_PAUSE},{Qt::Key_CapsLock,VK_CAPITAL}};
+    QVector<QVector<quint16>> result;
+    for(int i=0;i<sequence.count();++i){
+        const auto combination=sequence[i];const int key=combination.key();const auto modifiers=combination.keyboardModifiers();
+        if(key==Qt::Key_unknown || key==0 || (modifiers&~(Qt::ControlModifier|Qt::AltModifier|Qt::ShiftModifier|Qt::MetaModifier))) return fail();
+        QVector<quint16> chord;
+        if(modifiers&Qt::ControlModifier)chord.append(VK_CONTROL);
+        if(modifiers&Qt::AltModifier)chord.append(VK_MENU);
+        if(modifiers&Qt::ShiftModifier)chord.append(VK_SHIFT);
+        if(modifiers&Qt::MetaModifier)chord.append(VK_LWIN);
+        quint16 vk=special.value(key,0);
+        if((key>='A' && key<='Z') || (key>='0' && key<='9'))vk=static_cast<quint16>(key);
+        else if(key>=Qt::Key_F1 && key<=Qt::Key_F24)vk=static_cast<quint16>(VK_F1+key-Qt::Key_F1);
+        if(!vk && key>=0x21 && key<=0x7e){
+            const auto translated=VkKeyScanW(static_cast<wchar_t>(key));if(translated!=-1){
+                vk=LOBYTE(translated);const auto flags=HIBYTE(translated);
+                for(const auto pair:{qMakePair(1,VK_SHIFT),qMakePair(2,VK_CONTROL),qMakePair(4,VK_MENU)})
+                    if((flags&pair.first) && !chord.contains(static_cast<quint16>(pair.second)))chord.append(static_cast<quint16>(pair.second));
+            }
+        }
+        if(!vk)return fail();chord.append(vk);result.append(chord);
+    }
+    chords=result;error.clear();return true;
+}
+bool sendKeys(Window window,const QString& text,QString& error)
+{
+    QVector<QVector<quint16>> chords;if(!parseKeys(text,chords,error))return false;
+    if(!isExternalWindow(window)||!isForeground(window)||!modifiersReleased()){
+        error=QStringLiteral("目标焦点或修饰键状态已变化，未发送按键。");return false;
+    }
+    QVector<INPUT> input;
+    const auto append=[&input](quint16 key,bool release){
+        INPUT item{};item.type=INPUT_KEYBOARD;item.ki.wVk=key;
+        if(release)item.ki.dwFlags|=KEYEVENTF_KEYUP;
+        if((key>=VK_PRIOR && key<=VK_DOWN)||key==VK_INSERT||key==VK_DELETE||key==VK_APPS||key==VK_LWIN)item.ki.dwFlags|=KEYEVENTF_EXTENDEDKEY;
+        input.append(item);
+    };
+    for(const auto& chord:chords){for(auto key:chord)append(key,false);for(auto it=chord.crbegin();it!=chord.crend();++it)append(*it,true);}
+    const auto sent=SendInput(static_cast<UINT>(input.size()),input.data(),sizeof(INPUT));
+    if(sent!=input.size()){
+        QVector<INPUT> release;for(const auto& item:input)if(item.ki.dwFlags&KEYEVENTF_KEYUP)release.append(item);
+        if(sent>0)SendInput(static_cast<UINT>(release.size()),release.data(),sizeof(INPUT));
+        error=QStringLiteral("Windows 未接受完整按键输入（%1/%2）。").arg(sent).arg(input.size());return false;
+    }
+    error.clear();return true;
+}
+
+} // namespace ap::platform

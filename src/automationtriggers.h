@@ -1,0 +1,115 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+#include <QVector>
+
+namespace ap {
+
+// 1. Text Command (文本指令): e.g., typing ";addr" expands or triggers an action.
+struct TextCommandRule {
+    QString id;
+    QString keyword;           // trigger abbreviation, e.g. ";mail"
+    QString actionId;          // optional action to invoke
+    QString replacementText;   // optional direct text expansion
+    QString parameters;
+    QString processFilter;     // semicolon-separated process names (empty = global)
+    bool enabled = true;
+    bool caseSensitive = false;
+    bool operator==(const TextCommandRule&) const = default;
+};
+
+// 2. Extended Hotkey / Double-tap / Chord Rule (扩展热键与双击键)
+enum class ExtendedHotkeyKind { DoubleTap, HoldKey, KeySequence };
+
+struct ExtendedHotkeyRule {
+    QString id;
+    ExtendedHotkeyKind kind = ExtendedHotkeyKind::DoubleTap;
+    QString key;               // primary key name, e.g. "Ctrl", "Shift", "Alt", "CapsLock", "Space"
+    QString secondaryKey;      // optional second key for KeySequence
+    int thresholdMs = 350;     // double-tap window or hold threshold
+    QString actionId;
+    QString parameters;
+    QString processFilter;
+    bool enabled = true;
+    bool operator==(const ExtendedHotkeyRule&) const = default;
+};
+
+// 3. Automation Event / Schedule Trigger (自动运行/定时/事件触发)
+enum class AutoTriggerKind { Startup, Interval, DailyTime, WindowActivated, ClipboardChanged, FileModified };
+
+struct AutoTriggerRule {
+    QString id;
+    QString name;
+    AutoTriggerKind kind = AutoTriggerKind::Interval;
+    int intervalSeconds = 60;  // for Interval
+    QString timeOfDay;         // "HH:mm" for DailyTime
+    QString matchTarget;       // process/window title substring or file path
+    QString actionId;
+    QString parameters;
+    bool enabled = true;
+    bool operator==(const AutoTriggerRule&) const = default;
+};
+
+struct AutomationTriggerConfig {
+    QVector<TextCommandRule> textCommands;
+    QVector<ExtendedHotkeyRule> extendedHotkeys;
+    QVector<AutoTriggerRule> autoTriggers;
+    bool operator==(const AutomationTriggerConfig&) const = default;
+};
+
+QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config);
+bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error);
+
+struct TextCommandMatch {
+    TextCommandRule rule;
+    int eraseLength = 0;
+};
+
+class AutomationTriggerEngine : public QObject {
+    Q_OBJECT
+public:
+    explicit AutomationTriggerEngine(QObject* parent = nullptr);
+
+    void setConfig(const AutomationTriggerConfig& config);
+    const AutomationTriggerConfig& config() const { return config_; }
+
+    // Feed typed characters to match text commands; returns match if triggered.
+    bool feedTypedChar(QChar ch, const QString& activeProcess, TextCommandMatch& outMatch);
+    void resetTextBuffer();
+
+    // Feed key tap/hold events with millisecond timestamp for deterministic testing & runtime hooks.
+    bool feedKeyTap(const QString& keyName, qint64 timestampMs, const QString& activeProcess, ExtendedHotkeyRule& outRule);
+    bool feedKeyHold(const QString& keyName, int heldMs, const QString& activeProcess, ExtendedHotkeyRule& outRule);
+
+    // Event notifications for AutoTriggerRule
+    QVector<AutoTriggerRule> fireStartupTriggers();
+    QVector<AutoTriggerRule> evaluateWindowActivated(const QString& processName, const QString& windowTitle);
+    QVector<AutoTriggerRule> evaluateClipboardChanged(const QString& textContent);
+    QVector<AutoTriggerRule> evaluateFileModified(const QString& filePath);
+    QVector<AutoTriggerRule> evaluateScheduledTick(const QDateTime& now);
+
+    // Start/stop internal 1-second timer for Interval/DailyTime triggers
+    void startScheduler();
+    void stopScheduler();
+
+signals:
+    void actionTriggered(const QString& actionId, const QString& parameters, const QString& reason);
+
+private:
+    static bool processMatches(const QString& filter, const QString& activeProcess);
+
+    AutomationTriggerConfig config_;
+    QString textBuffer_;
+    QString lastTapKey_;
+    qint64 lastTapTimeMs_ = -1;
+    QMap<QString, qint64> lastIntervalFireMs_;
+    QMap<QString, QString> lastDailyFireDate_;
+    QTimer schedulerTimer_;
+};
+
+} // namespace ap

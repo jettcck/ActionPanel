@@ -1,0 +1,113 @@
+#pragma once
+#include "model.h"
+#include "actionadornment.h"
+#include <QDialog>
+#include <QHash>
+#include <QImage>
+#include <QDateTime>
+class QGridLayout;
+class QHBoxLayout;
+class QLabel;
+class QLineEdit;
+class QMenu;
+class QPushButton;
+class QCloseEvent;
+class QShowEvent;
+
+namespace ap {
+class PaletteWindow : public QDialog {
+    Q_OBJECT
+public:
+    explicit PaletteWindow(QWidget* parent = nullptr);
+    ~PaletteWindow() override;
+    void setDocument(const Document& document);
+    void setContext(const QString& process, const QString& surface = {});
+    QString contextProfile() const { return contextId_; }
+    bool pinned() const { return pinned_; }
+    bool contextLocked() const { return locked_; }
+    void selectContext(const QString& id, bool firstPage = false);
+    bool loadPage(const QString& id, QString& error);
+    void setBusy(bool busy);
+    void setStatus(const QString& message);
+    void setAdornments(const QMap<QString,ActionAdornment>& adornments);
+    void setAdornment(const QString& id,const ActionAdornment& adornment);
+    void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
+    void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
+    void present(bool atCursor = false);
+    void showSearch(const QString& initialQuery = {}, bool replaceQuery = false);
+    void toggleContextLock();
+    void showActionMenu(const QString& id, const QPoint& position);
+signals:
+    void runRequested(const QString& id);
+    void debugRunRequested(const QString& id);
+    void autoDebugRequested(const QString& id);
+    void editRequested();
+    void editActionRequested(const QString& id);
+    void actionHotkeyRequested(const QString& id);
+    void actionDataRequested(const QString& id,bool openFile);
+    void newActionRequested(const QString& pageId, int slot);
+    void newBasicActionRequested(const QString& pageId, int slot, ap::StepType type);
+    void manageRequested();
+    void settingsRequested();
+    void guideRequested();
+    void quitRequested();
+    void documentEdited(const ap::Document& document);
+    void cancelRequested();
+protected:
+    void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+private:
+    void rebuild();
+    void activateAction(const QString& id);
+    void applyAppearance();
+    void applyGlass();
+    void buildRegion(bool global);
+    void turnPage(bool global, int delta);
+    void slotMenu(const QString& pageId, int slot, const QPoint& position);
+    void actionMenu(QMenu& menu,const QString& id);
+    void clipboardAction(const QString& pageId,int slot,int operation);
+    void pageMenu(bool global, const QPoint& position);
+    void commit();
+    Document document_;
+    QMap<QString,ActionAdornment> adornments_;
+    QString baseStyle_;
+    QImage backgroundImage_;
+    QString backgroundImagePath_;
+    QDateTime backgroundImageModified_;
+    QLineEdit* search_;
+    QWidget* globalRegion_;
+    QWidget* contextRegion_;
+    QWidget* waist_;
+    QWidget* footer_;
+    QWidget* searchScroll_;
+    QGridLayout* globalGrid_;
+    QGridLayout* contextGrid_;
+    QGridLayout* searchGrid_;
+    QHBoxLayout* globalDots_;
+    QHBoxLayout* contextDots_;
+    QLabel* status_;
+    QPushButton* contextTitle_;
+    QPushButton* lock_;
+    QPushButton* cancel_;
+    QPushButton* sceneHint_;
+    QString contextId_ = QStringLiteral("generic");
+    QString temporaryPage_;
+    QString process_;
+    QString surface_;
+    QString clipboardScope_ = newId();
+    QString autoDebugActionId_;
+    QHash<QString, int> pageIndex_;
+    QPoint dragOffset_;
+    bool dragging_ = false;
+    bool busy_ = false;
+    bool pinned_ = false;
+    bool locked_ = false;
+    quintptr glassWindow_ = 0;
+};
+} // namespace ap

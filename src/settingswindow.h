@@ -1,0 +1,110 @@
+#pragma once
+#include "model.h"
+#include "hotkey.h"
+#include "automationtriggers.h"
+#include "floatingwindow.h"
+#include "maintenance.h"
+#include <QDialog>
+#include <functional>
+class QCheckBox;
+class QCloseEvent;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QSpinBox;
+class QStackedWidget;
+class QFontComboBox;
+class QTableWidget;
+class QTextBrowser;
+namespace ap {
+class CircleSettingsEditor;
+class GestureSettingsEditor;
+class SettingsWindow : public QDialog {
+    Q_OBJECT
+public:
+    explicit SettingsWindow(QWidget* parent = nullptr);
+    void setSettings(const PanelSettings& panel, const QString& hotkey);
+    void setCircleSettings(const CircleSettings& settings);
+    void setGestureSettings(const GestureSettings& settings);
+    void refreshGestureSettings(const GestureSettings& settings);
+    void refreshCircleSettings(const CircleSettings& settings);
+    void setCircleApplyHandler(std::function<bool(const PanelSettings&, const CircleSettings&, const QString&, const QMap<QString, ActionHotkeyTarget>&, QString&)> handler) { circleApplyHandler_=std::move(handler); }
+    void setGestureApplyHandler(std::function<bool(const PanelSettings&, const CircleSettings&, const GestureSettings&, const QString&, const QMap<QString, ActionHotkeyTarget>&, QString&)> handler) { gestureApplyHandler_=std::move(handler); }
+    void setActions(const QVector<Action>& actions);
+    void setHotkeyStates(const QMap<QString, QString>& states);
+    bool selectActionHotkey(const QString& id);
+    void setDocumentApplyHandler(std::function<bool(const PanelSettings&, const QString&, const QMap<QString, ActionHotkeyTarget>&, QString&)> handler) { documentApplyHandler_=std::move(handler); }
+    void setApplyHandler(std::function<bool(const PanelSettings&, const QString&, QString&)> handler) { applyHandler_=std::move(handler); }
+    void setAutomationConfig(const AutomationTriggerConfig& config);
+    AutomationTriggerConfig pendingAutomationConfig() const;
+    void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
+    QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
+    void setAutoStartChecked(bool enabled);
+    void setBackupEntries(const QVector<BackupEntry>& entries);
+    void setRecycledEntries(const QVector<RecycledActionEntry>& entries);
+    void setMaintenanceStatus(const QString& text);
+    void setDataFolderPath(const QString& path);
+    void showGuidePage();
+    bool apply();
+signals:
+    void openDataRequested();
+    void manageCircleRequested();
+    void manageGesturesRequested();
+    void automationConfigChanged(const AutomationTriggerConfig& config);
+    void floatingConfigsChanged(const QVector<FloatingWidgetConfig>& configs);
+    void autoStartToggled(bool enabled);
+    void createBackupRequested();
+    void restoreBackupRequested(const QString& backupPath);
+    void exportPackageRequested();
+    void importPackageRequested();
+    void restoreRecycledRequested(const QString& entryPath);
+    void purgeRecycleRequested();
+protected:
+    void closeEvent(QCloseEvent* event) override;
+    void reject() override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+private:
+    void filterPages();
+    void selectPage(int row);
+    PanelSettings pending() const;
+    PanelSettings saved_;
+    CircleSettings savedCircle_;
+    CircleSettingsEditor* circleEditor_;
+    GestureSettings savedGesture_;
+    GestureSettingsEditor* gestureEditor_;
+    std::function<bool(const PanelSettings&,const CircleSettings&,const QString&,const QMap<QString,ActionHotkeyTarget>&,QString&)> circleApplyHandler_;
+    std::function<bool(const PanelSettings&,const CircleSettings&,const GestureSettings&,const QString&,const QMap<QString,ActionHotkeyTarget>&,QString&)> gestureApplyHandler_;
+    QString savedHotkey_;
+    std::function<bool(const PanelSettings&,const QString&,QString&)> applyHandler_;
+    std::function<bool(const PanelSettings&,const QString&,const QMap<QString, ActionHotkeyTarget>&,QString&)> documentApplyHandler_;
+    QMap<QString, HotkeyBinding> savedActionHotkeys_;
+    QMap<QString, ActionHotkeyTarget> rowTargets_;
+    QMap<QString, QString> actionTitles_;
+    HotkeyBinding rowBinding(int row) const;
+    void appendHotkeyRow(const QString& key, const ActionHotkeyTarget& target);
+    QTableWidget* actionHotkeys_;
+    QLineEdit* actionHotkeySearch_;
+    void filterActionHotkeys();
+    bool loading_=false;
+    int currentPage_=-1;
+    QListWidget *categories_, *pages_;
+    QLineEdit *search_, *hotkey_, *background_, *textColor_, *buttonColor_, *emptyButtonColor_, *toolbarColor_, *iconColor_, *toolbarTextColor_, *hoverColor_, *emptyHoverColor_, *backgroundImage_;
+    QFontComboBox* fontFamily_;
+    QFontComboBox* fontFamily2_;
+    QStackedWidget* content_;
+    QLabel *heading_, *headingSub_, *status_;
+    QTextBrowser* guideBrowser_;
+    QLineEdit* guideSearch_;
+    QString dataFolderPath_;
+    QCheckBox *middle_, *ctrl_, *cursor_, *shrink_, *hideNames_, *iconShadow_, *hoverZoom_, *glass_;
+    QCheckBox *quickCaptureEnabled_, *quickCaptureAutoCopy_, *quickCaptureAutoSave_, *quickCapturePinImage_, *quickCaptureAutoShowMenu_, *quickCaptureAutoRunAction_;
+    QComboBox *quickCaptureTrigger_;
+    QLineEdit *quickCaptureAdornKey_;
+    QComboBox *quickCaptureAction_;
+    QSpinBox *tileWidth_, *tileHeight_, *fontSize_, *opacity_, *buttonSpacing_, *frameWidth_, *cornerRadius_, *fontWeight_, *backgroundImageOpacity_;
+    QTableWidget *textCommandsTable_, *extendedHotkeysTable_, *autoTriggersTable_, *floatingTable_;
+    QCheckBox *autoStart_;
+    QListWidget *backupList_, *recycleList_;
+};
+}

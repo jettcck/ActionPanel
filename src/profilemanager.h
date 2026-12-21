@@ -1,0 +1,49 @@
+#pragma once
+#include "model.h"
+#include <QDialog>
+class QCheckBox;
+class QGridLayout;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+namespace ap {
+class ProfileManager : public QDialog {
+    Q_OBJECT
+public:
+    explicit ProfileManager(QWidget* parent = nullptr);
+    void setDocument(const Document& document);
+    const Document& document() const { return document_; }
+    void selectProfile(const QString& id);
+    void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
+signals:
+    void documentEdited(const ap::Document& document);
+    void editActionRequested(const QString& id);
+    void manageCircleRequested(const QString& profileId);
+protected:
+    bool eventFilter(QObject* watched,QEvent* event) override;
+private:
+    void slotMenu(const QString& pageId,int slot,const QPoint& position);
+    void clipboardAction(const QString& pageId,int slot,int operation);
+    QString profileId() const;
+    QString pageId() const;
+    void refreshProfiles(const QString& selected = {});
+    void refreshPages(const QString& selected = {});
+    void refreshSlots();
+    void addProfile();
+    void deleteProfile();
+    void addPage(int mode);
+    void deletePage();
+    void movePage(int delta);
+    void commit();
+    Document document_;
+    QListWidget* profiles_;
+    QListWidget* pages_;
+    QLineEdit* profileTitle_;
+    QLineEdit* processes_;
+    QLineEdit* pageTitle_;
+    QCheckBox* returnToFirst_;
+    QGridLayout* cells_;
+    bool loading_ = false;
+    QString clipboardScope_ = newId();
+};
+} // namespace ap

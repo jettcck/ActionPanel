@@ -1,0 +1,126 @@
+#pragma once
+#include "actionrunner.h"
+#include "actionstore.h"
+#include "hotkey.h"
+#include "editorwindow.h"
+#include "palettewindow.h"
+#include "paneltrigger.h"
+#include "profilemanager.h"
+#include "workflowwindow.h"
+#include "settingswindow.h"
+#include "externalcommand.h"
+#include "circleeditor.h"
+#include "gesturewindow.h"
+#include "gestureeditor.h"
+#include "quickactionrunner.h"
+#include "quickcapture.h"
+#include "automationtriggers.h"
+#include "floatingwindow.h"
+#include "maintenance.h"
+#include <QObject>
+#include <QSystemTrayIcon>
+#include <QTimer>
+#include <QPointer>
+
+class QMenu;
+
+namespace ap {
+class Controller : public QObject {
+    Q_OBJECT
+public:
+    explicit Controller(QString configPath, QObject* parent = nullptr);
+    bool initialize(bool editorFirst, bool startHidden = false, bool settingsFirst = false);
+    EditorWindow& editor() { return editor_; }
+    PaletteWindow& palette() { return palette_; }
+    SettingsWindow& settingsWindow() { return settings_; }
+    AutomationTriggerEngine& automationEngine() { return automation_; }
+    const QVector<QPointer<FloatingWindow>>& floatingWindows() const { return floatingWindows_; }
+    void setStartupRegSubKey(const QString& subKey) { startupRegSubKey_ = subKey; }
+    bool exportActionsToPackage(const QString& packagePath, QString& error);
+    bool importActionsFromPackage(const QString& packagePath, PackageConflictPolicy policy, QStringList& importedIds, QString& error);
+    void activate(bool editorFirst, bool settingsFirst = false);
+    void shutdown();
+    CommandReply executeExternal(const ExternalCommand& command);
+    CommandReply executeExternalAsync(const ExternalCommand& command, LocalCommandServer::Completion completion);
+private:
+    void showPalette();
+    void showEditor();
+    void showManager();
+    void showSettings();
+    void showGuide();
+    void showCircleManager();
+    void showGestureManager();
+    void showWorkflow(const QString& id);
+    void runWorkflow(const QString& id, bool debug);
+    void runWorkflowSelection(const QString& id, const QVector<Step>& steps, const QString& scope,
+                              const QVariantMap& values, bool debug);
+    void runWithParameters(const QString& id, const QString& parameters, bool debug = false, bool pauseBeforeFirst = true);
+    bool startAction(const QString& id, const QString& parameters, bool debug, QString& error,
+                     bool pauseBeforeFirst = true, bool allowQuickActionRunner = false,
+                     const ActionExtraContextData& extraContext = {});
+    bool busy() const;
+    void setBusy(bool busy);
+    void cancelExecution();
+    void showClipboardMenu();
+    void runQuickAction(const QuickAction& action);
+    bool runApplicationOperation(const QuickAction& action, quint64 requestId, QString& error, bool& deferred);
+    void toggleAutoDebug(const QString& id);
+    void manageActionData(const QString& id,bool openFile);
+    void updateDocument(const Document& document, QObject* source, bool persisted = false);
+    void triggerPanel(bool mouse, platform::Window target, const QString& surface = {});
+    void run(const QString& id);
+    bool save();
+    void changeHotkey(const QString& text);
+    void refreshHotkeys();
+    void startQuickCapture(platform::Window target);
+    void finishQuickCapture(const QImage& image, const QRect& screenRect);
+    void loadSidecarConfigs();
+    void saveAutomationConfig();
+    void saveFloatingConfigs();
+    void rebuildFloatingWindows();
+    void updateFloatingVisibility(const QString& activeProcess);
+    void refreshMaintenanceViews();
+    void status(const QString& message);
+    void log(const QString& message);
+    ActionStore store_;
+    Document document_;
+    EditorWindow editor_;
+    PaletteWindow palette_;
+    ProfileManager manager_;
+    WorkflowWindow workflow_;
+    SettingsWindow settings_;
+    PanelTrigger trigger_;
+    CircleWindow circle_;
+    GestureWindow gesture_;
+    CircleManager circleManager_;
+    GestureManager gestureManager_;
+    HotkeyBindings hotkeys_;
+    HotkeyReleaseWait hotkeyRelease_{platform::hotkeyModifiersReleased};
+    platform::Window pendingHotkeyTarget_ = 0;
+    ActionRunner runner_;
+    QuickActionRunner quickRunner_;
+    QuickCaptureWindow quickCapture_;
+    platform::Window quickCaptureTarget_ = 0;
+    QPointer<QMenu> clipboardMenu_;
+    QAction* pauseAction_ = nullptr;
+    QString lastActionId_;
+    QString lastActionParameters_;
+    QSystemTrayIcon tray_;
+    QTimer saveTimer_;
+    QTimer contextTimer_;
+    QTimer hotkeyContextTimer_;
+    QMap<QString, QString> hotkeyErrors_;
+    platform::Window target_ = 0;
+    bool dirty_ = false;
+    bool quitting_ = false;
+    bool externalRun_ = false;
+    QString externalActionId_;
+    QString autoDebugActionId_;
+    LocalCommandServer::Completion externalCompletion_;
+    AutomationTriggerEngine automation_;
+    QVector<FloatingWidgetConfig> floatingConfigs_;
+    QVector<QPointer<FloatingWindow>> floatingWindows_;
+    QString lastActiveProcess_;
+    QString startupRegSubKey_ = QStringLiteral("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+};
+} // namespace ap

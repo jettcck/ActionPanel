@@ -1,0 +1,16 @@
+# Third-party components
+
+ActionPanel dynamically links Qt 6.8.3 (Core, Gui, Widgets, Network, Svg) from the Qt Project / The Qt Company and contributors. Qt Test is used for development tests and is not required by the application package.
+
+Qt is available under LGPL v3 and other applicable component licenses. License texts are in `licenses/`. Qt source corresponding to the SDK used here is available at:
+
+- https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz
+- https://code.qt.io/cgit/qt/qtbase.git/tag/?h=v6.8.3
+- https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtsvg-everywhere-src-6.8.3.tar.xz
+- https://code.qt.io/cgit/qt/qtsvg.git/tag/?h=v6.8.3
+
+Qt DLLs remain separate and can be replaced by compatible builds. No Quicker binaries or source files are included.
+
+The Windows deployment includes Microsoft Visual C++ 2022 runtime DLLs from the installed Microsoft Build Tools redistributable directory. Microsoft runtime information: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
+
+Font Awesome 4.7.0 by Dave Gandy (Copyright Dave Gandy 2016) supplies the embedded badge icon font, licensed under SIL OFL 1.1. The icon name/codepoint map is extracted from its MIT-licensed CSS. License texts: `licenses/Font-Awesome-OFL-1.1.txt` and `licenses/Font-Awesome-MIT.txt`. Unmodified font source: https://github.com/FortAwesome/Font-Awesome/tree/v4.7.0/fonts ; CSS source: https://github.com/FortAwesome/Font-Awesome/blob/v4.7.0/css/font-awesome.css . The font and map are compiled into the application; no system font installation is performed.

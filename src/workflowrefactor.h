@@ -1,0 +1,27 @@
+#pragma once
+#include "model.h"
+
+namespace ap {
+// Rewrites references understood by ExecutionContext; literal text is preserved.
+QString renamedVariableReference(const QString& input, const QString& oldName, const QString& newName);
+// Tests this step's fields only; nested steps are independent matches.
+bool stepUsesVariable(const Step& step, const QString& name);
+// Includes disabled/nested steps, incoming parameter keys and interface variables.
+QStringList unusedWorkflowVariables(const Action& action, const QString& scope);
+QStringList removeUnusedWorkflowVariables(Action& action, const QString& scope);
+// Empty scope means main program. A failed rename leaves the action unchanged.
+bool renameWorkflowVariable(Action& action, const QString& scope, const QString& oldName,
+                            const QString& newName, QString& error);
+bool renameWorkflowSubprogram(Action& action, const QString& oldName, const QString& newName, QString& error);
+bool duplicateWorkflowSubprogram(Action& action, const QString& sourceName, const QString& newName, QString& error);
+// Rejects calls from other scopes, including disabled steps; self calls are removed with the program.
+bool removeWorkflowSubprogram(Action& action, const QString& name, QString& error);
+// Self-contained clipboard bundle: includes the transitive closure, including disabled calls.
+QJsonObject workflowSubprogramBundle(const Action& action, const QString& name, QString& error);
+// Imports independent copies, renaming colliding targets together. Failure changes no output.
+bool importWorkflowSubprogramBundle(Action& action, const QJsonObject& bundle, QString& importedName, QString& error);
+bool saveWorkflowSubprogramBundle(const QString& path, const QJsonObject& bundle, QString& error);
+bool loadWorkflowSubprogramBundle(const QString& path, QJsonObject& bundle, QString& error);
+QStringList unusedWorkflowSubprograms(const Action& action);
+QStringList removeUnusedWorkflowSubprograms(Action& action);
+} // namespace ap

@@ -1,0 +1,1187 @@
+#include "actionrunner.h"
+#include "executioncontext.h"
+#include "workflowrefactor.h"
+#include "datetimevalue.h"
+#include "variablestate.h"
+#include "datamodules.h"
+#include <QInputDialog>
+#include <QJsonObject>
+#include <QApplication>
+#include <QClipboard>
+#include <QSignalSpy>
+#include <QTest>
+#include <QFileInfo>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QDir>
+#include <QUrl>
+#include <QLockFile>
+#include "actionstore.h"
+
+namespace {
+ap::Step assign(const QString& name,const QString& value){ap::Step step;step.type=ap::StepType::Assign;step.output=name;step.value=value;return step;}
+ap::Step control(ap::StepType type,const QString& value={},QVector<ap::Step> children={}){ap::Step step;step.type=type;step.value=value;step.children=children;return step;}
+ap::Action action(QVector<ap::Variable> variables,QVector<ap::Step> steps){return {ap::newId(),"Workflow",{}, {},steps,variables,{}};}
+}
+class WorkflowTests:public QObject {
+    Q_OBJECT
+private slots:
+    void runnerSharesPendingStateAcrossActionsAndClearDoesNotResurrectIt()
+    {
+        QTemporaryDir folder;ap::VariableStateStore disk(folder.path());QString error,value;bool found=false;
+        auto write=control(ap::StepType::StateStorage);write.parameters={{"operation","writeGlobal"},{"key","shared"},{"value","pending"}};
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true}},{assign("n","$= n+1"),write,control(ap::StepType::Return,"{n}")});
+        ap::ActionRunner runner;QVERIFY(runner.setStateDirectory(folder.path()));QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&](const ap::Action& next){done.clear();return runner.start(next,0)&&done.wait(1000)&&done[0][0].toBool();};
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("1"));QVERIFY(!QFile::exists(disk.filePath(test.id)));
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("2"));QVERIFY(!QFile::exists(disk.filePath(test.id)));
+        auto read=control(ap::StepType::StateStorage);read.parameters={{"operation","readGlobal"},{"key","shared"},{"result","text"}};
+        auto other=action({{"text",ap::VariableType::Text,"",{}}},{read,control(ap::StepType::Return,"{text}")});
+        QVERIFY(run(other));QCOMPARE(runner.returnValue(),QString("pending"));QVERIFY(!QFile::exists(disk.globalFilePath()));
+        QLockFile lock(disk.filePath(test.id)+".lock");QVERIFY(lock.tryLock());QVERIFY(!runner.clearActionData(test.id,error));lock.unlock();
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("3"));
+        QVERIFY(runner.clearActionData(test.id,error));QVERIFY(runner.flushState(error));QVERIFY(!QFile::exists(disk.filePath(test.id)));
+        QVERIFY(disk.read(other.id,true,"shared",value,found,error));QCOMPARE(value,QString("pending"));
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("1"));
+        QVERIFY(runner.flushActionState(test.id,error));QVERIFY(disk.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("1"));
+        auto waiting=test;waiting.steps={assign("n","2"),control(ap::StepType::Wait,"60000")};done.clear();QVERIFY(runner.start(waiting,0));QTRY_COMPARE(runner.variables().value("n").toLongLong(),2LL);
+        QVERIFY(!runner.clearActionData(test.id,error));QVERIFY(!runner.setStateDirectory(folder.filePath("other")));runner.cancel();
+        QVERIFY(runner.clearActionData(test.id,error));QVERIFY(runner.flushState(error));QVERIFY(!QFile::exists(disk.filePath(test.id)));
+    }
+    void runnerDestructionFlushesAndDirectoryChangePreservesPendingOnFailure()
+    {
+        QTemporaryDir folder;ap::VariableStateStore disk(folder.path());QString error,value;bool found=false;
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true}},{assign("n","$= n+1"),control(ap::StepType::Return,"{n}")});
+        {ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished),failed(&runner,&ap::ActionRunner::stateFlushFailed);
+            QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QVERIFY(!QFile::exists(disk.filePath(test.id)));
+            QLockFile lock(disk.filePath(test.id)+".lock");QVERIFY(lock.tryLock());QVERIFY(!runner.setStateDirectory(folder.filePath("other")));QCOMPARE(failed.size(),1);lock.unlock();
+            done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QCOMPARE(runner.returnValue(),QString("2"));
+        }
+        QVERIFY(disk.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("2"));
+        ap::ActionRunner restarted;restarted.setStateDirectory(folder.path());QSignalSpy done(&restarted,&ap::ActionRunner::finished);
+        QVERIFY(restarted.start(test,0));QVERIFY(done.wait(1000));QCOMPARE(restarted.returnValue(),QString("3"));
+    }
+    void variableOutputsPersistBeforeCompletionWithoutSavingUntouchedParameterValues()
+    {
+        QTemporaryDir folder;ap::VariableStateStore store(folder.path());QString error,value;bool found=false;
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true},{"untouched",ap::VariableType::Integer,"1",{},false,false,true}},
+            {assign("n","7"),control(ap::StepType::Wait,"60000")});
+        QVERIFY(store.write(test.id,false,"$var:untouched","3",error));
+        ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0,"write_to_vars=true&untouched=99"));QTRY_COMPARE(runner.variables().value("n").toLongLong(),7LL);
+        QVERIFY(runner.busy());QVERIFY(done.isEmpty());QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QVERIFY(found);QCOMPARE(value,QString("7"));
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:untouched",value,found,error));QCOMPARE(value,QString("3"));
+        runner.cancel();QVERIFY(!done[0][0].toBool());
+        // A same-value output must still replace an explicit manual write to its state key.
+        auto write=control(ap::StepType::StateStorage);write.parameters={{"operation","writeAction"},{"key","$var:n"},{"value","8"}};
+        auto fail=control(ap::StepType::Return,"expected");fail.parameters={{"markError","true"}};
+        test.steps={write,assign("n","7"),fail};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("7"));
+        test.steps={fail};done.clear();QVERIFY(runner.start(test,0,"write_to_vars=true&n=200"));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("7"));
+    }
+    void dataModuleStateOutputsAndCollectionMutationsCommitOnlyAfterAllConversionsSucceed()
+    {
+        QTemporaryDir folder;ap::VariableStateStore store(folder.path());QString error;
+        auto read=control(ap::StepType::StateStorage);read.parameters={{"key","missing"},{"default","12"},{"result","n"},{"empty","empty"},{"success","ok"}};
+        auto add=control(ap::StepType::ListOperation);add.parameters={{"list","items"},{"operation","add"},{"value","tail"},{"result","items"}};
+        auto set=control(ap::StepType::DictionaryOperation);set.parameters={{"dictionary","map"},{"operation","set"},{"key","key"},{"value","42"}};
+        auto date=control(ap::StepType::GetDateTime);date.parameters={{"source","text"},{"input","2024-02-29T00:00:00Z"},{"utc","true"},{"result","date"}};
+        auto fail=control(ap::StepType::Return,"expected");fail.parameters={{"markError","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true},{"empty",ap::VariableType::Boolean,"true",{},false,false,true},
+            {"ok",ap::VariableType::Boolean,"false",{},false,false,true},{"items",ap::VariableType::List,"seed",{},false,false,true},
+            {"map",ap::VariableType::Dictionary,"",{},false,false,true},{"date",ap::VariableType::DateTime,"2024-01-01T00:00:00Z",{},false,false,true},
+            {"bad",ap::VariableType::List,"keep",{}}},{read,add,set,date,fail});
+        ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        ap::ExecutionContext restored;QVERIFY(restored.initialize(test.variables,error));QVERIFY(runner.flushState(error));QVERIFY(store.load(test,restored,error));
+        QCOMPARE(restored.values().value("n").toLongLong(),12LL);QVERIFY(!restored.values().value("empty").toBool());QVERIFY(restored.values().value("ok").toBool());
+        QCOMPARE(restored.values().value("items").toList(),QVariantList({QString("seed"),QString("tail")}));
+        QCOMPARE(restored.values().value("map").toMap().value("key").toString(),QString("42"));QCOMPARE(restored.values().value("date").toDateTime().date(),QDate(2024,2,29));
+        QFile file(store.filePath(test.id));QVERIFY(file.open(QIODevice::ReadOnly));const auto before=file.readAll();file.close();
+        // First output and collection mutation succeed internally; a later invalid output rejects the whole step.
+        add.parameters["count"]="bad";test.steps={add};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QCOMPARE(runner.variables().value("items"),restored.values().value("items"));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),before);file.close();
+        read.parameters["default"]="33";read.parameters["empty"]="bad";test.steps={read};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toLongLong(),12LL);QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),before);
+    }
+    void subprogramOutputsPersistOnlyMappedCallerVariablesAndRejectPartialMappings()
+    {
+        QTemporaryDir folder;ap::VariableStateStore store(folder.path());QString error,value;bool found=false;
+        auto call=control(ap::StepType::CallSubprogram,"child");call.outputs={{"n","n"}};
+        auto fail=control(ap::StepType::Return,"expected");fail.parameters={{"markError","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"1",{},false,false,true},{"bad",ap::VariableType::Integer,"2",{},false,false,true}}, {assign("n","1"),call,fail});
+        test.subprograms={{"child",{assign("n","9"),control(ap::StepType::Wait,"60000")},{{"n",ap::VariableType::Integer,"0",{},false,true}}}};
+        ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QTRY_VERIFY(runner.activeScope()=="child"&&runner.variables().value("n").toLongLong()==9LL);
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("1"));runner.cancel();
+        test.subprograms[0].steps={assign("n","9")};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("9"));
+        test.subprograms[0].variables.append({"z",ap::VariableType::Text,"bad",{},false,true});
+        call.outputs={{"n","n"},{"z","bad"}};call.parameters={{"stopOnError","false"}};test.steps={call,fail};test.subprograms[0].steps={assign("n","33")};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toLongLong(),9LL);QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("9"));
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:bad",value,found,error));QVERIFY(!found);
+    }
+    void loopStateOutputsAreAtomicAndPersistenceFailureKeepsCurrentVariables()
+    {
+        QTemporaryDir folder;ap::VariableStateStore store(folder.path());QString error,value;bool found=false;
+        auto fail=control(ap::StepType::Return,"expected");fail.parameters={{"markError","true"}};
+        auto repeat=control(ap::StepType::Repeat,"2",{fail});repeat.output="index";repeat.workingDirectory="5";
+        auto test=action({{"index",ap::VariableType::Integer,"0",{},false,false,true},{"item",ap::VariableType::Text,"old",{},false,false,true},
+            {"bad",ap::VariableType::List,"seed",{}}},{repeat});
+        ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:index",value,found,error));QCOMPARE(value,QString("5"));
+        auto each=control(ap::StepType::Each,"json:[\"new\"]",{fail});each.output="item";each.secondaryOutput="bad";test.steps={each};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());QCOMPARE(runner.variables().value("item").toString(),QString("old"));
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:item",value,found,error));QVERIFY(!found);
+        each.secondaryOutput="index";test.steps={each};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:item",value,found,error));QCOMPARE(value,QString("new"));QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:index",value,found,error));QCOMPARE(value,QString("0"));
+        test.steps={assign("index","20")};runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));QFile file(store.filePath(test.id));QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("{broken");file.close();
+        runner.resume();QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("index").toLongLong(),20LL);
+        QVERIFY(!runner.flushState(error));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),QByteArray("{broken"));file.close();
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("{}");file.close();QVERIFY(runner.flushState(error));
+    }
+    void badgeChangesRemainAfterLaterFailureAndUseRootActionIdFromSubprogram()
+    {
+        QTemporaryDir folder;ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished),changed(&runner,&ap::ActionRunner::adornmentChanged);
+        auto text=control(ap::StepType::StateStorage);text.parameters={{"operation","setBadgeText"},{"badgeText","{local}"},{"badgeBackground","#123456"}};
+        auto icon=control(ap::StepType::StateStorage);icon.parameters={{"operation","setBadgeIcon"},{"badgeIcon","fa:check:#00ff00"}};
+        auto stop=control(ap::StepType::Return,"expected");stop.parameters={{"markError","true"}};
+        auto test=action({}, {control(ap::StepType::CallSubprogram,"badge"),stop});test.subprograms={{"badge",{text,icon},{{"local",ap::VariableType::Text,"ON",{}}}}};
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());QCOMPARE(changed.size(),2);QCOMPARE(changed[0][0].toString(),test.id);
+        QMap<QString,ap::ActionAdornment> loaded;QString error;QVERIFY(ap::AdornmentStore(folder.path()).load(loaded,error));QCOMPARE(loaded.value(test.id).text,QString("ON"));QCOMPARE(loaded.value(test.id).icon,QString("fa:check:#00ff00"));
+        test.steps={text};test.variables={{"local",ap::VariableType::Text,"OFF",{}}};
+        QVERIFY(ap::renameWorkflowVariable(test,{},"local","label",error));QCOMPARE(test.steps[0].parameters.value("badgeText"),QString("{label}"));
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(changed.size(),3);
+        QVERIFY(ap::AdornmentStore(folder.path()).load(loaded,error));QCOMPARE(loaded.value(test.id).text,QString("OFF"));
+    }
+    void stateModuleRunsInSubprogramSharesGlobalAndRetainsExplicitWritesOnFailure()
+    {
+        QTemporaryDir folder;ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto state=[](const QString& operation,const QString& key,const QString& value,const QString& output={}){
+            auto step=control(ap::StepType::StateStorage);step.parameters={{"operation",operation},{"key",key}};
+            step.parameters.insert(operation.startsWith("write")?"value":"default",value);if(!output.isEmpty())step.parameters.insert("result",output);return step;};
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true}},{});
+        auto call=control(ap::StepType::CallSubprogram,"save");call.outputs={{"local","n"}};
+        test.subprograms={{"save",{state("writeAction","manual","41"),state("writeGlobal","shared","42"),state("readAction","manual","","local")},
+            {{"local",ap::VariableType::Integer,"0",{},false,true}}}};
+        test.steps={call,control(ap::StepType::Return,"{n}")};QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));QVERIFY(done.wait(1000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));QCOMPARE(runner.returnValue(),QString("41"));
+        ap::VariableStateStore store(folder.path());QString error,value;bool found=false;
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"manual",value,found,error));QVERIFY(found);QCOMPARE(value,QString("41"));
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QVERIFY(found);QCOMPARE(value,QString("41"));
+        auto other=action({{"n",ap::VariableType::Integer,"0",{}}},{state("readGlobal","shared","0","n"),control(ap::StepType::Return,"{n}")});
+        done.clear();QVERIFY(runner.start(other,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("42"));
+        other.steps={state("readAction","manual","7","n"),control(ap::StepType::Return,"{n}")};
+        done.clear();QVERIFY(runner.start(other,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("7"));
+        auto fail=control(ap::StepType::Return,"expected");fail.parameters={{"markError","true"}};
+        test.steps={state("writeAction","manual","persisted"),assign("n","99"),fail};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"manual",value,found,error));QCOMPARE(value,QString("persisted"));
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"$var:n",value,found,error));QCOMPARE(value,QString("99"));
+        auto reference=state("writeAction","{n}","$$value={n}");reference.parameters["success"]="n";test.steps={reference};
+        QVERIFY(ap::stepUsesVariable(reference,"n"));QVERIFY(ap::renameWorkflowVariable(test,{},"n","count",error));
+        QCOMPARE(test.steps[0].parameters.value("key"),QString("{count}"));QCOMPARE(test.steps[0].parameters.value("value"),QString("$$value={count}"));QCOMPARE(test.steps[0].parameters.value("success"),QString("count"));
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));QVERIFY(restored==doc);
+    }
+    void stateModuleInputDialogAcceptCancelAndRunnerCancellation()
+    {
+        QTemporaryDir folder;ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        auto read=control(ap::StepType::StateStorage);read.parameters={{"key","path"},{"prompt","true"},{"title","State setting"},{"result","text"}};
+        auto test=action({{"text",ap::VariableType::Text,"keep",{}}},{read,control(ap::StepType::Return,"{text}")});
+        bool observed=false;QTimer::singleShot(30,[&]{auto* dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            observed=true;QCOMPARE(dialog->windowTitle(),QString("State setting"));dialog->setTextValue("saved-input");dialog->accept();});
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(observed);QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("saved-input"));
+        ap::VariableStateStore store(folder.path());QString error,value;bool found=false;QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"path",value,found,error));QVERIFY(found);QCOMPARE(value,QString("saved-input"));
+        test.steps[0].parameters["key"]="cancelled";observed=false;done.clear();
+        QTimer::singleShot(30,[&]{if(auto* dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){observed=true;dialog->reject();}});
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(observed);QVERIFY(!done[0][0].toBool());QCOMPARE(runner.variables().value("text").toString(),QString("keep"));
+        QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"cancelled",value,found,error));QVERIFY(!found);
+        observed=false;done.clear();QTimer::singleShot(30,[&]{if(qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){observed=true;runner.cancel();}});
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QCoreApplication::processEvents();QVERIFY(observed);QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());QVERIFY(!runner.busy());
+        QCOMPARE(runner.variables().value("text").toString(),QString("keep"));QVERIFY(runner.flushState(error));QVERIFY(store.read(test.id,false,"cancelled",value,found,error));QVERIFY(!found);
+        test.steps={control(ap::StepType::Return,"recovered")};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("recovered"));
+    }
+    void variableStateRoundTripsTypedValuesAndRejectsCorruptionAtomically()
+    {
+        QTemporaryDir folder;QVERIFY(folder.isValid());ap::VariableStateStore store(folder.path());QString error;
+        auto test=action({{"n",ap::VariableType::Integer,"1",{},false,false,true},
+            {"text",ap::VariableType::Text,"default",{},false,false,true},
+            {"yes",ap::VariableType::Boolean,"false",{},false,false,true},
+            {"date",ap::VariableType::DateTime,"2024-01-01T00:00:00Z",{},false,false,true},
+            {"list",ap::VariableType::List,"",{},false,false,true},
+            {"map",ap::VariableType::Dictionary,"",{},false,false,true}}, {control(ap::StepType::Return)});
+        test.id="../untrusted/action";ap::ExecutionContext context;QVERIFY(context.initialize(test.variables,error));
+        QVERIFY(context.assign("n",42,error));QVERIFY(context.assign("text",QStringLiteral("多行\n{literal}"),error));
+        QVERIFY(context.assign("yes",true,error));QVERIFY(context.assign("date",QString("2024-02-29T12:34:56.123+02:00"),error));
+        QVERIFY(context.assign("list",QVariantList{QString("a\nb"),QString("x"),42},error));
+        QVERIFY(context.assign("map",QVariantMap{{"nested",QVariantList{1,true}},{"text",QString("value")}},error));
+        const auto saved=context.values();QVERIFY2(store.save(test,context,error),qPrintable(error));
+        const auto path=store.filePath(test.id);QCOMPARE(QFileInfo(path).absolutePath(),folder.path());
+        ap::ExecutionContext restored;QVERIFY(restored.initialize(test.variables,error));QVERIFY(store.load(test,restored,error));QCOMPARE(restored.values(),saved);
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto bytes=file.readAll();file.close();
+        auto state=QJsonDocument::fromJson(bytes).object();QCOMPARE(state.value("$var:n").toString(),QString("42"));
+        state.insert("other-module-key","keep");QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write(QJsonDocument(state).toJson());file.close();
+        QVERIFY(store.save(test,context,error));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(QJsonDocument::fromJson(file.readAll()).object().value("other-module-key").toString(),QString("keep"));file.close();
+        for(const auto& bad:QVector<QByteArray>{QByteArray("broken"),QByteArray("{\"$var:n\":false}"),QByteArray("{\"$var:n\":\"broken\"}"),QByteArray("{\"$var:n\":\"2\",\"$var:list\":\"{}\"}")}){
+            QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write(bad);file.close();
+            QVERIFY(!store.load(test,restored,error));QVERIFY(!error.isEmpty());QCOMPARE(restored.values(),saved);
+        }
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("broken");file.close();
+        QVERIFY(!store.save(test,context,error));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),QByteArray("broken"));file.close();
+    }
+    void variableStateRunnerPersistsOutputsAndKeepsSelectionsAndActionsIsolated()
+    {
+        QTemporaryDir folder;QVERIFY(folder.isValid());QString error;ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true}},
+            {assign("n","$= n+1"),control(ap::StepType::Return,"{n}")});
+        const auto run=[&](const ap::Action& value){done.clear();if(!runner.start(value,0))return false;return done.wait(1000)&&done[0][0].toBool();};
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("1"));QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("2"));
+        QVERIFY(runner.flushState(error));ap::ActionRunner restarted;restarted.setStateDirectory(folder.path());QSignalSpy restartDone(&restarted,&ap::ActionRunner::finished);
+        QVERIFY(restarted.start(test,0));QVERIFY(restartDone.wait(1000));QVERIFY(restartDone[0][0].toBool());QCOMPARE(restarted.returnValue(),QString("3"));
+        auto failed=test;failed.steps={assign("n","99"),assign("n","$= 1/0")};QVERIFY(!run(failed));QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("100"));
+        auto cancelled=test;cancelled.steps={assign("n","99"),control(ap::StepType::Wait,"10000")};done.clear();QVERIFY(runner.start(cancelled,0));
+        QTRY_COMPARE_WITH_TIMEOUT(runner.variables().value("n").toLongLong(),99LL,500);runner.cancel();QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());
+        done.clear();QVERIFY(runner.startSelection(test,test.steps,{},{{"n",100}},0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("101"));
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("100"));
+        auto other=test;other.id=ap::newId();QVERIFY(run(other));QCOMPARE(runner.returnValue(),QString("1"));
+        done.clear();QVERIFY(runner.start(test,0,"write_to_vars=true&n=20"));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("21"));
+        auto renamed=test;QVERIFY(ap::renameWorkflowVariable(renamed,{},"n","newName",error));QVERIFY(run(renamed));QCOMPARE(runner.returnValue(),QString("1"));
+        QVERIFY(run(test));QCOMPARE(runner.returnValue(),QString("22"));
+        auto unused=test;unused.steps={control(ap::StepType::Return,"done")};QVERIFY(ap::unusedWorkflowVariables(unused,{}).isEmpty());
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document loaded;
+        QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);QVERIFY(loaded.actions[0].variables[0].state);
+        auto json=ap::serialize(doc);auto actions=json.value("actions").toArray();auto first=actions[0].toObject();auto vars=first.value("variables").toArray();auto var=vars[0].toObject();var["state"]="true";vars[0]=var;first["variables"]=vars;actions[0]=first;json["actions"]=actions;QVERIFY(!ap::deserialize(json,loaded,error));
+    }
+    void variableStateSaveFailureReportsFailureAndNestedStopKeepsRootValues()
+    {
+        QTemporaryDir folder;QVERIFY(folder.isValid());QFile blocker(folder.filePath("blocked"));QVERIFY(blocker.open(QIODevice::WriteOnly));blocker.close();
+        auto call=control(ap::StepType::CallSubprogram,"child");
+        auto test=action({{"n",ap::VariableType::Integer,"0",{},false,false,true}}, {assign("n","5"),call});
+        auto stop=control(ap::StepType::Return,"child");stop.parameters={{"operation","action"}};
+        test.subprograms={{"child",{assign("n","99"),stop},{{"n",ap::VariableType::Integer,"0",{}}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);runner.setStateDirectory(blocker.fileName()+"/states");
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());QVERIFY(done[0][1].toString().contains(QStringLiteral("状态保存失败")));
+        runner.setStateDirectory(folder.filePath("states"));done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),5LL);
+        ap::ExecutionContext context;QString error;QVERIFY(runner.flushState(error));QVERIFY(context.initialize(test.variables,error));QVERIFY(ap::VariableStateStore(folder.filePath("states")).load(test,context,error));QCOMPARE(context.values().value("n").toLongLong(),5LL);
+        auto invalid=test;invalid.variables[0].type=ap::VariableType::Object;QVERIFY(!ap::validateAction(invalid).isEmpty());
+        invalid=test;invalid.subprograms[0].variables[0].state=true;QVERIFY(!ap::validateAction(invalid).isEmpty());
+    }
+    void dateTimeVariablesParseDefaultsConvertAndPreserveTransactions()
+    {
+        ap::ExecutionContext context;QString error;const auto before=QDateTime::currentDateTime();
+        const QVector<ap::Variable> variables{{"date",ap::VariableType::DateTime,"2024-2-29 12:34:56",{}},
+            {"iso",ap::VariableType::DateTime,"2024-02-29T12:34:56.123Z",{}},{"offset",ap::VariableType::DateTime,"2024-02-29T14:34:56.123+02:00",{}},
+            {"now",ap::VariableType::DateTime,"",{}},{"tomorrow",ap::VariableType::DateTime,"1.5",{}},
+            {"previous",ap::VariableType::DateTime,"-2",{}},{"copy",ap::VariableType::DateTime,"$= date",{}},
+            {"text",ap::VariableType::Text,"",{}},{"n",ap::VariableType::Integer,"0",{}}};
+        QVERIFY2(context.initialize(variables,error),qPrintable(error));const auto after=QDateTime::currentDateTime();
+        const auto value=context.values().value("date");QCOMPARE(value.metaType().id(),int(QMetaType::QDateTime));
+        QCOMPARE(ap::ExecutionContext::text(value),QString("2024-02-29 12:34:56"));QCOMPARE(context.values().value("copy"),value);
+        QCOMPARE(context.values().value("iso").toDateTime(),context.values().value("offset").toDateTime());
+        const auto current=context.values().value("now").toDateTime();QVERIFY(current>=before&&current<=after);
+        const auto tomorrow=context.values().value("tomorrow").toDateTime();QVERIFY(tomorrow>=before.addSecs(129600)&&tomorrow<=after.addSecs(129600));
+        const auto previous=context.values().value("previous").toDateTime();QVERIFY(previous>=before.addDays(-2)&&previous<=after.addDays(-2));
+        QVERIFY(context.assign("date",QString("2019/4/1 12:30:00"),error));QCOMPARE(ap::ExecutionContext::text(context.values().value("date")),QString("2019-04-01 12:30:00"));
+        const auto saved=context.values();for(const auto& invalid:{QVariant("2023-2-29"),QVariant("no date"),QVariant(5),QVariant(true),QVariant(QVariantList{1,2})}){
+            QVERIFY(!context.assign("date",invalid,error));QVERIFY(!error.isEmpty());QCOMPARE(context.values(),saved);
+        }
+        QVERIFY(!context.initialize({{"broken",ap::VariableType::DateTime,"2023-2-29",{}}},error));QCOMPARE(context.values(),saved);
+        QVERIFY(!context.initialize({{"broken",ap::VariableType::DateTime,"1e99",{}}},error));QCOMPARE(context.values(),saved);
+        QVERIFY(context.applyActionParameters("write_to_vars=true&date=2025-01-02T03%3A04%3A05Z",error));
+        QCOMPARE(context.values().value("date").toDateTime().toUTC().toString(Qt::ISODate),QString("2025-01-02T03:04:05Z"));
+        const auto parameterState=context.values();QVERIFY(!context.applyActionParameters("write_to_vars=true&date=wrong",error));QCOMPARE(context.values(),parameterState);
+        QVERIFY(!context.assign("n",value,error));
+    }
+    void dateTimeExpressionsSupportCalendarFormattingDurationsAndShortCircuit()
+    {
+        ap::ExecutionContext context;QString error;QVariant value;
+        QVERIFY(context.initialize({{"date",ap::VariableType::DateTime,"2024-2-29 15:04:05.123",{}},
+            {"other",ap::VariableType::DateTime,"2024-3-2 15:04:05.123",{}}},error));
+        const auto resolve=[&](const QString& expression){return context.resolve(expression,value,error);};
+        QVERIFY2(resolve("$= date.ToString(\"yyyy-MM-dd HH:mm:ss.ffff\")"),qPrintable(error));QCOMPARE(value.toString(),QString("2024-02-29 15:04:05.1230"));
+        QVERIFY(resolve("$$date={date.ToString(\"yyyy/MM/dd hh:mm:ss\")}; year={date.Year}"));QCOMPARE(value.toString(),QString("date=2024/02/29 03:04:05; year=2024"));
+        QVERIFY(resolve("$= date.AddYears(1).AddMonths(1).AddDays(0.5).ToString(\"yyyy-MM-dd HH:mm\")"));QCOMPARE(value.toString(),QString("2025-03-29 03:04"));
+        QVERIFY(resolve("$= (other-date).TotalDays"));QCOMPARE(value.toDouble(),2.0);
+        QVERIFY(resolve("$= (date+TimeSpan.FromHours(12)).Day"));QCOMPARE(value.toInt(),1);
+        QVERIFY(resolve("$= (other-TimeSpan.FromDays(2)) == date"));QVERIFY(value.toBool());
+        QVERIFY(resolve("$= other.Subtract(date).TotalHours"));QCOMPARE(value.toDouble(),48.0);
+        QVERIFY(resolve("$= date.Date.Hour"));QCOMPARE(value.toInt(),0);
+        QVERIFY(resolve("$= date.TimeOfDay.TotalSeconds"));QCOMPARE(value.toDouble(),54245.123);
+        QVERIFY(resolve("$= date.DayOfWeek"));QCOMPARE(value.toInt(),4);
+        QVERIFY(resolve("$= DateTime.Parse(\"2024-02-29T13:04:05.123Z\") == DateTime.Parse(\"2024-02-29T15:04:05.123+02:00\")"));QVERIFY(value.toBool());
+        QVERIFY(resolve("$= new DateTime(2024,2,29,3,4,5,6).ToString(\"yyyy-MM-dd HH:mm:ss.fff\")"));QCOMPARE(value.toString(),QString("2024-02-29 03:04:05.006"));
+        QVERIFY(resolve("$= DateTime.Today.Hour==0 && DateTime.UtcNow.Year>2020"));QVERIFY(value.toBool());
+        QVERIFY(resolve("$= date < other && date != null && (date ?? other)==date"));QVERIFY(value.toBool());
+        QVERIFY(resolve("$= false && DateTime.Parse(\"bad\").Year>0"));QVERIFY(!value.toBool());
+        QVERIFY(resolve("$= (TimeSpan.FromDays(1)-TimeSpan.FromHours(2)).ToString()"));QCOMPARE(value.toString(),QString("22:00:00"));
+        for(const auto& expression:{QString("$= date.AddMonths(1.5)"),QString("$= date.AddDays(1e99)"),QString("$= DateTime.Parse(\"bad\")"),
+            QString("$= new DateTime(2023,2,29)"),QString("$= date+1"),QString("$= date.Bad"),QString("$= date.ToString(\"yyyy 'bad\")"),QString("$= date.ToString(\"ffffffff\")")})
+            QVERIFY2(!resolve(expression),qPrintable(expression));
+    }
+    void dateTimeWorkflowPassesTypedSubprogramValuesAndSerializesDefinitions()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"local","{date}"}};call.outputs={{"local","date"}};
+        auto test=action({{"date",ap::VariableType::DateTime,"2024-2-28 12:00:00",{}}},{call,control(ap::StepType::Return,"$= date.ToString(\"yyyy-MM-dd\")")});
+        test.subprograms={{"child",{assign("local","$= local.AddDays(1)")},{{"local",ap::VariableType::DateTime,"0",{},true,true}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("2024-02-29"));
+        QCOMPARE(runner.variables().value("date").metaType().id(),int(QMetaType::QDateTime));
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document loaded;QString error;
+        QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);QCOMPARE(ap::variableTypeKey(ap::VariableType::DateTime),QString("datetime"));
+        QCOMPARE(ap::renamedVariableReference("$= DateTime.Now.AddDays(n).Year","DateTime","other"),QString("$= DateTime.Now.AddDays(n).Year"));
+        const auto before=test;QVERIFY(!ap::renameWorkflowVariable(test,{},"date","DateTime",error));QVERIFY(test==before);
+    }
+    void groupSkipsNestedDebugRecordsButKeepsExecutionAndOuterBoundaries()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"local","{n}"}};call.outputs={{"local","n"}};
+        auto group=control(ap::StepType::Group,{}, {control(ap::StepType::Repeat,"2",{assign("n","$= n+1")}),call});
+        group.parameters={{"skipDebugOutput","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"1",{}}},{group,assign("n","$= n+1")});
+        test.subprograms={{"child",{assign("local","$= local*2")},{{"local",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true,false);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),7LL);
+        QCOMPARE(runner.debugLog().records().size(),2);const auto& records=runner.debugLog().records();
+        QCOMPARE(records[0].before.value("n"),QString("1"));QCOMPARE(records[0].after.value("n"),QString("6"));
+        QCOMPARE(records[1].location,QStringLiteral("主程序/2"));QCOMPARE(records[1].after.value("n"),QString("7"));
+        // An inner group boundary remains visible when only its descendants are suppressed.
+        test.steps={control(ap::StepType::Group,{}, {group,assign("n","$= n+1")})};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QCOMPARE(runner.debugLog().records().size(),3);QCOMPARE(runner.debugLog().records()[1].location,QStringLiteral("主程序/1/1"));
+        group.parameters.remove("skipDebugOutput");test.steps={group};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(runner.debugLog().records().size()>2);
+        auto document=ap::starterDocument();test.id=document.actions[0].id;document.actions[0]=test;ap::Document loaded;QString error;
+        group.parameters["skipDebugOutput"]="true";document.actions[0].steps={group};QVERIFY2(ap::deserialize(ap::serialize(document),loaded,error),qPrintable(error));QVERIFY(loaded==document);
+        group.parameters["skipDebugOutput"]="invalid";QVERIFY(!ap::validateStep(group).isEmpty());
+    }
+    void skippedDebugOutputRestoresAfterErrorsCancellationAndKeepsSingleStep()
+    {
+        auto group=control(ap::StepType::Group,{}, {assign("n","$= n+1"),assign("n","bad"),assign("n","99")});
+        group.parameters={{"skipDebugOutput","true"},{"ignoreErrors","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{group,assign("n","$= n+1")});
+        ap::ActionRunner runner;runner.setDebugMode(true,false);QSignalSpy done(&runner,&ap::ActionRunner::finished),paused(&runner,&ap::ActionRunner::debugPaused);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
+        QCOMPARE(runner.debugLog().records().size(),2);QCOMPARE(runner.debugLog().records()[0].status,QString("ignored"));
+        QVERIFY(!runner.debugLog().records()[0].message.isEmpty());QCOMPARE(runner.debugLog().records()[1].status,QString("ok"));
+        group.children={control(ap::StepType::Wait,"1000")};test.steps={group};done.clear();QVERIFY(runner.start(test,0));QTRY_COMPARE(runner.debugLog().records().size(),1);
+        runner.cancel();QCOMPARE(runner.debugLog().records()[0].status,QString("cancelled"));
+        test.steps={assign("n","1")};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QCOMPARE(runner.debugLog().records().size(),1);QCOMPARE(runner.debugLog().records()[0].status,QString("ok"));
+        group.children={assign("n","5")};test.steps={group,assign("n","6")};runner.setDebugMode(true);done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.stepOnce();QVERIFY(paused.wait(1000));
+        QCOMPARE(paused.last()[0].toString(),QStringLiteral("主程序/1/1"));QCOMPARE(runner.debugLog().records().size(),1);
+        runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),5LL);
+        QCOMPARE(paused.last()[0].toString(),QStringLiteral("主程序/2"));runner.resume();QVERIFY(done.wait(1000));QCOMPARE(runner.debugLog().records().size(),2);
+    }
+    void debugLogContinuousModeCollectsWithoutPausingAndRestoresStepMode()
+    {
+        auto test=action({{"n",ap::VariableType::Integer,"3",{}}},{assign("n","$= n+2"),control(ap::StepType::Wait,"40")});
+        ap::ActionRunner runner;runner.setDebugMode(true,false);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused),done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(paused.size(),0);
+        QCOMPARE(runner.variables().value("n").toLongLong(),5LL);QCOMPARE(runner.debugLog().records().size(),2);
+        QVERIFY(runner.debugLog().records()[1].durationMs>=30);
+        runner.setDebugMode(true);done.clear();QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));QVERIFY(done.isEmpty());
+        runner.resume();QVERIFY(done.wait(1000));QCOMPARE(paused.size(),1);
+        runner.setDebugMode(false);done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!runner.debugLog().enabled());
+    }
+    void debugLogTracksNestedOutputsRecoveredErrorsAndEscapesHtml()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"local","{n}"}};call.outputs={{"local","n"}};
+        auto group=control(ap::StepType::Group,{}, {assign("n","bad"),assign("n","99")});group.parameters={{"ignoreErrors","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"3",{}},{"text",ap::VariableType::Text,"<script>alert(1)</script>",{}}},
+                         {call,group,assign("n","$= {n}+1")});test.title="<img src=x onerror=alert(1)>";
+        test.subprograms={{"child",{assign("local","$= {local}+2")},{{"local",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused),done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));QVERIFY(runner.debugLog().records().isEmpty());runner.resume();QVERIFY(done.wait(1000));
+        QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),6LL);
+        const auto& records=runner.debugLog().records();QCOMPARE(records.size(),5);
+        QCOMPARE(records[0].location,QStringLiteral("主程序/1"));QCOMPARE(records[0].before.value("n"),QString("3"));QCOMPARE(records[0].after.value("n"),QString("5"));
+        QVERIFY(records[0].inputs.value(QStringLiteral("输入：local")).contains("3"));
+        QCOMPARE(records[1].scope,QString("child"));QCOMPARE(records[1].after.value("local"),QString("5"));QVERIFY(!records[1].after.contains("n"));
+        QCOMPARE(records[2].status,QString("ignored"));QCOMPARE(records[3].status,QString("error"));QVERIFY(!records[3].message.isEmpty());
+        QCOMPARE(records[4].after.value("n"),QString("6"));
+        const auto html=runner.debugLog().html();QVERIFY(!html.contains("<script>alert(1)</script>"));QVERIFY(html.contains("&lt;script&gt;"));QVERIFY(html.contains("&lt;img"));
+        QTemporaryDir directory;QString error;const auto path=directory.filePath(QStringLiteral("中文日志.html"));QVERIFY(runner.debugLog().save(path,error));
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),html.toUtf8());file.close();QVERIFY(!runner.debugLog().save(directory.path(),error));
+        runner.setDebugMode(false);done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!runner.debugLog().enabled());QVERIFY(runner.debugLog().records().isEmpty());
+    }
+    void debugLogTimesWaitCancelsAndStartsFresh()
+    {
+        auto test=action({}, {control(ap::StepType::Wait,"70"),control(ap::StepType::Wait,"1000")});
+        ap::ActionRunner runner;runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused),done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.resume();
+        QTRY_COMPARE(runner.debugLog().records().size(),2);QVERIFY(runner.debugLog().records()[0].durationMs>=60);runner.cancel();
+        QCOMPARE(done.size(),1);QCOMPARE(runner.debugLog().records()[1].status,QString("cancelled"));QVERIFY(!done[0][0].toBool());
+        test.steps={control(ap::StepType::RunScript,"WScript.Quit(7)")};test.steps[0].arguments="javascript";
+        paused.clear();done.clear();QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.resume();QVERIFY(done.wait(3000));
+        QCOMPARE(runner.debugLog().records().size(),1);QCOMPARE(runner.debugLog().records()[0].status,QString("error"));QVERIFY(!runner.debugLog().records()[0].message.isEmpty());
+    }
+    void debugLogBoundsLargeLoopsWithoutChangingExecution()
+    {
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}},{"large",ap::VariableType::Text,QString(4000,'x'),{}}},
+            {control(ap::StepType::Repeat,"2100",{assign("n","$= {n}+1")})});
+        ap::ActionRunner runner;runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused),done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.resume();QVERIFY(done.wait(6000));
+        QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2100LL);QVERIFY(runner.debugLog().truncated());
+        QVERIFY(runner.debugLog().records().size()<=2000);QVERIFY(runner.debugLog().html().size()<6*1024*1024);
+        for(const auto& record:runner.debugLog().records())QVERIFY(record.status!="running");
+    }
+    void debugLogNestedCancellationKeepsCallerAndLocalScopes()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.outputs={{"local","n"}};
+        auto test=action({{"n",ap::VariableType::Integer,"3",{}}},{control(ap::StepType::Group,{}, {call})});
+        test.subprograms={{"child",{assign("local","7"),control(ap::StepType::Wait,"1000")},{{"local",ap::VariableType::Integer,"0",{},false,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.resume();QTRY_COMPARE(runner.debugLog().records().size(),4);runner.cancel();
+        const auto& records=runner.debugLog().records();QCOMPARE(records[0].after.value("n"),QString("3"));QVERIFY(!records[0].after.contains("local"));
+        QCOMPARE(records[1].after.value("n"),QString("3"));QVERIFY(!records[1].after.contains("local"));
+        QCOMPARE(records[3].after.value("local"),QString("7"));QVERIFY(!records[3].after.contains("n"));
+        for(const auto& record:records)QVERIFY(record.status!="running");
+        const auto sub=test.subprograms[0];QVERIFY(!runner.startSelection(test,sub.steps,"missing",{},0));QVERIFY(!runner.debugLog().enabled());
+    }
+    void subprogramFilesRoundTripAndFailuresPreserveExistingData()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());auto source=action({},{});
+        source.subprograms={{"中文",{control(ap::StepType::CallSubprogram,"child")},{}},{"child",{control(ap::StepType::Comment,"中文内容")},{}}};
+        QString error;const auto bundle=ap::workflowSubprogramBundle(source,QStringLiteral("中文"),error);
+        const auto path=directory.filePath(QStringLiteral("中文.apsub.json"));
+        QVERIFY2(ap::saveWorkflowSubprogramBundle(path,bundle,error),qPrintable(error));QJsonObject restored;
+        QVERIFY(ap::loadWorkflowSubprogramBundle(path,restored,error));QVERIFY(restored==bundle);
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto original=file.readAll();file.close();
+        QVERIFY(!ap::saveWorkflowSubprogramBundle(path,{},error));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),original);file.close();
+        QVERIFY(!ap::saveWorkflowSubprogramBundle(directory.filePath("missing/file.json"),bundle,error));
+        QVERIFY(!ap::loadWorkflowSubprogramBundle(directory.filePath("missing.json"),restored,error));QVERIFY(restored==bundle);
+        for(const auto& bytes:QList<QByteArray>{"{broken","[]","{}",QByteArray(8*1024*1024+1,' ')}){
+            QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));QCOMPARE(file.write(bytes),qint64(bytes.size()));file.close();
+            QVERIFY(!ap::loadWorkflowSubprogramBundle(path,restored,error));QVERIFY(!error.isEmpty());QVERIFY(restored==bundle);
+        }
+    }
+    void unusedSubprogramCleanupUsesReachabilityIncludingDisabledCalls()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"A");call.enabled=false;
+        auto test=action({}, {control(ap::StepType::If,"false")});
+        test.steps[0].otherwise={call};
+        test.subprograms={{"A",{control(ap::StepType::CallSubprogram,"B")},{}},
+            {"B",{control(ap::StepType::CallSubprogram,"A")},{}},
+            {"unused",{control(ap::StepType::CallSubprogram,"orphan")},{}},
+            {"orphan",{control(ap::StepType::CallSubprogram,"unused")},{}}};
+        const auto before=test;const QStringList expected{"unused","orphan"};
+        QCOMPARE(ap::unusedWorkflowSubprograms(test),expected);QVERIFY(test==before);
+        QCOMPARE(ap::removeUnusedWorkflowSubprograms(test),expected);QCOMPARE(test.subprograms.size(),2);
+        QVERIFY(test.steps==before.steps);QVERIFY(test.subprograms[0]==before.subprograms[0]);QVERIFY(test.subprograms[1]==before.subprograms[1]);
+        QVERIFY(ap::removeUnusedWorkflowSubprograms(test).isEmpty());test.steps.clear();
+        QCOMPARE(ap::removeUnusedWorkflowSubprograms(test),QStringList({"A","B"}));QVERIFY(test.subprograms.isEmpty());
+    }
+    void subprogramBundlesPreserveDependencyGraphsAndResolveCollisions()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"B");
+        auto back=control(ap::StepType::CallSubprogram,"A");back.enabled=false;
+        auto branch=control(ap::StepType::If,"false",{call});branch.otherwise={back};
+        auto source=action({},{});source.subprograms={{"A",{branch},{{"n",ap::VariableType::Integer,"1",{}}}},
+            {"B",{back,control(ap::StepType::CallSubprogram,"A_副本")},{}}, {"A_副本",{},{}} ,{"unrelated",{},{}}};
+        QString error;const auto bundle=ap::workflowSubprogramBundle(source,"A",error);QVERIFY2(!bundle.isEmpty(),qPrintable(error));
+        QCOMPARE(bundle.value("subprograms").toArray().size(),3);
+        auto destination=action({}, {control(ap::StepType::CallSubprogram,"A")});
+        destination.subprograms={{"A",{control(ap::StepType::Comment,"destination")},{}},{"B",{},{}}};
+        const auto before=destination;QString selected="unchanged";
+        QVERIFY2(ap::importWorkflowSubprogramBundle(destination,bundle,selected,error),qPrintable(error));
+        QCOMPARE(selected,QStringLiteral("A_副本2"));QCOMPARE(destination.subprograms.size(),5);
+        QVERIFY(destination.steps==before.steps);QVERIFY(destination.subprograms[0]==before.subprograms[0]);
+        const auto& imported=destination.subprograms[2];QCOMPARE(imported.name,selected);
+        QCOMPARE(imported.steps[0].children[0].value,QStringLiteral("B_副本"));
+        QCOMPARE(imported.steps[0].otherwise[0].value,selected);QVERIFY(!imported.steps[0].otherwise[0].enabled);
+        QCOMPARE(destination.subprograms[3].steps[0].value,selected);
+        QCOMPARE(destination.subprograms[3].steps[1].value,QStringLiteral("A_副本"));
+        QCOMPARE(destination.subprograms[4].name,QStringLiteral("A_副本"));
+        destination.subprograms[2].variables[0].initial="7";QCOMPARE(source.subprograms[0].variables[0].initial,QString("1"));
+        QVERIFY(ap::importWorkflowSubprogramBundle(destination,bundle,selected,error));QCOMPARE(selected,QStringLiteral("A_副本3"));
+        QCOMPARE(destination.subprograms.size(),8);
+    }
+    void subprogramBundlesRejectInvalidDataWithoutChangingOutputs()
+    {
+        auto source=action({},{});source.subprograms={{"A",{control(ap::StepType::CallSubprogram,"missing")},{}}};QString error;
+        QVERIFY(ap::workflowSubprogramBundle(source,"A",error).isEmpty());QVERIFY(error.contains("missing"));
+        QVERIFY(ap::workflowSubprogramBundle(source,"absent",error).isEmpty());
+        source.subprograms[0].steps.clear();const auto valid=ap::workflowSubprogramBundle(source,"A",error);
+        auto destination=action({},{});const auto before=destination;QString selected="kept";
+        auto missing=valid;missing["root"]="missing";
+        auto version=valid;version["version"]=1.5;
+        auto dependency=valid;source.subprograms[0].steps={control(ap::StepType::CallSubprogram,"missing")};
+        dependency["subprograms"]=ap::serializeSubprograms(source.subprograms);
+        auto duplicate=valid;auto array=valid.value("subprograms").toArray();array.append(array[0]);duplicate["subprograms"]=array;
+        auto malformed=valid;array=valid.value("subprograms").toArray();auto object=array[0].toObject();object["variables"]=true;array[0]=object;malformed["subprograms"]=array;
+        for(const auto& bundle:QList<QJsonObject>{{},missing,version,dependency,duplicate,malformed}){
+            QVERIFY(!ap::importWorkflowSubprogramBundle(destination,bundle,selected,error));QVERIFY(!error.isEmpty());
+            QVERIFY(destination==before);QCOMPARE(selected,QString("kept"));
+        }
+        QVector<ap::Subprogram> parsed{{"kept",{},{}}};const auto saved=parsed;
+        QVERIFY(!ap::deserializeSubprograms(array,parsed,error));QVERIFY(parsed==saved);
+        while(destination.subprograms.size()<100)destination.subprograms.append({"s"+QString::number(destination.subprograms.size()),{}, {}});
+        const auto full=destination;QVERIFY(!ap::importWorkflowSubprogramBundle(destination,valid,selected,error));QVERIFY(destination==full);
+    }
+    void importedSubprogramsExecuteIndependentlyAndRoundTrip()
+    {
+        auto inner=control(ap::StepType::CallSubprogram,"double");inner.inputs={{"n","{n}"}};inner.outputs={{"n","n"}};
+        auto source=action({},{});const QVector<ap::Variable> vars{{"n",ap::VariableType::Integer,"0",{},true,true}};
+        source.subprograms={{"outer",{inner,assign("n","$= n+1")},vars},{"double",{assign("n","$= n*2")},vars}};
+        QString error,selected;const auto bundle=ap::workflowSubprogramBundle(source,"outer",error);
+        auto test=action({{"n",ap::VariableType::Integer,"3",{}}},{});
+        test.subprograms={{"outer",{assign("n","99")},vars},{"double",{assign("n","99")},vars}};
+        QVERIFY(ap::importWorkflowSubprogramBundle(test,bundle,selected,error));inner.value=selected;
+        test.steps={inner,control(ap::StepType::Return,"{n}")};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("7"));
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;
+        QVERIFY(ap::deserialize(ap::serialize(doc),restored,error));QVERIFY(restored==doc);
+    }
+    void subprogramRenameUpdatesAllCallsAndPreservesLiterals()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"child","child"}};call.outputs={{"child","child"}};
+        auto disabled=call;disabled.enabled=false;
+        auto branch=control(ap::StepType::If,"false",{call});branch.otherwise={disabled};
+        auto test=action({{"child",ap::VariableType::Text,"child","child"}},
+                         {branch,control(ap::StepType::Comment,"child"),assign("child","child")});
+        test.subprograms={{"child",{control(ap::StepType::Group,"child",{call})},test.variables},{"other",{call},{}}};
+        const auto original=test;QString error;
+        QVERIFY(ap::renameWorkflowSubprogram(test,"child","子程序",error));QVERIFY(error.isEmpty());
+        QCOMPARE(test.subprograms[0].name,QStringLiteral("子程序"));
+        QCOMPARE(test.steps[0].children[0].value,QStringLiteral("子程序"));
+        QCOMPARE(test.steps[0].otherwise[0].value,QStringLiteral("子程序"));QVERIFY(!test.steps[0].otherwise[0].enabled);
+        QCOMPARE(test.subprograms[0].steps[0].children[0].value,QStringLiteral("子程序"));
+        QCOMPARE(test.subprograms[1].steps[0].value,QStringLiteral("子程序"));
+        QCOMPARE(test.steps[0].children[0].inputs,call.inputs);QCOMPARE(test.steps[0].children[0].outputs,call.outputs);
+        QVERIFY(test.variables==original.variables);QVERIFY(test.subprograms[0].variables==original.variables);
+        QVERIFY(test.steps[1]==original.steps[1]);QVERIFY(test.steps[2]==original.steps[2]);
+        QCOMPARE(test.subprograms[0].steps[0].value,QString("child"));
+        const auto before=test;
+        for(const auto& invalid:QStringList{"other","bad name","",QString(81,'x')}){
+            QVERIFY(!ap::renameWorkflowSubprogram(test,QStringLiteral("子程序"),invalid,error));QVERIFY(!error.isEmpty());QVERIFY(test==before);
+        }
+        QVERIFY(!ap::renameWorkflowSubprogram(test,"missing","newName",error));QVERIFY(test==before);
+        QVERIFY(ap::renameWorkflowSubprogram(test,QStringLiteral("子程序"),QStringLiteral("子程序"),error));QVERIFY(error.isEmpty());QVERIFY(test==before);
+    }
+    void subprogramDuplicateAndDeleteRespectCallBoundaries()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");
+        auto group=control(ap::StepType::Group,{}, {call});group.otherwise={control(ap::StepType::CallSubprogram,"other")};
+        auto test=action({}, {call});test.subprograms={{"child",{group},{{"n",ap::VariableType::Integer,"1",{}}}}, {"other",{},{}}};
+        const auto original=test;QString error;
+        QVERIFY(ap::duplicateWorkflowSubprogram(test,"child","副本",error));
+        QVERIFY(test.steps==original.steps);QVERIFY(test.subprograms[0]==original.subprograms[0]);
+        QCOMPARE(test.subprograms[2].steps[0].children[0].value,QStringLiteral("副本"));
+        QCOMPARE(test.subprograms[2].steps[0].otherwise[0].value,QString("other"));
+        test.subprograms[2].variables[0].initial="9";test.subprograms[2].steps[0].children[0].enabled=false;
+        QVERIFY(test.subprograms[0]==original.subprograms[0]);
+        auto before=test;QVERIFY(!ap::duplicateWorkflowSubprogram(test,"child","child",error));QVERIFY(test==before);
+        QVERIFY(!ap::duplicateWorkflowSubprogram(test,"missing","new",error));QVERIFY(test==before);
+        QVERIFY(!ap::duplicateWorkflowSubprogram(test,"child","bad name",error));QVERIFY(test==before);
+        QVERIFY(!ap::removeWorkflowSubprogram(test,"child",error));QVERIFY(test==before);QVERIFY(error.contains("1"));
+        test.steps[0].enabled=false;before=test;QVERIFY(!ap::removeWorkflowSubprogram(test,"child",error));QVERIFY(test==before);
+        test.steps.clear();auto disabled=call;disabled.enabled=false;test.subprograms[1].steps={control(ap::StepType::Group,{}, {disabled})};
+        before=test;QVERIFY(!ap::removeWorkflowSubprogram(test,"child",error));QVERIFY(test==before);
+        test.subprograms[1].steps.clear();QVERIFY(ap::removeWorkflowSubprogram(test,"child",error)); // Only self recursion remains.
+        QCOMPARE(test.subprograms.size(),2);QVERIFY(ap::removeWorkflowSubprogram(test,QStringLiteral("副本"),error));
+        before=test;QVERIFY(!ap::removeWorkflowSubprogram(test,"missing",error));QVERIFY(test==before);
+        while(test.subprograms.size()<100)test.subprograms.append({"s"+QString::number(test.subprograms.size()),{}, {}});
+        before=test;QVERIFY(!ap::duplicateWorkflowSubprogram(test,"other","overflow",error));QVERIFY(test==before);
+    }
+    void subprogramRenameAndDuplicatePreserveExecutionAndPersistence()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"n","{n}"}};call.outputs={{"n","n"}};
+        auto test=action({{"n",ap::VariableType::Integer,"3",{}}},{call,control(ap::StepType::Return,"{n}")});
+        test.subprograms={{"child",{assign("n","$= n+1")},{{"n",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QString error;
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000)&&done[0][0].toBool();};
+        QVERIFY(run());QCOMPARE(runner.returnValue(),QString("4"));
+        QVERIFY(ap::renameWorkflowSubprogram(test,"child","新名称",error));QVERIFY(run());QCOMPARE(runner.returnValue(),QString("4"));
+        QVERIFY(ap::duplicateWorkflowSubprogram(test,"新名称","独立副本",error));test.steps[0].value=QStringLiteral("独立副本");
+        test.subprograms[0].steps[0].value="$= n+99";QVERIFY(run());QCOMPARE(runner.returnValue(),QString("4"));
+        QVERIFY(ap::removeWorkflowSubprogram(test,"新名称",error));QVERIFY(run());QCOMPARE(runner.returnValue(),QString("4"));
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));QVERIFY(restored==doc);
+    }
+    void postDelayPersistsAndRejectsInvalidValuesTransactionally()
+    {
+        auto leaf=control(ap::StepType::Comment,"leaf");leaf.postDelayMs=120;
+        auto group=control(ap::StepType::Group,{}, {leaf});group.postDelayMs=60000;
+        auto document=ap::starterDocument();document.actions[0].steps={group};
+        document.actions[0].subprograms={{"child",{leaf},{}}};
+        ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(document),restored,error),qPrintable(error));QVERIFY(restored==document);
+        auto array=ap::serializeSteps({leaf});auto object=array[0].toObject();object.remove("postDelayMs");array[0]=object;
+        QVector<ap::Step> parsed;QVERIFY(ap::deserializeSteps(array,parsed,error));QCOMPARE(parsed[0].postDelayMs,0);
+        for(const auto& value:QList<QJsonValue>{-1,60001,1.5,"50",true,QJsonValue(QJsonValue::Null)}){
+            object["postDelayMs"]=value;array[0]=object;parsed={leaf};
+            QVERIFY(!ap::deserializeSteps(array,parsed,error));QVERIFY(parsed==QVector<ap::Step>{leaf});
+        }
+        for(auto type:{ap::StepType::Comment,ap::StepType::Wait,ap::StepType::ProcessText}){
+            auto invalid=control(type,"{dynamic}");invalid.postDelayMs=-1;QVERIFY(!ap::validateStep(invalid).isEmpty());
+        }
+    }
+    void postDelayFollowsLeafWaitAndContainerCompletion()
+    {
+        auto leaf=assign("n","1");leaf.postDelayMs=100;
+        auto wait=control(ap::StepType::Wait,"80");wait.postDelayMs=60;
+        auto group=control(ap::StepType::Group,{}, {assign("n","2")});group.postDelayMs=100;
+        auto repeat=control(ap::StepType::Repeat,"2",{assign("n","$= {n}+1")});repeat.postDelayMs=100;
+        auto branch=control(ap::StepType::If,"false",{assign("n","99")});branch.otherwise={assign("n","5")};branch.postDelayMs=100;
+        auto disabled=control(ap::StepType::Comment);disabled.enabled=false;disabled.postDelayMs=60000;
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{leaf,wait,group,repeat,branch,disabled,assign("n","6")});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QElapsedTimer elapsed;QVector<qint64> times;
+        connect(&runner,&ap::ActionRunner::progress,&runner,[&]{times.append(elapsed.elapsed());});
+        elapsed.start();QVERIFY(runner.start(test,0));QVERIFY(done.wait(2500));QVERIFY(done[0][0].toBool());
+        QCOMPARE(times.size(),10);QVERIFY(times[1]-times[0]>=95);QVERIFY(times[2]-times[1]>=135);
+        // Containers run children first, then delay before their following sibling.
+        QVERIFY(times[4]-times[3]>=95);QVERIFY(times[7]-times[6]>=95);QVERIFY(times[9]-times[8]>=95);
+        QCOMPARE(runner.variables().value("n").toLongLong(),6LL);
+        auto empty=control(ap::StepType::Repeat,"0");empty.postDelayMs=100;
+        test.steps={empty,assign("n","7")};done.clear();times.clear();elapsed.restart();
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(times[1]-times[0]>=95);
+    }
+    void postDelayHandlesCallsRecoveryDebugAndCancellation()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.postDelayMs=100;
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{call,assign("n","1")});
+        test.subprograms={{"child",{control(ap::StepType::Return)},{}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QElapsedTimer elapsed;QVector<qint64> times;
+        connect(&runner,&ap::ActionRunner::progress,&runner,[&]{times.append(elapsed.elapsed());});
+        const auto run=[&]{done.clear();times.clear();elapsed.restart();return runner.start(test,0)&&done.wait(2000);};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),3);QVERIFY(times[2]-times[1]>=95);
+        test.subprograms[0].steps={};QVERIFY(run());QVERIFY(times[1]-times[0]>=95);
+        test.subprograms[0].steps={control(ap::StepType::CopyText,"{missing}")};test.steps[0].parameters={{"stopOnError","false"}};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),2);QVERIFY(times[1]-times[0]>=95);
+        auto group=control(ap::StepType::Group,{}, {control(ap::StepType::CopyText,"{missing}")});
+        group.parameters={{"ignoreErrors","true"}};group.postDelayMs=100;test.steps={group,assign("n","2")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),2);QVERIFY(times[1]-times[0]>=95);
+        auto script=control(ap::StepType::RunScript,"exit /b 0");script.arguments="cmd";script.postDelayMs=100;
+        test.steps={script,assign("n","3")};QVERIFY(run());QVERIFY(done[0][0].toBool());QVERIFY(times[1]-times[0]>=95);
+        auto delayed=assign("n","4");delayed.postDelayMs=100;
+        test.steps={delayed,assign("n","5")};runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));elapsed.restart();runner.stepOnce();
+        QVERIFY(paused.wait(1000));QVERIFY(elapsed.elapsed()>=95);QCOMPARE(runner.variables().value("n").toLongLong(),4LL);
+        runner.resume();QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());runner.setDebugMode(false);
+        delayed.postDelayMs=60000;test.steps={delayed,assign("n","99")};done.clear();
+        QVERIFY(runner.start(test,0));QTimer::singleShot(20,&runner,&ap::ActionRunner::cancel);
+        QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),4LL);
+        test.steps={assign("n","6")};QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),6LL);
+        QTest::qWait(120);QCOMPARE(done.size(),1);
+    }
+    void postDelayRespectsLoopControlAndTerminalStops()
+    {
+        auto each=control(ap::StepType::Each,"{items}",{assign("n","$= {n}+1"),control(ap::StepType::Continue)});
+        each.postDelayMs=100;each.output="item";each.children[1].postDelayMs=30;
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}},{"items",ap::VariableType::List,"json:[1,2]",{}},
+                          {"item",ap::VariableType::Integer,"0",{}}},{each,assign("n","9")});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QElapsedTimer elapsed;QVector<qint64> times;
+        connect(&runner,&ap::ActionRunner::progress,&runner,[&]{times.append(elapsed.elapsed());});
+        const auto run=[&]{done.clear();times.clear();elapsed.restart();return runner.start(test,0)&&done.wait(1500);};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),6);
+        QVERIFY(times[3]-times[2]>=25);QVERIFY(times[5]-times[4]>=125);
+        auto breaking=control(ap::StepType::Break);breaking.postDelayMs=40;
+        auto skipped=control(ap::StepType::Group,{}, {breaking});skipped.postDelayMs=60000;
+        each.children={skipped,assign("n","99")};test.steps={each,assign("n","10")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),4);QVERIFY(times[3]-times[2]>=135);
+        auto stop=control(ap::StepType::Return,"done");stop.postDelayMs=60000;
+        auto group=control(ap::StepType::Group,{}, {stop,assign("n","99")});group.postDelayMs=100;
+        group.parameters={{"ignoreErrors","true"}};test.steps={group,assign("n","11")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),3);QVERIFY(times[2]-times[1]>=95);
+        stop.parameters={{"operation","action"}};group.children={stop};test.steps={group,assign("n","99")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(times.size(),2);QCOMPARE(runner.returnValue(),QString("done"));
+        QCOMPARE(runner.variables().value("n").toLongLong(),0LL);
+        // A natural container completion also delays an end-of-action completion.
+        auto branch=control(ap::StepType::If,"false");branch.postDelayMs=100;test.steps={branch};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QVERIFY(elapsed.elapsed()-times[0]>=95);
+    }
+    void variableCleanupPreservesScopeInterfacesMappingsAndNestedReferences()
+    {
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}},{"dead",ap::VariableType::Text,"",{}},
+            {"dependency",ap::VariableType::Text,"",{}},{"used",ap::VariableType::Text,"$= dependency",{}},
+            {"quicker_in_param",ap::VariableType::Text,"",{}},{"input",ap::VariableType::Text,"",{},true,false},
+            {"cycleA",ap::VariableType::Text,"$= cycleB",{}},{"cycleB",ap::VariableType::Text,"$= cycleA",{}}},{});
+        auto nested=control(ap::StepType::If,"false");nested.otherwise={assign("n","{used}")};nested.enabled=false;
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"mapped","literal"}};
+        test.steps={nested,call};
+        test.subprograms={{"child",{control(ap::StepType::Comment,"dead")},
+            {{"mapped",ap::VariableType::Text,"",{},true,false},{"output",ap::VariableType::Text,"",{},false,true},
+             {"dead",ap::VariableType::Text,"",{}},{"n",ap::VariableType::Integer,"0",{}}}},
+            {"other",{assign("n","0")},{{"n",ap::VariableType::Integer,"0",{}}}}};
+        const auto before=test;QCOMPARE(ap::unusedWorkflowVariables(test,{}),QStringList({"dead","cycleA","cycleB"}));QVERIFY(test==before);
+        auto draft=test;draft.subprograms[0].variables[0].input=false;
+        QCOMPARE(ap::unusedWorkflowVariables(draft,"child"),QStringList({"dead","n"}));
+        QCOMPARE(ap::unusedWorkflowVariables(test,"child"),QStringList({"dead","n"}));
+        QCOMPARE(ap::removeUnusedWorkflowVariables(test,"missing"),QStringList());QVERIFY(test==before);
+        QCOMPARE(ap::removeUnusedWorkflowVariables(test,{}),QStringList({"dead","cycleA","cycleB"}));QVERIFY(test.subprograms==before.subprograms);QVERIFY(test.steps==before.steps);
+        QCOMPARE(ap::removeUnusedWorkflowVariables(test,"child"),QStringList({"dead","n"}));QCOMPARE(test.subprograms[0].variables.size(),2);
+        QVERIFY(test.subprograms[1]==before.subprograms[1]);QVERIFY(ap::removeUnusedWorkflowVariables(test,{}).isEmpty());
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+    }
+    void variableUsageMatchesOnlyCurrentStepReferences()
+    {
+        auto step=assign("result","$$result={n}; key={obj.n}; literal={'n'}");
+        QVERIFY(ap::stepUsesVariable(step,"n"));QVERIFY(ap::stepUsesVariable(step,"obj"));QVERIFY(ap::stepUsesVariable(step,"result"));
+        QVERIFY(!ap::stepUsesVariable(step,"key"));QVERIFY(!ap::stepUsesVariable(step,"literal"));
+        step.value="$= obj.n + obj['n'] + \"n\"";QVERIFY(!ap::stepUsesVariable(step,"n"));
+        auto group=control(ap::StepType::Group,"n",{assign("n","{n}")});QVERIFY(!ap::stepUsesVariable(group,"n"));
+        auto call=control(ap::StepType::CallSubprogram,"n");call.inputs={{"n","constant"}};call.outputs={{"n","result"}};
+        QVERIFY(!ap::stepUsesVariable(call,"n"));QVERIFY(ap::stepUsesVariable(call,"result"));
+        call.inputs["n"]="{n}";QVERIFY(ap::stepUsesVariable(call,"n"));
+        auto data=control(ap::StepType::ListOperation);data.parameters={{"list","items"},{"result","n"},{"value","$$value={n}"},{"custom","{unused}"}};
+        QVERIFY(ap::stepUsesVariable(data,"items"));QVERIFY(ap::stepUsesVariable(data,"n"));QVERIFY(!ap::stepUsesVariable(data,"unused"));
+        QVERIFY(!ap::stepUsesVariable(data,{}));
+    }
+    void variableRenameRespectsExpressionAndLiteralBoundaries()
+    {
+        const auto rename=[](const QString& value){return ap::renamedVariableReference(value,"n","新值");};
+        QCOMPARE(rename("n"),QStringLiteral("新值"));QCOMPARE(rename("{n}"),QStringLiteral("{新值}"));
+        QCOMPARE(rename("$= n + {n} + nn + obj.n + obj[n] + obj['n'] + \"n\""),
+                 QStringLiteral("$= 新值 + {新值} + nn + obj.n + obj[新值] + obj['n'] + \"n\""));
+        QCOMPARE(rename("$$n={n} {obj.n} {obj[n]} {n=} { n } {[cliptext]}"),
+                 QStringLiteral("$$n={新值} {obj.n} {obj[新值]} {新值=} { n } {[cliptext]}"));
+        for(const auto& literal:{QString("n.txt"),QString("plain {n}"),QString("json:{\"n\":\"{n}\"}")})QCOMPARE(rename(literal),literal);
+        QCOMPARE(ap::renamedVariableReference("$= 1e3+e3+obj.e3","e3","other"),QString("$= 1e3+other+obj.e3"));
+        QCOMPARE(ap::renamedVariableReference("$= Math.Abs(Math) + true","Math","renamed"),QString("$= Math.Abs(renamed) + true"));
+        QCOMPARE(ap::renamedVariableReference("$= \"escaped\\\"n\"+n+'n'","n","x"),QString("$= \"escaped\\\"n\"+x+'n'"));
+        auto list=control(ap::StepType::ListOperation);list.parameters={{"list","n"},{"result","n"},{"operation","info"},{"value","{n}"},{"custom","{n}"}};
+        auto comment=control(ap::StepType::Comment,"{n}");auto group=control(ap::StepType::Group,"{n}",{list});group.otherwise={assign("n","n")};
+        auto a=action({{"n",ap::VariableType::Text,"{n}","n"}},{group,comment});QString error;
+        QVERIFY(ap::renameWorkflowVariable(a,{},"n","新值",error));
+        const auto& saved=a.steps[0].children[0];QCOMPARE(saved.parameters.value("list"),QStringLiteral("新值"));
+        QCOMPARE(saved.parameters.value("result"),QStringLiteral("新值"));QCOMPARE(saved.parameters.value("value"),QStringLiteral("{新值}"));
+        QCOMPARE(saved.parameters.value("custom"),QString("{n}"));QCOMPARE(a.steps[0].value,QString("{n}"));
+        QCOMPARE(a.steps[1].value,QString("{n}"));QCOMPARE(a.variables[0].initial,QString("{n}"));QCOMPARE(a.variables[0].description,QString("n"));
+        QCOMPARE(a.steps[0].otherwise[0].output,QStringLiteral("新值"));
+        const auto before=a;QVERIFY(!ap::renameWorkflowVariable(a,{},"新值","bad name",error));QVERIFY(a==before);
+        QVERIFY(!ap::renameWorkflowVariable(a,"missing","新值","x",error));QVERIFY(a==before);
+        for(const auto& reserved:{QString("true"),QString("Math"),QString("quicker_in_param")}){
+            QVERIFY(!ap::renameWorkflowVariable(a,{},"新值",reserved,error));QVERIFY(a==before);
+        }
+    }
+    void variableRenamePreservesExecutionAcrossSubprogramScopes()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"n","{n}"}};call.outputs={{"n","n"}};
+        auto test=action({{"n",ap::VariableType::Integer,"3",{}},{"text",ap::VariableType::Text,{},{}}},
+                         {call,assign("text","$$n={n}; child={obj.n}; quoted={'n'}"),control(ap::StepType::Return,"{text}")});
+        test.variables.append({"obj",ap::VariableType::Dictionary,"n:KEY",{}});
+        test.subprograms={{"child",{assign("n","$= n+1")},{{"n",ap::VariableType::Integer,"0",{},true,true}}},
+                          {"other",{call},{{"n",ap::VariableType::Integer,"9",{}}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QString error;
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000)&&done[0][0].toBool();};
+        QVERIFY(run());const auto result=runner.returnValue();QCOMPARE(result,QString("n=4; child=KEY; quoted=n"));
+        QVERIFY(ap::renameWorkflowVariable(test,{},"n","总数",error));
+        QCOMPARE(test.steps[0].inputs.value("n"),QStringLiteral("{总数}"));QCOMPARE(test.steps[0].outputs.value("n"),QStringLiteral("总数"));
+        QCOMPARE(test.subprograms[0].variables[0].name,QString("n"));QVERIFY(run());QCOMPARE(runner.returnValue(),result);
+        QVERIFY(ap::renameWorkflowVariable(test,"child","n","局部",error));
+        QCOMPARE(test.steps[0].inputs.value(QStringLiteral("局部")),QStringLiteral("{总数}"));
+        QCOMPARE(test.subprograms[0].steps[0].value,QStringLiteral("$= 局部+1"));
+        QCOMPARE(test.subprograms[1].steps[0].inputs.value(QStringLiteral("局部")),QString("{n}"));
+        QCOMPARE(test.subprograms[1].steps[0].outputs.value(QStringLiteral("局部")),QString("n"));
+        QCOMPARE(test.subprograms[1].variables[0].name,QString("n"));QVERIFY(run());QCOMPARE(runner.returnValue(),result);
+        auto self=call;self.inputs={{QStringLiteral("局部"),QStringLiteral("{局部}")}};self.outputs={{QStringLiteral("局部"),QStringLiteral("局部")}};
+        test.subprograms[0].steps.append(self);QVERIFY(ap::renameWorkflowVariable(test,"child","局部","renamed",error));
+        QCOMPARE(test.subprograms[0].steps.last().inputs.value("renamed"),QString("{renamed}"));
+        QCOMPARE(test.subprograms[0].steps.last().outputs.value("renamed"),QString("renamed"));
+        const auto before=test;QVERIFY(!ap::renameWorkflowVariable(test,{},"总数","text",error));QVERIFY(test==before);
+        QVERIFY(!ap::renameWorkflowVariable(test,{},"missing","x",error));QVERIFY(test==before);
+        test.steps[0].inputs.insert("collision","stale");const auto collision=test;
+        QVERIFY(!ap::renameWorkflowVariable(test,"child","renamed","collision",error));QVERIFY(test==collision);
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;
+        QVERIFY(ap::deserialize(ap::serialize(doc),restored,error));QVERIFY(restored==doc);
+    }
+    void ignoringGroupSkipsRemainderAndPreservesCompletedValues()
+    {
+        auto group=control(ap::StepType::Group,"label",{assign("n","1"),control(ap::StepType::CopyText,"{missing}"),assign("n","99")});
+        group.parameters={{"ignoreErrors","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{group,assign("n","$= {n}+10")});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000);};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),11LL);
+        test.steps[0].parameters.clear();QVERIFY(run());QVERIFY(!done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),1LL);
+        test.steps[0]=group;
+        for(const auto& marked:{QString("false"),QString("true")}){
+            auto stop=control(ap::StepType::Return,"ignored result");stop.parameters={{"markError",marked}};
+            test.steps[0].children[1]=stop;QVERIFY(run());QVERIFY(done[0][0].toBool());
+            QCOMPARE(runner.variables().value("n").toLongLong(),11LL);QVERIFY(runner.returnValue().isEmpty());
+        }
+        // Only the closest ignoring group is abandoned; an enclosing loop continues.
+        auto nested=group;nested.children={assign("n","$= {n}+1"),control(ap::StepType::CopyText,"{missing}"),assign("n","99")};
+        auto outer=group;outer.children={nested,assign("n","$= {n}+10")};
+        test.steps={control(ap::StepType::Repeat,"3",{outer})};QVERIFY(run());QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toLongLong(),33LL);
+        // Loop setup failures also leave the group instead of retrying the loop.
+        auto repeat=control(ap::StepType::Repeat,"-1");repeat.arguments="{missing}";
+        test.steps={group,assign("n","$= {n}+10")};test.steps[0].children={assign("n","1"),repeat,assign("n","99")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),11LL);
+        auto invalid=group;invalid.parameters["ignoreErrors"]="yes";QVERIFY(!ap::validateStep(invalid).isEmpty());
+        invalid.enabled=false;QVERIFY(ap::validateStep(invalid).isEmpty());
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));QVERIFY(restored==doc);
+    }
+    void ignoringGroupsRespectSubprogramBoundariesAndStops()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.outputs={{"value","result"}};
+        auto group=control(ap::StepType::Group,{}, {call,assign("result","99")});group.parameters={{"ignoreErrors","true"}};
+        auto test=action({{"result",ap::VariableType::Integer,"1",{}}},{group,assign("result","$= {result}+10")});
+        test.subprograms={{"child",{assign("value","5"),control(ap::StepType::CopyText,"{missing}")},
+                           {{"value",ap::VariableType::Integer,"0",{},false,true}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000);};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),11LL);
+        QVERIFY(!runner.variables().contains("value"));
+        // A child return does not exit a group in its caller.
+        test.subprograms[0].steps[1]=control(ap::StepType::Return);QVERIFY(run());QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("result").toLongLong(),109LL);
+        // A group in the child handles the failure before the call's failure policy.
+        auto localGroup=group;localGroup.children={assign("value","5"),control(ap::StepType::CopyText,"{missing}"),assign("value","99")};
+        test.steps={call,assign("result","$= {result}+10")};test.subprograms[0].steps={localGroup,assign("value","$= {value}+2")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),17LL);
+        // A continuing child call handles failure before its caller's group does.
+        test.steps={group,assign("result","$= {result}+10")};test.steps[0].children[0].parameters={{"stopOnError","false"}};
+        test.subprograms[0].steps={control(ap::StepType::CopyText,"{missing}")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),109LL);
+        // Explicit whole-action stop and user cancellation stay terminal.
+        auto stop=control(ap::StepType::Return,"whole");stop.parameters={{"operation","action"},{"markError","true"}};
+        test.subprograms[0].steps={localGroup};test.subprograms[0].steps[0].children={stop};
+        QVERIFY(run());QVERIFY(!done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("whole"));
+        QCOMPARE(runner.variables().value("result").toLongLong(),1LL);
+        test.subprograms[0].steps[0].children={control(ap::StepType::Wait,"1000")};done.clear();QVERIFY(runner.start(test,0));
+        QTimer::singleShot(20,&runner,&ap::ActionRunner::cancel);QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QTest::qWait(20);QCOMPARE(done.size(),1);QVERIFY(!runner.busy());
+    }
+    void ignoringGroupRecoversFromAsyncScriptAndPausesAtNextStep()
+    {
+        auto script=control(ap::StepType::RunScript,"exit /b 8");script.arguments="cmd";
+        auto group=control(ap::StepType::Group,{}, {script,assign("n","99")});group.parameters={{"ignoreErrors","true"}};
+        auto next=script;next.value="exit /b 0";
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{group,next,assign("n","10")});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(3000));QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.variables().value("n").toLongLong(),10LL);QTest::qWait(20);QCOMPARE(done.size(),1);
+        test.steps={group,assign("n","2")};test.steps[0].children={control(ap::StepType::CopyText,"{missing}")};
+        runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.stepOnce();QVERIFY(paused.wait(1000));
+        runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(paused.last()[0].toString(),QStringLiteral("主程序/2"));
+        QCOMPARE(runner.variables().value("n").toLongLong(),0LL);runner.resume();QVERIFY(done.wait(1000));
+        QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
+    }
+    void subprogramFailureCanResumeCallerWithoutOutputs()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.parameters={{"stopOnError","false"}};call.outputs={{"value","result"}};
+        auto marked=control(ap::StepType::Return,"$$失败={value}");marked.parameters={{"markError","true"}};
+        auto test=action({{"result",ap::VariableType::Text,"original",{}},{"after",ap::VariableType::Integer,"0",{}}},
+                         {call,assign("after","$= {after}+1")});
+        test.subprograms={{"child",{assign("value","changed"),marked,assign("value","unreachable")},
+                           {{"value",ap::VariableType::Text,"local",{},false,true}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000);};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("after").toLongLong(),1LL);
+        QCOMPARE(runner.variables().value("result").toString(),QString("original"));QVERIFY(!runner.variables().contains("value"));QVERIFY(runner.returnValue().isEmpty());
+        // Old configs keep stop-on-error behavior and the original child location.
+        test.steps[0].parameters.clear();QVERIFY(run());QVERIFY(!done[0][0].toBool());QCOMPARE(runner.variables().value("after").toLongLong(),0LL);
+        QVERIFY(done[0][1].toString().contains(QStringLiteral("子程序/child/2: 失败=changed")));
+        test.steps[0]=call;
+        // Conversion while copying successful outputs is also transactional.
+        test.variables[0].type=ap::VariableType::Integer;test.variables[0].initial="7";
+        test.subprograms[0].steps={assign("value","not an integer")};QVERIFY(run());QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("result").toLongLong(),7LL);QCOMPARE(runner.variables().value("after").toLongLong(),1LL);
+        // A failed input binding does not enter the child or modify caller values.
+        test.subprograms[0].variables[0].input=true;test.steps[0].inputs={{"value","{missing}"}};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),7LL);
+        test.steps[0].inputs.clear();test.subprograms[0].steps={control(ap::StepType::CopyText,"{missing}")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("after").toLongLong(),1LL);
+        // Failed loop setup takes the same recovery path.
+        auto repeat=control(ap::StepType::Repeat,"-1");repeat.arguments="{missing}";test.subprograms[0].steps={repeat};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("after").toLongLong(),1LL);
+        auto invalid=call;invalid.parameters["stopOnError"]="yes";QVERIFY(!ap::validateStep(invalid).isEmpty());
+        invalid.enabled=false;QVERIFY(ap::validateStep(invalid).isEmpty());
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));QVERIFY(restored==doc);
+    }
+    void nestedFailureUsesNearestContinuingCallAndPreservesStops()
+    {
+        auto outer=control(ap::StepType::CallSubprogram,"outer");outer.outputs={{"n","result"}};
+        auto inner=control(ap::StepType::CallSubprogram,"inner");inner.parameters={{"stopOnError","false"}};
+        auto marked=control(ap::StepType::Return,"child failed");marked.parameters={{"markError","true"}};
+        auto test=action({{"result",ap::VariableType::Integer,"1",{}}},{outer,assign("result","$= {result}+1")});
+        test.subprograms={{"outer",{inner,assign("n","$= {n}+2")},{{"n",ap::VariableType::Integer,"5",{},false,true}}},
+                          {"inner",{marked},{}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000);};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),8LL);
+        // A propagating inner call can be handled by an outer call boundary.
+        test.subprograms[0].steps[0].parameters.clear();test.steps[0].parameters={{"stopOnError","false"}};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),2LL);
+        // Explicit whole-action failure and success both bypass continuing callers.
+        test.subprograms[1].steps[0].parameters.insert("operation","action");
+        QVERIFY(run());QVERIFY(!done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("child failed"));
+        QCOMPARE(runner.variables().value("result").toLongLong(),1LL);
+        test.subprograms[1].steps[0].parameters["markError"]="false";
+        QVERIFY(run());QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("result").toLongLong(),1LL);
+        // Cancellation is always terminal even when this call would continue after an error.
+        test.subprograms[1].steps={control(ap::StepType::Wait,"1000")};done.clear();QVERIFY(runner.start(test,0));
+        QTimer::singleShot(20,&runner,&ap::ActionRunner::cancel);QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QCOMPARE(runner.variables().value("result").toLongLong(),1LL);QTest::qWait(25);QCOMPARE(done.size(),1);QVERIFY(!runner.busy());
+    }
+    void asynchronousSubprogramFailureCanRunNextScriptAndDebug()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.parameters={{"stopOnError","false"}};
+        auto script=control(ap::StepType::RunScript,"exit /b 7");script.arguments="cmd";
+        auto next=script;next.value="exit /b 0";
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{call,next,assign("n","1")});test.subprograms={{"child",{script},{}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(3000));QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.variables().value("n").toLongLong(),1LL);QTest::qWait(20);QCOMPARE(done.size(),1);
+        // Recovery schedules the caller's next step through the debugger.
+        test.subprograms[0].steps={control(ap::StepType::CopyText,"{missing}")};test.steps={call,assign("n","2")};
+        runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(runner.activeScope(),QString("child"));
+        runner.stepOnce();QVERIFY(paused.wait(1000));QVERIFY(runner.activeScope().isEmpty());
+        QCOMPARE(runner.variables().value("n").toLongLong(),0LL);runner.resume();QVERIFY(done.wait(1000));
+        QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
+    }
+    void returnCanStopNestedActionAndReportErrors()
+    {
+        auto stop=control(ap::StepType::Return,"$$结束={local}");stop.parameters={{"operation","action"}};
+        auto test=action({{"n",ap::VariableType::Integer,"1",{}}},
+            {control(ap::StepType::CallSubprogram,"outer"),assign("n","999")});
+        test.subprograms={
+            {"outer",{control(ap::StepType::CallSubprogram,"inner"),assign("n","777")},{{"n",ap::VariableType::Integer,"2",{}}}},
+            {"inner",{stop,assign("local","unreachable")},{{"local",ap::VariableType::Text,"child",{}}}}
+        };
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QStringLiteral("结束=child"));QCOMPARE(runner.variables().value("n").toLongLong(),1LL);
+        QVERIFY(!runner.variables().contains("local"));QVERIFY(!runner.busy());
+        auto& inner=test.subprograms[1].steps[0];inner.parameters={{"markError","true"}};inner.value="$$child failure={local}";
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(done[0][1].toString().contains("child failure=child"));QVERIFY(runner.returnValue().isEmpty());
+        QCOMPARE(runner.variables().value("n").toLongLong(),1LL);
+        inner.parameters.insert("operation","action");done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QVERIFY(!done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("child failure=child"));
+        auto errorStop=control(ap::StepType::Return);errorStop.parameters={{"markError","true"}};
+        test.steps={errorStop,assign("n","999")};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QVERIFY(!done[0][0].toBool());QVERIFY(!done[0][1].toString().isEmpty());QVERIFY(runner.returnValue().isEmpty());
+        auto invalid=stop;invalid.parameters["operation"]="unknown";QVERIFY(!ap::validateStep(invalid).isEmpty());
+        invalid=stop;invalid.parameters["markError"]="yes";QVERIFY(!ap::validateStep(invalid).isEmpty());
+        invalid.enabled=false;QVERIFY(ap::validateStep(invalid).isEmpty());
+        auto doc=ap::starterDocument();doc.actions[0].steps={stop,errorStop};ap::Document restored;QString error;
+        QVERIFY(ap::deserialize(ap::serialize(doc),restored,error));QVERIFY(restored==doc);
+    }
+    void actionReturnValueResolvesAndResets()
+    {
+        auto test=action({{"text",ap::VariableType::Text,QStringLiteral("结果+"),{}}},
+                         {control(ap::StepType::Return,"$$<{text}>:{quicker_in_param}"),assign("text","unreachable")});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0,QStringLiteral("  参数\n  ")));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QStringLiteral("<结果+>:  参数\n  "));QCOMPARE(runner.variables().value("text").toString(),QStringLiteral("结果+"));
+        done.clear();test.steps={assign("text","no return")};QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(runner.returnValue().isEmpty());
+        // Returning from a child does not publish the child's text as the action result.
+        test.subprograms={{"child",{control(ap::StepType::Return,"child result")},{}}};
+        test.steps={control(ap::StepType::CallSubprogram,"child"),control(ap::StepType::Return,"parent result")};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QCOMPARE(runner.returnValue(),QString("parent result"));
+        done.clear();test.steps={control(ap::StepType::Return,"{missing}")};QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());QVERIFY(runner.returnValue().isEmpty());
+    }
+    void actionParametersRawQueryJsonAndReset()
+    {
+        auto test=action({{"text",ap::VariableType::Text,"default",{}},{"n",ap::VariableType::Integer,"1",{}},
+            {"items",ap::VariableType::List,"a",{}}},{{ap::StepType::CopyText,"$$text={text};n={n};raw={quicker_in_param}",{},{}}});
+        const auto original=test;ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const QString raw=QStringLiteral("  原始 + %26\n$= 1+2  ");
+        QVERIFY(runner.start(test,0,raw));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("quicker_in_param").toString(),raw);QCOMPARE(runner.variables().value("text").toString(),QString("default"));
+        const QString query="write_to_vars=true&text=%E4%B8%AD%E6%96%87+%2B+%26%3D%25&n=7&missing=ignored&quicker_in_param=spoof";
+        done.clear();QVERIFY(runner.start(test,0,query));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("text").toString(),QStringLiteral("中文 + &=%"));QCOMPARE(runner.variables().value("n").toLongLong(),7LL);
+        QCOMPARE(runner.variables().value("quicker_in_param").toString(),query);QVERIFY(!runner.variables().contains("missing"));
+        const QString json="{\"write_to_vars\":true,\"text\":\"a+b\",\"n\":9,\"items\":[1,true]}";
+        for(const auto& input:{json,QString::fromLatin1(QUrl::toPercentEncoding(json))}){
+            done.clear();QVERIFY(runner.start(test,0,input));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+            QCOMPARE(runner.variables().value("text").toString(),QString("a+b"));QCOMPARE(runner.variables().value("n").toLongLong(),9LL);
+            QCOMPARE(runner.variables().value("items").toList(),QVariantList({1,true}));
+        }
+        const auto previous=runner.variables();done.clear();QVERIFY(!runner.start(test,0,"write_to_vars=true&text=changed&n=invalid"));
+        QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());QVERIFY(!runner.busy());QCOMPARE(runner.variables(),previous);
+        done.clear();QVERIFY(runner.start(test,0,"write_to_vars=false&text=ignored"));QVERIFY(done.wait(1000));QCOMPARE(runner.variables().value("text").toString(),QString("default"));
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(runner.variables().value("quicker_in_param").toString().isEmpty());QVERIFY(test==original);
+        auto values=runner.variables();values["text"]="current";values["quicker_in_param"]=query;done.clear();
+        QVERIFY(runner.startSelection(test,test.steps,{},values,0));QVERIFY(done.wait(1000));QCOMPARE(runner.variables().value("text").toString(),QString("current"));
+    }
+    void selectedStepsUseCurrentValuesAndIgnoreUnrelatedDrafts()
+    {
+        auto increment=assign("n","$= {n}+2");auto test=action({{"n",ap::VariableType::Integer,"1",{}}},
+            {{ap::StepType::OpenUrl,{},{},{}},increment,assign("n","999")});
+        test.subprograms={{"draft",{{ap::StepType::OpenUrl,{},{},{}}},{}}};const auto original=test;
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.startSelection(test,{increment},{},{{"n",5LL},{"obsolete",1}},0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toLongLong(),7LL);QVERIFY(test==original);
+        done.clear();QVERIFY(runner.startSelection(test,{increment},{},{},0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),3LL);
+        done.clear();QVERIFY(!runner.startSelection(test,{increment},{},{{"n","invalid"}},0));QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());QVERIFY(!runner.busy());
+        done.clear();QVERIFY(!runner.startSelection(test,{control(ap::StepType::Break)},{},{},0));QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());
+        auto draftCall=control(ap::StepType::CallSubprogram,"draft");done.clear();QVERIFY(!runner.startSelection(test,{draftCall},{},{},0));QCOMPARE(done.size(),1);
+    }
+    void selectedSubprogramDebugRestoresLocalScopeAcrossNestedCall()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"double");call.inputs={{"n","{n}"}};call.outputs={{"n","n"}};
+        const auto increment=assign("n","$= {n}+1");auto test=action({{"n",ap::VariableType::Integer,"99",{}}},{{ap::StepType::OpenUrl,{},{},{}}});
+        test.subprograms={{"local",{call,increment},{{"n",ap::VariableType::Integer,"4",{}}}},
+            {"double",{assign("n","$= {n}*2")},{{"n",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.startSelection(test,{call,increment},"local",{{"n",5LL}},0));QVERIFY(paused.wait(1000));QCOMPARE(runner.activeScope(),QString("local"));
+        QCOMPARE(runner.variables().value("n").toLongLong(),5LL);runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(runner.activeScope(),QString("double"));
+        runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(runner.activeScope(),QString("local"));QCOMPARE(runner.variables().value("n").toLongLong(),10LL);
+        runner.resume();QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),11LL);QCOMPARE(runner.activeScope(),QString("local"));
+        done.clear();QVERIFY(!runner.startSelection(test,{increment},"missing",{},0));QCOMPARE(done.size(),1);
+    }
+    void bundledExampleWorkflowsRun()
+    {
+        const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../examples/workflow-demo.json");
+        ap::ActionStore store(path);ap::Document doc;QString error;QVERIFY2(store.load(doc,error),qPrintable(error));QCOMPARE(doc.actions.size(),3);
+        const QStringList expected{QStringLiteral("1+2+3+4+5=15"),QStringLiteral("返回值=14；主程序n=99"),QStringLiteral("file2\r\nfile11")};
+        for(int i=0;i<doc.actions.size();++i){ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+            QVERIFY2(runner.start(doc.actions[i],0),qPrintable(ap::validateAction(doc.actions[i])));QVERIFY(done.wait(1000));
+            QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));QCOMPARE(QApplication::clipboard()->text(),expected[i]);
+        }
+    }
+    void defaultExpressionsInitializeInOrderWithTypesAndTransactionalFailure()
+    {
+        ap::ExecutionContext context;QString error;
+        const QVector<ap::Variable> variables{{"base",ap::VariableType::Integer,"3",{}},
+            {"n",ap::VariableType::Integer,"$= base*2+1",{}},{"label",ap::VariableType::Text,"$$n={n}",{}},
+            {"items",ap::VariableType::List,"$= [base,n]",{}},{"dict",ap::VariableType::Dictionary,"json:{\"key\":4}",{}},
+            {"copy",ap::VariableType::Dictionary,"$= dict",{}},{"flag",ap::VariableType::Boolean,"$= n==7",{}},
+            {"plain",ap::VariableType::Text,"{n}",{}},{"lines",ap::VariableType::List,"a\nb",{}},
+            {"object",ap::VariableType::Object,"$= items",{}}};
+        QVERIFY2(context.initialize(variables,error),qPrintable(error));QCOMPARE(context.values().value("n").toLongLong(),7LL);
+        QCOMPARE(context.values().value("label").toString(),QString("n=7"));QCOMPARE(context.values().value("items").toList().size(),2);
+        QCOMPARE(context.values().value("copy").toMap().value("key").toInt(),4);QVERIFY(context.values().value("flag").toBool());
+        QCOMPARE(context.values().value("plain").toString(),QString("{n}"));QCOMPARE(context.values().value("lines").toList().size(),2);
+        QCOMPARE(context.values().value("object").toList().size(),2);const auto before=context.values();
+        for(const auto& invalid:{QString("$= missing+1"),QString("$= 1/0"),QString("$= [1,2]"),QString("$= true ?")}){
+            QVERIFY2(!context.initialize({{"n",ap::VariableType::Integer,invalid,{}}},error),qPrintable(invalid));QVERIFY(!error.isEmpty());QCOMPARE(context.values(),before);
+        }
+        QVERIFY(!context.initialize({{"first",ap::VariableType::Integer,"$= later",{}},{"later",ap::VariableType::Integer,"1",{}}},error));QCOMPARE(context.values(),before);
+        QVERIFY(!context.initialize({{"self",ap::VariableType::Text,"$= self",{}}},error));QCOMPARE(context.values(),before);
+        QVERIFY(!context.initialize({{"same",ap::VariableType::Text,"",{}},{"same",ap::VariableType::Text,"",{}}},error));QCOMPARE(context.values(),before);
+    }
+    void defaultExpressionsExecuteResetAndRenameWithinScope()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");call.outputs={{"result","n"}};
+        auto test=action({{"base",ap::VariableType::Integer,"3",{}},{"n",ap::VariableType::Integer,"$= base+1",{}},
+            {"text",ap::VariableType::Text,"$$base={base}",{}},{"literal",ap::VariableType::Text,"{base}",{}}},
+            {call,control(ap::StepType::Return,"$= text+\";\"+n")});
+        test.subprograms={{"child",{},{{"base",ap::VariableType::Integer,"9",{}},{"result",ap::VariableType::Integer,"$= base*2",{},false,true}}}};
+        // A no-op comment keeps this subprogram editable and executable.
+        test.subprograms[0].steps={control(ap::StepType::Comment)};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QString error;
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(1000)&&done[0][0].toBool();};
+        QVERIFY(run());QCOMPARE(runner.returnValue(),QString("base=3;18"));QVERIFY(run());QCOMPARE(runner.returnValue(),QString("base=3;18"));
+        QVERIFY(ap::renameWorkflowVariable(test,{},"base","seed",error));QCOMPARE(test.variables[1].initial,QString("$= seed+1"));
+        QCOMPARE(test.variables[2].initial,QString("$$base={seed}"));QCOMPARE(test.variables[3].initial,QString("{base}"));QCOMPARE(test.subprograms[0].variables[1].initial,QString("$= base*2"));
+        QVERIFY(ap::renameWorkflowVariable(test,"child","base","localSeed",error));QCOMPARE(test.subprograms[0].variables[1].initial,QString("$= localSeed*2"));QVERIFY(run());QCOMPARE(runner.returnValue(),QString("base=3;18"));
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document loaded;QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);
+    }
+    void interpolationTypesAndExpressionSemantics()
+    {
+        ap::ExecutionContext context;QString error;QVariant value;
+        QVERIFY(context.initialize({{"name",ap::VariableType::Text,QStringLiteral(" 世界 "),{}},{"n",ap::VariableType::Integer,"3",{}},
+            {"items",ap::VariableType::List,"a\nb",{}},{"dict",ap::VariableType::Dictionary,"json:{\"key\":\"value\"}",{}}},error));
+        QVERIFY2(context.resolve(QStringLiteral("$$你好{name.Trim()} {items.1} {dict[\"key\"]} {3+3=}"),value,error),qPrintable(error));
+        QCOMPARE(value.toString(),QStringLiteral("你好世界 b value 6"));
+        QVERIFY(context.resolve("$= {n} * 2 + 1",value,error));QCOMPARE(value.toDouble(),7.0);
+        QVERIFY(context.resolve("$= false && {missing} == 4",value,error));QCOMPARE(value.toBool(),false);
+        QVERIFY(context.resolve("$= true || {missing}",value,error));QCOMPARE(value.toBool(),true);
+        QVERIFY(context.resolve("$= {n} >= 3 ? \"yes\" : \"no\"",value,error));QCOMPARE(value.toString(),QString("yes"));
+        QVERIFY(context.resolve("$$Keep { name }",value,error));QCOMPARE(value.toString(),QString("Keep { name }"));
+        QVERIFY(!context.resolve("$= 1/0",value,error));QVERIFY(!context.resolve("$= {missing}",value,error));
+        QVERIFY(!context.assign("n","3.5",error));QCOMPARE(context.values().value("n").toLongLong(),3LL);
+        QVERIFY(!context.assign("missing",1,error));
+        QVERIFY(context.assign("name","$$ {items.1} {[cliptext]}",error));QApplication::clipboard()->setText("CLIP");
+        QVERIFY2(context.resolve("$${name}",value,error),qPrintable(error));QCOMPARE(value.toString(),QString(" b CLIP"));
+    }
+    void dynamicLeafInputsAreValidatedAfterResolution()
+    {
+        auto test=action({{"delay",ap::VariableType::Integer,"0",{}}},{{ap::StepType::Wait,"{delay}",{}, {}}});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        test.variables={{"delay",ap::VariableType::Text,"not-a-number",{}}};done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+    }
+    void branchLoopsBreakContinueAndInterpolation()
+    {
+        auto skip=control(ap::StepType::If,"$= {i} == 2",{control(ap::StepType::Continue)});
+        auto stop=control(ap::StepType::If,"$= {i} == 5",{control(ap::StepType::Break)});
+        auto repeat=control(ap::StepType::Repeat,"10",{skip,stop,assign("sum","$= {sum}+{i}")});repeat.output="i";
+        auto branch=control(ap::StepType::If,"$= {sum} == 8",{{ap::StepType::CopyText,"$$sum={sum}",{},{}}});
+        branch.otherwise={{ap::StepType::CopyText,"wrong",{},{}}};
+        auto test=action({{"sum",ap::VariableType::Integer,"0",{}},{"i",ap::VariableType::Integer,"0",{}}},{repeat,branch});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));QCOMPARE(QApplication::clipboard()->text(),QString("sum=8"));
+        QCOMPARE(runner.variables().value("i").toLongLong(),5LL);
+    }
+    void listIterationSubprogramAndReturn()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"append");call.inputs={{"text","{joined}"}};call.outputs={{"text","joined"}};
+        auto each=control(ap::StepType::Each,"items",{assign("joined","$= {joined}+{item}"),call});
+        each.output="item";each.secondaryOutput="index";
+        auto test=action({{"items",ap::VariableType::List,"A\nB\nC",{}},{"joined",ap::VariableType::Text,{},{}},
+            {"item",ap::VariableType::Text,{},{}},{"index",ap::VariableType::Integer,"0",{}}},{each,{ap::StepType::CopyText,"$$result:{joined}",{}, {}}});
+        test.subprograms={{"append",{assign("text","$= {text}+\"!\""),control(ap::StepType::Return),assign("text","wrong")},
+            {{"text",ap::VariableType::Text,{},{},true,true}}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(test,0));QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));QCOMPARE(QApplication::clipboard()->text(),QString("result:A!B!C!"));
+        QCOMPARE(runner.variables().value("index").toLongLong(),2LL);
+    }
+    void subprogramIsolationResetNestedCallsAndOutputFailure()
+    {
+        auto inner=control(ap::StepType::CallSubprogram,"inner");inner.inputs={{"n","{n}"}};inner.outputs={{"n","n"}};
+        auto call=control(ap::StepType::CallSubprogram,"outer");call.inputs={{"n","3"}};call.outputs={{"n","result"}};
+        auto test=action({{"n",ap::VariableType::Integer,"99",{}},{"result",ap::VariableType::Integer,"0",{}}},{call,call});
+        test.subprograms={
+            {"outer",{assign("local","$= {local}+1"),inner,assign("n","$= {n}+{local}")},
+                {{"n",ap::VariableType::Integer,"0",{},true,true},{"local",ap::VariableType::Integer,"5",{}}}},
+            {"inner",{assign("n","$= {n}*2")},{{"n",ap::VariableType::Integer,"0",{},true,true}}}
+        };
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));QVERIFY(done.wait(1000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));QCOMPARE(runner.variables().value("n").toLongLong(),99LL);
+        QCOMPARE(runner.variables().value("result").toLongLong(),12LL);QVERIFY(!runner.variables().contains("local"));
+        test.subprograms[0].steps={assign("n","oops")};done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QVERIFY(!done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),99LL);QCOMPARE(runner.variables().value("result").toLongLong(),0LL);
+        auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document roundtrip;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),roundtrip,error),qPrintable(error));QVERIFY(roundtrip==doc);
+        test.steps[0].outputs={{"missing","result"}};QVERIFY(!ap::validateAction(test).isEmpty());
+    }
+    void emptyInfiniteLoopYieldsAndCancels()
+    {
+        auto test=action({}, {control(ap::StepType::Repeat,"-1")});ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        bool served=false;QVERIFY(runner.start(test,0));QTimer::singleShot(30,[&]{served=true;runner.cancel();});QVERIFY(done.wait(1000));
+        QVERIFY(served);QVERIFY(!done[0][0].toBool());
+    }
+    void repeatStopConditionAndDisabledSteps()
+    {
+        auto repeat=control(ap::StepType::Repeat,"-1",{assign("sum","$= {sum}+1")});repeat.arguments="$= {sum}>=4";
+        auto disabled=assign("sum","wrong");disabled.enabled=false;
+        auto test=action({{"sum",ap::VariableType::Integer,"0",{}}},{repeat,disabled});
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("sum").toLongLong(),4LL);
+    }
+    void debugPausesBeforeEffectsAndSteps()
+    {
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{assign("n","1"),assign("n","2")});
+        ap::ActionRunner runner;runner.setDebugMode(true);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),0LL);
+        runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),1LL);
+        runner.resume();QVERIFY(done.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
+    }
+    void nestedSerializationAndInvalidStructure()
+    {
+        auto doc=ap::starterDocument();auto condition=control(ap::StepType::If,"true",{assign("n","1")});condition.otherwise={assign("n","2")};
+        doc.actions[0]=action({{"n",ap::VariableType::Integer,"0",{}}},{condition});
+        // Rebuild placements because the action identity changed.
+        doc.pages.clear();doc.profiles.clear();ap::initializeLayout(doc);
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));QVERIFY(restored==doc);
+        QVERIFY(!ap::validateAction(action({}, {control(ap::StepType::Break)})).isEmpty());
+        auto malformed=ap::serializeSteps({control(ap::StepType::Comment)});auto obj=malformed[0].toObject();obj["children"]=ap::serializeSteps({control(ap::StepType::Return)});malformed[0]=obj;
+        QVector<ap::Step> steps;QVERIFY(!ap::deserializeSteps(malformed,steps,error));
+    }
+};
+QTEST_MAIN(WorkflowTests)
+#include "workflow_tests.moc"

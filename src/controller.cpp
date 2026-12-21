@@ -1,0 +1,1303 @@
+#include "controller.h"
+#include "theme.h"
+#include "actiondata.h"
+#include "datamodules.h"
+#include "utilitymodules.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QCheckBox>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDateTime>
+#include <QCursor>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileDialog>
+#include <QImage>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPixmap>
+#include <QSaveFile>
+#include <QTextStream>
+#include <QTemporaryFile>
+#include <QMimeData>
+#include <QToolTip>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QVBoxLayout>
+#include <QRegularExpression>
+#include <QUuid>
+#include <functional>
+#include <utility>
+
+namespace ap {
+namespace {
+QMap<QString, QString> documentHotkeys(const Document& document)
+{
+    QMap<QString, QString> result{{QString(), document.hotkey}};
+    const auto legacyHotkey=document.panel.quickCaptureLegacyHotkey.trimmed().isEmpty()&&document.panel.quickCaptureTrigger.contains(QLatin1Char('+'))
+        ?document.panel.quickCaptureTrigger:document.panel.quickCaptureLegacyHotkey;
+    if(document.panel.quickCaptureEnabled&&!legacyHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
+    const auto targets=actionHotkeyTargets(document);
+    for(auto it=targets.cbegin();it!=targets.cend();++it)
+        if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
+    return result;
+}
+QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& process)
+{
+    QMap<QString,QString> result{{QString(),document.hotkey}};
+    const auto legacyHotkey=document.panel.quickCaptureLegacyHotkey.trimmed().isEmpty()&&document.panel.quickCaptureTrigger.contains(QLatin1Char('+'))
+        ?document.panel.quickCaptureTrigger:document.panel.quickCaptureLegacyHotkey;
+    if(document.panel.quickCaptureEnabled&&!legacyHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
+    const auto targets=actionHotkeyTargets(document);
+    for(auto it=targets.cbegin();it!=targets.cend();++it)
+        if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
+    return result;
+}
+bool hotkeyConfigurationChanged(const Document& a,const Document& b)
+{
+    if(documentHotkeys(a)!=documentHotkeys(b))return true;
+    for(const auto& action:a.actions){const auto* other=findAction(b,action.id);
+        if(other&&(action.hotkeyWhitelist!=other->hotkeyWhitelist||action.hotkeyBlacklist!=other->hotkeyBlacklist||action.hotkeyWaitForRelease!=other->hotkeyWaitForRelease||action.hotkeyParameters!=other->hotkeyParameters||action.additionalHotkeys!=other->additionalHotkeys))return true;}
+    return false;
+}
+QString profileForIdentifier(const Document& document,const QString& identifier)
+{
+    if(const auto* profile=findProfile(document,identifier);profile&&profile->id!="global")return profile->id;
+    const auto matched=profileForContext(document,identifier);
+    if(matched!="generic")return matched;
+    for(const auto& profile:document.profiles)
+        if(profile.id!="global"&&profile.title.compare(identifier,Qt::CaseInsensitive)==0)return profile.id;
+    return {};
+}
+platform::Window windowAtPoint(QPoint point)
+{
+    return reinterpret_cast<platform::Window>(GetAncestor(WindowFromPoint(POINT{point.x(),point.y()}),GA_ROOT));
+}
+
+void showClipboardText(QWidget* owner, const QString& text, const QString& title = QStringLiteral("文本内容"))
+{
+    auto* dialog = new QDialog(owner);
+    dialog->setObjectName("clipboardTextWindow");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(title);
+    dialog->resize(620, 420);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* editor = new QPlainTextEdit(text, dialog);
+    editor->setReadOnly(true);
+    layout->addWidget(editor);
+    dialog->show();
+}
+
+QMenu* createClipboardContextMenu(QWidget* owner)
+{
+    const auto* mime = QApplication::clipboard()->mimeData();
+    if (!mime) return nullptr;
+    const QString text = mime->text();
+    QList<QUrl> urls;
+    for (const auto& url : mime->urls()) {
+        if (url.isLocalFile() && !url.toLocalFile().isEmpty()) urls.append(url);
+    }
+    const QImage image = mime->hasImage() ? qvariant_cast<QImage>(mime->imageData()) : QImage();
+    const bool hasExplicitText = mime->formats().contains(QStringLiteral("text/plain"));
+    const bool hasText = mime->hasText() && !text.isEmpty() && (urls.isEmpty() || hasExplicitText);
+    const int contentKinds = int(hasText) + int(!image.isNull()) + int(!urls.isEmpty());
+    if (contentKinds == 0) return nullptr;
+
+    auto* menu = new QMenu(owner);
+    menu->setObjectName("clipboardContextMenu");
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+
+    const auto addTextItems = [&](QMenu* destination) {
+        auto* process = destination->addMenu(QStringLiteral("文本处理"));
+        const auto addTransform = [&](const QString& label, const QString& operation) {
+            auto* action = process->addAction(label);
+            QObject::connect(action, &QAction::triggered, menu, [text, operation, owner] {
+                ExecutionContext context;
+                QString error;
+                if (!context.initialize({{"clipboardInput", VariableType::Text, {}, {}},
+                                         {"clipboardOutput", VariableType::Text, {}, {}}}, error)
+                    || !context.assign(QStringLiteral("clipboardInput"), text, error)) return;
+                Step step;
+                step.type = StepType::ProcessText;
+                step.parameters = {{"operation", operation}, {"input", "{clipboardInput}"}, {"result", "clipboardOutput"}};
+                if (!executeDataModule(step, context, error)) {
+                    QMessageBox::warning(owner, QStringLiteral("文本处理"), error);
+                    return;
+                }
+                QApplication::clipboard()->setText(context.values().value("clipboardOutput").toString());
+            });
+        };
+        addTransform(QStringLiteral("大写"), QStringLiteral("upper"));
+        addTransform(QStringLiteral("小写"), QStringLiteral("lower"));
+        addTransform(QStringLiteral("URL编码"), QStringLiteral("urlEncode"));
+        addTransform(QStringLiteral("URL解码"), QStringLiteral("urlDecode"));
+        addTransform(QStringLiteral("HTML编码"), QStringLiteral("htmlEncode"));
+        addTransform(QStringLiteral("HTML解码"), QStringLiteral("htmlDecode"));
+        auto* unicode = process->addAction(QStringLiteral("Unicode转义"));
+        QObject::connect(unicode, &QAction::triggered, menu, [text] {
+            QString result;
+            for (const auto character : text) {
+                if (character.unicode() <= 127) result += character;
+                else result += QStringLiteral("\\u%1").arg(character.unicode(), 4, 16, QLatin1Char('0'));
+            }
+            QApplication::clipboard()->setText(result);
+        });
+        addTransform(QStringLiteral("Unicode反转义"), QStringLiteral("unicodeDecode"));
+        addTransform(QStringLiteral("Base64编码"), QStringLiteral("base64Encode"));
+        const auto trimmed = text.trimmed();
+        const QRegularExpression base64(QStringLiteral("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"));
+        if (!trimmed.isEmpty() && base64.match(trimmed).hasMatch())
+            addTransform(QStringLiteral("Base64解码"), QStringLiteral("base64Decode"));
+        if (trimmed.startsWith('{') || trimmed.startsWith('['))
+            addTransform(QStringLiteral("格式化JSON"), QStringLiteral("formatJson"));
+        if (text.contains('\\')) {
+            auto* unescape = process->addAction(QStringLiteral("取消转义(Unescape)"));
+            QObject::connect(unescape, &QAction::triggered, menu, [text] {
+                QString result;
+                for (qsizetype i = 0; i < text.size(); ++i) {
+                    if (text[i] != '\\' || i + 1 == text.size()) {
+                        result += text[i];
+                        continue;
+                    }
+                    const auto next = text[++i];
+                    if (next == 'n') result += '\n';
+                    else if (next == 'r') result += '\r';
+                    else if (next == 't') result += '\t';
+                    else {
+                        if (next != '\\') result += '\\';
+                        result += next;
+                    }
+                }
+                QApplication::clipboard()->setText(result);
+            });
+        }
+        auto* search = destination->addAction(QStringLiteral("搜索"));
+        QObject::connect(search, &QAction::triggered, menu, [text] {
+            QUrl url(QStringLiteral("https://getquicker.net/s"));
+            QUrlQuery query;
+            query.addQueryItem(QStringLiteral("q"), text);
+            url.setQuery(query);
+            QDesktopServices::openUrl(url);
+        });
+        auto* run = destination->addAction(QStringLiteral("运行"));
+        QObject::connect(run, &QAction::triggered, menu, [text, owner] {
+            QString error;
+            if (!platform::openTarget(text, error)) QMessageBox::warning(owner, QStringLiteral("运行"), error);
+        });
+        auto* tools = destination->addMenu(QStringLiteral("工具"));
+        auto* show = tools->addAction(QStringLiteral("使用文本窗口显示"));
+        QObject::connect(show, &QAction::triggered, menu, [text, owner] { showClipboardText(owner, text); });
+        auto* notepad = tools->addAction(QStringLiteral("使用记事本打开"));
+        QObject::connect(notepad, &QAction::triggered, menu, [text, owner] {
+            auto* file = new QTemporaryFile(QDir::temp().filePath(QStringLiteral("ActionPanel-clipboard-XXXXXX.txt")), owner);
+            const auto bytes = text.toUtf8();
+            if (!file->open() || file->write(bytes) != bytes.size() || !file->flush()) {
+                QMessageBox::warning(owner, QStringLiteral("使用记事本打开"), file->errorString());
+                delete file;
+                return;
+            }
+            const auto path = file->fileName();
+            file->close();
+            QString error;
+            if (!platform::openTarget(QStringLiteral("notepad.exe \"%1\"").arg(path), error))
+                QMessageBox::warning(owner, QStringLiteral("使用记事本打开"), error);
+        });
+        auto* count = tools->addAction(QStringLiteral("字数统计"));
+        QObject::connect(count, &QAction::triggered, menu, [text, owner] {
+            QMessageBox::information(owner, QStringLiteral("字数统计"),
+                QStringLiteral("字符数：%1\n行数：%2").arg(text.size()).arg(text.count('\n') + 1));
+        });
+    };
+    const auto addImageItems = [&](QMenu* destination) {
+        auto* show = destination->addAction(QStringLiteral("显示图片"));
+        QObject::connect(show, &QAction::triggered, menu, [image, owner] {
+            auto* dialog = new QDialog(owner);
+            dialog->setObjectName("clipboardImageWindow");
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setWindowTitle(QStringLiteral("图片内容"));
+            auto* layout = new QVBoxLayout(dialog);
+            auto* label = new QLabel(dialog);
+            label->setPixmap(QPixmap::fromImage(image).scaled(900, 700, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            layout->addWidget(label);
+            dialog->resize(label->pixmap(Qt::ReturnByValue).size() + QSize(20, 20));
+            dialog->show();
+        });
+        auto* copy = destination->addAction(QStringLiteral("复制图片"));
+        QObject::connect(copy, &QAction::triggered, menu, [image] { QApplication::clipboard()->setImage(image); });
+        auto* search = destination->addAction(QStringLiteral("搜图"));
+        QObject::connect(search, &QAction::triggered, menu, [] {
+            QDesktopServices::openUrl(QUrl(QStringLiteral("https://lens.google.com/upload")));
+        });
+    };
+    const auto addFileItems = [&](QMenu* destination) {
+        auto* copy = destination->addMenu(QStringLiteral("复制"));
+        const auto addPathCopy = [&](const QString& label, const std::function<QString(const QFileInfo&)>& value) {
+            auto* action = copy->addAction(label);
+            QObject::connect(action, &QAction::triggered, menu, [urls, value] {
+                QStringList result;
+                for (const auto& url : urls) result.append(value(QFileInfo(url.toLocalFile())));
+                QApplication::clipboard()->setText(result.join(QStringLiteral("\r\n")));
+            });
+        };
+        auto* copyFiles = copy->addAction(QStringLiteral("复制文件"));
+        QObject::connect(copyFiles, &QAction::triggered, menu, [urls] {
+            auto* data = new QMimeData;
+            data->setUrls(urls);
+            QApplication::clipboard()->setMimeData(data);
+        });
+        addPathCopy(QStringLiteral("完整路径和文件名"), [](const QFileInfo& info) { return QDir::toNativeSeparators(info.absoluteFilePath()); });
+        addPathCopy(QStringLiteral("带引号的完整路径和文件名"), [](const QFileInfo& info) {
+            return QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(info.absoluteFilePath()));
+        });
+        addPathCopy(QStringLiteral("文件名"), [](const QFileInfo& info) { return info.fileName(); });
+        addPathCopy(QStringLiteral("去除扩展名的文件名"), [](const QFileInfo& info) { return info.completeBaseName(); });
+        auto* directory = copy->addAction(QStringLiteral("所在文件夹路径"));
+        QObject::connect(directory, &QAction::triggered, menu, [urls] {
+            QApplication::clipboard()->setText(QDir::toNativeSeparators(QFileInfo(urls.first().toLocalFile()).absolutePath()));
+        });
+        auto* move = destination->addMenu(QStringLiteral("移动到..."));
+        auto* choose = move->addAction(QStringLiteral("选择路径..."));
+        QObject::connect(choose, &QAction::triggered, menu, [urls, owner] {
+            const auto folder = QFileDialog::getExistingDirectory(owner, QStringLiteral("选择要移动到的文件夹"));
+            if (folder.isEmpty()) return;
+            QStringList failures;
+            for (const auto& url : urls) {
+                const QFileInfo info(url.toLocalFile());
+                const auto target = QDir(folder).filePath(info.fileName());
+                if (QDir::cleanPath(info.absoluteFilePath()).compare(QDir::cleanPath(target), Qt::CaseInsensitive) == 0) continue;
+                const bool moved = info.isDir() ? QDir().rename(info.absoluteFilePath(), target) : QFile::rename(info.absoluteFilePath(), target);
+                if (!moved) failures.append(QDir::toNativeSeparators(info.absoluteFilePath()));
+            }
+            if (!failures.isEmpty()) QMessageBox::warning(owner, QStringLiteral("移动文件失败"), failures.join('\n'));
+        });
+        auto* tools = destination->addMenu(QStringLiteral("工具"));
+        auto* hash = tools->addAction(QStringLiteral("计算文件哈希值"));
+        QObject::connect(hash, &QAction::triggered, menu, [urls, owner] {
+            QStringList lines;
+            for (const auto& url : urls) {
+                QFile file(url.toLocalFile());
+                if (!file.open(QIODevice::ReadOnly)) {
+                    lines.append(QStringLiteral("%1\n%2").arg(url.toLocalFile(), file.errorString()));
+                    continue;
+                }
+                QCryptographicHash md5(QCryptographicHash::Md5), sha1(QCryptographicHash::Sha1), sha256(QCryptographicHash::Sha256);
+                while (!file.atEnd()) {
+                    const auto bytes = file.read(1024 * 1024);
+                    if (bytes.isEmpty()) break;
+                    md5.addData(bytes);
+                    sha1.addData(bytes);
+                    sha256.addData(bytes);
+                }
+                lines.append(QStringLiteral("%1\nMD5 %2\nSHA1 %3\nSHA256 %4").arg(
+                    QDir::toNativeSeparators(url.toLocalFile()),
+                    QString::fromLatin1(md5.result().toHex()),
+                    QString::fromLatin1(sha1.result().toHex()),
+                    QString::fromLatin1(sha256.result().toHex())));
+            }
+            showClipboardText(owner, lines.join(QStringLiteral("\n\n")), QStringLiteral("文件哈希值"));
+        });
+    };
+    if (contentKinds == 1) {
+        if (hasText) addTextItems(menu);
+        else if (!image.isNull()) addImageItems(menu);
+        else addFileItems(menu);
+    } else {
+        if (hasText) addTextItems(menu->addMenu(QStringLiteral("文本内容")));
+        if (!image.isNull()) addImageItems(menu->addMenu(QStringLiteral("图片内容")));
+        if (!urls.isEmpty()) addFileItems(menu->addMenu(QStringLiteral("文件内容(%1个)").arg(urls.size())));
+    }
+    return menu;
+}
+}
+Controller::Controller(QString configPath, QObject* parent)
+    : QObject(parent), store_(std::move(configPath)),hotkeys_(this)
+{
+    const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
+    runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
+    connect(&runner_,&ActionRunner::stateFlushFailed,this,[this](const QString& error){status(QStringLiteral("状态保存失败：%1").arg(error));log("STATE_FLUSH_ERROR "+error);});
+    connect(qApp,&QCoreApplication::aboutToQuit,this,[this]{cancelExecution();QString error;if(!runner_.flushState(error))log("STATE_EXIT_FLUSH_ERROR "+error);});
+    editor_.setWindowIcon(appIcon()); palette_.setWindowIcon(appIcon()); manager_.setWindowIcon(appIcon()); workflow_.setWindowIcon(appIcon());settings_.setWindowIcon(appIcon());
+    connect(&quickCapture_,&QuickCaptureWindow::captured,this,&Controller::finishQuickCapture);
+    connect(&quickCapture_,&QuickCaptureWindow::canceled,this,[this]{status(QStringLiteral("快速截图已取消。"));});
+    connect(&trigger_,&PanelTrigger::quickCaptureRequested,this,[this](quintptr target){startQuickCapture(static_cast<platform::Window>(target));});
+    settings_.setGestureApplyHandler([this](const PanelSettings& panel,const CircleSettings& circle,const GestureSettings& gesture,const QString& hotkey,const QMap<QString,ActionHotkeyTarget>& bindings,QString& error){
+        auto next=document_;next.panel=panel;next.circle=circle;next.gestureSettings=gesture;next.hotkey=hotkey;const auto previous=document_;QString ignored;
+        for(auto& action:next.actions){
+            if(bindings.contains(action.id)){const auto binding=bindings.value(action.id).binding;action.hotkey=binding.combination;action.hotkeyWhitelist=binding.whitelist;action.hotkeyBlacklist=binding.blacklist;action.hotkeyWaitForRelease=binding.waitForRelease;action.hotkeyParameters=binding.parameters;}
+            action.additionalHotkeys.clear();
+            for(const auto& target:bindings)if(target.actionId==action.id&&!target.additionalId.isEmpty())action.additionalHotkeys.append({target.additionalId,target.binding});
+        }
+        QMap<QString,QString> normalized;if(!normalizeHotkeyBindings(documentHotkeys(next),normalized,error))return false;
+        if(!trigger_.apply(panel,circle,next.gestureSettings,error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
+        const auto previousBindings=hotkeys_.bindings();
+        if(!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow())),error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
+        if(!store_.save(next,error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);hotkeys_.apply(previousBindings,ignored);return false;}
+        updateDocument(next,nullptr,true);saveTimer_.stop();dirty_=false;status(QStringLiteral("设置已保存并应用"));return true;
+    });
+    connect(&settings_,&SettingsWindow::openDataRequested,this,[this]{QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(store_.filePath()).absolutePath()));});
+    connect(&settings_,&SettingsWindow::manageCircleRequested,this,&Controller::showCircleManager);
+    connect(&settings_,&SettingsWindow::manageGesturesRequested,this,&Controller::showGestureManager);
+    saveTimer_.setSingleShot(true); saveTimer_.setInterval(350);
+    connect(&saveTimer_, &QTimer::timeout, this, [this] { save(); });
+    connect(&editor_, &EditorWindow::documentEdited, this, [this](const Document& doc) {
+        updateDocument(doc, &editor_);
+    });
+    connect(&palette_, &PaletteWindow::documentEdited, this, [this](const Document& doc) { updateDocument(doc, &palette_); });
+    connect(&manager_, &ProfileManager::documentEdited, this, [this](const Document& doc) { updateDocument(doc, &manager_); });
+    connect(&circleManager_, &CircleManager::documentEdited, this, [this](const Document& doc) { updateDocument(doc,&circleManager_); });
+    connect(&gestureManager_, &GestureManager::documentEdited, this, [this](const Document& doc) { updateDocument(doc,&gestureManager_); });
+    connect(&circleManager_, &CircleManager::manageProfilesRequested, this, [this](const QString& id){showManager();manager_.selectProfile(id);});
+    connect(&manager_, &ProfileManager::manageCircleRequested, this, [this](const QString& id){showCircleManager();if(circleManager_.isVisible())circleManager_.selectProfile(id);});
+    connect(&workflow_, &WorkflowWindow::documentEdited, this, [this](const Document& doc) { updateDocument(doc, &workflow_); });
+    connect(&editor_, &EditorWindow::workflowRequested, this, &Controller::showWorkflow);
+    connect(&workflow_, &WorkflowWindow::runRequested, this, &Controller::runWorkflow);
+    connect(&workflow_, &WorkflowWindow::autoDebugRequested, this,&Controller::toggleAutoDebug);
+    connect(&workflow_, &WorkflowWindow::preparedRunRequested, this,[this](const QString& id,bool debug){
+        const auto foreground=platform::foregroundWindow();
+        target_=platform::isExternalWindow(foreground)?foreground:0;
+        runWorkflow(id,debug);
+    });
+    connect(&workflow_, &WorkflowWindow::selectionRunRequested, this,&Controller::runWorkflowSelection);
+    connect(&workflow_, &WorkflowWindow::preparedSelectionRunRequested, this,[this](const QString& id,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,bool debug){
+        const auto foreground=platform::foregroundWindow();
+        target_=platform::isExternalWindow(foreground)?foreground:0;
+        runWorkflowSelection(id,steps,scope,values,debug);
+    });
+    connect(&workflow_, &WorkflowWindow::continueRequested, &runner_, &ActionRunner::resume);
+    connect(&workflow_, &WorkflowWindow::stepRequested, &runner_, &ActionRunner::stepOnce);
+    connect(&workflow_, &WorkflowWindow::cancelRequested, this, &Controller::cancelExecution);
+    connect(&runner_, &ActionRunner::debugPaused, this, [this](const QString& location,const QVariantMap& values){workflow_.setDebugState(location,values,runner_.activeScope());});
+    connect(&runner_, &ActionRunner::variablesChanged, this, [this](const QVariantMap& values){workflow_.setRuntimeValues(values,runner_.activeScope());});
+    connect(&runner_, &ActionRunner::adornmentChanged,&palette_,&PaletteWindow::setAdornment);
+    connect(&editor_, &EditorWindow::hotkeyRequested, this, &Controller::changeHotkey);
+    connect(&editor_, &EditorWindow::showPaletteRequested, this, &Controller::showPalette);
+    connect(&editor_, &EditorWindow::guideRequested, this, &Controller::showGuide);
+    connect(&editor_, &EditorWindow::configFolderRequested, this, [this] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(store_.filePath()).absolutePath()));
+    });
+    connect(&editor_, &EditorWindow::runRequested, this, &Controller::run);
+    connect(&palette_, &PaletteWindow::runRequested, this, &Controller::run);
+    connect(&palette_, &PaletteWindow::debugRunRequested, this,[this](const QString& id){runWithParameters(id,{},true,false);});
+    connect(&palette_, &PaletteWindow::autoDebugRequested, this,&Controller::toggleAutoDebug);
+    connect(&palette_, &PaletteWindow::editRequested, this, &Controller::showEditor);
+    connect(&palette_, &PaletteWindow::manageRequested, this, &Controller::showManager);
+    connect(&palette_, &PaletteWindow::settingsRequested, this, &Controller::showSettings);
+    connect(&palette_, &PaletteWindow::guideRequested, this, &Controller::showGuide);
+    connect(&palette_, &PaletteWindow::actionHotkeyRequested, this,[this](const QString& id){showSettings();settings_.selectActionHotkey(id);});
+    connect(&palette_, &PaletteWindow::actionDataRequested,this,&Controller::manageActionData);
+    connect(&palette_, &PaletteWindow::quitRequested, this, &Controller::shutdown);
+    const auto editAction = [this](const QString& id) {
+        const auto* action=findAction(document_,id);if(!action)return;
+        bool composite=!action->variables.isEmpty()||!action->subprograms.isEmpty()||action->steps.size()>1;
+        for(const auto& step:action->steps)if(static_cast<int>(step.type)>static_cast<int>(StepType::LoadPage))composite=true;
+        if(composite)showWorkflow(id);else{showEditor();editor_.editAction(id);}
+    };
+    connect(&palette_, &PaletteWindow::editActionRequested, this, editAction);
+    connect(&manager_, &ProfileManager::editActionRequested, this, editAction);
+    connect(&circleManager_, &CircleManager::editActionRequested, this, editAction);
+    connect(&palette_, &PaletteWindow::newActionRequested, this, [this](const QString& pageId, int slot) {
+        if (document_.actions.size() >= 1000 || slot < 0 || slot >= PageSlots || !findPage(document_, pageId)) return;
+        Action action{newId(), QStringLiteral("新动作"), {}, QStringLiteral("✦"), {}};
+        auto next = document_; next.actions.append(action); findPage(next, pageId)->actionIds[slot] = action.id;
+        updateDocument(next, nullptr); showWorkflow(action.id);
+    });
+    connect(&palette_, &PaletteWindow::newBasicActionRequested, this, [this](const QString& pageId, int slot, StepType type) {
+        if(document_.actions.size()>=1000 || slot<0 || slot>=PageSlots || !findPage(document_,pageId))return;
+        Step step{type,{}, {}, {}};
+        if(type==StepType::RunScript)step.arguments="powershell";
+        Action action{newId(),stepTypeLabel(type),{},QStringLiteral("✦"),{step}};
+        auto next=document_;next.actions.append(action);findPage(next,pageId)->actionIds[slot]=action.id;
+        updateDocument(next,nullptr);showEditor();editor_.editAction(action.id);
+    });
+    connect(&palette_, &PaletteWindow::cancelRequested, this, &Controller::cancelExecution);
+    connect(&editor_, &EditorWindow::cancelRequested, this, &Controller::cancelExecution);
+    connect(&hotkeys_, &HotkeyBindings::activated, this, [this](const QString& id) {
+        const auto foreground=platform::foregroundWindow();
+        if(id.isEmpty()){log("HOTKEY");triggerPanel(false,foreground);return;}
+        if(id==QStringLiteral("__quick_capture_legacy__")){startQuickCapture(foreground);return;}
+        const auto targets=actionHotkeyTargets(document_);const auto entry=targets.constFind(id);
+        if(entry==targets.cend()||!hotkeys_.bindings().contains(id)||!hotkeyAllowed(entry->binding,platform::processName(foreground)))return;
+        const auto binding=entry->binding;const auto actionId=entry->actionId;
+        hotkeyRelease_.cancel();pendingHotkeyTarget_=0;
+        if(busy()){status(QStringLiteral("已有动作正在运行，可等待完成或取消。"));return;}
+        if(binding.waitForRelease){pendingHotkeyTarget_=foreground;hotkeyRelease_.request(id);log("HOTKEY_WAIT "+id);return;}
+        if(platform::isExternalWindow(foreground))target_=foreground;
+        log("ACTION_HOTKEY "+id);runWithParameters(actionId,binding.parameters);
+    });
+    connect(&hotkeyRelease_,&HotkeyReleaseWait::ready,this,[this](const QString& id){
+        const auto foreground=platform::foregroundWindow();const auto expected=pendingHotkeyTarget_;pendingHotkeyTarget_=0;const auto targets=actionHotkeyTargets(document_);const auto entry=targets.constFind(id);
+        if(quitting_||busy()||foreground!=expected||entry==targets.cend()||!hotkeys_.bindings().contains(id)||
+            !hotkeyAllowed(entry->binding,platform::processName(foreground))){log("HOTKEY_WAIT_CANCEL "+id);return;}
+        if(platform::isExternalWindow(foreground))target_=foreground;
+        log("ACTION_HOTKEY "+id);runWithParameters(entry->actionId,entry->binding.parameters);
+    });
+    connect(&trigger_, &PanelTrigger::activated, this, &Controller::triggerPanel);
+    trigger_.setCircleEligibility([this](quintptr target,const QString& surface){
+        return !quitting_&&!settings_.isVisible()&&!circleManager_.isVisible()
+            &&circleEnabled(document_,circleProfileForContext(document_,platform::processName(target),surface));
+    });
+    connect(&trigger_,&PanelTrigger::circleStarted,this,[this](const QPoint& point,quintptr target,const QString& surface){
+        const auto profile=circleProfileForContext(document_,platform::processName(target),surface);
+        if(busy()||!circle_.presentAt(point,profile)){trigger_.finishCircle();return;}
+        target_=target;
+    });
+    connect(&trigger_,&PanelTrigger::circleMoved,&circle_,&CircleWindow::track);
+    connect(&trigger_,&PanelTrigger::circleReleased,this,[this](const QPoint& point,bool menu,bool debug){circle_.track(point);circle_.release(menu,debug);});
+    connect(&trigger_,&PanelTrigger::circleInput,this,[this](const QString& input){circle_.track(QCursor::pos());circle_.trigger(input);});
+    connect(&trigger_,&PanelTrigger::circleCancelled,&circle_,&CircleWindow::cancel);
+    connect(&circle_,&CircleWindow::dismissed,&trigger_,&PanelTrigger::finishCircle);
+    trigger_.setGestureEligibility([this](quintptr target,const QString& surface){
+        if(quitting_||settings_.isVisible()||circleManager_.isVisible())return false;
+        return gestureEnabled(document_,circleProfileForContext(document_,platform::processName(target),surface));
+    });
+    trigger_.setGestureProfileResolver([this](quintptr target,const QString& surface){
+        return circleProfileForContext(document_, platform::processName(target), surface);
+    });
+    connect(&trigger_,&PanelTrigger::gestureStarted,this,[this](const QPoint& point,quintptr target,const QString& surface){
+        const auto profile=circleProfileForContext(document_,platform::processName(target),surface);
+        if(busy()||!gestureEnabled(document_,profile)){trigger_.finishGesture();return;}
+        if(document_.gestureSettings.activateWindow && platform::isExternalWindow(target))
+            platform::restoreWindow(target);
+        target_=target;gesture_.begin(point,profile);
+    });
+    connect(&trigger_,&PanelTrigger::gestureStartedForProfile,this,[this](const QPoint& point,quintptr target,const QString& surface,const QString& configuredProfile){
+        const auto profile=configuredProfile.isEmpty() ? circleProfileForContext(document_,platform::processName(target),surface) : configuredProfile;
+        if(busy()||!gestureEnabled(document_,profile)){trigger_.finishGesture();return;}
+        if(document_.gestureSettings.activateWindow && platform::isExternalWindow(target))
+            platform::restoreWindow(target);
+        target_=target;gesture_.begin(point,profile);
+    });
+    connect(&trigger_,&PanelTrigger::gestureMoved,&gesture_,&GestureWindow::track);
+    connect(&trigger_,&PanelTrigger::gestureInput,&gesture_,&GestureWindow::input);
+    connect(&trigger_,&PanelTrigger::gestureReleased,&gesture_,&GestureWindow::release);
+    connect(&trigger_,&PanelTrigger::gestureCancelled,&gesture_,&GestureWindow::cancel);
+    connect(&gesture_,&GestureWindow::dismissed,&trigger_,&PanelTrigger::finishGesture);
+    connect(&gesture_,&GestureWindow::runRequested,this,[this](const QString& id,const QString& parameters){runWithParameters(id,parameters,false,false);});
+    connect(&gesture_,&GestureWindow::quickActionRequested,this,&Controller::runQuickAction);
+    connect(&circle_,&CircleWindow::runRequested,this,[this](const QString& id,const QString& parameters,bool debug){runWithParameters(id,parameters,debug,false);});
+    connect(&circle_,&CircleWindow::quickActionRequested,this,&Controller::runQuickAction);
+    connect(&quickRunner_,&QuickActionRunner::applicationOperationRequested,this,
+            [this](const QuickAction& action,quint64 requestId){
+        QString error;
+        bool deferred=false;
+        const bool success=runApplicationOperation(action,requestId,error,deferred);
+        if(deferred)return;
+        const auto message=success?QStringLiteral("快速操作已完成。"):error;
+        quickRunner_.finishApplicationOperation(requestId,success,message);
+        log(QStringLiteral("QUICK_OPERATION %1 %2").arg(success?"OK":"STOP",action.content));
+    });
+    connect(&quickRunner_,&QuickActionRunner::hintRequested,this,[](const QString& message){
+        QToolTip::showText(QCursor::pos(),message,nullptr,{},1600);
+    });
+    connect(&quickRunner_,&QuickActionRunner::finished,this,[this](bool success,const QString& message){
+        setBusy(busy());status(message);log((success?"QUICK_OK ":"QUICK_STOP ")+message);
+    });
+    connect(&circle_,&CircleWindow::actionMenuRequested,&palette_,&PaletteWindow::showActionMenu);
+    runner_.setPageLoader([this](const QString& id, QString& error) { return palette_.loadPage(id, error); });
+    contextTimer_.setInterval(200);
+    hotkeyContextTimer_.setInterval(50);
+    connect(&hotkeyContextTimer_,&QTimer::timeout,this,&Controller::refreshHotkeys);
+    connect(&contextTimer_, &QTimer::timeout, this, [this] {
+        if (!palette_.isVisible()) return;
+        const auto foreground = platform::foregroundWindow();
+        if (foreground != target_ && platform::isExternalWindow(foreground)) {
+            target_ = foreground;
+            palette_.setContext(platform::processName(target_), platform::windowSurface(target_));
+        }
+    });
+    connect(&runner_, &ActionRunner::progress, this, [this](int step, int total, const QString& text) {
+        status(QStringLiteral("运行中 %1/%2 · %3").arg(step).arg(total).arg(text));
+    });
+    connect(&runner_, &ActionRunner::finished, this, [this](bool success, const QString& message) {
+        setBusy(busy());
+        status(message); log((success ? "OK " : "STOP ") + message);
+        if(runner_.debugLog().enabled()){
+            const auto folder=QFileInfo(store_.filePath()).absolutePath()+"/debug-logs";
+            const auto path=folder+"/"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")+"-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".html";
+            QString error;
+            if(QDir().mkpath(folder)&&runner_.debugLog().save(path,error)){
+                workflow_.setDebugLogPath(path);log("DEBUG_LOG "+path);
+                if(!quitting_&&!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))status(QStringLiteral("调试日志已保存：")+path);
+            }else{
+                if(error.isEmpty())error=QStringLiteral("创建日志目录失败：")+folder;
+                status(QStringLiteral("调试日志保存失败：")+error);log("DEBUG_LOG_ERROR "+error);
+            }
+        }
+        const bool external=externalRun_;externalRun_=false;
+        auto completion=std::move(externalCompletion_);externalCompletion_={};
+        const auto actionId=std::exchange(externalActionId_,{});
+        if(completion)completion({true,actionId,success?QString():message,true,success,runner_.returnValue(),false});
+        if (quitting_) return;
+        if (!success&&!external) { palette_.present(); QMessageBox::warning(&palette_, QStringLiteral("动作未完成"), message); }
+        else if (success&&tray_.isVisible()) tray_.showMessage("ActionPanel", message, QSystemTrayIcon::Information, 1800);
+    });
+
+    // Wire AutomationTriggerEngine
+    connect(&automation_, &AutomationTriggerEngine::actionTriggered, this,
+            [this](const QString& actionId, const QString& parameters, const QString& reason) {
+        if (quitting_ || busy() || !findAction(document_, actionId)) return;
+        QString err;
+        log(QStringLiteral("AUTO_TRIGGER %1 (%2)").arg(actionId, reason));
+        if (!startAction(actionId, parameters, false, err, false))
+            status(err);
+    });
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+        if (quitting_) return;
+        const auto& triggers = automation_.config().autoTriggers;
+        bool hasClipRule = false;
+        for (const auto& t : triggers)
+            if (t.enabled && t.kind == AutoTriggerKind::ClipboardChanged) { hasClipRule = true; break; }
+        if (!hasClipRule) return;
+        automation_.evaluateClipboardChanged(QApplication::clipboard()->text());
+    });
+
+    // Wire SettingsWindow automation, floating windows & maintenance actions
+    connect(&settings_, &SettingsWindow::automationConfigChanged, this, [this](const AutomationTriggerConfig& cfg) {
+        automation_.setConfig(cfg);
+        saveAutomationConfig();
+        bool needSched = false;
+        for (const auto& t : cfg.autoTriggers)
+            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime)) { needSched = true; break; }
+        if (needSched) automation_.startScheduler(); else automation_.stopScheduler();
+        status(QStringLiteral("自动化触发规则已更新"));
+    });
+    connect(&settings_, &SettingsWindow::floatingConfigsChanged, this, [this](const QVector<FloatingWidgetConfig>& cfgs) {
+        floatingConfigs_ = cfgs;
+        saveFloatingConfigs();
+        rebuildFloatingWindows();
+        status(QStringLiteral("悬浮窗配置已更新"));
+    });
+    connect(&settings_, &SettingsWindow::autoStartToggled, this, [this](bool enabled) {
+        QString err;
+        if (!StartupManager::setAutoStartEnabled(QStringLiteral("ActionPanel"), QCoreApplication::applicationFilePath(),
+                                                 enabled, err, startupRegSubKey_)) {
+            settings_.setAutoStartChecked(StartupManager::isAutoStartEnabled(QStringLiteral("ActionPanel"), startupRegSubKey_));
+            settings_.setMaintenanceStatus(QStringLiteral("开机启动设置失败：%1").arg(err));
+        } else {
+            settings_.setMaintenanceStatus(enabled ? QStringLiteral("已开启开机自动启动") : QStringLiteral("已关闭开机自动启动"));
+        }
+    });
+    connect(&settings_, &SettingsWindow::createBackupRequested, this, [this] {
+        if (dirty_ && !save()) return;
+        QString outPath, err;
+        const QString dir = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/backups");
+        if (BackupManager::createBackup(store_.filePath(), dir, QStringLiteral("manual"), outPath, err)) {
+            refreshMaintenanceViews();
+            settings_.setMaintenanceStatus(QStringLiteral("已创建配置备份：%1").arg(QFileInfo(outPath).fileName()));
+            log(QStringLiteral("BACKUP_CREATE %1").arg(outPath));
+        } else {
+            settings_.setMaintenanceStatus(QStringLiteral("备份失败：%1").arg(err));
+        }
+    });
+    connect(&settings_, &SettingsWindow::restoreBackupRequested, this, [this](const QString& backupPath) {
+        QString err;
+        if (!BackupManager::restoreBackup(backupPath, store_.filePath(), err)) {
+            settings_.setMaintenanceStatus(QStringLiteral("恢复备份失败：%1").arg(err));
+            return;
+        }
+        Document reloaded;
+        if (!store_.load(reloaded, err)) {
+            settings_.setMaintenanceStatus(QStringLiteral("重新加载配置失败：%1").arg(err));
+            return;
+        }
+        updateDocument(reloaded, nullptr, true);
+        refreshMaintenanceViews();
+        settings_.setMaintenanceStatus(QStringLiteral("已恢复配置备份：%1").arg(QFileInfo(backupPath).fileName()));
+        log(QStringLiteral("BACKUP_RESTORE %1").arg(backupPath));
+    });
+    connect(&settings_, &SettingsWindow::exportPackageRequested, this, [this] {
+        const QString path = QFileDialog::getSaveFileName(&settings_, QStringLiteral("导出动作包"),
+            QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/actions.apkg.json"),
+            QStringLiteral("ActionPanel 动作包 (*.apkg.json);;JSON (*.json)"));
+        if (path.isEmpty()) return;
+        QString err;
+        if (exportActionsToPackage(path, err))
+            settings_.setMaintenanceStatus(QStringLiteral("已导出动作包：%1").arg(QFileInfo(path).fileName()));
+        else
+            settings_.setMaintenanceStatus(QStringLiteral("导出动作包失败：%1").arg(err));
+    });
+    connect(&settings_, &SettingsWindow::importPackageRequested, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(&settings_, QStringLiteral("导入动作包"),
+            QFileInfo(store_.filePath()).absolutePath(),
+            QStringLiteral("ActionPanel 动作包 (*.apkg.json);;JSON (*.json)"));
+        if (path.isEmpty()) return;
+        QStringList imported; QString err;
+        if (importActionsFromPackage(path, PackageConflictPolicy::Rename, imported, err))
+            settings_.setMaintenanceStatus(QStringLiteral("已导入 %1 个动作").arg(imported.size()));
+        else
+            settings_.setMaintenanceStatus(QStringLiteral("导入动作包失败：%1").arg(err));
+    });
+    connect(&settings_, &SettingsWindow::restoreRecycledRequested, this, [this](const QString& entryPath) {
+        auto next = document_;
+        QString restoredId, err;
+        if (!ActionRecycleBin::restoreRecycled(entryPath, next, restoredId, err)) {
+            settings_.setMaintenanceStatus(QStringLiteral("恢复动作失败：%1").arg(err));
+            return;
+        }
+        placeInGlobal(next, restoredId);
+        updateDocument(next, nullptr);
+        refreshMaintenanceViews();
+        settings_.setMaintenanceStatus(QStringLiteral("已从回收站恢复动作：%1").arg(restoredId));
+    });
+    connect(&settings_, &SettingsWindow::purgeRecycleRequested, this, [this] {
+        QString err;
+        const QString dir = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/recycle");
+        if (ActionRecycleBin::purgeAll(dir, err)) {
+            refreshMaintenanceViews();
+            settings_.setMaintenanceStatus(QStringLiteral("回收站已清空"));
+        } else {
+            settings_.setMaintenanceStatus(QStringLiteral("清空回收站失败：%1").arg(err));
+        }
+    });
+}
+
+bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFirst)
+{
+    QString error;
+    if (store_.exists()) {
+        if (!store_.load(document_, error)) {
+            QMessageBox::critical(nullptr, QStringLiteral("配置读取失败"),
+                QStringLiteral("%1\n\n%2\n\n原配置已保留。修复或重命名该文件后重新启动。").arg(store_.filePath(), error));
+            return false;
+        }
+    } else {
+        document_ = starterDocument();
+        if (!store_.save(document_, error)) {
+            QMessageBox::critical(nullptr, QStringLiteral("配置创建失败"), error);
+            return false;
+        }
+    }
+    editor_.setDocument(document_); palette_.setDocument(document_); manager_.setDocument(document_); gesture_.setDocument(document_);
+    circle_.setDocument(document_);circleManager_.setDocument(document_);gestureManager_.setDocument(document_);settings_.setCircleSettings(document_.circle);settings_.setGestureSettings(document_.gestureSettings);
+    QMap<QString,ActionAdornment> adornments;QString adornmentError;
+    if(AdornmentStore(QFileInfo(store_.filePath()).absolutePath()+"/states").load(adornments,adornmentError))palette_.setAdornments(adornments);
+    else log("ADORNMENT_LOAD_ERROR "+adornmentError);
+    tray_.setIcon(appIcon()); tray_.setToolTip("ActionPanel");
+    auto* menu = new QMenu(&editor_);
+    menu->addAction(QStringLiteral("打开动作面板"), this, &Controller::showPalette);
+    menu->addAction(QStringLiteral("管理动作"), this, &Controller::showEditor);
+    menu->addAction(QStringLiteral("场景与动作管理"), this, &Controller::showManager);
+    menu->addAction(QStringLiteral("轮盘动作管理"), this, &Controller::showCircleManager);
+    menu->addAction(QStringLiteral("快速截图"), this, [this]{startQuickCapture(platform::foregroundWindow());});
+    menu->addAction(QStringLiteral("📖 使用与配置指南"), this, &Controller::showGuide);
+    menu->addAction(QStringLiteral("设置"), this, &Controller::showSettings);
+    auto* pause = menu->addAction(QStringLiteral("暂停鼠标与轻按 Ctrl 触发")); pause->setCheckable(true);pauseAction_=pause;
+    connect(pause, &QAction::toggled, &trigger_, &PanelTrigger::setPaused);
+    menu->addAction(QStringLiteral("中止正在运行的动作"), this, &Controller::cancelExecution);
+    menu->addSeparator();
+    menu->addAction(QStringLiteral("退出 ActionPanel"), this, &Controller::shutdown);
+    tray_.setContextMenu(menu);
+    connect(&tray_, &QSystemTrayIcon::activated, this, [this,pause](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::DoubleClick) pause->toggle();
+        else if (reason == QSystemTrayIcon::Trigger) showPalette();
+    });
+    if (QSystemTrayIcon::isSystemTrayAvailable()) tray_.show();
+    settings_.setActions(document_.actions);refreshHotkeys();hotkeyContextTimer_.start();
+    if(hotkeyErrors_.isEmpty())status(QStringLiteral("动作快捷键已按进程范围启用 · 所有修改自动保存在本机"));
+    if (!trigger_.apply(document_.panel, document_.circle, document_.gestureSettings, error)) { status(error); log("TRIGGER_ERROR " + error); }
+    contextTimer_.start();
+    loadSidecarConfigs();
+    settings_.setDataFolderPath(QFileInfo(store_.filePath()).absolutePath());
+    rebuildFloatingWindows();
+    refreshMaintenanceViews();
+    if (!automation_.config().autoTriggers.isEmpty()) {
+        automation_.fireStartupTriggers();
+        for (const auto& t : automation_.config().autoTriggers) {
+            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime)) {
+                automation_.startScheduler();
+                break;
+            }
+        }
+    }
+    if (!startHidden || (!tray_.isVisible() && !hotkeys_.bindings().contains(QString()))) {
+        activate(editorFirst,settingsFirst);
+    }
+    log(QStringLiteral("START %1 · %2").arg(QCoreApplication::applicationVersion(), document_.hotkey));
+    return true;
+}
+
+void Controller::showPalette()
+{
+    const auto foreground = platform::foregroundWindow();
+    if (platform::isExternalWindow(foreground)) target_ = foreground;
+    palette_.setContext(platform::processName(target_), platform::windowSurface(target_));
+    palette_.present(document_.panel.keyboardAtCursor);
+}
+void Controller::manageActionData(const QString& id,bool openFile)
+{
+    const auto* action=findAction(document_,id);if(!action)return;
+    const ActionDataStore data(QFileInfo(store_.filePath()).absolutePath()+"/states");
+    if(openFile){
+        QString error;if(!runner_.flushActionState(id,error)){status(QStringLiteral("状态保存失败：%1").arg(error));log("STATE_OPEN_FLUSH_ERROR "+error);return;}
+        const auto path=data.statePath(id);
+        if(!QFileInfo(path).isFile()){status(QStringLiteral("此动作尚无状态文件。"));return;}
+        if(!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))status(QStringLiteral("打开动作状态文件失败。"));
+        return;
+    }
+    if(runner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
+    const auto title=action->title;
+    if(QMessageBox::question(&palette_,QStringLiteral("删除动作数据"),QStringLiteral("删除“%1”的本地状态和徽标？").arg(title),
+        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+    if(runner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
+    QString error;
+    if(runner_.clearActionData(id,error)){palette_.setAdornment(id,{});status(QStringLiteral("“%1”的动作数据已删除").arg(title));log("ACTION_DATA_CLEAR "+id);}
+    else{
+        QMap<QString,ActionAdornment> adornments;QString ignored;
+        if(AdornmentStore(QFileInfo(store_.filePath()).absolutePath()+"/states").load(adornments,ignored))palette_.setAdornments(adornments);
+        status(error);log("ACTION_DATA_CLEAR_ERROR "+id+" "+error);
+    }
+}
+
+void Controller::triggerPanel(bool mouse, platform::Window target, const QString& surface)
+{
+    if (palette_.isVisible() && palette_.isActiveWindow()) { palette_.hide(); return; }
+    if (platform::isExternalWindow(target)) target_ = target;
+    palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface);
+    palette_.present(mouse || document_.panel.keyboardAtCursor);
+}
+
+void Controller::updateDocument(const Document& doc, QObject* source, bool persisted)
+{
+    const auto next=doc;
+    const bool bindingsChanged=hotkeyConfigurationChanged(next,document_);
+    if(bindingsChanged&&!persisted){
+        QString error,ignored;const auto previousBindings=hotkeys_.bindings();
+        QMap<QString,QString> normalized;
+        if(!normalizeHotkeyBindings(documentHotkeys(next),normalized,error)||!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow())),error)||!store_.save(next,error)){
+            hotkeys_.apply(previousBindings,ignored);
+            // Restore the emitting editor after its current signal handler returns.
+            QTimer::singleShot(0,this,[this,error]{editor_.setDocument(document_);palette_.setDocument(document_);manager_.setDocument(document_);workflow_.setDocument(document_);circle_.setDocument(document_);gesture_.setDocument(document_);circleManager_.setDocument(document_);gestureManager_.setDocument(document_);settings_.refreshCircleSettings(document_.circle);settings_.refreshGestureSettings(document_.gestureSettings);status(error);});
+            log("HOTKEY_CHANGE_ERROR "+error);return;
+        }
+    }
+    // Archive any deleted actions into the local recycle bin automatically
+    const QString recycleDir = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/recycle");
+    bool archivedRecycled = false;
+    for (const auto& oldAction : document_.actions) {
+        if (!findAction(next, oldAction.id)) {
+            QString trashPath, trashErr;
+            if (ActionRecycleBin::moveToRecycleBin(recycleDir, oldAction, {}, trashPath, trashErr))
+                archivedRecycled = true;
+        }
+    }
+    document_ = next; dirty_ = !bindingsChanged&&!persisted;
+    if(!findAction(document_,autoDebugActionId_)){autoDebugActionId_.clear();palette_.setAutoDebugAction({});workflow_.setAutoDebugAction({});}
+    hotkeyRelease_.cancel();
+    if(dirty_)saveTimer_.start();else saveTimer_.stop();
+    if (source != &editor_) editor_.setDocument(document_);
+    if (source != &palette_) palette_.setDocument(document_);
+    if (source != &manager_) manager_.setDocument(document_);
+    if (source != &workflow_) workflow_.setDocument(document_);
+    circle_.setDocument(document_);
+    gesture_.setDocument(document_);
+    if(source!=&circleManager_)circleManager_.setDocument(document_);
+    if(source!=&gestureManager_)gestureManager_.setDocument(document_);
+    settings_.refreshCircleSettings(document_.circle);settings_.refreshGestureSettings(document_.gestureSettings);
+    QString triggerError;
+    if(!trigger_.apply(document_.panel,document_.circle,document_.gestureSettings,triggerError))status(triggerError);
+    settings_.setActions(document_.actions);refreshHotkeys();
+    if (archivedRecycled) refreshMaintenanceViews();
+    editor_.setStatus(bindingsChanged?QStringLiteral("动作快捷键已保存并应用"):QStringLiteral("正在保存…"));
+}
+
+void Controller::showManager()
+{
+    if(!palette_.pinned())palette_.hide(); manager_.selectProfile(palette_.contextProfile());
+    manager_.show(); manager_.raise(); manager_.activateWindow();
+}
+
+void Controller::showSettings()
+{
+    palette_.hide();
+    if(!settings_.isVisible()){settings_.setCircleSettings(document_.circle);settings_.setGestureSettings(document_.gestureSettings);settings_.setSettings(document_.panel,document_.hotkey);}
+    settings_.setActions(document_.actions);refreshHotkeys();
+    refreshMaintenanceViews();
+    settings_.show();settings_.raise();settings_.activateWindow();
+}
+void Controller::showGuide()
+{
+    showSettings();
+    settings_.showGuidePage();
+}
+void Controller::showCircleManager()
+{
+    if(settings_.isVisible()&&!settings_.apply())return;
+    palette_.hide();circle_.cancel();circleManager_.selectProfile(palette_.contextProfile());
+    circleManager_.show();circleManager_.raise();circleManager_.activateWindow();
+}
+void Controller::showGestureManager()
+{
+    if(settings_.isVisible()&&!settings_.apply())return;
+    palette_.hide();circle_.cancel();gesture_.cancel();
+    gestureManager_.show();gestureManager_.raise();gestureManager_.activateWindow();
+}
+
+void Controller::refreshHotkeys()
+{
+    if(pendingHotkeyTarget_&&platform::foregroundWindow()!=pendingHotkeyTarget_){hotkeyRelease_.cancel();pendingHotkeyTarget_=0;}
+    const auto process=platform::processName(platform::foregroundWindow());
+    if (process.compare(lastActiveProcess_, Qt::CaseInsensitive) != 0) {
+        lastActiveProcess_ = process;
+        updateFloatingVisibility(process);
+        if (!automation_.config().autoTriggers.isEmpty())
+            automation_.evaluateWindowActivated(process, {});
+    }
+    const auto desired=eligibleHotkeys(document_,process);auto active=hotkeys_.bindings();QString error;
+    // Release out-of-scope keys before trying additions, so a conflict cannot keep them captured.
+    for(auto it=active.begin();it!=active.end();)if(desired.value(it.key())!=it.value())it=active.erase(it);else ++it;
+    hotkeys_.apply(active,error);
+    QMap<QString,QString> errors;
+    for(auto it=desired.cbegin();it!=desired.cend();++it){
+        if(active.value(it.key())==it.value())continue;
+        auto next=active;next.insert(it.key(),it.value());
+        if(hotkeys_.apply(next,error))active=next;
+        else {errors.insert(it.key(),error);if(hotkeyErrors_.value(it.key())!=error)log("HOTKEY_ERROR "+it.key()+" "+error);}
+    }
+    hotkeyErrors_=errors;
+    QMap<QString,QString> states;
+    const auto targets=actionHotkeyTargets(document_);
+    for(auto it=targets.cbegin();it!=targets.cend();++it){
+        QString state=QStringLiteral("未设置");
+        if(!it->binding.combination.isEmpty()){
+            if(!desired.contains(it.key()))state=QStringLiteral("进程范围外");
+            else if(errors.contains(it.key()))state=errors.value(it.key());
+            else state=QStringLiteral("已启用");
+        }
+        states.insert(it.key(),state);
+    }
+    settings_.setHotkeyStates(states);
+}
+
+void Controller::startQuickCapture(platform::Window target)
+{
+    if(quitting_||busy()||!document_.panel.quickCaptureEnabled){return;}
+    quickCaptureTarget_=platform::isExternalWindow(target)?target:0;
+    if(!quickCapture_.begin())status(QStringLiteral("未找到可用显示器，无法开始快速截图。"));
+}
+
+void Controller::finishQuickCapture(const QImage& image,const QRect& screenRect)
+{
+    QString error;
+    QString path;
+    if(document_.panel.quickCaptureAutoCopy&&!copyQuickCaptureImage(image,error)){
+        status(error);return;
+    }
+    const bool needsPath=document_.panel.quickCaptureAutoSave||document_.panel.quickCaptureAutoRunAction;
+    if(needsPath&&!saveQuickCaptureImage(image,path,error)){
+        status(error);return;
+    }
+    if(document_.panel.quickCaptureAutoShowMenu)showQuickCapturePreview(&palette_,image,path,document_.panel.quickCapturePinImage);
+    if(document_.panel.quickCaptureAutoRunAction&&!document_.panel.quickCaptureActionId.isEmpty()){
+        target_=quickCaptureTarget_;
+        QString actionError;
+        ActionExtraContextData extraContext;
+        extraContext.captureImage=image;
+        extraContext.captureArea=screenRect;
+        extraContext.trigger=ActionTrigger::QuickScreenShot;
+        if(!startAction(document_.panel.quickCaptureActionId,path,false,actionError,true,false,extraContext))status(actionError);
+    }
+    status(path.isEmpty()?QStringLiteral("快速截图已完成。"):QStringLiteral("截图已保存：%1").arg(path));
+}
+
+void Controller::activate(bool editorFirst, bool settingsFirst)
+{
+    if (settingsFirst) showSettings(); else if (editorFirst) showEditor(); else showPalette();
+}
+
+void Controller::showEditor()
+{
+    palette_.hide(); editor_.show(); editor_.raise(); editor_.activateWindow();
+}
+
+void Controller::run(const QString& id)
+{
+    if(!busy()) runner_.setDebugMode(false);
+    runWorkflow(id, false);
+}
+
+void Controller::toggleAutoDebug(const QString& id)
+{
+    const auto* action=findAction(document_,id);if(!action)return;
+    autoDebugActionId_=autoDebugActionId_==id?QString():id;
+    palette_.setAutoDebugAction(autoDebugActionId_);
+    workflow_.setAutoDebugAction(autoDebugActionId_);
+    status(autoDebugActionId_.isEmpty()?QStringLiteral("自动调试已关闭"):QStringLiteral("自动调试：%1（重启后关闭）").arg(action->title));
+    log("AUTO_DEBUG "+(autoDebugActionId_.isEmpty()?QStringLiteral("OFF"):autoDebugActionId_));
+}
+
+void Controller::showWorkflow(const QString& id)
+{
+    if(!findAction(document_,id))return;
+    palette_.hide();workflow_.setDocument(document_,id);
+    workflow_.show();workflow_.raise();workflow_.activateWindow();
+}
+
+void Controller::runWorkflow(const QString& id, bool debug)
+{
+    runWithParameters(id,{},debug);
+}
+
+void Controller::runWorkflowSelection(const QString& id,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,bool debug)
+{
+    if(busy())return;const auto* action=findAction(document_,id);if(!action)return;const auto initial=values;
+    if(dirty_&&!save())return;if(!palette_.pinned())palette_.hide();editor_.hide();manager_.hide();
+    setBusy(true);runner_.setDebugMode(debug||autoDebugActionId_==id,debug);
+    log(QStringLiteral("RUN_SELECTION %1 (%2 steps)").arg(id).arg(steps.size()));runner_.startSelection(*action,steps,scope,initial,target_);
+}
+
+void Controller::runWithParameters(const QString& id,const QString& parameters,bool debug,bool pauseBeforeFirst)
+{
+    QString error;
+    if(!startAction(id,parameters,debug,error,pauseBeforeFirst)){
+        status(error);
+        if(!busy())QMessageBox::warning(palette_.isVisible()?static_cast<QWidget*>(&palette_):&editor_,QStringLiteral("动作未启动"),error);
+    }
+}
+
+CommandReply Controller::executeExternal(const ExternalCommand& command)
+{
+    ExternalCommand checked;QString error;
+    if(!decodeCommand(encodeCommand(command),checked,error))return {false,{},error};
+    if(quitting_)return {false,{},QStringLiteral("ActionPanel 正在退出。")};
+    if(command.command!="run"){activate(command.command=="editor",command.command=="settings");return {true,{},{}};}
+    const auto id=resolveActionSelector(document_,command.selector,error);
+    if(id.isEmpty())return {false,{},error};
+    const auto previousTarget=target_;
+    const auto candidate=command.target?command.target:platform::foregroundWindow();
+    target_=platform::isExternalWindow(candidate)?candidate:0;
+    if(!startAction(id,command.parameters,command.debug,error,false)){target_=previousTarget;log("EXTERNAL_REJECT "+id);return {false,id,error};}
+    externalRun_=true;externalActionId_=id;
+    log("EXTERNAL_ACCEPT "+id);return {true,id,{}};
+}
+
+CommandReply Controller::executeExternalAsync(const ExternalCommand& command,LocalCommandServer::Completion completion)
+{
+    const auto reply=executeExternal(command);
+    if(reply.accepted&&command.command=="run"&&command.waitMilliseconds>0)externalCompletion_=std::move(completion);
+    return reply;
+}
+
+bool Controller::startAction(const QString& id,const QString& parameters,bool debug,QString& error,
+                             bool pauseBeforeFirst,bool allowQuickActionRunner,
+                             const ActionExtraContextData& extraContext)
+{
+    if (runner_.busy()||(quickRunner_.busy()&&!allowQuickActionRunner)) {
+        error=QStringLiteral("已有动作正在运行，可等待完成或取消。");return false;
+    }
+    for (const auto& action : document_.actions) {
+        if (action.id != id) continue;
+        error = validateAction(action);if(!error.isEmpty())return false;
+        ExecutionContext context;
+        if(!context.initialize(action.variables,error)||!context.applyActionParameters(parameters,error))return false;
+        if (dirty_ && !save()) {error=QStringLiteral("配置保存失败，动作未启动。");return false;}
+        if (!palette_.pinned()) palette_.hide();
+        editor_.hide(); manager_.hide();
+        setBusy(true);
+        runner_.setDebugMode(debug||autoDebugActionId_==id,debug&&pauseBeforeFirst);
+        log(QStringLiteral("RUN %1 (%2 steps)").arg(action.id).arg(action.steps.size()));
+        if(!runner_.start(action,target_,parameters,extraContext)){setBusy(busy());error=QStringLiteral("执行器未能启动动作。");return false;}
+        lastActionId_=id;lastActionParameters_=parameters;
+        error.clear();return true;
+    }
+    error=QStringLiteral("未找到动作：%1").arg(id);return false;
+}
+
+bool Controller::busy() const { return runner_.busy()||quickRunner_.busy(); }
+
+void Controller::setBusy(bool value)
+{
+    palette_.setBusy(value);editor_.setBusy(value);workflow_.setBusy(value);
+}
+
+void Controller::cancelExecution()
+{
+    if (clipboardMenu_) {
+        clipboardMenu_->close();
+        clipboardMenu_->deleteLater();
+        clipboardMenu_.clear();
+    }
+    quickRunner_.cancel();
+    runner_.cancel();
+}
+
+void Controller::showClipboardMenu()
+{
+    if (clipboardMenu_) {
+        clipboardMenu_->close();
+        clipboardMenu_->deleteLater();
+    }
+    clipboardMenu_ = createClipboardContextMenu(&editor_);
+    if (!clipboardMenu_) return;
+    const auto expected = clipboardMenu_;
+    QTimer::singleShot(0, this, [this, expected] {
+        if (!quitting_ && expected && clipboardMenu_ == expected)
+            expected->popup(QCursor::pos());
+    });
+}
+
+void Controller::runQuickAction(const QuickAction& action)
+{
+    if(quitting_)return;
+    if(action.type==QuickActionType::Action){runWithParameters(action.content,action.parameters,false,false);return;}
+    if(busy()){status(QStringLiteral("已有动作正在运行，可等待完成或取消。"));return;}
+    if(dirty_&&!save())return;
+    if(!palette_.pinned())palette_.hide();
+    editor_.hide();manager_.hide();setBusy(true);
+    QString error;
+    if(!quickRunner_.start(action,target_,error)){setBusy(busy());status(error);log("QUICK_REJECT "+error);}
+}
+
+bool Controller::runApplicationOperation(const QuickAction& action,quint64 requestId,QString& error,bool& deferred)
+{
+    deferred=false;
+    if(quitting_){error=QStringLiteral("应用正在退出。");return false;}
+    const auto& operation=action.content;
+    bool success=false;
+    if(operation=="quicker_show_main_win"){
+        showPalette();
+        const auto identifier=action.parameters.trimmed();
+        if(!identifier.isEmpty()){
+            const auto profileId=profileForIdentifier(document_,identifier);
+            if(profileId.isEmpty()){error=QStringLiteral("未找到场景：%1").arg(identifier);status(error);return false;}
+            palette_.selectContext(profileId,true);
+        }
+        success=true;
+    }
+    else if(operation=="quicker_show_main_win_auto_activate"){
+        const auto point=QCursor::pos();
+        const auto target=windowAtPoint(point);
+        if(platform::isExternalWindow(target)){
+            target_=target;
+            platform::restoreWindow(target_);
+        }
+        palette_.setContext(platform::processName(target_),platform::windowSurface(target_));
+        palette_.present(true);
+        success=true;
+    }
+    else if(operation=="showConfigWindow"){showSettings();success=settings_.isVisible();}
+    else if(operation=="showExeSettingWindow"){showManager();success=manager_.isVisible();}
+    else if(operation=="showCircleMenu"){
+        const auto point=QCursor::pos();
+        const auto pointedWindow=windowAtPoint(point);
+        if(platform::isExternalWindow(pointedWindow))target_=pointedWindow;
+        const auto contextWindow=platform::isExternalWindow(pointedWindow)?pointedWindow:target_;
+        auto profileId=circleProfileForContext(document_,platform::processName(contextWindow),platform::windowSurface(contextWindow));
+        const auto identifier=action.parameters.trimmed();
+        if(!identifier.isEmpty()){
+            const auto selected=profileForIdentifier(document_,identifier);
+            if(selected.isEmpty()){error=QStringLiteral("未找到场景：%1").arg(identifier);status(error);return false;}
+            profileId=selected;
+        }
+        success=circle_.presentAt(point,profileId,true);
+        if(!success){error=QStringLiteral("该场景未启用轮盘菜单。");status(error);}
+    }
+    else if(operation=="quicker_show_search"){showPalette();palette_.showSearch(action.parameters,true);success=true;}
+    else if(operation=="toggle_lock_panel"){palette_.toggleContextLock();success=true;}
+    else if(operation=="quicker_disable"&&pauseAction_){pauseAction_->toggle();success=true;}
+    else if(operation=="operation_show_context_menu"||operation=="operation_copy_and_show_contextmenu"){
+        showClipboardMenu();success=true;
+    }
+    else if(operation=="quicker_run_last_action"){
+        if(findAction(document_,lastActionId_)){
+            auto* quickRunner=&quickRunner_;
+            const auto connection=connect(&runner_,&ActionRunner::finished,quickRunner,
+                                          [quickRunner,requestId](bool actionSuccess,const QString& result){
+                quickRunner->finishApplicationOperation(requestId,actionSuccess,result);
+            },Qt::SingleShotConnection);
+            QString startError;
+            success=startAction(lastActionId_,lastActionParameters_,false,startError,false,true);
+            if(!success){disconnect(connection);status(startError);error=startError;}
+            else deferred=true;
+        }
+        else {error=QStringLiteral("尚无可再次运行的动作。");status(error);}
+    }
+    else error=operation=="quicker_disable"
+        ?QStringLiteral("当前没有可用的暂停控制。"):QStringLiteral("尚未实现此常用功能。");
+    return success;
+}
+
+bool Controller::save()
+{
+    saveTimer_.stop();
+    if (!dirty_) return true;
+    QString error;
+    if (!store_.save(document_, error)) {
+        status(QStringLiteral("保存失败，当前修改仍在内存：%1").arg(error));
+        return false;
+    }
+    dirty_ = false;
+    editor_.setStatus(QStringLiteral("已保存 · %1").arg(store_.filePath()));
+    return true;
+}
+
+void Controller::changeHotkey(const QString& text)
+{
+    HotkeySpec spec;QString error;
+    if(!parseHotkey(text,spec,error)){editor_.setHotkeyText(document_.hotkey);status(error);return;}
+    auto next=document_;next.hotkey=spec.text;updateDocument(next,nullptr);
+}
+
+void Controller::status(const QString& message) { editor_.setStatus(message); palette_.setStatus(message); }
+
+void Controller::log(const QString& message)
+{
+    const auto path = QFileInfo(store_.filePath()).absolutePath() + "/activity.log";
+    QFile file(path);
+    if (file.size() > 1024 * 1024) {
+        QFile::remove(path + ".previous");
+        file.rename(path + ".previous"); file.setFileName(path);
+    }
+    if (file.open(QIODevice::Append | QIODevice::Text)) {
+        QTextStream out(&file); out.setEncoding(QStringConverter::Utf8);
+        out << QDateTime::currentDateTime().toString(Qt::ISODate) << ' ' << message << '\n';
+    }
+}
+
+void Controller::shutdown()
+{
+    if (quitting_) return;
+    if (settings_.isVisible() && !settings_.apply()) { settings_.raise(); settings_.activateWindow(); return; }
+    if (dirty_ && !save()) { showEditor(); return; }
+    cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
+    quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
+    for (auto& fw : floatingWindows_) if (fw) { fw->hide(); fw->deleteLater(); }
+    floatingWindows_.clear();
+    cleanupAutoTempPaths();
+    contextTimer_.stop();hotkeyContextTimer_.stop(); cancelExecution(); tray_.hide(); log("EXIT");
+    QApplication::quit();
+}
+
+void Controller::loadSidecarConfigs()
+{
+    const QString dir = QFileInfo(store_.filePath()).absolutePath();
+    QFile autoFile(dir + QStringLiteral("/automation-triggers.json"));
+    if (autoFile.open(QIODevice::ReadOnly)) {
+        const auto doc = QJsonDocument::fromJson(autoFile.readAll());
+        AutomationTriggerConfig cfg; QString err;
+        if (doc.isObject() && deserializeAutomationConfig(doc.object(), cfg, err)) {
+            automation_.setConfig(cfg);
+            settings_.setAutomationConfig(cfg);
+        }
+    }
+    QFile floatFile(dir + QStringLiteral("/floating-widgets.json"));
+    if (floatFile.open(QIODevice::ReadOnly)) {
+        const auto doc = QJsonDocument::fromJson(floatFile.readAll());
+        QVector<FloatingWidgetConfig> list;
+        if (doc.isArray()) {
+            for (const auto& v : doc.array()) {
+                FloatingWidgetConfig item; QString err;
+                if (v.isObject() && deserializeFloatingConfig(v.toObject(), item, err))
+                    list.append(item);
+            }
+        }
+        floatingConfigs_ = list;
+        settings_.setFloatingConfigs(list);
+    }
+}
+
+void Controller::saveAutomationConfig()
+{
+    const QString path = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/automation-triggers.json");
+    QSaveFile out(path);
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(serializeAutomationConfig(automation_.config())).toJson(QJsonDocument::Indented));
+        out.commit();
+    }
+}
+
+void Controller::saveFloatingConfigs()
+{
+    QJsonArray arr;
+    for (const auto& f : floatingConfigs_)
+        arr.append(serializeFloatingConfig(f));
+    const QString path = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/floating-widgets.json");
+    QSaveFile out(path);
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+        out.commit();
+    }
+}
+
+void Controller::rebuildFloatingWindows()
+{
+    for (auto& fw : floatingWindows_) {
+        if (fw) { fw->hide(); fw->deleteLater(); }
+    }
+    floatingWindows_.clear();
+    const QString activeProc = platform::processName(platform::foregroundWindow());
+    for (const auto& cfg : floatingConfigs_) {
+        auto* win = new FloatingWindow(cfg);
+        connect(win, &FloatingWindow::actionTriggered, this, [this](const QString& actionId, const QString& params) {
+            if (!quitting_ && findAction(document_, actionId))
+                runWithParameters(actionId, params, false, false);
+        });
+        connect(win, &FloatingWindow::configChanged, this, [this](const FloatingWidgetConfig& updated) {
+            for (auto& existing : floatingConfigs_) {
+                if (existing.id == updated.id) { existing = updated; break; }
+            }
+            saveFloatingConfigs();
+            settings_.setFloatingConfigs(floatingConfigs_);
+        });
+        connect(win, &FloatingWindow::closeRequested, this, [this](const QString& id) {
+            floatingConfigs_.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
+            saveFloatingConfigs();
+            settings_.setFloatingConfigs(floatingConfigs_);
+        });
+        floatingWindows_.append(win);
+        if (win->matchesProcess(activeProc))
+            win->show();
+    }
+}
+
+void Controller::updateFloatingVisibility(const QString& activeProcess)
+{
+    for (const auto& fw : floatingWindows_) {
+        if (!fw) continue;
+        const bool shouldShow = fw->matchesProcess(activeProcess);
+        if (shouldShow && !fw->isVisible()) fw->show();
+        else if (!shouldShow && fw->isVisible()) fw->hide();
+    }
+}
+
+void Controller::refreshMaintenanceViews()
+{
+    const QString dir = QFileInfo(store_.filePath()).absolutePath();
+    settings_.setAutoStartChecked(StartupManager::isAutoStartEnabled(QStringLiteral("ActionPanel"), startupRegSubKey_));
+    settings_.setBackupEntries(BackupManager::listBackups(dir + QStringLiteral("/backups")));
+    settings_.setRecycledEntries(ActionRecycleBin::listRecycled(dir + QStringLiteral("/recycle")));
+}
+
+bool Controller::exportActionsToPackage(const QString& packagePath, QString& error)
+{
+    ActionPackageMeta meta;
+    meta.name = QStringLiteral("ActionPanel 导出包");
+    meta.author = QStringLiteral("ActionPanel");
+    meta.version = QCoreApplication::applicationVersion();
+    meta.description = QStringLiteral("包含 %1 个动作").arg(document_.actions.size());
+    return ActionPackageManager::exportPackage(document_.actions, packagePath, meta, error);
+}
+
+bool Controller::importActionsFromPackage(const QString& packagePath, PackageConflictPolicy policy,
+                                          QStringList& importedIds, QString& error)
+{
+    auto next = document_;
+    if (!ActionPackageManager::importPackage(packagePath, next, policy, importedIds, nullptr, error))
+        return false;
+    for (const auto& id : importedIds)
+        placeInGlobal(next, id);
+    updateDocument(next, nullptr);
+    return true;
+}
+
+} // namespace ap

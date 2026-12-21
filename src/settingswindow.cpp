@@ -1,0 +1,746 @@
+#include "settingswindow.h"
+#include "quickcapture.h"
+#include "hotkey.h"
+#include "panelappearance.h"
+#include "circleeditor.h"
+#include "gesturesettingseditor.h"
+#include "gesturemodel.h"
+#include "guidecontent.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCloseEvent>
+#include <QColor>
+#include <QColorDialog>
+#include <QDesktopServices>
+#include <QFormLayout>
+#include <QFontComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+#include <QTableWidget>
+#include <QTextBrowser>
+#include <QHeaderView>
+#include <iterator>
+namespace ap {
+namespace {
+struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
+const PageInfo pageInfo[]={
+    {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
+    {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
+    {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
+    {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 72 类组合工作流引擎"},
+    {"动作快捷键",0,"settings-actionhotkeyssettingpage","为每个动作绑定最多 64 组全局快捷键与进程范围"},
+    {"轮盘菜单",0,"settings-circlemenusettingpage","按住触发键滑动呼出内圈 / 外圈快捷轮盘"},
+    {"鼠标手势",0,"gestures","自定义鼠标轨迹与按软件进程继承的手势规则"},
+    {"快速截图",0,"settings-quickcapture","一键区域截图、标注涂鸦、置顶贴图与联动动作"},
+    {"自动化触发",0,"textcommand","文本指令、扩展热键及启动/定时/窗口/剪贴板自动触发"},
+    {"悬浮窗管理",0,"floating","创建桌面悬浮动作按钮、文本便签与进程绑定浮标"},
+    {"备份与维护",2,"backup","开机自启、校验备份、动作回收站与 .apkg.json 动作包"},
+    {"使用与配置指南",3,"guide","内置零数据库配置教程、配色推荐、模块速查与排错指南"}};
+}
+SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
+{
+    setObjectName("settingsWindow");setWindowTitle(QStringLiteral("ActionPanel · 软件设置与使用指南"));resize(1020,700);setMinimumSize(860,590);
+    auto* root=new QVBoxLayout(this);root->setContentsMargins(16,14,16,12);root->setSpacing(12);
+    auto* body=new QHBoxLayout;body->setSpacing(12);root->addLayout(body,1);
+    auto* navigation=new QVBoxLayout;navigation->setSpacing(8);
+    categories_=new QListWidget;categories_->setObjectName("settingsCategories");categories_->setFixedWidth(152);
+    categories_->addItems({QStringLiteral("⚡ 常规"),QStringLiteral("🎨 外观"),QStringLiteral("🛡️ 维护"),QStringLiteral("📖 指南与关于")});categories_->installEventFilter(this);categories_->viewport()->installEventFilter(this);
+    body->addWidget(categories_);search_=new QLineEdit;search_->setObjectName("settingsSearch");search_->setPlaceholderText(QStringLiteral("🔍 搜索设置或指南…"));search_->setClearButtonEnabled(true);navigation->addWidget(search_);
+    pages_=new QListWidget;pages_->setObjectName("settingsPages");pages_->setFixedWidth(188);pages_->installEventFilter(this);pages_->viewport()->installEventFilter(this);navigation->addWidget(pages_,1);body->addLayout(navigation);
+    auto* detail=new QVBoxLayout;detail->setSpacing(10);
+    auto* hero=new QFrame;hero->setObjectName("settingsHero");
+    auto* heroLayout=new QVBoxLayout(hero);heroLayout->setContentsMargins(16,12,16,12);heroLayout->setSpacing(3);
+    heading_=new QLabel;heading_->setObjectName("heroTitle");heroLayout->addWidget(heading_);
+    headingSub_=new QLabel;headingSub_->setObjectName("heroSubtitle");headingSub_->setWordWrap(true);heroLayout->addWidget(headingSub_);
+    detail->addWidget(hero);
+    content_=new QStackedWidget;content_->setObjectName("settingsContent");detail->addWidget(content_,1);body->addLayout(detail,1);
+    for(int i=0;i<static_cast<int>(std::size(pageInfo));++i){auto* entry=new QListWidgetItem(QString::fromUtf8(pageInfo[i].title),pages_);entry->setData(Qt::UserRole,i);}
+    const auto page=[&]{auto* widget=new QWidget;auto* form=new QFormLayout(widget);form->setContentsMargins(12,14,12,14);form->setVerticalSpacing(16);
+        auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(widget);content_->addWidget(scroll);return form;};
+    auto* popup=page();middle_=new QCheckBox(QStringLiteral("按下鼠标中键，在指针附近弹出面板"));middle_->setObjectName("settingsMiddle");popup->addRow(middle_);
+    ctrl_=new QCheckBox(QStringLiteral("快速单击 Ctrl 键（200 毫秒内）"));ctrl_->setObjectName("settingsCtrlTap");popup->addRow(ctrl_);
+    auto* ctrlHint=new QLabel(QStringLiteral("同时按下其他按键或操作鼠标时，不按单击 Ctrl 处理。"));ctrlHint->setWordWrap(true);popup->addRow(ctrlHint);
+    hotkey_=new QLineEdit;hotkey_->setObjectName("settingsHotkey");popup->addRow(QStringLiteral("全局快捷键"),hotkey_);
+    cursor_=new QCheckBox(QStringLiteral("键盘呼出时，位置跟随鼠标"));cursor_->setObjectName("settingsAtCursor");popup->addRow(cursor_);
+    auto* appearance=page();const auto spin=[&](const char* name,int low,int high,const QString& label){auto* field=new QSpinBox;field->setObjectName(name);field->setRange(low,high);appearance->addRow(label,field);return field;};
+    tileWidth_=spin("settingsTileWidth",64,128,QStringLiteral("动作按钮宽度"));tileHeight_=spin("settingsTileHeight",64,128,QStringLiteral("动作按钮高度"));
+    buttonSpacing_=spin("settingsButtonSpacing",0,16,QStringLiteral("按钮间距"));frameWidth_=spin("settingsFrameWidth",0,12,QStringLiteral("面板边框宽度"));
+    cornerRadius_=spin("settingsCornerRadius",0,32,QStringLiteral("按钮圆角半径"));
+    fontFamily_=new QFontComboBox;fontFamily_->setObjectName("settingsFontFamily");appearance->addRow(QStringLiteral("动作名称字体"),fontFamily_);
+    fontFamily2_=new QFontComboBox;fontFamily2_->setObjectName("settingsFontFamily2");fontFamily2_->lineEdit()->setPlaceholderText(QStringLiteral("可留空，按系统回退"));appearance->addRow(QStringLiteral("动作名称备用字体"),fontFamily2_);
+    fontWeight_=spin("settingsFontWeight",100,900,QStringLiteral("动作名称字重"));fontWeight_->setSingleStep(100);
+    fontSize_=spin("settingsFontSize",9,24,QStringLiteral("动作名称字号"));opacity_=spin("settingsOpacity",35,100,QStringLiteral("窗口不透明度"));opacity_->setSuffix(" %");
+    const auto color=[&](const char* name,const QString& label){auto* row=new QWidget;auto* line=new QHBoxLayout(row);line->setContentsMargins(0,0,0,0);auto* field=new QLineEdit;field->setObjectName(name);line->addWidget(field,1);
+        auto* choose=new QPushButton(QStringLiteral("选择…"));line->addWidget(choose);appearance->addRow(label,row);
+        connect(choose,&QPushButton::clicked,this,[this,field]{const auto chosen=QColorDialog::getColor(QColor(field->text()),this,QStringLiteral("选择颜色"),QColorDialog::ShowAlphaChannel);if(chosen.isValid())field->setText(chosen.name(QColor::HexArgb));});return field;};
+    background_=color("settingsBackground",QStringLiteral("面板背景颜色"));textColor_=color("settingsTextColor",QStringLiteral("动作名称颜色"));
+    buttonColor_=color("settingsButtonColor",QStringLiteral("动作按钮颜色"));emptyButtonColor_=color("settingsEmptyButtonColor",QStringLiteral("空白按钮颜色"));toolbarColor_=color("settingsToolbarColor",QStringLiteral("工具栏颜色"));
+    iconColor_=color("settingsIconColor",QStringLiteral("默认图标颜色"));toolbarTextColor_=color("settingsToolbarTextColor",QStringLiteral("工具栏文字与图标颜色"));
+    hoverColor_=color("settingsHoverColor",QStringLiteral("动作悬停颜色"));emptyHoverColor_=color("settingsEmptyHoverColor",QStringLiteral("空槽悬停颜色"));
+    auto* imageRow=new QWidget;auto* imageLayout=new QHBoxLayout(imageRow);imageLayout->setContentsMargins(0,0,0,0);
+    backgroundImage_=new QLineEdit;backgroundImage_->setObjectName("settingsBackgroundImage");imageLayout->addWidget(backgroundImage_,1);
+    auto* chooseImage=new QPushButton(QStringLiteral("选择…"));chooseImage->setObjectName("settingsChooseBackground");imageLayout->addWidget(chooseImage);
+    auto* clearImage=new QPushButton(QStringLiteral("清除"));clearImage->setObjectName("settingsClearBackground");imageLayout->addWidget(clearImage);appearance->addRow(QStringLiteral("背景图片"),imageRow);
+    connect(chooseImage,&QPushButton::clicked,this,[this]{const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("选择背景图片"),backgroundImage_->text(),QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*)"));if(!path.isEmpty())backgroundImage_->setText(path);});
+    connect(clearImage,&QPushButton::clicked,backgroundImage_,&QLineEdit::clear);
+    backgroundImageOpacity_=spin("settingsBackgroundImageOpacity",0,100,QStringLiteral("背景图片不透明度"));backgroundImageOpacity_->setSuffix(" %");
+    auto* imageHint=new QLabel(QStringLiteral("背景图片居中填满。将上层背景、按钮颜色设为半透明可显示图片。"));imageHint->setWordWrap(true);appearance->addRow(imageHint);
+    iconShadow_=new QCheckBox(QStringLiteral("动作图标显示阴影"));iconShadow_->setObjectName("settingsIconShadow");appearance->addRow(iconShadow_);
+    hoverZoom_=new QCheckBox(QStringLiteral("鼠标悬浮在按钮上时，放大显示按钮"));hoverZoom_->setObjectName("settingsHoverZoom");appearance->addRow(hoverZoom_);
+    glass_=new QCheckBox(QStringLiteral("毛玻璃背景（Windows 11）"));glass_->setObjectName("settingsGlass");appearance->addRow(glass_);
+    auto* glassHint=new QLabel(QStringLiteral("背景与按钮颜色保留透明度时可透出玻璃效果；系统不支持时使用普通透明背景。"));glassHint->setWordWrap(true);appearance->addRow(glassHint);
+    shrink_=new QCheckBox(QStringLiteral("自动缩小较长的动作名称"));shrink_->setObjectName("settingsShrinkText");appearance->addRow(shrink_);
+    hideNames_=new QCheckBox(QStringLiteral("设置图标后隐藏动作名称"));hideNames_->setObjectName("settingsHideNames");appearance->addRow(hideNames_);
+    auto* presetRow=new QWidget;auto* presetLayout=new QHBoxLayout(presetRow);presetLayout->setContentsMargins(0,0,0,0);presetLayout->setSpacing(6);
+    const auto addPreset=[&](const char* objName,const QString& label,const QString& bg,const QString& btn,const QString& emptyBtn,const QString& bar,const QString& hover,const QString& emptyHover,const QString& txt,const QString& iconCol,const QString& barTxt,int radius,int gap,bool useGlass){
+        auto* b=new QPushButton(label);b->setObjectName(objName);b->setProperty("guidePill",true);presetLayout->addWidget(b);
+        connect(b,&QPushButton::clicked,this,[this,bg,btn,emptyBtn,bar,hover,emptyHover,txt,iconCol,barTxt,radius,gap,useGlass]{
+            background_->setText(bg);buttonColor_->setText(btn);emptyButtonColor_->setText(emptyBtn);toolbarColor_->setText(bar);
+            hoverColor_->setText(hover);emptyHoverColor_->setText(emptyHover);textColor_->setText(txt);iconColor_->setText(iconCol);toolbarTextColor_->setText(barTxt);
+            cornerRadius_->setValue(radius);buttonSpacing_->setValue(gap);glass_->setChecked(useGlass);hoverZoom_->setChecked(true);
+            status_->setText(QStringLiteral("已套用活力配色预设，点击「应用设置」或切换页面立即生效"));
+        });
+    };
+    addPreset("presetAurora",QStringLiteral("⚡ 极光靛蓝"),"#EEF2FF","#FFFFFF","#F8FAFF","#E0E7FF","#C7D2FE","#E0E7FF","#1E1B4B","#4F46E5","#312E81",10,3,false);
+    addPreset("presetMint",QStringLiteral("🌿 薄荷晴空"),"#ECFEFF","#FFFFFF","#F0FDFA","#CCFBF1","#99F6E4","#CCFBF1","#134E4A","#0D9488","#115E59",10,3,false);
+    addPreset("presetGlassDark",QStringLiteral("🌙 暗夜玻璃"),"#B01E293B","#C8334155","#801E293B","#D00F172A","#906366F1","#60475569","#F8FAFC","#38BDF8","#E2E8F0",10,3,true);
+    presetLayout->addStretch();
+    appearance->addRow(QStringLiteral("一键活力配色"),presetRow);
+    auto* restore=new QPushButton(QStringLiteral("恢复默认外观"));restore->setObjectName("settingsResetAppearance");appearance->addRow(restore);
+    connect(restore,&QPushButton::clicked,this,[this]{const PanelSettings defaults;tileWidth_->setValue(defaults.tileWidth);tileHeight_->setValue(defaults.tileHeight);fontSize_->setValue(defaults.fontSize);opacity_->setValue(defaults.opacity);
+        background_->setText(defaults.backgroundColor);textColor_->setText(defaults.textColor);shrink_->setChecked(defaults.shrinkText);hideNames_->setChecked(defaults.hideNames);});
+    connect(restore,&QPushButton::clicked,this,[this]{const PanelSettings defaults;buttonColor_->setText(defaults.buttonColor);emptyButtonColor_->setText(defaults.emptyButtonColor);toolbarColor_->setText(defaults.toolbarColor);
+        buttonSpacing_->setValue(defaults.buttonSpacing);frameWidth_->setValue(defaults.frameWidth);cornerRadius_->setValue(defaults.cornerRadius);fontFamily_->setCurrentFont(QFont(defaults.fontFamily));fontFamily_->setEditText(defaults.fontFamily);fontWeight_->setValue(defaults.fontWeight);
+        iconColor_->setText(defaults.iconColor);toolbarTextColor_->setText(defaults.toolbarTextColor);hoverColor_->setText(defaults.hoverColor);emptyHoverColor_->setText(defaults.emptyHoverColor);
+        fontFamily2_->setEditText(defaults.fontFamily2);backgroundImage_->clear();backgroundImageOpacity_->setValue(defaults.backgroundImageOpacity);iconShadow_->setChecked(defaults.iconShadow);});
+    connect(restore,&QPushButton::clicked,this,[this]{const PanelSettings defaults;hoverZoom_->setChecked(defaults.hoverZoom);glass_->setChecked(defaults.glass);});
+    auto* dataForm=page();auto* dataText=new QLabel(QStringLiteral("动作与面板设置保存在本地 JSON 文件中。运行日志位于同一目录，配置修改会自动保存。"));dataText->setWordWrap(true);dataForm->addRow(dataText);
+    auto* open=new QPushButton(QStringLiteral("打开应用数据文件夹"));open->setObjectName("settingsOpenData");dataForm->addRow(open);connect(open,&QPushButton::clicked,this,&SettingsWindow::openDataRequested);
+    auto* about=page();about->addRow(new QLabel("ActionPanel "+QApplication::applicationVersion()));auto* aboutText=new QLabel(QStringLiteral("C++20 / Qt 6 / Win32\n桌面动作面板与组合动作编辑器"));aboutText->setWordWrap(true);about->addRow(aboutText);
+    auto* hotkeysPage=page();
+    auto* scopeHint=new QLabel(QStringLiteral("双击单元格修改；快捷键留空即停用。进程名用分号分隔，可带 .exe，忽略大小写。白名单优先；两项留空时全局生效。"));scopeHint->setWordWrap(true);hotkeysPage->addRow(scopeHint);
+    actionHotkeySearch_=new QLineEdit;actionHotkeySearch_->setObjectName("settingsActionHotkeySearch");actionHotkeySearch_->setPlaceholderText(QStringLiteral("搜索动作、ID、快捷键或进程…"));actionHotkeySearch_->setClearButtonEnabled(true);hotkeysPage->addRow(actionHotkeySearch_);
+    actionHotkeys_=new QTableWidget(0,7);actionHotkeys_->setObjectName("settingsActionHotkeys");
+    actionHotkeys_->setHorizontalHeaderLabels({QStringLiteral("动作"),QStringLiteral("快捷键"),QStringLiteral("进程白名单"),QStringLiteral("进程黑名单"),QStringLiteral("当前状态"),QStringLiteral("等待抬键"),QStringLiteral("动作参数")});
+    actionHotkeys_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);actionHotkeys_->horizontalHeader()->setStretchLastSection(true);
+    actionHotkeys_->setColumnWidth(0,120);actionHotkeys_->setColumnWidth(1,145);actionHotkeys_->setColumnWidth(2,110);actionHotkeys_->setColumnWidth(3,110);
+    actionHotkeys_->setMinimumHeight(280);actionHotkeys_->setSelectionBehavior(QAbstractItemView::SelectRows);actionHotkeys_->setSelectionMode(QAbstractItemView::SingleSelection);hotkeysPage->addRow(actionHotkeys_);
+    auto* clearHotkey=new QPushButton(QStringLiteral("停用所选快捷键"));clearHotkey->setObjectName("settingsClearActionHotkey");hotkeysPage->addRow(clearHotkey);
+    connect(clearHotkey,&QPushButton::clicked,this,[this]{const int row=actionHotkeys_->currentRow();if(row>=0)actionHotkeys_->item(row,1)->setText({});});
+    auto* bindingTools=new QWidget;auto* bindingLayout=new QHBoxLayout(bindingTools);bindingLayout->setContentsMargins(0,0,0,0);
+    auto* addBinding=new QPushButton(QStringLiteral("为所选动作添加一组"));addBinding->setObjectName("settingsAddActionHotkey");bindingLayout->addWidget(addBinding);
+    auto* removeBinding=new QPushButton(QStringLiteral("移除所选组"));removeBinding->setObjectName("settingsRemoveActionHotkey");bindingLayout->addWidget(removeBinding);hotkeysPage->addRow(bindingTools);
+    connect(addBinding,&QPushButton::clicked,this,[this]{
+        const int row=actionHotkeys_->currentRow();if(row<0)return;
+        const auto key=actionHotkeys_->item(row,0)->data(Qt::UserRole).toString();auto target=rowTargets_.value(key);int count=0;
+        for(const auto& entry:rowTargets_)if(entry.actionId==target.actionId)++count;
+        if(count>=64){status_->setText(QStringLiteral("每个动作最多 64 组快捷键。"));return;}
+        target.binding=rowBinding(row);target.binding.combination.clear();target.additionalId=newId();
+        const auto newKey=actionHotkeyKey(target.actionId,target.additionalId);appendHotkeyRow(newKey,target);filterActionHotkeys();
+        actionHotkeys_->setCurrentCell(actionHotkeys_->rowCount()-1,1);actionHotkeys_->scrollToItem(actionHotkeys_->currentItem());actionHotkeys_->setFocus();
+    });
+    connect(removeBinding,&QPushButton::clicked,this,[this]{
+        const int row=actionHotkeys_->currentRow();if(row<0)return;const auto key=actionHotkeys_->item(row,0)->data(Qt::UserRole).toString();
+        if(rowTargets_.value(key).additionalId.isEmpty()){actionHotkeys_->item(row,1)->setText({});return;}
+        rowTargets_.remove(key);actionHotkeys_->removeRow(row);
+    });
+    connect(actionHotkeySearch_,&QLineEdit::textChanged,this,&SettingsWindow::filterActionHotkeys);
+    connect(actionHotkeys_,&QTableWidget::itemChanged,this,[this](QTableWidgetItem* item){if(item->column()<4||item->column()==6)filterActionHotkeys();});
+    auto* circlePage=page();circleEditor_=new CircleSettingsEditor;circlePage->addRow(circleEditor_);
+    connect(circleEditor_,&CircleSettingsEditor::manageRequested,this,[this]{if(apply())emit manageCircleRequested();});
+    auto* gesturePage=page();gestureEditor_=new GestureSettingsEditor;gesturePage->addRow(gestureEditor_);
+    connect(gestureEditor_,&GestureSettingsEditor::manageRequested,this,[this]{if(apply())emit manageGesturesRequested();});
+    auto* capturePage=page();
+    auto* captureHint=new QLabel(QStringLiteral("使用全局快捷键进入屏幕选区。截图会保存到当前配置目录下的 ScreenShot 文件夹。"));captureHint->setWordWrap(true);capturePage->addRow(captureHint);
+    quickCaptureEnabled_=new QCheckBox(QStringLiteral("启用快速截图"));quickCaptureEnabled_->setObjectName("settingsQuickCaptureEnabled");capturePage->addRow(quickCaptureEnabled_);
+    quickCaptureTrigger_=new QComboBox;quickCaptureTrigger_->setObjectName("settingsQuickCaptureTrigger");
+    quickCaptureTrigger_->addItem(QStringLiteral("无"),QStringLiteral("none"));
+    quickCaptureTrigger_->addItem(QStringLiteral("鼠标中键"),QStringLiteral("middle"));
+    quickCaptureTrigger_->addItem(QStringLiteral("鼠标右键"),QStringLiteral("right"));
+    quickCaptureTrigger_->addItem(QStringLiteral("鼠标侧键 X1"),QStringLiteral("x1"));
+    quickCaptureTrigger_->addItem(QStringLiteral("鼠标侧键 X2"),QStringLiteral("x2"));
+    capturePage->addRow(QStringLiteral("截图触发键"),quickCaptureTrigger_);
+    quickCaptureAutoCopy_=new QCheckBox(QStringLiteral("截图后自动复制到剪贴板"));quickCaptureAutoCopy_->setObjectName("settingsQuickCaptureAutoCopy");capturePage->addRow(quickCaptureAutoCopy_);
+    quickCaptureAutoSave_=new QCheckBox(QStringLiteral("截图后自动保存 PNG"));quickCaptureAutoSave_->setObjectName("settingsQuickCaptureAutoSave");capturePage->addRow(quickCaptureAutoSave_);
+    quickCapturePinImage_=new QCheckBox(QStringLiteral("预览窗口置顶"));quickCapturePinImage_->setObjectName("settingsQuickCapturePinImage");capturePage->addRow(quickCapturePinImage_);
+    quickCaptureAutoShowMenu_=new QCheckBox(QStringLiteral("截图后显示预览窗口"));quickCaptureAutoShowMenu_->setObjectName("settingsQuickCaptureAutoShowMenu");capturePage->addRow(quickCaptureAutoShowMenu_);
+    quickCaptureAutoRunAction_=new QCheckBox(QStringLiteral("截图后运行动作"));quickCaptureAutoRunAction_->setObjectName("settingsQuickCaptureAutoRunAction");capturePage->addRow(quickCaptureAutoRunAction_);
+    quickCaptureAction_=new QComboBox;quickCaptureAction_->setObjectName("settingsQuickCaptureAction");capturePage->addRow(QStringLiteral("截图后运行的动作"),quickCaptureAction_);
+    quickCaptureAdornKey_=new QLineEdit;quickCaptureAdornKey_->setObjectName("settingsQuickCaptureAdornKey");quickCaptureAdornKey_->setPlaceholderText(QStringLiteral("可选，例如 Ctrl、Shift、F8"));capturePage->addRow(QStringLiteral("装饰快捷键"),quickCaptureAdornKey_);
+
+    // Page 8: Automation Triggers (Text Commands, Extended Hotkeys, Auto Triggers)
+    auto* autoPage=page();
+    auto* autoHint=new QLabel(QStringLiteral("配置文本指令、扩展热键（双击/长按/组合序列）以及启动、周期、每日定时、窗口/剪贴板/文件事件自动触发规则。"));autoHint->setWordWrap(true);autoPage->addRow(autoHint);
+    textCommandsTable_=new QTableWidget(0,5);textCommandsTable_->setObjectName("settingsTextCommands");
+    textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("关键词"),QStringLiteral("动作ID"),QStringLiteral("替换文本"),QStringLiteral("进程过滤"),QStringLiteral("启用")});
+    textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
+    autoPage->addRow(QStringLiteral("文本指令"),textCommandsTable_);
+    auto* tcTools=new QWidget;auto* tcLayout=new QHBoxLayout(tcTools);tcLayout->setContentsMargins(0,0,0,0);
+    auto* addTc=new QPushButton(QStringLiteral("添加文本指令"));addTc->setObjectName("settingsAddTextCommand");tcLayout->addWidget(addTc);
+    auto* delTc=new QPushButton(QStringLiteral("删除文本指令"));delTc->setObjectName("settingsRemoveTextCommand");tcLayout->addWidget(delTc);
+    autoPage->addRow(tcTools);
+    connect(addTc,&QPushButton::clicked,this,[this]{
+        const int r=textCommandsTable_->rowCount();textCommandsTable_->insertRow(r);
+        textCommandsTable_->setItem(r,0,new QTableWidgetItem(QStringLiteral(";cmd")));
+        textCommandsTable_->setItem(r,1,new QTableWidgetItem(QString()));
+        textCommandsTable_->setItem(r,2,new QTableWidgetItem(QString()));
+        textCommandsTable_->setItem(r,3,new QTableWidgetItem(QString()));
+        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(Qt::Checked);textCommandsTable_->setItem(r,4,en);
+        textCommandsTable_->item(r,0)->setData(Qt::UserRole,newId());
+    });
+    connect(delTc,&QPushButton::clicked,this,[this]{const int r=textCommandsTable_->currentRow();if(r>=0)textCommandsTable_->removeRow(r);});
+
+    extendedHotkeysTable_=new QTableWidget(0,6);extendedHotkeysTable_->setObjectName("settingsExtendedHotkeys");
+    extendedHotkeysTable_->setHorizontalHeaderLabels({QStringLiteral("类型(doubleTap/holdKey/keySequence)"),QStringLiteral("主键"),QStringLiteral("次键"),QStringLiteral("阈值ms"),QStringLiteral("动作ID"),QStringLiteral("启用")});
+    extendedHotkeysTable_->horizontalHeader()->setStretchLastSection(true);extendedHotkeysTable_->setMinimumHeight(110);
+    autoPage->addRow(QStringLiteral("扩展热键"),extendedHotkeysTable_);
+    auto* ehTools=new QWidget;auto* ehLayout=new QHBoxLayout(ehTools);ehLayout->setContentsMargins(0,0,0,0);
+    auto* addEh=new QPushButton(QStringLiteral("添加扩展热键"));addEh->setObjectName("settingsAddExtendedHotkey");ehLayout->addWidget(addEh);
+    auto* delEh=new QPushButton(QStringLiteral("删除扩展热键"));delEh->setObjectName("settingsRemoveExtendedHotkey");ehLayout->addWidget(delEh);
+    autoPage->addRow(ehTools);
+    connect(addEh,&QPushButton::clicked,this,[this]{
+        const int r=extendedHotkeysTable_->rowCount();extendedHotkeysTable_->insertRow(r);
+        extendedHotkeysTable_->setItem(r,0,new QTableWidgetItem(QStringLiteral("doubleTap")));
+        extendedHotkeysTable_->setItem(r,1,new QTableWidgetItem(QStringLiteral("Ctrl")));
+        extendedHotkeysTable_->setItem(r,2,new QTableWidgetItem(QString()));
+        extendedHotkeysTable_->setItem(r,3,new QTableWidgetItem(QStringLiteral("350")));
+        extendedHotkeysTable_->setItem(r,4,new QTableWidgetItem(QString()));
+        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(Qt::Checked);extendedHotkeysTable_->setItem(r,5,en);
+        extendedHotkeysTable_->item(r,0)->setData(Qt::UserRole,newId());
+    });
+    connect(delEh,&QPushButton::clicked,this,[this]{const int r=extendedHotkeysTable_->currentRow();if(r>=0)extendedHotkeysTable_->removeRow(r);});
+
+    autoTriggersTable_=new QTableWidget(0,7);autoTriggersTable_->setObjectName("settingsAutoTriggers");
+    autoTriggersTable_->setHorizontalHeaderLabels({QStringLiteral("名称"),QStringLiteral("类型(startup/interval/dailyTime/windowActivated/clipboardChanged/fileModified)"),QStringLiteral("周期秒"),QStringLiteral("时间HH:mm"),QStringLiteral("匹配目标"),QStringLiteral("动作ID"),QStringLiteral("启用")});
+    autoTriggersTable_->horizontalHeader()->setStretchLastSection(true);autoTriggersTable_->setMinimumHeight(110);
+    autoPage->addRow(QStringLiteral("自动与事件触发"),autoTriggersTable_);
+    auto* atTools=new QWidget;auto* atLayout=new QHBoxLayout(atTools);atLayout->setContentsMargins(0,0,0,0);
+    auto* addAt=new QPushButton(QStringLiteral("添加自动触发"));addAt->setObjectName("settingsAddAutoTrigger");atLayout->addWidget(addAt);
+    auto* delAt=new QPushButton(QStringLiteral("删除自动触发"));delAt->setObjectName("settingsRemoveAutoTrigger");atLayout->addWidget(delAt);
+    auto* saveAuto=new QPushButton(QStringLiteral("保存并生效自动化规则"));saveAuto->setObjectName("settingsSaveAutomation");saveAuto->setProperty("accentRole","primary");atLayout->addWidget(saveAuto);
+    autoPage->addRow(atTools);
+    connect(addAt,&QPushButton::clicked,this,[this]{
+        const int r=autoTriggersTable_->rowCount();autoTriggersTable_->insertRow(r);
+        autoTriggersTable_->setItem(r,0,new QTableWidgetItem(QStringLiteral("新触发规则")));
+        autoTriggersTable_->setItem(r,1,new QTableWidgetItem(QStringLiteral("clipboardChanged")));
+        autoTriggersTable_->setItem(r,2,new QTableWidgetItem(QStringLiteral("60")));
+        autoTriggersTable_->setItem(r,3,new QTableWidgetItem(QStringLiteral("09:00")));
+        autoTriggersTable_->setItem(r,4,new QTableWidgetItem(QString()));
+        autoTriggersTable_->setItem(r,5,new QTableWidgetItem(QString()));
+        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(Qt::Checked);autoTriggersTable_->setItem(r,6,en);
+        autoTriggersTable_->item(r,0)->setData(Qt::UserRole,newId());
+    });
+    connect(delAt,&QPushButton::clicked,this,[this]{const int r=autoTriggersTable_->currentRow();if(r>=0)autoTriggersTable_->removeRow(r);});
+    connect(saveAuto,&QPushButton::clicked,this,[this]{emit automationConfigChanged(pendingAutomationConfig());status_->setText(QStringLiteral("自动化触发规则已保存并生效"));});
+
+    // Page 9: Floating Windows Manager
+    auto* floatPage=page();
+    auto* floatHint=new QLabel(QStringLiteral("管理桌面悬浮动作按钮、文本便签与触发浮标。可绑定目标进程、调整坐标尺寸与不透明度，拖动悬浮窗会自动保存位置。"));floatHint->setWordWrap(true);floatPage->addRow(floatHint);
+    floatingTable_=new QTableWidget(0,8);floatingTable_->setObjectName("settingsFloatingWidgets");
+    floatingTable_->setHorizontalHeaderLabels({QStringLiteral("标题"),QStringLiteral("类型(actionButton/textNote/triggerOrb)"),QStringLiteral("动作ID"),QStringLiteral("绑定进程"),QStringLiteral("位置X,Y"),QStringLiteral("尺寸W,H"),QStringLiteral("不透明度"),QStringLiteral("置顶")});
+    floatingTable_->horizontalHeader()->setStretchLastSection(true);floatingTable_->setMinimumHeight(200);
+    floatPage->addRow(floatingTable_);
+    auto* flTools=new QWidget;auto* flLayout=new QHBoxLayout(flTools);flLayout->setContentsMargins(0,0,0,0);
+    auto* addFl=new QPushButton(QStringLiteral("新建悬浮窗"));addFl->setObjectName("settingsAddFloating");flLayout->addWidget(addFl);
+    auto* delFl=new QPushButton(QStringLiteral("删除悬浮窗"));delFl->setObjectName("settingsRemoveFloating");flLayout->addWidget(delFl);
+    auto* saveFl=new QPushButton(QStringLiteral("保存并刷新悬浮窗"));saveFl->setObjectName("settingsSaveFloating");saveFl->setProperty("accentRole","primary");flLayout->addWidget(saveFl);
+    floatPage->addRow(flTools);
+    connect(addFl,&QPushButton::clicked,this,[this]{
+        const int r=floatingTable_->rowCount();floatingTable_->insertRow(r);
+        floatingTable_->setItem(r,0,new QTableWidgetItem(QStringLiteral("悬浮按钮")));
+        floatingTable_->setItem(r,1,new QTableWidgetItem(QStringLiteral("actionButton")));
+        floatingTable_->setItem(r,2,new QTableWidgetItem(QString()));
+        floatingTable_->setItem(r,3,new QTableWidgetItem(QString()));
+        floatingTable_->setItem(r,4,new QTableWidgetItem(QStringLiteral("120,120")));
+        floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("104,42")));
+        floatingTable_->setItem(r,6,new QTableWidgetItem(QStringLiteral("92")));
+        auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(Qt::Checked);floatingTable_->setItem(r,7,top);
+        floatingTable_->item(r,0)->setData(Qt::UserRole,newId());
+    });
+    connect(delFl,&QPushButton::clicked,this,[this]{const int r=floatingTable_->currentRow();if(r>=0)floatingTable_->removeRow(r);});
+    connect(saveFl,&QPushButton::clicked,this,[this]{emit floatingConfigsChanged(pendingFloatingConfigs());status_->setText(QStringLiteral("悬浮窗配置已保存并生效"));});
+
+    // Page 10: Backup, Recycle Bin, Action Packages & Auto-Start
+    auto* maintPage=page();
+    autoStart_=new QCheckBox(QStringLiteral("随 Windows 开机自动启动 ActionPanel（写入当前用户启动项）"));autoStart_->setObjectName("settingsAutoStart");maintPage->addRow(autoStart_);
+    connect(autoStart_,&QCheckBox::toggled,this,[this](bool checked){if(!loading_)emit autoStartToggled(checked);});
+    auto* pkgTools=new QWidget;auto* pkgLayout=new QHBoxLayout(pkgTools);pkgLayout->setContentsMargins(0,0,0,0);
+    auto* exportPkg=new QPushButton(QStringLiteral("导出动作包 (.apkg.json)…"));exportPkg->setObjectName("settingsExportPackage");pkgLayout->addWidget(exportPkg);
+    auto* importPkg=new QPushButton(QStringLiteral("导入动作包 (.apkg.json)…"));importPkg->setObjectName("settingsImportPackage");pkgLayout->addWidget(importPkg);
+    maintPage->addRow(QStringLiteral("动作包"),pkgTools);
+    connect(exportPkg,&QPushButton::clicked,this,&SettingsWindow::exportPackageRequested);
+    connect(importPkg,&QPushButton::clicked,this,&SettingsWindow::importPackageRequested);
+
+    backupList_=new QListWidget;backupList_->setObjectName("settingsBackupList");backupList_->setMinimumHeight(105);
+    maintPage->addRow(QStringLiteral("配置备份列表"),backupList_);
+    auto* bkTools=new QWidget;auto* bkLayout=new QHBoxLayout(bkTools);bkLayout->setContentsMargins(0,0,0,0);
+    auto* createBk=new QPushButton(QStringLiteral("立即备份当前配置"));createBk->setObjectName("settingsCreateBackup");createBk->setProperty("accentRole","primary");bkLayout->addWidget(createBk);
+    auto* restoreBk=new QPushButton(QStringLiteral("恢复所选备份"));restoreBk->setObjectName("settingsRestoreBackup");bkLayout->addWidget(restoreBk);
+    maintPage->addRow(bkTools);
+    connect(createBk,&QPushButton::clicked,this,&SettingsWindow::createBackupRequested);
+    connect(restoreBk,&QPushButton::clicked,this,[this]{if(auto* item=backupList_->currentItem())emit restoreBackupRequested(item->data(Qt::UserRole).toString());});
+
+    recycleList_=new QListWidget;recycleList_->setObjectName("settingsRecycleList");recycleList_->setMinimumHeight(105);
+    maintPage->addRow(QStringLiteral("动作回收站"),recycleList_);
+    auto* rcTools=new QWidget;auto* rcLayout=new QHBoxLayout(rcTools);rcLayout->setContentsMargins(0,0,0,0);
+    auto* restoreRc=new QPushButton(QStringLiteral("恢复所选动作"));restoreRc->setObjectName("settingsRestoreRecycled");rcLayout->addWidget(restoreRc);
+    auto* purgeRc=new QPushButton(QStringLiteral("清空回收站"));purgeRc->setObjectName("settingsPurgeRecycle");rcLayout->addWidget(purgeRc);
+    maintPage->addRow(rcTools);
+    connect(restoreRc,&QPushButton::clicked,this,[this]{if(auto* item=recycleList_->currentItem())emit restoreRecycledRequested(item->data(Qt::UserRole).toString());});
+    connect(purgeRc,&QPushButton::clicked,this,&SettingsWindow::purgeRecycleRequested);
+
+    // Page 11: Built-in Interactive Configuration & Usage Guide (zero-database)
+    auto* guideWidget=new QWidget;guideWidget->setObjectName("settingsGuidePage");
+    auto* guideLayout=new QVBoxLayout(guideWidget);guideLayout->setContentsMargins(6,4,6,4);guideLayout->setSpacing(8);
+    auto* navRow=new QHBoxLayout;navRow->setSpacing(6);
+    for(const auto& sec:configGuideSections()){
+        auto* pill=new QPushButton(sec.badge+QLatin1Char(' ')+sec.title);
+        pill->setObjectName(QStringLiteral("guideJump_")+sec.anchor);
+        pill->setProperty("guidePill",true);
+        connect(pill,&QPushButton::clicked,this,[this,anchor=sec.anchor]{if(guideBrowser_)guideBrowser_->scrollToAnchor(anchor);});
+        navRow->addWidget(pill);
+    }
+    navRow->addStretch();
+    guideLayout->addLayout(navRow);
+    auto* guideToolRow=new QHBoxLayout;guideToolRow->setSpacing(8);
+    guideSearch_=new QLineEdit;guideSearch_->setObjectName("settingsGuideSearch");
+    guideSearch_->setPlaceholderText(QStringLiteral("🔍 在教程中检索关键词（如：毛玻璃、快捷键、备份、悬浮窗、回收站）…"));
+    guideSearch_->setClearButtonEnabled(true);
+    guideToolRow->addWidget(guideSearch_,1);
+    auto* findNext=new QPushButton(QStringLiteral("查找下一处"));findNext->setObjectName("settingsGuideFind");
+    guideToolRow->addWidget(findNext);
+    auto* guideOpenData=new QPushButton(QStringLiteral("📂 打开配置目录"));guideOpenData->setObjectName("settingsGuideOpenData");guideOpenData->setProperty("accentRole","accent");
+    guideToolRow->addWidget(guideOpenData);
+    guideLayout->addLayout(guideToolRow);
+    guideBrowser_=new QTextBrowser;guideBrowser_->setObjectName("settingsGuideBrowser");
+    guideBrowser_->setOpenExternalLinks(true);
+    guideBrowser_->setHtml(configGuideHtml());
+    guideLayout->addWidget(guideBrowser_,1);
+    const auto doGuideFind=[this]{
+        const QString q=guideSearch_->text().trimmed();
+        if(q.isEmpty())return;
+        if(!guideBrowser_->find(q)){
+            guideBrowser_->moveCursor(QTextCursor::Start);
+            guideBrowser_->find(q);
+        }
+    };
+    connect(findNext,&QPushButton::clicked,this,doGuideFind);
+    connect(guideSearch_,&QLineEdit::returnPressed,this,doGuideFind);
+    connect(guideOpenData,&QPushButton::clicked,this,&SettingsWindow::openDataRequested);
+    content_->addWidget(guideWidget);
+
+    auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
+    auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
+    connect(help,&QPushButton::clicked,this,&SettingsWindow::showGuidePage);
+    auto* applyButton=new QPushButton(QStringLiteral("应用设置"));applyButton->setObjectName("settingsApply");applyButton->setProperty("accentRole","primary");footer->addWidget(applyButton);connect(applyButton,&QPushButton::clicked,this,[this]{apply();});
+    auto* close=new QPushButton(QStringLiteral("关闭"));close->setObjectName("settingsClose");footer->addWidget(close);connect(close,&QPushButton::clicked,this,&QWidget::close);root->addLayout(footer);
+    connect(search_,&QLineEdit::textChanged,this,&SettingsWindow::filterPages);connect(categories_,&QListWidget::currentRowChanged,this,[this]{filterPages();});
+    connect(pages_,&QListWidget::currentRowChanged,this,&SettingsWindow::selectPage);setSettings({},"Ctrl+Shift+Space");
+}
+void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
+{
+    auto displayPanel=panel;
+    if(displayPanel.quickCaptureTrigger.contains(QLatin1Char('+'))){
+        if(displayPanel.quickCaptureLegacyHotkey.isEmpty())displayPanel.quickCaptureLegacyHotkey=displayPanel.quickCaptureTrigger;
+        displayPanel.quickCaptureTrigger=QStringLiteral("none");
+    }
+    loading_=true;saved_=displayPanel;savedHotkey_=hotkey;middle_->setChecked(displayPanel.middleButton);ctrl_->setChecked(displayPanel.ctrlTap);cursor_->setChecked(displayPanel.keyboardAtCursor);hotkey_->setText(hotkey);
+    tileWidth_->setValue(panel.tileWidth);tileHeight_->setValue(panel.tileHeight);fontSize_->setValue(panel.fontSize);opacity_->setValue(panel.opacity);
+    background_->setText(displayPanel.backgroundColor);textColor_->setText(displayPanel.textColor);shrink_->setChecked(displayPanel.shrinkText);hideNames_->setChecked(displayPanel.hideNames);
+    buttonColor_->setText(displayPanel.buttonColor);emptyButtonColor_->setText(displayPanel.emptyButtonColor);toolbarColor_->setText(displayPanel.toolbarColor);
+    buttonSpacing_->setValue(displayPanel.buttonSpacing);frameWidth_->setValue(displayPanel.frameWidth);cornerRadius_->setValue(displayPanel.cornerRadius);fontFamily_->setCurrentFont(QFont(displayPanel.fontFamily));fontFamily_->setEditText(displayPanel.fontFamily);fontWeight_->setValue(displayPanel.fontWeight);
+    iconColor_->setText(displayPanel.iconColor);toolbarTextColor_->setText(displayPanel.toolbarTextColor);hoverColor_->setText(displayPanel.hoverColor);emptyHoverColor_->setText(displayPanel.emptyHoverColor);
+    fontFamily2_->setEditText(displayPanel.fontFamily2);backgroundImage_->setText(displayPanel.backgroundImage);backgroundImageOpacity_->setValue(displayPanel.backgroundImageOpacity);iconShadow_->setChecked(displayPanel.iconShadow);
+    hoverZoom_->setChecked(displayPanel.hoverZoom);glass_->setChecked(displayPanel.glass);
+    quickCaptureEnabled_->setChecked(displayPanel.quickCaptureEnabled);quickCaptureTrigger_->setCurrentIndex(qMax(0,quickCaptureTrigger_->findData(displayPanel.quickCaptureTrigger)));
+    quickCaptureAutoCopy_->setChecked(displayPanel.quickCaptureAutoCopy);quickCaptureAutoSave_->setChecked(displayPanel.quickCaptureAutoSave);
+    quickCapturePinImage_->setChecked(displayPanel.quickCapturePinImage);quickCaptureAutoShowMenu_->setChecked(displayPanel.quickCaptureAutoShowMenu);
+    quickCaptureAutoRunAction_->setChecked(displayPanel.quickCaptureAutoRunAction);quickCaptureAdornKey_->setText(displayPanel.quickCaptureAdornKey);
+    quickCaptureAction_->setCurrentIndex(qMax(0,quickCaptureAction_->findData(displayPanel.quickCaptureActionId)));
+    categories_->setCurrentRow(0);search_->clear();pages_->setCurrentRow(0);currentPage_=0;content_->setCurrentIndex(0);heading_->setText(QString::fromUtf8(pageInfo[0].title));headingSub_->setText(QString::fromUtf8(pageInfo[0].subtitle));loading_=false;filterPages();
+}
+void SettingsWindow::setCircleSettings(const CircleSettings& settings)
+{
+    savedCircle_=settings;circleEditor_->setSettings(settings);
+}
+void SettingsWindow::setGestureSettings(const GestureSettings& settings)
+{
+    savedGesture_=settings;gestureEditor_->setSettings(settings);
+}
+void SettingsWindow::refreshCircleSettings(const CircleSettings& settings)
+{
+    circleEditor_->refreshSettings(savedCircle_,settings);
+    savedCircle_=settings;
+}
+void SettingsWindow::refreshGestureSettings(const GestureSettings& settings)
+{
+    gestureEditor_->setSettings(settings);
+    savedGesture_=settings;
+}
+PanelSettings SettingsWindow::pending()const
+{
+    auto panel=saved_;panel.middleButton=middle_->isChecked();panel.ctrlTap=ctrl_->isChecked();panel.keyboardAtCursor=cursor_->isChecked();
+    panel.tileWidth=tileWidth_->value();panel.tileHeight=tileHeight_->value();panel.fontSize=fontSize_->value();panel.opacity=opacity_->value();
+    panel.backgroundColor=background_->text().trimmed();panel.textColor=textColor_->text().trimmed();panel.shrinkText=shrink_->isChecked();panel.hideNames=hideNames_->isChecked();
+    panel.buttonColor=buttonColor_->text().trimmed();panel.emptyButtonColor=emptyButtonColor_->text().trimmed();panel.toolbarColor=toolbarColor_->text().trimmed();
+    panel.buttonSpacing=buttonSpacing_->value();panel.frameWidth=frameWidth_->value();panel.cornerRadius=cornerRadius_->value();panel.fontFamily=fontFamily_->currentText().trimmed();panel.fontWeight=fontWeight_->value();
+    panel.iconColor=iconColor_->text().trimmed();panel.toolbarTextColor=toolbarTextColor_->text().trimmed();panel.hoverColor=hoverColor_->text().trimmed();panel.emptyHoverColor=emptyHoverColor_->text().trimmed();
+    panel.fontFamily2=fontFamily2_->currentText().trimmed();panel.backgroundImage=backgroundImage_->text().trimmed();panel.backgroundImageOpacity=backgroundImageOpacity_->value();panel.iconShadow=iconShadow_->isChecked();
+    panel.hoverZoom=hoverZoom_->isChecked();panel.glass=glass_->isChecked();
+    panel.quickCaptureEnabled=quickCaptureEnabled_->isChecked();panel.quickCaptureTrigger=quickCaptureTrigger_->currentData().toString();
+    panel.quickCaptureAutoCopy=quickCaptureAutoCopy_->isChecked();panel.quickCaptureAutoSave=quickCaptureAutoSave_->isChecked();
+    panel.quickCapturePinImage=quickCapturePinImage_->isChecked();panel.quickCaptureAutoShowMenu=quickCaptureAutoShowMenu_->isChecked();
+    panel.quickCaptureAutoRunAction=quickCaptureAutoRunAction_->isChecked();panel.quickCaptureAdornKey=quickCaptureAdornKey_->text().trimmed();
+    panel.quickCaptureActionId=quickCaptureAction_->currentData().toString();return panel;
+}
+HotkeyBinding SettingsWindow::rowBinding(int row)const
+{
+    return {actionHotkeys_->item(row,1)->text(),actionHotkeys_->item(row,2)->text(),actionHotkeys_->item(row,3)->text(),actionHotkeys_->item(row,5)->checkState()==Qt::Checked,actionHotkeys_->item(row,6)->text()};
+}
+void SettingsWindow::appendHotkeyRow(const QString& key,const ActionHotkeyTarget& target)
+{
+    QSignalBlocker blocker(actionHotkeys_);rowTargets_.insert(key,target);const auto& draft=target.binding;
+    const int row=actionHotkeys_->rowCount();actionHotkeys_->insertRow(row);
+    const QStringList values{actionTitles_.value(target.actionId),draft.combination,draft.whitelist,draft.blacklist,QStringLiteral("未设置")};
+    for(int column=0;column<values.size();++column){auto* item=new QTableWidgetItem(values[column]);if(column==0||column==4)item->setFlags(item->flags()&~Qt::ItemIsEditable);actionHotkeys_->setItem(row,column,item);}
+    auto* wait=new QTableWidgetItem;wait->setFlags((wait->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);wait->setCheckState(draft.waitForRelease?Qt::Checked:Qt::Unchecked);wait->setToolTip(QStringLiteral("等待 Ctrl / Alt / Shift 全部抬起后执行"));actionHotkeys_->setItem(row,5,wait);
+    auto* parameters=new QTableWidgetItem(draft.parameters);parameters->setToolTip(QStringLiteral("原始文本通过 quicker_in_param 读取；write_to_vars=true 可将查询字符串或 URL 编码 JSON 写入已定义变量。"));actionHotkeys_->setItem(row,6,parameters);
+    actionHotkeys_->item(row,0)->setData(Qt::UserRole,key);actionHotkeys_->item(row,0)->setToolTip(target.actionId+(target.additionalId.isEmpty()?QStringLiteral("\n主快捷键"):QStringLiteral("\n附加组 ")+target.additionalId));
+}
+void SettingsWindow::setActions(const QVector<Action>& actions)
+{
+    const auto selectedCaptureAction=quickCaptureAction_->currentData().toString();
+    {
+        QSignalBlocker blocker(quickCaptureAction_);
+        quickCaptureAction_->clear();
+        quickCaptureAction_->addItem(QStringLiteral("不运行动作"), QString());
+        for(const auto& action:actions)quickCaptureAction_->addItem(action.title, action.id);
+        const auto index=quickCaptureAction_->findData(selectedCaptureAction);
+        quickCaptureAction_->setCurrentIndex(index<0?0:index);
+    }
+    QSignalBlocker blocker(actionHotkeys_);
+    QMap<QString, HotkeyBinding> drafts;
+    QString selected;
+    for(int row=0;row<actionHotkeys_->rowCount();++row){
+        const auto id=actionHotkeys_->item(row,0)->data(Qt::UserRole).toString();
+        drafts[id]=rowBinding(row);
+        if(row==actionHotkeys_->currentRow())selected=id;
+    }
+    const auto previous=savedActionHotkeys_;const auto previousTargets=rowTargets_;savedActionHotkeys_.clear();rowTargets_.clear();actionTitles_.clear();actionHotkeys_->setRowCount(0);
+    Document document;document.actions=actions;const auto incoming=actionHotkeyTargets(document);QStringList order;
+    for(const auto& action:actions){actionTitles_.insert(action.id,action.title);order.append(action.id);}
+    for(const auto& action:actions)for(const auto& extra:action.additionalHotkeys)order.append(actionHotkeyKey(action.id,extra.id));
+    for(const auto& key:order){
+        auto target=incoming.value(key);const auto saved=target.binding;auto draft=saved;savedActionHotkeys_.insert(key,saved);
+        if(!target.additionalId.isEmpty()&&previous.contains(key)&&!drafts.contains(key))continue;
+        if(drafts.contains(key)&&previous.contains(key)){
+            const auto old=previous.value(key),pending=drafts.value(key);
+            if(pending.combination!=old.combination)draft.combination=pending.combination;
+            if(pending.whitelist!=old.whitelist)draft.whitelist=pending.whitelist;
+            if(pending.blacklist!=old.blacklist)draft.blacklist=pending.blacklist;
+            if(pending.waitForRelease!=old.waitForRelease)draft.waitForRelease=pending.waitForRelease;
+            if(pending.parameters!=old.parameters)draft.parameters=pending.parameters;
+        }
+        target.binding=draft;appendHotkeyRow(key,target);
+        if(key==selected)actionHotkeys_->setCurrentCell(actionHotkeys_->rowCount()-1,0);
+    }
+    for(auto it=drafts.cbegin();it!=drafts.cend();++it)if(!previous.contains(it.key())&&!incoming.contains(it.key())){
+        auto target=previousTargets.value(it.key());if(!actionTitles_.contains(target.actionId))continue;
+        target.binding=it.value();appendHotkeyRow(it.key(),target);if(it.key()==selected)actionHotkeys_->setCurrentCell(actionHotkeys_->rowCount()-1,0);
+    }
+    filterActionHotkeys();
+}
+void SettingsWindow::filterActionHotkeys()
+{
+    const auto query=actionHotkeySearch_->text().trimmed();
+    for(int row=0;row<actionHotkeys_->rowCount();++row){
+        const auto key=actionHotkeys_->item(row,0)->data(Qt::UserRole).toString();QString text=rowTargets_.value(key).actionId+' '+key;
+        for(int column=0;column<4;++column)if(auto* item=actionHotkeys_->item(row,column))text+=' '+item->text();
+        text+=' '+actionHotkeys_->item(row,6)->text();
+        actionHotkeys_->setRowHidden(row,!query.isEmpty()&&!text.contains(query,Qt::CaseInsensitive));
+    }
+}
+void SettingsWindow::setHotkeyStates(const QMap<QString,QString>& states)
+{
+    QSignalBlocker blocker(actionHotkeys_);
+    for(int row=0;row<actionHotkeys_->rowCount();++row){
+        const auto text=states.value(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString(),QStringLiteral("未设置"));
+        if(actionHotkeys_->item(row,4)->text()!=text)actionHotkeys_->item(row,4)->setText(text);
+        actionHotkeys_->item(row,4)->setToolTip(text);
+    }
+}
+bool SettingsWindow::selectActionHotkey(const QString& id)
+{
+    if(!apply())return false;
+    categories_->setCurrentRow(0);search_->clear();pages_->setCurrentRow(4);actionHotkeySearch_->clear();
+    for(int row=0;row<actionHotkeys_->rowCount();++row)if(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString()==id){
+        actionHotkeys_->setCurrentCell(row,1);actionHotkeys_->scrollToItem(actionHotkeys_->item(row,1));actionHotkeys_->setFocus();return true;
+    }
+    return false;
+}
+bool SettingsWindow::apply()
+{
+    if(loading_)return true;auto next=pending();HotkeySpec hotkey;QString error;
+    auto circle=circleEditor_->settings();CircleSettings normalizedCircle;
+    if(!deserializeCircleSettings(serializeCircleSettings(circle),normalizedCircle,error)){status_->setText(error);return false;}
+    circle=normalizedCircle;
+    if(circle.backgroundImage!=savedCircle_.backgroundImage&&!circle.backgroundImage.isEmpty()){
+        if(loadPanelBackground(circle.backgroundImage,&error).isNull()){status_->setText(error);return false;}
+        circle.backgroundImage=QFileInfo(circle.backgroundImage).absoluteFilePath();
+    }
+    if(!parseHotkey(hotkey_->text(),hotkey,error)){status_->setText(error);return false;}
+    next.quickCaptureTrigger=normalizeQuickCaptureTrigger(next.quickCaptureTrigger);
+    if(next.quickCaptureTrigger.isEmpty()){status_->setText(QStringLiteral("快速截图鼠标触发键无效。"));return false;}
+    if(!next.quickCaptureAdornKey.isEmpty()){
+        next.quickCaptureAdornKey=normalizeQuickCaptureAdornKey(next.quickCaptureAdornKey);
+        if(next.quickCaptureAdornKey.isEmpty()){status_->setText(QStringLiteral("快速截图装饰快捷键无效。"));return false;}
+    }
+    if(!next.quickCaptureActionId.isEmpty()&&!actionTitles_.contains(next.quickCaptureActionId)){
+        status_->setText(QStringLiteral("快速截图引用的动作不存在。"));return false;
+    }
+    if(next.fontFamily.size()>128){status_->setText(QStringLiteral("字体名称最多 128 字符。"));return false;}
+    if(next.fontFamily2.size()>128){status_->setText(QStringLiteral("备用字体名称最多 128 字符。"));return false;}
+    if(next.backgroundImage!=saved_.backgroundImage&&!next.backgroundImage.isEmpty()){
+        if(loadPanelBackground(next.backgroundImage,&error).isNull()){status_->setText(error);return false;}
+        next.backgroundImage=QFileInfo(next.backgroundImage).absoluteFilePath();
+    }
+    for(const auto& color:{next.backgroundColor,next.textColor,next.buttonColor,next.emptyButtonColor,next.toolbarColor,next.iconColor,next.toolbarTextColor,next.hoverColor,next.emptyHoverColor})
+        if(!QColor::isValidColorName(color)){status_->setText(QStringLiteral("请输入有效颜色，例如 #cecece 或 #80ffffff（AARRGGBB）。"));return false;}
+    QMap<QString,HotkeyBinding> bindings;QMap<QString,QString> combinations{{QString(),hotkey.text}},normalized;
+    for(int row=0;row<actionHotkeys_->rowCount();++row){
+        const auto id=actionHotkeys_->item(row,0)->data(Qt::UserRole).toString();
+        auto binding=rowBinding(row);binding.combination=binding.combination.trimmed();binding.whitelist=binding.whitelist.trimmed();binding.blacklist=binding.blacklist.trimmed();
+        if(binding.combination.size()>128||binding.whitelist.size()>4096||binding.blacklist.size()>4096){status_->setText(QStringLiteral("快捷键最多 128 字符，进程列表最多 4096 字符。"));return false;}
+        if(binding.parameters.size()>65536){status_->setText(QStringLiteral("动作参数最多 65536 字符。"));return false;}
+        combinations.insert(id,binding.combination);bindings.insert(id,binding);
+    }
+    if(!normalizeHotkeyBindings(combinations,normalized,error)){status_->setText(error);return false;}
+    for(auto it=bindings.begin();it!=bindings.end();++it)it->combination=normalized.value(it.key());
+    const auto gesture=gestureEditor_->settings();GestureSettings normalizedGesture;
+    if(!deserializeGestureSettings(serializeGestureSettings(gesture),normalizedGesture,error)){status_->setText(error);return false;}
+    if(circle.mouseButton!="none" && circle.mouseButton==normalizedGesture.mouseButton){
+        status_->setText(QStringLiteral("轮盘菜单和鼠标手势不能使用同一个触发键。"));return false;
+    }
+    if(next==saved_&&circle==savedCircle_&&gesture==savedGesture_&&hotkey.text==savedHotkey_&&bindings==savedActionHotkeys_)return true;
+    auto targets=rowTargets_;for(auto it=targets.begin();it!=targets.end();++it)it->binding=bindings.value(it.key());
+    if(gestureApplyHandler_){
+        if(!gestureApplyHandler_(next,circle,normalizedGesture,hotkey.text,targets,error)){status_->setText(error);return false;}
+    } else if(circleApplyHandler_){
+        if(!circleApplyHandler_(next,circle,hotkey.text,targets,error)){status_->setText(error);return false;}
+    }
+    else if(circle!=savedCircle_){status_->setText(QStringLiteral("轮盘设置尚未连接到应用。"));return false;}
+    else if(documentApplyHandler_){
+        if(!documentApplyHandler_(next,hotkey.text,targets,error)){status_->setText(error);return false;}}
+    else {
+        if(!applyHandler_||bindings!=savedActionHotkeys_){status_->setText(QStringLiteral("设置尚未连接到应用。"));return false;}
+        if(!applyHandler_(next,hotkey.text,error)){status_->setText(error);return false;}
+    }
+    savedActionHotkeys_=bindings;
+    {QSignalBlocker blocker(actionHotkeys_);for(int row=0;row<actionHotkeys_->rowCount();++row)actionHotkeys_->item(row,1)->setText(bindings.value(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString()).combination);}
+    saved_=next;savedCircle_=circle;savedGesture_=normalizedGesture;savedHotkey_=hotkey.text;hotkey_->setText(hotkey.text);status_->setText(QStringLiteral("设置已保存并应用"));return true;
+}
+void SettingsWindow::filterPages()
+{
+    if(loading_)return;if(!apply()){QSignalBlocker blocker(categories_);categories_->setCurrentRow(pageInfo[currentPage_].category);return;}
+    const auto query=search_->text().trimmed();int first=-1;bool currentVisible=false;
+    for(int i=0;i<static_cast<int>(std::size(pageInfo));++i){auto* item=pages_->item(i);const bool show=query.isEmpty()?pageInfo[i].category==categories_->currentRow():item->text().contains(query,Qt::CaseInsensitive);
+        item->setHidden(!show);if(show){if(first<0)first=i;if(i==currentPage_)currentVisible=true;}}
+    if(!currentVisible&&first>=0)pages_->setCurrentRow(first);
+    if(first<0)status_->setText(QStringLiteral("没有匹配的设置页"));
+}
+void SettingsWindow::selectPage(int row)
+{
+    if(loading_||row<0||row==currentPage_)return;if(!apply()){QSignalBlocker blocker(pages_);pages_->setCurrentRow(currentPage_);return;}
+    currentPage_=row;content_->setCurrentIndex(row);heading_->setText(QString::fromUtf8(pageInfo[row].title));headingSub_->setText(QString::fromUtf8(pageInfo[row].subtitle));
+}
+void SettingsWindow::closeEvent(QCloseEvent* event){if(apply())event->accept();else event->ignore();}
+void SettingsWindow::reject(){close();}
+bool SettingsWindow::eventFilter(QObject* watched,QEvent* event)
+{
+    if(event->type()==QEvent::Wheel&&(watched==categories_||watched==pages_||watched==categories_->viewport()||watched==pages_->viewport())){
+        const int delta=static_cast<QWheelEvent*>(event)->angleDelta().y();if(!delta)return true;
+        const int row=categories_->currentRow()+(delta>0?-1:1);if(row>=0&&row<categories_->count())categories_->setCurrentRow(row);return true;
+    }return QDialog::eventFilter(watched,event);
+}
+void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
+{
+    QSignalBlocker b1(textCommandsTable_),b2(extendedHotkeysTable_),b3(autoTriggersTable_);
+    textCommandsTable_->setRowCount(0);
+    for(const auto& tc:config.textCommands){
+        const int r=textCommandsTable_->rowCount();textCommandsTable_->insertRow(r);
+        textCommandsTable_->setItem(r,0,new QTableWidgetItem(tc.keyword));
+        textCommandsTable_->setItem(r,1,new QTableWidgetItem(tc.actionId));
+        textCommandsTable_->setItem(r,2,new QTableWidgetItem(tc.replacementText));
+        textCommandsTable_->setItem(r,3,new QTableWidgetItem(tc.processFilter));
+        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(tc.enabled?Qt::Checked:Qt::Unchecked);textCommandsTable_->setItem(r,4,en);
+        textCommandsTable_->item(r,0)->setData(Qt::UserRole,tc.id.isEmpty()?newId():tc.id);
+    }
+    extendedHotkeysTable_->setRowCount(0);
+    for(const auto& hk:config.extendedHotkeys){
+        const int r=extendedHotkeysTable_->rowCount();extendedHotkeysTable_->insertRow(r);
+        const QString kind=hk.kind==ExtendedHotkeyKind::HoldKey?QStringLiteral("holdKey"):(hk.kind==ExtendedHotkeyKind::KeySequence?QStringLiteral("keySequence"):QStringLiteral("doubleTap"));
+        extendedHotkeysTable_->setItem(r,0,new QTableWidgetItem(kind));
+        extendedHotkeysTable_->setItem(r,1,new QTableWidgetItem(hk.key));
+        extendedHotkeysTable_->setItem(r,2,new QTableWidgetItem(hk.secondaryKey));
+        extendedHotkeysTable_->setItem(r,3,new QTableWidgetItem(QString::number(hk.thresholdMs)));
+        extendedHotkeysTable_->setItem(r,4,new QTableWidgetItem(hk.actionId));
+        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(hk.enabled?Qt::Checked:Qt::Unchecked);extendedHotkeysTable_->setItem(r,5,en);
+        extendedHotkeysTable_->item(r,0)->setData(Qt::UserRole,hk.id.isEmpty()?newId():hk.id);
+    }
+    autoTriggersTable_->setRowCount(0);
+    for(const auto& at:config.autoTriggers){
+        const int r=autoTriggersTable_->rowCount();autoTriggersTable_->insertRow(r);
+        QString kind=QStringLiteral("interval");
+        switch(at.kind){
+        case AutoTriggerKind::Startup: kind=QStringLiteral("startup"); break;
+        case AutoTriggerKind::Interval: kind=QStringLiteral("interval"); break;
+        case AutoTriggerKind::DailyTime: kind=QStringLiteral("dailyTime"); break;
+        case AutoTriggerKind::WindowActivated: kind=QStringLiteral("windowActivated"); break;
+        case AutoTriggerKind::ClipboardChanged: kind=QStringLiteral("clipboardChanged"); break;
+        case AutoTriggerKind::FileModified: kind=QStringLiteral("fileModified"); break;
+        }
+        autoTriggersTable_->setItem(r,0,new QTableWidgetItem(at.name));
+        autoTriggersTable_->setItem(r,1,new QTableWidgetItem(kind));
+        autoTriggersTable_->setItem(r,2,new QTableWidgetItem(QString::number(at.intervalSeconds)));
+        autoTriggersTable_->setItem(r,3,new QTableWidgetItem(at.timeOfDay));
+        autoTriggersTable_->setItem(r,4,new QTableWidgetItem(at.matchTarget));
+        autoTriggersTable_->setItem(r,5,new QTableWidgetItem(at.actionId));
+        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(at.enabled?Qt::Checked:Qt::Unchecked);autoTriggersTable_->setItem(r,6,en);
+        autoTriggersTable_->item(r,0)->setData(Qt::UserRole,at.id.isEmpty()?newId():at.id);
+    }
+}
+AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
+{
+    AutomationTriggerConfig cfg;
+    const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
+    for(int r=0;r<textCommandsTable_->rowCount();++r){
+        const QString kw=cell(textCommandsTable_,r,0);if(kw.isEmpty())continue;
+        TextCommandRule tc;
+        tc.id=textCommandsTable_->item(r,0)->data(Qt::UserRole).toString();if(tc.id.isEmpty())tc.id=newId();
+        tc.keyword=kw;tc.actionId=cell(textCommandsTable_,r,1);tc.replacementText=cell(textCommandsTable_,r,2);
+        tc.processFilter=cell(textCommandsTable_,r,3);tc.enabled=!textCommandsTable_->item(r,4)||textCommandsTable_->item(r,4)->checkState()==Qt::Checked;
+        cfg.textCommands.append(tc);
+    }
+    for(int r=0;r<extendedHotkeysTable_->rowCount();++r){
+        const QString key=cell(extendedHotkeysTable_,r,1);if(key.isEmpty())continue;
+        ExtendedHotkeyRule hk;
+        hk.id=extendedHotkeysTable_->item(r,0)->data(Qt::UserRole).toString();if(hk.id.isEmpty())hk.id=newId();
+        const QString kind=cell(extendedHotkeysTable_,r,0);
+        if(kind=="holdKey")hk.kind=ExtendedHotkeyKind::HoldKey;
+        else if(kind=="keySequence")hk.kind=ExtendedHotkeyKind::KeySequence;
+        else hk.kind=ExtendedHotkeyKind::DoubleTap;
+        hk.key=key;hk.secondaryKey=cell(extendedHotkeysTable_,r,2);
+        hk.thresholdMs=std::clamp(cell(extendedHotkeysTable_,r,3).toInt(),50,5000);
+        hk.actionId=cell(extendedHotkeysTable_,r,4);hk.enabled=!extendedHotkeysTable_->item(r,5)||extendedHotkeysTable_->item(r,5)->checkState()==Qt::Checked;
+        cfg.extendedHotkeys.append(hk);
+    }
+    for(int r=0;r<autoTriggersTable_->rowCount();++r){
+        const QString act=cell(autoTriggersTable_,r,5);if(act.isEmpty())continue;
+        AutoTriggerRule at;
+        at.id=autoTriggersTable_->item(r,0)->data(Qt::UserRole).toString();if(at.id.isEmpty())at.id=newId();
+        at.name=cell(autoTriggersTable_,r,0);
+        const QString kind=cell(autoTriggersTable_,r,1);
+        if(kind=="startup")at.kind=AutoTriggerKind::Startup;
+        else if(kind=="dailyTime")at.kind=AutoTriggerKind::DailyTime;
+        else if(kind=="windowActivated")at.kind=AutoTriggerKind::WindowActivated;
+        else if(kind=="clipboardChanged")at.kind=AutoTriggerKind::ClipboardChanged;
+        else if(kind=="fileModified")at.kind=AutoTriggerKind::FileModified;
+        else at.kind=AutoTriggerKind::Interval;
+        at.intervalSeconds=std::clamp(cell(autoTriggersTable_,r,2).toInt(),1,86400);
+        at.timeOfDay=cell(autoTriggersTable_,r,3);at.matchTarget=cell(autoTriggersTable_,r,4);at.actionId=act;
+        at.enabled=!autoTriggersTable_->item(r,6)||autoTriggersTable_->item(r,6)->checkState()==Qt::Checked;
+        cfg.autoTriggers.append(at);
+    }
+    return cfg;
+}
+void SettingsWindow::setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs)
+{
+    QSignalBlocker b(floatingTable_);
+    floatingTable_->setRowCount(0);
+    for(const auto& f:configs){
+        const int r=floatingTable_->rowCount();floatingTable_->insertRow(r);
+        const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote"):(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb"):QStringLiteral("actionButton"));
+        floatingTable_->setItem(r,0,new QTableWidgetItem(f.title));
+        floatingTable_->setItem(r,1,new QTableWidgetItem(kind));
+        floatingTable_->setItem(r,2,new QTableWidgetItem(f.actionId));
+        floatingTable_->setItem(r,3,new QTableWidgetItem(f.boundProcess));
+        floatingTable_->setItem(r,4,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.position.x()).arg(f.position.y())));
+        floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.size.width()).arg(f.size.height())));
+        floatingTable_->setItem(r,6,new QTableWidgetItem(QString::number(f.opacity)));
+        auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(f.topmost?Qt::Checked:Qt::Unchecked);floatingTable_->setItem(r,7,top);
+        floatingTable_->item(r,0)->setData(Qt::UserRole,f.id.isEmpty()?newId():f.id);
+    }
+}
+QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
+{
+    QVector<FloatingWidgetConfig> list;
+    const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
+    for(int r=0;r<floatingTable_->rowCount();++r){
+        FloatingWidgetConfig f;
+        f.id=floatingTable_->item(r,0)->data(Qt::UserRole).toString();if(f.id.isEmpty())f.id=newId();
+        f.title=cell(floatingTable_,r,0);
+        const QString kind=cell(floatingTable_,r,1);
+        if(kind=="textNote")f.kind=FloatingKind::TextNote;
+        else if(kind=="triggerOrb")f.kind=FloatingKind::TriggerOrb;
+        else f.kind=FloatingKind::ActionButton;
+        f.actionId=cell(floatingTable_,r,2);f.boundProcess=cell(floatingTable_,r,3);
+        const auto posParts=cell(floatingTable_,r,4).split(QLatin1Char(','));
+        if(posParts.size()==2)f.position=QPoint(posParts[0].toInt(),posParts[1].toInt());
+        const auto sizeParts=cell(floatingTable_,r,5).split(QLatin1Char(','));
+        if(sizeParts.size()==2)f.size=QSize(std::clamp(sizeParts[0].toInt(),28,1200),std::clamp(sizeParts[1].toInt(),28,900));
+        f.opacity=std::clamp(cell(floatingTable_,r,6).toInt(),20,100);
+        f.topmost=!floatingTable_->item(r,7)||floatingTable_->item(r,7)->checkState()==Qt::Checked;
+        list.append(f);
+    }
+    return list;
+}
+void SettingsWindow::setAutoStartChecked(bool enabled)
+{
+    QSignalBlocker b(autoStart_);
+    autoStart_->setChecked(enabled);
+}
+void SettingsWindow::setBackupEntries(const QVector<BackupEntry>& entries)
+{
+    backupList_->clear();
+    for(const auto& e:entries){
+        auto* item=new QListWidgetItem(QStringLiteral("%1 · %2 字节 · %3").arg(e.fileName).arg(e.sizeBytes).arg(e.createdAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))),backupList_);
+        item->setData(Qt::UserRole,e.filePath);
+    }
+}
+void SettingsWindow::setRecycledEntries(const QVector<RecycledActionEntry>& entries)
+{
+    recycleList_->clear();
+    for(const auto& e:entries){
+        auto* item=new QListWidgetItem(QStringLiteral("%1 (%2) · 删除于 %3").arg(e.action.title,e.action.id.left(8),e.deletedAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))),recycleList_);
+        item->setData(Qt::UserRole,e.filePath);
+    }
+}
+void SettingsWindow::setMaintenanceStatus(const QString& text)
+{
+    status_->setText(text);
+}
+void SettingsWindow::setDataFolderPath(const QString& path)
+{
+    dataFolderPath_=path;
+    if(guideBrowser_)guideBrowser_->setHtml(configGuideHtml(dataFolderPath_));
+}
+void SettingsWindow::showGuidePage()
+{
+    search_->clear();
+    categories_->setCurrentRow(3);
+    pages_->setCurrentRow(11);
+    if(guideBrowser_)guideBrowser_->scrollToAnchor(QStringLiteral("quickstart"));
+}
+}

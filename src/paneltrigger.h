@@ -1,0 +1,105 @@
+#pragma once
+#include "model.h"
+#include <QObject>
+#include <QPoint>
+#include <QSet>
+#include <QTimer>
+#include <functional>
+#include <windows.h>
+class CircleTests;
+namespace ap {
+class PanelTrigger : public QObject {
+    Q_OBJECT
+public:
+    explicit PanelTrigger(QObject* parent = nullptr);
+    ~PanelTrigger() override;
+    bool apply(const PanelSettings& settings, QString& error);
+    bool apply(const PanelSettings& settings, const CircleSettings& circle, QString& error);
+    bool apply(const PanelSettings& settings, const CircleSettings& circle, const GestureSettings& gesture, QString& error);
+    void setPaused(bool paused);
+    void setCircleEligibility(std::function<bool(quintptr,const QString&)> eligible) { circleEligible_=std::move(eligible); }
+    void setGestureEligibility(std::function<bool(quintptr,const QString&)> eligible) { gestureEligible_=std::move(eligible); }
+    void setGestureProfileResolver(std::function<QString(quintptr,const QString&)> resolver) { gestureProfileResolver_=std::move(resolver); }
+    void finishCircle();
+    void finishGesture();
+signals:
+    void activated(bool mouse, quintptr target, const QString& surface);
+    void quickCaptureRequested(quintptr target);
+    void circleStarted(const QPoint& point, quintptr target, const QString& surface);
+    void circleMoved(const QPoint& point);
+    void circleReleased(const QPoint& point, bool actionMenu, bool debug);
+    void circleInput(const QString& input);
+    void circleCancelled();
+    void gestureStarted(const QPoint& point, quintptr target, const QString& surface);
+    void gestureStartedForProfile(const QPoint& point, quintptr target, const QString& surface, const QString& profileId);
+    void gestureMoved(const QPoint& point);
+    void gestureReleased();
+    void gestureInput(const QString& input);
+    void gestureConfirmed(const QString& input);
+    void gestureCancelled();
+private:
+    friend class ::CircleTests;
+    static LRESULT CALLBACK mouseProc(int code, WPARAM message, LPARAM data);
+    static LRESULT CALLBACK keyboardProc(int code, WPARAM message, LPARAM data);
+    void activate(bool mouse, POINT point = {});
+    void queueCircleEvent(std::function<void()> event);
+    void cancelCircle(quint64 sequence);
+    bool advancedRuleMatches(const GestureTriggerRule& rule, const QString& button) const;
+    const GestureTriggerRule* advancedRuleFor(quintptr target, const QString& surface, const QString& button) const;
+    static PanelTrigger* instance_;
+    HHOOK mouse_ = nullptr;
+    HHOOK keyboard_ = nullptr;
+    PanelSettings settings_;
+    CircleSettings circleSettings_;
+    GestureSettings gestureSettings_;
+    std::function<bool(quintptr,const QString&)> circleEligible_;
+    std::function<bool(quintptr,const QString&)> gestureEligible_;
+    std::function<QString(quintptr,const QString&)> gestureProfileResolver_;
+    bool circleCaptured_ = false;
+    QString capturedCircleButton_;
+    bool circleCandidate_ = false;
+    bool circleActive_ = false;
+    quint64 circleSequence_ = 1;
+    quint64 cancelledCircleThrough_ = 0;
+    quint64 deliveringCircleSequence_ = 0;
+    quint64 moveQueuedSequence_ = 0;
+    POINT circleOrigin_{};
+    QPoint circleAnchor_;
+    ULONGLONG circleTime_ = 0;
+    quintptr circleTarget_ = 0;
+    QString circleSurface_;
+    bool gestureCaptured_ = false;
+    QString capturedGestureButton_;
+    bool gestureCandidate_ = false;
+    bool gestureActive_ = false;
+    POINT gestureOrigin_{};
+    QPoint gestureAnchor_;
+    ULONGLONG gestureTime_ = 0;
+    quintptr gestureTarget_ = 0;
+    QString gestureSurface_;
+    QVector<QPoint> gesturePoints_;
+    quint64 gestureMoveQueuedSequence_ = 0;
+    bool advancedCaptured_ = false;
+    bool advancedCandidate_ = false;
+    bool advancedActive_ = false;
+    bool advancedArmed_ = false;
+    GestureTriggerRule advancedRule_;
+    QString capturedAdvancedButton_;
+    POINT advancedOrigin_{};
+    QPoint advancedAnchor_;
+    ULONGLONG advancedTime_ = 0;
+    quintptr advancedTarget_ = 0;
+    QString advancedSurface_;
+    QSet<DWORD> consumedKeys_;
+    QSet<quint64> consumedMouseUps_;
+    QTimer advancedTimer_;
+    bool paused_ = false;
+    bool middleCaptured_ = false;
+    bool quickCaptureCaptured_ = false;
+    QString quickCaptureButton_;
+    quintptr quickCaptureTarget_ = 0;
+    bool ctrlCandidate_ = false;
+    DWORD ctrlKey_ = 0;
+    ULONGLONG ctrlTime_ = 0;
+};
+} // namespace ap

@@ -1,0 +1,2275 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="height: 100%">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>面板窗口 - Quicker</title>
+    <script>
+        // 防止主题切换闪烁，在页面加载前立即应用主题
+        (function() {
+            var theme = localStorage.getItem('quicker-theme') || 'auto';
+            var effectiveTheme = theme;
+            if (theme === 'auto') {
+                effectiveTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.setAttribute('data-theme', effectiveTheme);
+            
+            // 如果是暗色模式，添加一个样式标签来处理常见的内联样式
+            if (effectiveTheme === 'dark') {
+                var style = document.createElement('style');
+                style.id = 'dark-mode-inline-fix';
+                style.textContent = '[style*="background-color: #E0E0E0"],[style*="background-color:#E0E0E0"],[style*="background-color: #e0e0e0"],[style*="background-color:#e0e0e0"]{background-color:#16213e!important}[style*="background-color: #F0F0F0"],[style*="background-color:#F0F0F0"],[style*="background-color: #f0f0f0"],[style*="background-color:#f0f0f0"]{background-color:#0f3460!important}[style*="background-color: white"],[style*="background-color:#fff"],[style*="background-color: #fff"],[style*="background-color:#FFF"],[style*="background-color: #FFF"],[style*="background-color:#ffffff"],[style*="background-color: #ffffff"],[style*="background-color: #FFFFFF"],[style*="background-color:#FFFFFF"]{background-color:#1f1f3d!important}';
+                document.head.appendChild(style);
+            }
+        })();
+    </script>
+    <!-- Meta -->
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="description" content="Quicker，Windows效率工具。快速触发 + 自动化。">
+<meta name="keywords" content="Windows效率工具,快捷面板,界面操作自动化,模拟按键,Quicker,鼠标手势,轮盘菜单，组合动作,热盒菜单,饼菜单,软件,轻量RPA工具" />
+
+
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/bootstrap@4.6.0/dist/css/bootstrap.min.css" >
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/animate.css@3.7.2/animate.min.css" >
+<link rel="stylesheet" href="https://files.getquicker.net/_sitefiles/www/libs/fontawesome/5.13.0/css/all.min.css" />
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/summernote@0.8.20/dist/summernote-bs4.min.css">
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/lity@2.4.1/dist/lity.min.css">
+<link rel="stylesheet" href="https://libs.getquicker.cn/npm/tocbot@4.27.19/dist/tocbot.css">
+
+
+
+
+
+<link id="theme-style" rel="stylesheet" href="/assets/css/theme-4.css">
+<link id="stylesheet" rel="stylesheet" href="/assets/css/site.css?v=s-u-TA81vOKlkpxvFUtH9RZRLzl1OifJbasf40es7Mo">
+    
+   
+
+
+    
+        <script>
+            var _hmt = _hmt || [];
+            (function () {
+                var hm = document.createElement("script");
+                hm.src = "https://hm.baidu.com/hm.js?7bab827f502b0ce36fc1dce2b3656412";
+                var s = document.getElementsByTagName("script")[0];
+                s.parentNode.insertBefore(hm, s);
+            })();
+        </script>
+    
+    <link rel="apple-touch-icon" href="/quicker_square.png" />
+    <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
+    <link rel="icon" type="image/png" href="/quicker_round.png">
+</head>
+<body class="" style="height: 100%;">
+        <a href="/_bot/trap?token=CfDJ8CosSjwxnuNMj4-nffJ5wdmpnCFN7Ydu5QdkPJMYH2KrjsyIcUbIHqkxht-nxLaUN--LNubaJIP-p0sUkNTGeVvkzJ_fvTJk-fer43_bLAGI8mxsy2IjUFnaoTu5cH0sSg" hidden tabindex="-1" aria-hidden="true" rel="nofollow">更多</a>
+
+
+    <nav class="navbar fixed-top  navbar-expand-lg navbar-dark bg-dark ">
+        <div class="container">
+            <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbar-collapse" aria-controls="navbar-collapse" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <a class="navbar-brand align-middle d-flex align-items-center" href="/">
+                <img id="logo-image" class="logo-image align-middle" src="/quicker_white.svg" alt="Logo" style="max-height: 26px">
+                <span class="pl-1 mr-3">Quicker</span>
+            </a>
+
+            <div class="navbar-collapse collapse justify-content-between" id="navbar-collapse">
+                <ul class="navbar-nav navbar-nav">
+                    <li class="nav-item">
+                        <a class="nav-link" href="/" title="打开主页">
+                            <i class="fas fa-fw fa-home"></i>
+                            主页
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="下载Quicker软件和客户端" href="/Download">
+                            <i class="fas fa-fw fa-download"></i>
+                            下载
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="了解和体验 Quicker 2.0" href="/V2">
+                            <i class="fas fa-fw fa-flask"></i>
+                            2.0
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link " href="/pricing">
+                            <i class="fas fa-fw fa-shopping-cart"></i>
+                            专业版
+                        </a>
+                    </li>
+                </ul>
+                <ul class="nav navbar-nav">
+                    <li class="nav-item mr-4 d-flex align-items-center">
+                        <form class="form-inline" method="get" action="/Search">
+                            <div class="input-group input-group-sm">
+                                <input type="text" name="keyword" placeholder="搜索..." title="搜索Quicker网站的内容" class="search-box form-control  border-secondary" style="border-right:0;" />
+                                <div class="input-group-append">
+                                    <button class="btn btn-outline-secondary" type="submit" title="搜索" style="border-left:0;">
+                                        <i class="fas fa-fw fa-search"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </li>
+
+
+
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropbtn" title="动作库" data-toggle="tooltip" data-placement="left" href="/Share">
+                            <i class="fas fa-fw fa-th-large"></i>
+                            <span class="d-inline ">分享</span>
+                        </a>
+                        <div class="dropdown-content" aria-labelledby="navbarDropdownMenuLink">
+                            <a class="dropdown-item" title="动作库首页" data-toggle="tooltip" data-placement="right" href="/Share">
+                                <i class="fal fa-fw fa-th-large"></i>
+                                动作库
+                            </a>
+                            <a class="dropdown-item" title="分享具有特定功能的程序块" data-toggle="tooltip" data-placement="right" href="/Share/SubPrograms">
+                                <i class="fal fa-fw fa-cube"></i>
+                                子程序
+                            </a>
+                            <a class="dropdown-item" title="将普通按键组合变成快捷键" data-toggle="tooltip" data-placement="right" href="/Share/PowerKeys">
+                                <i class="fal fa-fw  fa-keyboard"></i>
+                                扩展热键
+                            </a>
+                            <a class="dropdown-item" title="输入缩写字符触发操作" data-toggle="tooltip" data-placement="right" href="/Share/TextCommands">
+                                <i class="fal fa-fw  fa-ad"></i>
+                                文本指令
+                            </a>
+                            <a class="dropdown-item" title="" data-toggle="tooltip" data-placement="right" href="/Share/ActionLists">
+                                <i class="fal fa-fw  fa-clipboard-list"></i>
+                                动作单
+                            </a>
+                            <a class="dropdown-item" title="" data-toggle="tooltip" data-placement="right" href="/Exe">
+                                <i class="fal fa-fw  fa-window"></i>
+                                应用程序
+                            </a>
+                        </div>
+                    </li>
+
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropbtn" title="文档" data-toggle="tooltip" data-placement="right" href="/KC">
+                            <i class="fas fa-fw fa-books"></i>
+                            <span class="d-inline ">文档</span>
+                        </a>
+                        <div class="dropdown-content" aria-labelledby="navbarDropdownMenuLink">
+                            <a class="dropdown-item" title="文档中心首页" data-toggle="tooltip" data-placement="right" href="/KC">
+                                <i class="fal fa-fw fa-home"></i>
+                                文档中心首页
+                            </a>
+                            <a class="dropdown-item" title="软件的设置和使用" data-toggle="tooltip" data-placement="right" href="/KC/Manual">
+                                <i class="fal fa-fw  fa-book "></i>
+                                软件使用手册
+                            </a>
+                            <a class="dropdown-item" title="组合动作开发参考" data-toggle="tooltip" data-placement="right" href="/KC/Help">
+                                <i class="fal fa-fw  fa-pencil-ruler "></i>
+                                组合动作开发
+                            </a>
+                            <a class="dropdown-item" title="经验分享文章" data-toggle="tooltip" data-placement="right" href="/KC/Kb">
+                                <i class="fal fa-fw  fa-book-open "></i>
+                                知识库
+                            </a>
+                            <a class="dropdown-item" title="详细版本更新历史" data-toggle="tooltip" data-placement="right" href="/Help/Versions">
+                                <i class="fal fa-fw  fa-history "></i>
+                                版本更新
+                            </a>
+                            <a class="dropdown-item" title="版本更新内容归档" data-toggle="tooltip" data-placement="right" href="/KC/Versions">
+                                <i class="fal fa-fw  fa-history "></i>
+                                版本更新(归档)
+                            </a>
+                            <a class="dropdown-item" title="可能会遇到的异常情况" data-toggle="tooltip" data-placement="right" href="/Help/Errors">
+                                <i class="fal fa-fw  fa-exclamation-triangle "></i>
+                                异常反馈
+                            </a>
+                        </div>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="讨论区" data-toggle="tooltip" data-placement="bottom" href="/QA">
+                            <i class="fas fa-fw fa-comments-alt"></i>
+                            <span class="d-inline">讨论</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" title="外观设置分享" data-toggle="tooltip" data-placement="bottom" href="/Skins">
+                            <i class="fas fa-fw fa-tshirt"></i>
+                            <span class="d-inline d-lg-none">外观</span>
+                        </a>
+                    </li>
+                    
+
+
+    <li class="nav-item">
+        <a class="nav-link" data-toggle="tooltip" data-placement="bottom" href="/Identity/Account/Login">
+            <i class="fas fa-sign-in"></i> 登录
+        </a>
+    </li>
+    <li class="nav-item"><a class="nav-link" href="/Identity/Account/Register">注册</a></li>
+
+
+
+                </ul><!--//nav-->
+
+            </div><!--//navabr-collapse-->
+        </div>
+    </nav>
+
+
+
+    <div class="body-wrapper" style="position: relative">
+        
+
+
+<style>
+</style>
+<div class="container-fluid">
+    <div class="row justify-content-center">
+        <div class="col-lg-7">
+            <nav aria-label="breadcrumb pb-0 ">
+                <ol class="breadcrumb bg-white pl-0 mb-0">
+                    <li class="breadcrumb-item"><a href="/KC"><i class="fas fa-books"></i>文档中心</a></li>
+                    <li class="breadcrumb-item"><a href="/KC/Manual">Quicker软件使用</a></li>
+                    <li class="breadcrumb-item active"><span>面板窗口</span></li>
+                </ol>
+            </nav>
+        </div>
+    </div>
+</div>
+<div class="container-fluid mb-5">
+    <div class="row justify-content-center">
+            <div class="d-none d-lg-block col-2 pr-0  bg-light pt-3">
+                <div class="toc-nav float-right sticky-top ">
+                        
+<div class="toc-item toc-level-1 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/video-tutorial">视频教程</a>
+    </div>
+   
+
+</div>
+                        
+<div class="toc-item toc-level-1 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">准备</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/install">安装与更新</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/quick-demo">3分钟快速体验Quicker</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/reg">注册与登录</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                        
+<div class="toc-item toc-level-1 expanded haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/intro">入门</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/define-quicker">Quicker是什么</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/glossary">概念与术语</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/ui-intro">主要界面介绍</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 expanded ">
+    <div class="toc-node active">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/panel-window">面板窗口</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/tray-icon">托盘图标和菜单</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-window">软件设置窗口</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/profiles">场景与动作管理</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/action-pages">动作页管理</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/create-edit-actions">创建和编辑动作</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/install-action">安装分享的动作</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/share-action">分享动作</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/sharebase-202408">动作库优化202408</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/share-to-lib">动作库收录说明</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/data-sync">数据同步</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-syncsettingpage">设置  - 数据同步</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/how2buy">如何购买</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/recommend-code">推荐码</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/pro-version">专业版功能概述</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+        </div>
+
+</div>
+                        
+<div class="toc-item toc-level-1 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">基本设置</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-basicinfo">设置页 - 常规</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-panelpopupsettings">设置页 - 弹出面板</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-paneltriggerkeysettings">设置页 - 动作触发按键</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-functionhotkeys">设置页 - 功能快捷键</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-blacklistsettings">设置页 - 黑名单</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-uisettingspage">设置页 - 面板窗口外观</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-blockoptions">设置页 - 组合动作模块选项</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-actiondesignersettingspage">设置页 - 动作设计窗口</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-helperfunctionssettingpage">设置页 - 常用辅助功能</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-aboutsettingpage">设置页 - 关于Quicker</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-privacypolicy">设置页 - 隐私声明</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-usagestatisticsinfopage">设置页 - 用量统计</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/theme">深色主题模式</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                        
+<div class="toc-item toc-level-1 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/simple-actions">创建基础动作</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/run-or-open">运行程序或打开文件</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/chh2pc">启动软件</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/open-file">打开文件</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/open-folder">打开文件夹</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/keyboard-input">模拟按键</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/open-url">打开网址</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/send-text">发送文本</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/run-script">执行脚本</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/switch-profile">加载动作页（原“切换面板”）</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/set-action-icon">为动作设置图标的几种方法</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/svg-icon">使用矢量图标</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+        </div>
+
+</div>
+                        
+<div class="toc-item toc-level-1 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/additionalfunctions">辅助功能</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">基于鼠标的快捷操作触发</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/circle-menu">轮盘菜单</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-circlemenusettingpage">设置页 - 轮盘菜单设置</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-circlemenumanagepage">设置页 - 轮盘菜单动作管理</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/quick-actions">轮盘/文本指令/扩展热键的快速操作设置</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/gestures">鼠标手势</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-gesturessettingpage">设置页 - 鼠标手势设置</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-gesturesmanagepage">设置页 - 鼠标手势管理</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">桌面浮标</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/floating-button">悬浮动作按钮</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/floating-page">悬浮动作页</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/text-select-float-panel">文本悬浮窗</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/float-trigger">面板触发浮标</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/quick-shot">快速截图</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-quickcapturesettings">设置页 - 快速截图</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">基于键盘的快捷操作触发</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/action-hotkey">为动作设置全局快捷键</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-actionhotkeyssettingpage">设置页 - 动作快捷键</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/searching">搜索功能</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-searchsettings">设置页 - 搜索框</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/powerkeys">扩展热键</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-powerkeysmanagementpage">设置页 - 扩展热键管理</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-powerkeyssettingspage">设置页 - 扩展热键功能选项</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/textcommand">文本指令</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-textcommandmanagepage">设置页 - 文本指令管理</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-textcommandsettingpage">设置页 - 文本指令参数</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-keyactionmanagepage">按键双击触发</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-hotkeywatchersettingspage">热键联动</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">基于键鼠结合的快捷操作触发</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/leftbuttonplus">左键辅助</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-leftbuttonplussettingpage">设置页 - 左键辅助</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/adv-mouse-actions">高级鼠标触发</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-4 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-mouseactionmanagepage">设置页 - 高级鼠标触发</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/content-contextmenu">内容上下文菜单</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-contextmenugeneralsettings">设置页 - 上下文菜单基本设置</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-textcontextmenusettings">设置页 - 文本内容上下文菜单</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-imagecontextmenusettings">设置页 - 图片内容上下文菜单</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-filecontextmenusettings">设置页 - 文件内容上下文菜单</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-autorunactions">自动运行动作</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/event-triggers">事件触发</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/quicker-starter">从外部启动Quicker动作</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/connection">推送服务(长连接功能)</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/websocketservice">WebSocket 服务</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/mobile-app">手机APP</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-appsettings">设置 - APP连接</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/dashboard-view">仪表盘视图</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">维护工具</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-basictoolssettingpage">设置页 - 维护工具</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-updateactionspage">设置页 - 批量更新动作</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/settings-actionrecyclebinsettingpage">设置页 - 动作回收站</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/view-log">如何查看Quicker的LOG日志</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/action-history">动作定义的备份和恢复</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+        </div>
+
+</div>
+                        
+<div class="toc-item toc-level-1 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">其他</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <span style="padding: 3px; cursor: pointer" class="expander">故障排除</span>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/faq">常见问题</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/error-can-not-start">无法启动软件</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/error-exception">使用中异常</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/cannot_open_panel">无法激活Quicker面板</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/cannot_get_selected_text">无法获取选中的文本</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/menu-left-problem">无法点选右键菜单的子菜单</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/error_0x80072ee4">异常来自 HRESULT:0x80072EE4</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/360-bug">360软件的设置</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed haschild">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/getquicker_net">网站使用</a>
+    </div>
+   
+        <div class="toc-child-items">
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/web-action-list">动作单</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-3 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/batch-share">批量分享动作页和设置</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/links">推荐资源</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/quick-operations">快捷操作</a>
+    </div>
+   
+
+</div>
+                
+<div class="toc-item toc-level-2 collapsed ">
+    <div class="toc-node ">
+        <div class="icon expander" style="margin-top:2px;">
+            <span class="icon-expand"><i class="far fa-chevron-down"></i></span>
+            <span class="icon-collapsed"><i class="far fa-chevron-right"></i></span>
+        </div>
+            <a href="/KC/Manual/Doc/userpoints">用户积分</a>
+    </div>
+   
+
+</div>
+        </div>
+
+</div>
+                </div>
+            </div>
+        
+        <div class="col-12 col-lg-7">
+            <h1 class="article-title">面板窗口</h1>
+
+            <div class="line-nav-tabs mt-0 mb-3 justify-content-start border-bottom pl-3" style="margin-left: -15px; margin-right: -15px;">
+
+                <div class="nav-item">
+                    <a class="nav-link active" href="/KC/Manual/Doc/panel-window">正文</a>
+                </div>
+                <div class="nav-item">
+                    <a class="nav-link" href="/KC/Manual/Topics/panel-window">讨论
+                            <span class="small badge-pill badge badge-info">6</span>
+                    </a>
+                </div>
+            </div>
+
+            <div class="article-content js-toc-content">
+                <div class="p-2 text-secondary bg-light mb-2">
+                    因软件更新较快，部分文档内容与软件最新版本有所出入，请知悉。
+                </div>
+                <!doctype html><div class="lake-content" typography="classic"><p id="ud771195b" class="ne-p"><strong><span class="ne-text">面板窗口概览</span></strong></p><p id="a20d224c568e48b9d67847a2c66a8c01_p_0" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1620960935982-9dea5b40-5e7f-42d1-8d43-fb46e264c41f.png" width="589" id="ubd69543b" class="ne-image"></p><h1 id="457We"><span class="ne-text">面板窗口的一般使用流程</span></h1><p id="043371cd0fcc234748052d5aed3d67fa" class="ne-p"><br></p><p id="5f93aa25a797cbc3e325763cadc7ea7f" class="ne-p" style="text-align: left"><strong><span class="ne-text" style="color: #F5222D">选择要操作的对象</span></strong><strong><span class="ne-text"> </span></strong><strong><span class="ne-text" style="color: #111111">➔</span></strong><strong><span class="ne-text"> </span></strong><strong><span class="ne-text" style="color: #F5222D">弹出面板</span></strong><strong><span class="ne-text"> </span></strong><strong><span class="ne-text" style="color: #111111">➔</span></strong><strong><span class="ne-text"> </span></strong><strong><span class="ne-text" style="color: #F5222D">选择动作</span></strong><strong><span class="ne-text"> </span></strong><strong><span class="ne-text" style="color: #111111">➔</span></strong><strong><span class="ne-text"> </span></strong><strong><span class="ne-text" style="color: #F5222D">自动关闭</span></strong></p><p id="906fc93f86a5d7012ae304c663058360" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/gif/272392/1616460026960-b27ee026-6bba-49bc-a236-4f209fb512f8.gif" width="600" id="Dv7Ud" class="ne-image"></p><p id="699f3aa1b3750d1beca8765eb761ab18" class="ne-p"><br></p><p id="5d6ce9b2ce8bda544123422a122fc0c5" class="ne-p"><span class="ne-text">安装Quicker后，点击鼠标中键或快速单击Ctrl键即可弹出面板窗口。</span></p><p id="c9d42c7b74fa562023b31b28c18c1568" class="ne-p"><br></p><p id="d72f237f8d2771370a1a321d70276b95" class="ne-p"><span class="ne-text">💡 您可以在设置窗口中</span><a href="settings-panelpopupsettings" data-href="settings-panelpopupsettings" class="ne-link"><span class="ne-text">自定义弹出面板窗口的触发方式</span></a><span class="ne-text">。</span></p><p id="d83cc4388f243ee055ed1a4be0d7395c" class="ne-p"><span class="ne-text">💡 您可以设置</span><a href="settings-UISettingsPage" data-href="settings-UISettingsPage" class="ne-link"><span class="ne-text">面板窗口外观</span></a><span class="ne-text">。</span></p><p id="bbd51abce100b283f087ae7b5174822d" class="ne-p"><br></p><p id="0e5664bc9f9c7ed1eeb3fc184f80540b" class="ne-p"><br></p><p id="8f2712305f21298fabf099d7a49cb399" class="ne-p"><br></p><h1 id="0VBt8"><span class="ne-text">窗口构成</span><span class="ne-text" style="background-color: transparent"></span></h1><h2 id="awiiW"><span class="ne-text">全局面板区域 </span></h2><p id="6b2c996bec5d8af2b2b83bb38a6e9655" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562856949166-ff7029b4-95f5-4979-80d5-542cf3445aaf.png" width="400" id="BgHVJ" class="ne-image"></p><p id="35e31557cae5e70d0ae7bfc2a8e6cc0c" class="ne-p" style="text-align: left"><span class="ne-text"></span></p><ul class="ne-ul"><li id="a0e7fda766d30a1a0ae9adb6b088f5c4"><span class="ne-text">不会自动切换动作。</span></li><li id="b6ffe652179cc916d1cc1562de71af6f"><span class="ne-text">通常放置在各种工作场景下都可能用到的动作。</span></li><li id="633235d3d41d3875757723c37952e1aa"><span class="ne-text">全局动作页在“场景与动作管理”中的“全局”场景中设置。</span></li></ul><p id="db964dd6561fdf9070558bafb0c32d42" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616596824395-4f604d8e-e297-4288-b27f-fb63e5890619.png" width="736" id="FFGHJ" class="ne-image"></p><p id="2d5b2aff864c818a7488b81c47f3b081" class="ne-p"><br></p><h2 id="Gqnbl"><span class="ne-text">上下文面板区域</span></h2><p id="17bd6e79410c082370eaa39937190ccf" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/gif/272392/1616597711925-099b7cbe-f769-4ca7-9296-9ee4232d7fb9.gif" width="640" id="uC2GZ" class="ne-image"></p><ul class="ne-ul"><li id="7d0b36842dd7513ee7be277608f01365"><span class="ne-text">根据当前使用的软件自动加载对应动作页。</span></li><li id="cbc9328b2768241a1e737c743e35960f"><span class="ne-text">通常放置在这个软件下经常使用的操作。</span></li></ul><p id="2595f6a88c25cb5a8577248929e5da82" class="ne-p"><br></p><h3 id="7UnLF"><span class="ne-text">动作页加载规则</span></h3><ul class="ne-ul"><li id="6da6bad7e3df6294f2aee249a0998cd5"><span class="ne-text">如果为当前软件添加了“场景”</span><span class="ne-text">设置并创建了动作页，则加载此场景的动作页。</span></li><li id="1dea8947a4c8acca3c7a63ef7e918fc5"><span class="ne-text">如果软件没有设置“场景”，或者没有创建动作页，则自动加载“</span><strong><span class="ne-text">通用</span></strong><span class="ne-text">”场景下的动作页。</span></li></ul><p id="8d75a9ae8749bd0d3bb63299944937f8" class="ne-p"><br></p><h3 id="10b14529"><span class="ne-text">锁定切换</span></h3><p id="2a4aeec72e33782ead23b925a8183cbc" class="ne-p"><span class="ne-text">点击腰栏的锁图标，即可暂时锁定上下文区域动作页自动切换的功能。</span></p><p id="979865f518434f0a6df6422fc29cd950" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/gif/272392/1611192697303-b2e55235-7ce2-4fa6-82e9-3745fff86122.gif" width="324" id="NwAxm" class="ne-image"></p><p id="a7abd4a3b661d98a958485a04b801189" class="ne-p"><br></p><h3 id="U4og8"><span class="ne-text">手动加载应用程序的动作页</span></h3><p id="cee32c7072391d88a133419f124f9952" class="ne-p"><span class="ne-text">可以在锁定图标上右键，从菜单中选择场景，可以加载此场景下的所有动作页并锁定切换。</span></p><p id="829d98462e7cdff34067b4e609c432d3" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1611192534396-b0311f1b-1a39-4fa3-8e0f-19cd9ab95766.png" width="380.5" id="pB6eP" class="ne-image"></p><p id="7f09ecbe6cc20c88ebd14efe41a9e50a" class="ne-p"><br></p><p id="63a171dd00d0aa17b9aa36b83e4dd062" class="ne-p" style="text-align: left"><br></p><h2 id="4Wi8g"><span class="ne-text">标题栏和菜单</span></h2><p id="93bb437a0334b4ad4048bbccf1e39918" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1557989585824-4e784554-0a17-44dd-8e75-3fac60794864.png" width="469.3333333333333" id="QurYJ" class="ne-image"></p><p id="6fe4686cf2d8ff31e322429ef06393f1" class="ne-p" style="text-align: left"><br></p><p id="5823a8ed17b320d85ba67689be234d1e" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980548770-64e0a694-32b9-49cb-8ecf-0a8c49535630.png" width="27.333333333333332" id="jQ08k" class="ne-image"><span class="ne-text"> 打开</span><a href="setting" data-href="setting" class="ne-link"><span class="ne-text">设置窗口</span></a><span class="ne-text">；</span></p><p id="01554da7c6acecbfcf3767171608750e" class="ne-p" style="text-align: left"><br></p><p id="c2e4153c5761c17ac0bcf994af9ebe52" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980563411-4523cc60-6c91-489d-b768-8255ddee9a84.png" width="26" id="p7BvY" class="ne-image"><span class="ne-text"> 打开APP客户端连接参数二维码。在设置窗口中启用APP链接时显示此图标。</span></p><p id="b4206e43e504d87794f28050c99edd84" class="ne-p" style="text-align: left"><br></p><p id="86a7ba61dc625376c842017fe76d3d26" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980591073-01922807-b0ff-48cf-88c2-8d024d3aca05.png" width="28" id="MOoIn" class="ne-image"><span class="ne-text"> 手机APP连接后，如果您希望在Windows应用的当前位置通过语音输入文字，可以点击这个图标在APP上启动语音识别；</span><span class="ne-text">在设置窗口中启用APP链接时显示此图标。</span></p><p id="236a18ef36e5d6f3a167134227c097cc" class="ne-p" style="text-align: left"><br></p><p id="81e318c39018bc39d6f9a3b33561e8bd" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980734612-5cd02e21-5724-4f1f-977d-cf452fd7a7c7.png" width="30.666666666666668" id="qi1w0" class="ne-image"><span class="ne-text"> 关闭Quicker窗口；</span></p><p id="22da55d8d6008c3c825e7551718773b0" class="ne-p" style="text-align: left"><br></p><p id="6be4e3dac558f506930f79aced02e3c0" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980751377-1c746cf4-1b37-41db-acbd-b1cb4049381e.png" width="24" id="cNlQI" class="ne-image"><span class="ne-text"> “</span><span class="ne-text">钉住</span><span class="ne-text">”面板窗口，执行动作后不自动隐藏。</span></p><p id="f30d0a0f6ff1e1380e12ac06ad729a52" class="ne-p" style="text-align: left"><br></p><p id="a052d342d573ee2a90b30735176bd6a6" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980794348-d36d24aa-6e71-4a8b-8d8c-b6d4038e8662.png" width="30" id="gD2xq" class="ne-image"><span class="ne-text">  打开会员中心网页（如果之前未登录到Quicker网站，会自动以当前帐号登录）。</span></p><p id="9ac3725df92d5a323aa9c4eece283bde" class="ne-p" style="text-align: left"><br></p><p id="7f2869b87c00c4fee5adf1ee2c26c20f" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980639736-6d7fb172-09b1-4ecc-b2a6-87db6be2ceed.png" width="32" id="RW6Wh" class="ne-image"><span class="ne-text"> 打开Quicker菜单；</span></p><p id="8953ac4b1b747d83cc7cf3d758800e4c" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1582599847782-f6472446-1872-44e6-824f-d53ce98a34c4.png" width="208" id="Jo7ck" class="ne-image"></p><p id="e413d4ccf8f0c159bca3e8acc0e2366e" class="ne-p" style="text-align: left"><br></p><h3 id="cO8GK"><span class="ne-text">Quicker菜单</span></h3><p id="68b32d4dbed65047f6f206cf73831e7c" class="ne-p" style="text-align: left"><a href="profiles" data-href="profiles" class="ne-link"><strong><span class="ne-text">应用程序设置</span></strong></a><strong><span class="ne-text">：</span></strong><span class="ne-text">打开应用软件的动作页、轮盘菜单和鼠标手势的设置窗口。</span></p><p id="13c50818e448b25d49b04b4648154d69" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1582600027377-df9b84ee-da9c-4e1d-b852-b3133d867a43.png" width="536" id="Dtc7e" class="ne-image"></p><p id="2612c8d700c3da7a32dcd34044048102" class="ne-p" style="text-align: left"><br></p><p id="34c3b1194e468d5ec42f4f450775012b" class="ne-p" style="text-align: left"><a href="powerkeys" data-href="powerkeys" class="ne-link"><strong><span class="ne-text">扩展热键：</span></strong></a><span class="ne-text">打开扩展热键设置窗口。</span></p><p id="10bf789d2f0774906a741c90a8c490b2" class="ne-p" style="text-align: left"><a href="textcommand" data-href="textcommand" class="ne-link"><strong><span class="ne-text">文本指令：</span></strong></a><span class="ne-text">打开文本指令设置窗口。</span></p><p id="c38d406a052566967ee839ab55d628b9" class="ne-p" style="text-align: left"><a href="data-sync" data-href="data-sync" class="ne-link"><strong><span class="ne-text">数据同步：</span></strong></a><span class="ne-text">同步配置数据或查看同步历史信息。</span></p><p id="abb7fe986020e5a24c929ff7dd851acf" class="ne-p" style="text-align: left"><strong><span class="ne-text">检查动作更新：</span></strong><span class="ne-text">检查所有已安装的动作中有没有可更新的动作。请参考“</span><a href="install-action" data-href="install-action" class="ne-link"><span class="ne-text">使用共享动作</span></a><span class="ne-text">”中的“更新或重新安装动作”章节。</span></p><p id="c4f6776eee010a6b225f93c3ae124599" class="ne-p" style="text-align: left"><br></p><p id="505b3b6b51666e6e5121fa408a036296" class="ne-p" style="text-align: left"><strong><span class="ne-text">工具：</span></strong><span class="ne-text">辅助功能菜单。</span></p><p id="46676c6a2064f3d9f175ca27c8180a13" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1590244721145-e26633fb-5631-410e-9f92-1f330e71cc10.png" width="357" id="M36HC" class="ne-image"></p><ul class="ne-ul"><li id="c36a4b3caac7d8ebfa27c2fa830e8ef3"><span class="ne-text">应用数据文件夹：打开Quicker软件用于保存数据的目录。这里主要保存了图标缓存、应用日志，以及从手机APP接收到的图片。请参考“</span><a href="data-sync" data-href="data-sync" class="ne-link"><span class="ne-text">数据同步</span></a><span class="ne-text">”中的“</span><a href="data-sync#uxYGG" data-href="data-sync#uxYGG" class="ne-link"><span class="ne-text">本地数据存储</span></a><span class="ne-text">”章节。</span></li><li id="eba6aa1a2e411a31a2733e9ab5d06fd7"><span class="ne-text">动作回收站：显示近期已删除的动作。可以复制某项后粘贴到面板上的空白位置。</span></li><li id="86819b07dcf22b3f95669cf95dc07d10"><span class="ne-text">导出动作列表：将所有动作列表导出为csv文件。</span></li><li id="e8aa18f967216941c9b4fedc6688cfd0"><span class="ne-text">整理数据文件碎片：如果quicker.db文件过大，可以使用此菜单去除文件中的碎片。现在的版本已增加自动整理碎片的功能，通常不需要使用此功能。</span></li><li id="4f6c8d5226e7455007d0be352fa4dc98"><span class="ne-text">重置文本悬浮窗位置：如果文本悬浮被托动的比较远显示到了屏幕外面，那么可以通过此菜单将其还原到默认位置。请在开启文本悬浮窗功能的情况下使用此菜单。</span></li><li id="4883e14d9d1b8104bceb414ea9f7371c"><span class="ne-text">键盘状态：查看键盘</span><span class="ne-text">上有没有某个键处于被按下的错误状态。当遇到扩展热键失灵的情况，可以使用此工具检测并重置键盘状态。</span><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1590244806592-e4284f4a-52f7-4e82-b504-d231558390cf.png" width="199.5" id="KkvhL" class="ne-image"></li></ul><p id="dd9cc57748d2f6311f1afdde3860f34f" class="ne-p" style="text-align: left"><strong><span class="ne-text"></span></strong></p><p id="b2ab027a4bef979024b1c8fb85d13312" class="ne-p" style="text-align: left"><strong><span class="ne-text">教程：</span></strong><span class="ne-text">打开Quicker教程网页。</span></p><p id="c0ed95b48ec782da2c78f34b467cb85b" class="ne-p" style="text-align: left"><strong><span class="ne-text">反馈：</span></strong><span class="ne-text">打开Quicker反馈网页（Github）。</span></p><p id="b1fb4a7843b87a131e33194e8badecbf" class="ne-p" style="text-align: left"><strong><span class="ne-text">检查软件更新：</span></strong><span class="ne-text">检查是否有更新的版本。</span></p><p id="0044d4199472d56d6ed507b94b3d2ae5" class="ne-p" style="text-align: left"><strong><span class="ne-text">关于：</span></strong><span class="ne-text">查看软件版本、版权等信息。</span></p><p id="17f61b6002293d568234ff7975bc3503" class="ne-p" style="text-align: left"><br></p><p id="dca91f3de5db97493d27e4b6f6f51cdd" class="ne-p" style="text-align: left"><strong><span class="ne-text">关闭：</span></strong><span class="ne-text">退出Quicker软件。</span></p><p id="edcca9c8311e54528a71e29c81f2e66a" class="ne-p" style="text-align: left"><strong><span class="ne-text">关闭并退出当前帐号：</span></strong><span class="ne-text">如果您希望换一个帐号登录，可以点击此项删除本地数据并关闭软件。再次打开后，输入新的帐号和密码登录即可。此功能将会彻底删除所有本地数据，包含不会同步到服务器的数据，所以谨慎操作。</span></p><p id="78078c6d8ec950aa51dafdf47448f60a" class="ne-p" style="text-align: left"><br></p><h2 id="69ft7"><span class="ne-text">腰栏（中部工具栏）</span></h2><p id="4ef0eab8a9a94f7791020414085fa7a6" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980069627-02ccccb8-6f05-42e7-89c1-074f1da553ef.png" width="451.3333333333333" id="M6Yf4" class="ne-image"></p><p id="0d773290d01b430923b4b70c12de437b" class="ne-p" style="text-align: center"><br></p><p id="67fb980455e46a5f15648ba3c7a45a17" class="ne-p" style="text-align: left"><strong><span class="ne-text" style="background-color: transparent">当前动作页名称：</span></strong><span class="ne-text" style="background-color: transparent">显示当前在上下文面板中加载的动作页名称。点击它可打开“</span><a href="https://www.yuque.com/quicker/manual/profiles" data-href="https://www.yuque.com/quicker/manual/profiles" class="ne-link"><span class="ne-text" style="background-color: transparent">应用程序设置</span></a><span class="ne-text" style="background-color: transparent">”窗口（与Quicker菜单中的“应用程序设置”菜单项功能相同）。</span></p><p id="76d897fdab2e22530e66cefc9a944749" class="ne-p" style="text-align: left"><br></p><p id="cdf93a8e6b7218fbf0dd5550a01305f2" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1564210352356-0723b2c3-eefd-4c12-a969-b40cdad0c254.png" width="80.66666666666667" id="h4OQ4" class="ne-image"><strong><span class="ne-text">翻页指示：</span></strong><span class="ne-text">如果创建了多个全局面板或为某个Windows软件创建了多个上下文面板，将会显示翻页指示。此时鼠标放在面板上滚轮即可进行面板翻页（也可用键盘方向键）。白色点表示当前页。</span></p><p id="02635e7864551149933717ce6921eb3a" class="ne-p" style="text-align: left"><span class="ne-text">（可以用手写笔点击小点完成翻页操作）</span></p><p id="08c9e31f223a0f27ee26a5b4f1cb73da" class="ne-p" style="text-align: left"><br></p><p id="a0e2d9ad45fb94b049b5a5ad6a7c9800" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1564210291783-5716f60a-5fec-489b-859b-df40d02cb933.png" width="24" id="XWua4" class="ne-image"><strong><span class="ne-text">搜索：</span></strong><span class="ne-text">快速搜索所有的动作。</span></p><p id="cfa1498e2a9ac2239bc08999652b4e86" class="ne-p" style="text-align: left"><br></p><p id="82975a604f11d9ff1924b6ebfe8e8722" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1564210230783-752d4e3b-22e7-44bd-8c3d-c3e3d8c454d5.png" width="24" id="edNDh" class="ne-image"><strong><span class="ne-text"> </span></strong><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1564210279977-5751beb6-e102-4f42-bf72-c51a256111b9.png" width="24" id="hDd3l" class="ne-image"><strong><span class="ne-text">锁定面板：</span></strong><span class="ne-text">暂时停止自动切换上下文面板区域的动作页。</span></p><p id="63ebb72eeab3fe8e5e8ea8963945ac48" class="ne-p" style="text-align: left"><br></p><p id="e89816386a94fe9003648c1f5951f4be" class="ne-p" style="text-align: left"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1564210300913-90b0f8ee-ff5c-4bde-8d24-baf9112e3ebb.png" width="24" id="R0kLB" class="ne-image"><strong><span class="ne-text">工具窗口菜单：</span></strong></p><p id="4fead95962ee9b28ad36132875ce20b8" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1562980154598-f4a75973-070a-466b-9d0a-3a7ba39b61fa.png" width="276.6666666666667" id="hfQFU" class="ne-image"></p><ul class="ne-ul"><li id="1884320fed95c0e65be53054554f6015"><span class="ne-text">工具箱：打开工具箱窗口，可以从此窗口拖动动作到动作按钮上。</span></li><li id="9e999016c2997cb7fbc7be3121cdf798"><span class="ne-text">已安装的软件：打开本机已安装的软件列表，可以从列表中拖动启动项到动作上。</span></li><li id="d162248471ba5a586f8766c756621814"><span class="ne-text">动作库：打开动作库网页。</span></li></ul><p id="62e349695c6d244673a693cc721f7f4d" class="ne-p"><br></p><p id="35eb763898590af1c1d9e334cd1c9c28" class="ne-p"><br></p><h1 id="VGkxd"><span class="ne-text">面板的弹出方式</span></h1><p id="4fb5d181a427c55cc7aa2ee054700616" class="ne-p"><span class="ne-text">您可以在设置窗口中选择使用多种方式触发面板窗口。</span></p><ul class="ne-ul"><li id="358982ffba36099156db2d0d2ac18157"><span class="ne-text">鼠标方式：</span></li></ul><ul class="ne-list-wrap"><ul ne-level="1" class="ne-ul"><li id="db42df10afeb375e5a717163c225e907"><span class="ne-text">按下鼠标键、长按鼠标键、按住鼠标键滑动；</span></li></ul></ul><ul class="ne-ul"><li id="2186bdd0d336db3142f0f4f1777af7e0"><span class="ne-text">键盘方式：</span></li></ul><ul class="ne-list-wrap"><ul ne-level="1" class="ne-ul"><li id="8cf99178b952ae8e4d4787c98c33326f"><span class="ne-text">单击ctrl</span></li><li id="b9f5b583b7b2da841b7e5b1ca8b1dfd7"><span class="ne-text">使用快捷键</span></li></ul></ul><ul class="ne-ul"><li id="aceb626146bac7bf29d2d9ee1c931d6b"><a href="float-trigger" data-href="float-trigger" class="ne-link"><span class="ne-text">触发浮标</span></a></li></ul><p id="10b4c3551f70311c0302a33ccc74b226" class="ne-p"><br></p><h1 id="O16oM"><span class="ne-text">面板翻页</span></h1><p id="0e6412e604350f8602f5474285273459" class="ne-p"><span class="ne-text">如果您对全局或软件</span><a href="https://www.yuque.com/quicker/manual/action-pages" data-href="https://www.yuque.com/quicker/manual/action-pages" class="ne-link"><span class="ne-text">设置了多个动作页</span></a><span class="ne-text">，可以通过如下方式翻页：</span></p><ul class="ne-ul"><li id="43bbcde86a0568286e5b3e26053bdb7c"><span class="ne-text">鼠标移动到全局或上下文面板区域上方，上下</span><strong><span class="ne-text">滚动滚轮</span></strong><span class="ne-text">。</span></li><li id="914fee1b10069d86b6c6f3f0104b27c4"><span class="ne-text">如果使用触控笔，可以点击翻页指示小点。</span></li><li id="d0709f2500ba946f07d8632db1a09f22"><span class="ne-text">使用键盘方式激活时，使用方向键（左右：上下文区域，上下：全局区域）。</span></li></ul><p id="8c07454409240e531bfaa5eaa6015886" class="ne-p" style="text-align: center"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/gif/272392/1582599552383-c055c082-b54e-42cf-b448-929f86c8ed39.gif" width="280" id="hPNOd" class="ne-image"></p><p id="baac5e352e664081c8f94a922466648d" class="ne-p" style="text-align: left"><br></p><p id="1a3bde39ae01f289ffadef7f213dd36b" class="ne-p"><br></p><h1 id="e2f52fa0"><span class="ne-text">关闭（隐藏）面板</span></h1><p id="478ca7c9cc02dc93f649d7ab3b82df17" class="ne-p"><span class="ne-text">面板弹出后，您点击执行一个动作，面板便会自动隐藏。您还可以通过以下方式隐藏Quicker面板：</span></p><ul class="ne-ul"><li id="087e632e40a31c9d6604eb2a74a54803"><span class="ne-text">在面板窗口外面任意位置点击鼠标；</span></li><li id="c96b488f6a6eaf4a27532310daaee7f7"><span class="ne-text">点击面板右上角的X按钮；</span></li><li id="158a49ae7f75940f9d80125057bb39f7"><span class="ne-text">鼠标中间键点击面板上的空白区域（如果您误操作点击中间键激活了面板，只要再点击一次，面板窗口便会隐藏）；</span></li><li id="a6f6dcd95d9bd9debb10d8031eceaa45"><span class="ne-text">按键盘ESC按键；</span></li><li id="32e10ab16c0f671ba059dcf0fb344ade"><span class="ne-text">如果启用了单击Ctrl激活面板，也可以单击Ctrl隐藏面板。</span></li></ul><p id="82a9116efd8de7d649338d05c7fa9ee2" class="ne-p"><br></p><h1 id="6dd1db0a"><span class="ne-text">钉住面板</span></h1><p id="d5c2ce9118e944ec8bde4c0b0968d3f9" class="ne-p"><span class="ne-text">如果你希望Quicker面板一直悬浮在桌面上不自动隐藏，可以使用“钉住”功能。</span></p><p id="cc32df2bfb672b173d7446cce9b13fd2" class="ne-p"><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1552833118504-a0fca3b6-64c2-41fe-a024-f44db1d121ca.png" width="353" id="yHZjq" class="ne-image"></p><p id="201f3e0878b1c8a10da0e79df265b508" class="ne-p"><br></p><p id="d941ea28d3aa54e2ba8d21ee2884e706" class="ne-p"><span class="ne-text">在配置窗口中启用“钉住”功能后</span><span class="ne-text">（</span><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/1161619/1592044736488-9cfc4fd7-b1f3-428a-972a-d21aeaadff2c.png" width="114" id="VqoOC" class="ne-image"><span class="ne-text">）</span><span class="ne-text">，即可在标题栏看到图钉图标（上图红色圆圈内），点击变为竖直状态时</span><span class="ne-text">（</span><img loading="lazy" src="https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/1161619/1592044598743-f73384da-809f-4df8-ae1b-8a32151a373e.png" width="19" id="ZSaZn" class="ne-image"><span class="ne-text">）</span><span class="ne-text">即表示已将面板“钉”在屏幕上，此时面板将不再会自动隐藏。</span></p><p id="e6ccaac11a12eeebda5f43a4f80b0780" class="ne-p"><span class="ne-text">若要</span><span class="ne-text">移动被</span><span class="ne-text">“钉住</span><span class="ne-text">”的</span><span class="ne-text">面板，可以通过鼠标单击Quicker面板的标题栏或腰栏上的空白位置不放后拖动到合适的位置。</span></p></div>
+
+
+
+                <section class="mt-5">
+                    <h3 id="action_changelog">反馈与讨论</h3>
+                    <div class="">
+                        
+ 
+    <div class="mt-1 mb-2">
+        <a class="btn btn-primary " title="提交新的 反馈/建议/讨论/分享。" href="/Common/Topics/New?objectType=Document&amp;objectId=843">创建话题</a>
+    </div>
+
+
+<div class="question-list">
+    
+   
+        <div class="question-item d-flex  " data-tid="41063" data-updatetm="1783412277132">
+
+            <div class="text-center mr-2 flex-shrink-0 d-flex align-items-center pl-2 pr-1" style="color: #3CA4B5; font-size: 1.4em;">
+                <i class="fas fa-fw fa-flag"></i>
+            </div>
+
+            <div class="flex-grow-1 ml-1 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex align-items-baseline justify-content-between">
+                        <div class="mt-0 question-title ">
+                            <span>
+
+                            </span>
+
+                            <a class="question-title" href="/Common/Topics/ViewTopic/41063">面板窗口的区域布局显示是否可以自定义行列数</a>
+                        </div>
+
+
+                        <div>
+                                <a href="/Common/Topics/ViewTopic/41063">
+                                    <span class="badge badge-pill badge-dark" style="opacity: 0.3">2</span>
+                                </a>
+
+                        </div>
+                    </div>
+
+                </div>
+                <div class="d-flex justify-content-between font12 mt-1 " style="color: #ccc">
+
+                    <div>
+
+                        <span style="background-color: #FAFAFA; padding: 3px; border-radius: 2px; color: #aaa;">
+                            功能建议
+                        </span>
+
+
+                        · <span title="浏览次数"><i class="fas fa-eye" style="opacity: 0.8"></i> 637</span>
+                    </div>
+                    <div class="">
+                        <span class="">
+                                <a class="user-link " href="/User/1423291/%E6%AF%9B%E6%AF%9B%E6%B2%A1%E6%9C%89%E7%8C%AB">
+        毛毛没有猫
+       
+       
+       
+    </a>
+
+                            <span title="创建时间">
+                                2026-07-07 15:58
+                            </span>
+                        </span>
+
+                            <span title="最后回答或评论" class="ml-3">
+                                <i class="fas fa-reply"></i>
+                                <span class="username  mr-1">
+                                        <a class="user-link " href="/User/1423291/%E6%AF%9B%E6%AF%9B%E6%B2%A1%E6%9C%89%E7%8C%AB">
+        毛毛没有猫
+       
+       
+       
+    </a>
+
+                                </span>
+                                <span class="">2026-07-07 16:17</span>
+                            </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="question-item d-flex  " data-tid="38082" data-updatetm="1767850135017">
+
+            <div class="text-center mr-2 flex-shrink-0 d-flex align-items-center pl-2 pr-1" style="color: #3CA4B5; font-size: 1.4em;">
+                <i class="fas fa-fw fa-flag"></i>
+            </div>
+
+            <div class="flex-grow-1 ml-1 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex align-items-baseline justify-content-between">
+                        <div class="mt-0 question-title ">
+                            <span>
+
+                            </span>
+
+                            <a class="question-title" href="/Common/Topics/ViewTopic/38082">请问有没有什么方法能把面板中的文件直接拖到某信或某Q的聊天窗口中发送</a>
+                        </div>
+
+
+                        <div>
+                                <a href="/Common/Topics/ViewTopic/38082">
+                                    <span class="badge badge-pill badge-dark" style="opacity: 0.3">1</span>
+                                </a>
+
+                        </div>
+                    </div>
+
+                </div>
+                <div class="d-flex justify-content-between font12 mt-1 " style="color: #ccc">
+
+                    <div>
+
+                        <span style="background-color: #FAFAFA; padding: 3px; border-radius: 2px; color: #aaa;">
+                            功能建议
+                        </span>
+
+
+                        · <span title="浏览次数"><i class="fas fa-eye" style="opacity: 0.8"></i> 905</span>
+                    </div>
+                    <div class="">
+                        <span class="">
+                                <a class="user-link user-pro" href="/User/1354355/%E9%9F%A9%E6%9E%ABMy">
+        韩枫My
+       
+       
+       
+    </a>
+
+                            <span title="创建时间">
+                                2026-01-08 10:12
+                            </span>
+                        </span>
+
+                            <span title="最后回答或评论" class="ml-3">
+                                <i class="fas fa-reply"></i>
+                                <span class="username  mr-1">
+                                        <a class="user-link user-pro" href="/User/3/CL">
+        CL
+       
+       
+       
+    </a>
+
+                                </span>
+                                <span class="">2026-01-08 13:28</span>
+                            </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="question-item d-flex  " data-tid="33385" data-updatetm="1747397012882">
+
+            <div class="text-center mr-2 flex-shrink-0 d-flex align-items-center pl-2 pr-1" style="color: #bda984; font-size: 1.4em;">
+                <i class="fas fa-fw fa-question-circle"></i>
+            </div>
+
+            <div class="flex-grow-1 ml-1 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex align-items-baseline justify-content-between">
+                        <div class="mt-0 question-title ">
+                            <span>
+
+                            </span>
+
+                            <a class="question-title" href="/Common/Topics/ViewTopic/33385">请问，数据碎片这么大正常吗？</a>
+                        </div>
+
+
+                        <div>
+                                <a href="/Common/Topics/ViewTopic/33385">
+                                    <span class="badge badge-pill badge-dark" style="opacity: 0.3">3</span>
+                                </a>
+
+                        </div>
+                    </div>
+
+                </div>
+                <div class="d-flex justify-content-between font12 mt-1 " style="color: #ccc">
+
+                    <div>
+
+                        <span style="background-color: #FAFAFA; padding: 3px; border-radius: 2px; color: #aaa;">
+                            使用问题
+                        </span>
+
+
+                        · <span title="浏览次数"><i class="fas fa-eye" style="opacity: 0.8"></i> 1360</span>
+                    </div>
+                    <div class="">
+                        <span class="">
+                                <a class="user-link user-pro" href="/User/36130/%E6%95%88%E7%8E%87591">
+        效率591
+       
+       
+       
+    </a>
+
+                            <span title="创建时间">
+                                2025-05-16 19:38
+                            </span>
+                        </span>
+
+                            <span title="最后回答或评论" class="ml-3">
+                                <i class="fas fa-reply"></i>
+                                <span class="username  mr-1">
+                                        <a class="user-link user-pro" href="/User/36130/%E6%95%88%E7%8E%87591">
+        效率591
+       
+       
+       
+    </a>
+
+                                </span>
+                                <span class="">2025-05-16 20:03</span>
+                            </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="question-item d-flex  " data-tid="31340" data-updatetm="1740988370666">
+
+            <div class="text-center mr-2 flex-shrink-0 d-flex align-items-center pl-2 pr-1" style="color: #bd8484; font-size: 1.4em;">
+                <i class="fas fa-fw fa-bug"></i>
+            </div>
+
+            <div class="flex-grow-1 ml-1 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex align-items-baseline justify-content-between">
+                        <div class="mt-0 question-title ">
+                            <span>
+
+                            </span>
+
+                            <a class="question-title" href="/Common/Topics/ViewTopic/31340">有时候，显示的图片和文字与实际不同。重启Quicker后可解决</a>
+                        </div>
+
+
+                        <div>
+                                <a href="/Common/Topics/ViewTopic/31340">
+                                    <span class="badge badge-pill badge-dark" style="opacity: 0.3">1</span>
+                                </a>
+
+                        </div>
+                    </div>
+
+                </div>
+                <div class="d-flex justify-content-between font12 mt-1 " style="color: #ccc">
+
+                    <div>
+
+                        <span style="background-color: #FAFAFA; padding: 3px; border-radius: 2px; color: #aaa;">
+                            BUG反馈
+                        </span>
+
+
+                        · <span title="浏览次数"><i class="fas fa-eye" style="opacity: 0.8"></i> 2226</span>
+                    </div>
+                    <div class="">
+                        <span class="">
+                                <a class="user-link user-pro" href="/User/1054799/%E6%A0%BC%E7%89%A9%E8%87%B4%E7%90%86">
+        格物致理
+       
+       
+       
+    </a>
+
+                            <span title="创建时间">
+                                2025-03-03 15:43
+                            </span>
+                        </span>
+
+                            <span title="最后回答或评论" class="ml-3">
+                                <i class="fas fa-reply"></i>
+                                <span class="username  mr-1">
+                                        <a class="user-link user-pro" href="/User/3/CL">
+        CL
+       
+       
+       
+    </a>
+
+                                </span>
+                                <span class="">2025-03-03 15:52</span>
+                            </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="question-item d-flex  " data-tid="31080" data-updatetm="1771827947465">
+
+            <div class="text-center mr-2 flex-shrink-0 d-flex align-items-center pl-2 pr-1" style="color: #3CA4B5; font-size: 1.4em;">
+                <i class="fas fa-fw fa-flag"></i>
+            </div>
+
+            <div class="flex-grow-1 ml-1 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex align-items-baseline justify-content-between">
+                        <div class="mt-0 question-title ">
+                            <span>
+
+                            </span>
+
+                            <a class="question-title" href="/Common/Topics/ViewTopic/31080">面板窗口的全局面版区域是否可以增加为4行</a>
+                        </div>
+
+
+                        <div>
+                                <a href="/Common/Topics/ViewTopic/31080">
+                                    <span class="badge badge-pill badge-dark" style="opacity: 0.3">3</span>
+                                </a>
+
+                        </div>
+                    </div>
+
+                </div>
+                <div class="d-flex justify-content-between font12 mt-1 " style="color: #ccc">
+
+                    <div>
+
+                        <span style="background-color: #FAFAFA; padding: 3px; border-radius: 2px; color: #aaa;">
+                            功能建议
+                        </span>
+
+
+                        · <span title="浏览次数"><i class="fas fa-eye" style="opacity: 0.8"></i> 1751</span>
+                    </div>
+                    <div class="">
+                        <span class="">
+                                <a class="user-link user-pro" href="/User/1206559/xbx999">
+        xbx999
+       
+       
+       
+    </a>
+
+                            <span title="创建时间">
+                                2025-02-19 13:57
+                            </span>
+                        </span>
+
+                            <span title="最后回答或评论" class="ml-3">
+                                <i class="fas fa-reply"></i>
+                                <span class="username  mr-1">
+                                        <a class="user-link user-pro" href="/User/61236/futrure">
+        futrure
+       
+       
+       
+    </a>
+
+                                </span>
+                                <span class="">2026-02-23 14:25</span>
+                            </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+</div>
+
+
+                    </div>
+                </section>
+            </div>
+        </div>
+        <div class="d-none d-lg-block col-lg-2  article-toc">
+            <a href="https://www.yuque.com/quicker/manual/panel-window" target="_blank"><img src="https://gw.alipayobjects.com/zos/rmsportal/XuVpGqBFxXplzvLjJBZB.svg" alt="语雀" style="height: 1.2em;" class="mr-1">在语雀上查看 <i class="small fas fa-external-link"></i> </a>
+            <hr/>
+            <div class="toc toc-right z-1 js-toc sticky-top  sticky-offset-80"></div>
+        </div>
+    </div>
+
+</div>
+
+
+
+
+    </div>
+
+    <!-- ******FOOTER****** -->
+
+<div class="footer">
+    <div class="container ">
+        <div class="row font14">
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">产品</dt>
+                <dd><a href="/">主页</a></dd>
+                <dd><a href="/Download">下载</a></dd>
+                <dd><a href="/pricing">专业版</a></dd>
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">文档</dt>
+                <dd><a href="/KC/Manual">使用文档</a></dd>
+                <dd><a href="/KC/Help">组合动作开发</a></dd>
+                <dd><a href="/KC/Kb">知识库</a></dd>
+                <dd><a href="/KC/Versions">版本历史</a></dd>
+                <dd><a href="https://www.yuque.com/gpzy/quicker" title="网友 @瓜皮之牙 的分享内容">瓜皮学堂 <i class="fal fa-external-link"></i></a></dd>
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">分享</dt>
+                <dd><a href="/Share">动作库</a></dd>
+                <dd><a href="/Share/SubPrograms">子程序</a></dd>
+                <dd><a href="/Skins">外观</a></dd>
+            </dl>
+
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">交流</dt>
+                <dd><a href="/QA">问答讨论区</a></dd>
+                <dd><a href="https://github.com/cuiliang/quicker/issues">Github Issues</a></dd>
+                <dd><a href="https://getquicker.net/KC/Kb/Article/904" target="_blank" title="QQ群"><i class="fab fa-qq"></i> QQ群</a></dd>
+                <dd></dd>
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">关注</dt>
+                <dd><a href="https://weibo.com/cuiliang123" target="_blank" title="cuiliangbj的微博"> <i class="fab fa-weibo mr-1"></i>CL的微博</a></dd>
+                <dd class="mt-1">
+                    <a href="/assets/quicker/WeiXin2022.jpg" class="font12" data-lity="/assets/quicker/WeiXin2022.jpg">微信订阅号</a>
+                    <br/>
+                    <img src="/assets/quicker/WeiXin2022.jpg" class="mt-1" style="width: 80px" title="微信订阅号"/>
+                </dd>
+               
+            </dl>
+            <dl class="col-12 col-md-2">
+                <dt class="mb-3">条款</dt>
+                <dd><a href="/Privacy">隐私政策</a></dd>
+                <dd><a class="cursor-pointer" id="reportPage">
+                    <i class="fas fa-shield-alt fa-fw mr-1"></i>报告不良信息
+                </a></dd>
+
+            </dl>
+        </div>
+        <div class="row">
+            <div class="col text-center text-secondary">
+                <span>Copyright &copy; 北京立迩合讯科技有限公司</span>  •  <a href="https://beian.miit.gov.cn" class="text-secondary">京ICP备09022189号-8</a>
+                •  <a href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=11010502053266" class="text-secondary" target="_blank"><img src="https://www.beian.gov.cn/img/ghs.png" style="width:16;height:16;vertical-align: text-top;" class="mr-1" />京公网安备 11010502053266号</a>
+                <div class="theme-switcher-footer d-inline-block ml-3">
+                    <div class="theme-dropdown">
+                        <button class="theme-btn" title="切换主题">
+                            <i class="fas fa-adjust"></i>
+                            <span class="theme-text">自动</span>
+                        </button>
+                        <div class="theme-menu">
+                            <div class="theme-option" data-theme="light">
+                                <i class="fas fa-sun"></i>
+                                <span>亮色</span>
+                            </div>
+                            <div class="theme-option" data-theme="dark">
+                                <i class="fas fa-moon"></i>
+                                <span>暗色</span>
+                            </div>
+                            <div class="theme-option active" data-theme="auto">
+                                <i class="fas fa-adjust"></i>
+                                <span>跟随系统</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div><!--//footer-->
+
+    <div class="alert alert-success alert-dismissible fade text-center shadow " role="alert" id="copySuccessAlert" style="display: none; position: fixed; top: 270px; left: 50%; transform: translate(-50%, 0); width: 70%; max-width: 600px;z-index: 100  ">
+        已复制到剪贴板，请在Quicker面板的空白按钮上点右键粘贴。
+    </div>
+
+    <div class="alert alert-success alert-dismissible fade text-center shadow " role="alert" id="commonCopySuccessAlert" style="display: none; position: fixed; top: 270px; left: 50%; transform: translate(-50%, 0); width: 70%; max-width: 600px;z-index: 100 ">
+        已复制到剪贴板。
+    </div>
+
+
+    
+
+    <!-- Javascript -->
+
+<script src="https://libs.getquicker.cn/npm/jquery@3.4.1/dist/jquery.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/popper.js@1.16.1/dist/umd/popper.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/bootstrap@4.6.0/dist/js/bootstrap.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/ismobilejs@1.1.1/dist/isMobile.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/jquery.easing@1.4.1/jquery.easing.min.js"></script>
+
+<script type="text/javascript" src="https://libs.getquicker.cn/npm/jquery-inview@1.1.2/jquery.inview.min.js"></script>
+<script type="text/javascript" src="https://libs.getquicker.cn/npm/jquery.scrollto@2.1.3/jquery.scrollTo.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/summernote@0.8.20/dist/summernote-bs4.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/summernote@0.8.20/dist/lang/summernote-zh-CN.js"></script>
+<script src="https://libs.getquicker.cn/npm/lity@2.4.1/dist/lity.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/axios@0.19.2/dist/axios.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/tocbot@4.27.19/dist/tocbot.min.js"></script>
+<script src="https://libs.getquicker.cn/npm/vue@2.6.14/dist/vue.min.js"></script>
+
+
+
+
+
+    <script>
+    var g_isUserLoggedIn = false;
+    </script>
+    
+    <script src="/js/theme-switcher.js?v=ZnyOJZ8evF3HXAqdvOP2bVLz_WXNacV7fOge9AqeTtU"></script>
+    <script src="/js/site.js?v=3mvruy_QEq73ml4utQUVnBSNk2R4S8VGUggjMw74rW4"></script>
+    
+
+    <script src="/js/toc.js?random=2345"></script>
+
+
+    <div class="modal fade " tabindex="-1" role="dialog" aria-labelledby="myExtraLargeModalLabel" aria-hidden="true" id="modalWindow">
+        <div class="modal-dialog modal-xl">
+            <div class="modal-content">
+                <iframe style="max-height: 80vw; min-height: 60vh; width: 100%;" id="modalIFrame" onload="resizeIframe && resizeIframe(this)"></iframe>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

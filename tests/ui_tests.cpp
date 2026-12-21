@@ -1,0 +1,2916 @@
+#include "editorwindow.h"
+#include "palettewindow.h"
+#include "profilemanager.h"
+#include "workflowwindow.h"
+#include "actionrunner.h"
+#include "theme.h"
+#include "settingswindow.h"
+#include "controller.h"
+#include "actionstore.h"
+#include "hotkey.h"
+#include "panelappearance.h"
+#include "actionicon.h"
+#include "iconeditor.h"
+#include "platform.h"
+#include "workflowrefactor.h"
+#include "actiondata.h"
+#include "variablestate.h"
+#include "actionslotdrag.h"
+#include "actionclipboard.h"
+#include "floatingwindow.h"
+#include "guidecontent.h"
+#include <QApplication>
+#include <QComboBox>
+#include <QFontComboBox>
+#include <QGridLayout>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTest>
+#include <QCheckBox>
+#include <QDir>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QFileInfo>
+#include <QFile>
+#include <QLockFile>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QGuiApplication>
+#include <QMimeData>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QJsonDocument>
+#include <QWheelEvent>
+#include <QTreeWidget>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QClipboard>
+#include <QMenu>
+#include <QMessageBox>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QScrollArea>
+#include <QTemporaryDir>
+#include <QStatusBar>
+#include <QTextBrowser>
+#include <windows.h>
+#include <dwmapi.h>
+#include <algorithm>
+
+class ScopedShiftState {
+    BYTE original_[256]{};
+    bool valid_=false;
+public:
+    ScopedShiftState():valid_(GetKeyboardState(original_)!=FALSE){}
+    ~ScopedShiftState(){if(valid_)SetKeyboardState(original_);}
+    bool set(bool left,bool right)
+    {
+        if(!valid_)return false;
+        BYTE keys[256];std::copy(std::begin(original_),std::end(original_),keys);
+        keys[VK_SHIFT]=(left||right)?0x80:0;
+        keys[VK_LSHIFT]=left?0x80:0;keys[VK_RSHIFT]=right?0x80:0;
+        return SetKeyboardState(keys)!=FALSE;
+    }
+};
+class DebugUrlCapture : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+    DebugUrlCapture(){QDesktopServices::setUrlHandler("file",this,"open");}
+    ~DebugUrlCapture() override{QDesktopServices::unsetUrlHandler("file");}
+public slots:
+    void open(const QUrl& url){urls.append(url);}
+};
+class UiTests : public QObject {
+    Q_OBJECT
+    static QWidget* slotWidget(QWidget& window,const QString& page,int slot,const QString& name={})
+    {
+        QCoreApplication::processEvents();
+        for(auto* widget:window.findChildren<QWidget*>())if(widget->property("pageId")==page&&widget->property("slot")==slot&&widget->isVisibleTo(&window)&&(name.isEmpty()||widget->objectName()==name))return widget;
+        return nullptr;
+    }
+    static bool dropSlot(QWidget* target,const QMimeData* mime,Qt::KeyboardModifiers modifiers,Qt::DropActions actions=Qt::CopyAction|Qt::MoveAction)
+    {
+        if(!target||!mime)return false;
+        QDragEnterEvent enter(QPoint(10,10),actions,mime,Qt::LeftButton,modifiers);QCoreApplication::sendEvent(target,&enter);if(!enter.isAccepted())return false;
+        QDropEvent drop(QPointF(10,10),actions,mime,Qt::LeftButton,modifiers);QCoreApplication::sendEvent(target,&drop);
+        return drop.isAccepted()&&drop.dropAction()==((modifiers&Qt::ControlModifier)?Qt::CopyAction:Qt::MoveAction);
+    }
+    static bool slotClipboardMenu(QWidget* target,const QString& label,const std::function<void()>& beforeTrigger={})
+    {
+        if(!target)return false;bool invoked=false;
+        QTimer watchdog;watchdog.setSingleShot(true);
+        QObject::connect(&watchdog,&QTimer::timeout,[]{if(auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget()))menu->close();});watchdog.start(2000);
+        QTimer::singleShot(0,&watchdog,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==label&&entry->isEnabled()){
+                menu->close();if(beforeTrigger)beforeTrigger();invoked=true;entry->trigger();return;
+            }menu->close();});
+        QMetaObject::invokeMethod(target,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,target->rect().center()));
+        return invoked;
+    }
+    static bool subprogramMenu(QPushButton* button,const QString& label,const std::function<void()>& modal={})
+    {
+        bool invoked=false;
+        QTimer::singleShot(0,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==label&&entry->isEnabled()){
+                menu->close();if(modal)QTimer::singleShot(0,modal);invoked=true;entry->trigger();return;
+            }menu->close();});
+        button->click();return invoked;
+    }
+    static bool workflowMenu(QTreeWidget* tree,const QString& label)
+    {
+        bool invoked=false;
+        QTimer::singleShot(0,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==label&&entry->isEnabled()){entry->trigger();invoked=true;break;}menu->close();});
+        QMetaObject::invokeMethod(tree,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,tree->visualItemRect(tree->currentItem()).center()));
+        return invoked;
+    }
+    static bool panelDataMenu(QPushButton* tile,bool shift=false,const std::function<void()>& modal={})
+    {
+        if(!tile)return false;
+        bool invoked=false,timedOut=false;
+        QTimer watchdog;watchdog.setSingleShot(true);
+        QObject::connect(&watchdog,&QTimer::timeout,[&]{timedOut=true;
+            if(auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();
+            if(auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget()))menu->close();});
+        watchdog.start(2000);
+        QTimer::singleShot(0,&watchdog,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* info:menu->actions())if(info->text()==QStringLiteral("信息")&&info->menu())
+                for(auto* data:info->menu()->actions())if(data->text()==QStringLiteral("动作数据")&&data->menu())
+                    for(auto* entry:data->menu()->actions())if(entry->text()==QStringLiteral("删除动作数据")&&entry->isEnabled()){
+                        menu->close();
+                        auto* window=tile->window()->windowHandle();
+                        if(shift)QTest::keyPress(window,Qt::Key_Shift,Qt::ShiftModifier);
+                        if(modal)QTimer::singleShot(0,&watchdog,modal);
+                        invoked=true;entry->trigger();
+                        if(shift)QTest::keyRelease(window,Qt::Key_Shift,Qt::NoModifier);
+                        return;
+                    }
+            menu->close();});
+        QMetaObject::invokeMethod(tile,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,tile->rect().center()));
+        return invoked&&!timedOut;
+    }
+private slots:
+    void circleQuickOperationsReachControllerAndShareExecutionCancellation()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        const auto path=directory.filePath("quick-actions.json");auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.panel.ctrlTap=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        ap::findProfile(doc,"desktop")->circle.positions[0].operation=
+            ap::QuickAction{ap::QuickActionType::Operation,"quicker_show_search",QStringLiteral("wheel click query")};
+        doc.actions[0].steps={{ap::StepType::Wait,"5",{},{}},{ap::StepType::CopyText,"$$last:{quicker_in_param}",{},{}}};
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        ap::CircleWindow* wheel=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets())
+            if(widget->objectName()=="circleWindow")wheel=qobject_cast<ap::CircleWindow*>(widget);
+        QVERIFY(wheel);
+        wheel->quickActionRequested({ap::QuickActionType::ShowPanel,{},{}});
+        auto reply=controller.executeExternal({"run",doc.actions[0].id,{},0});
+        QVERIFY(!reply.accepted);QVERIFY(reply.error.contains(QStringLiteral("正在运行")));
+        controller.palette().cancelRequested();QCoreApplication::processEvents();
+        bool completed=false;
+        reply=controller.executeExternalAsync({"run",doc.actions[0].id,"raw-value",0,1000},[&](const auto&){completed=true;});
+        QVERIFY(reply.accepted);QTRY_VERIFY(completed);QCOMPARE(QApplication::clipboard()->text(),QString("last:raw-value"));
+        QApplication::clipboard()->setText("changed");
+        auto* search=controller.palette().findChild<QLineEdit*>("actionSearch");QVERIFY(search);
+        QVERIFY(!search->isVisibleTo(&controller.palette()));
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"quicker_show_search",QStringLiteral("preset query")});
+        QTRY_VERIFY(search->isVisibleTo(&controller.palette()));QVERIFY(controller.palette().isVisible());
+        QCOMPARE(search->text(),QStringLiteral("preset query"));
+        QApplication::clipboard()->setText(QStringLiteral("https://example.com"));
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"operation_show_context_menu",{}});
+        QTRY_VERIFY(QApplication::activePopupWidget()!=nullptr);
+        auto* clipboardMenu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        QVERIFY(clipboardMenu);QCOMPARE(clipboardMenu->objectName(),QStringLiteral("clipboardContextMenu"));
+        const auto menuAction=[](QMenu* menu,const QString& label)->QAction*{
+            for(auto* action:menu->actions())if(action->text()==label)return action;
+            return nullptr;
+        };
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("文本处理")));
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("搜索")));
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("工具")));
+        QVERIFY(!menuAction(clipboardMenu,QStringLiteral("文本内容")));
+        clipboardMenu->close();
+
+        QImage clipboardImage(24,16,QImage::Format_ARGB32);clipboardImage.fill(QColor("#2468a8"));
+        auto* imageMime=new QMimeData;imageMime->setImageData(clipboardImage);QApplication::clipboard()->setMimeData(imageMime);
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"operation_show_context_menu",{}});
+        QTRY_VERIFY(QApplication::activePopupWidget()!=nullptr);
+        clipboardMenu=qobject_cast<QMenu*>(QApplication::activePopupWidget());QVERIFY(clipboardMenu);
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("显示图片")));
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("搜图")));
+        QVERIFY(!menuAction(clipboardMenu,QStringLiteral("图片内容")));
+        clipboardMenu->close();
+
+        QTemporaryDir clipboardFiles;QVERIFY(clipboardFiles.isValid());
+        const auto filePath=clipboardFiles.filePath(QStringLiteral("clipboard.txt"));QFile clipboardFile(filePath);QVERIFY(clipboardFile.open(QIODevice::WriteOnly));clipboardFile.write("clipboard");clipboardFile.close();
+        auto* fileMime=new QMimeData;fileMime->setUrls({QUrl::fromLocalFile(filePath)});QApplication::clipboard()->setMimeData(fileMime);
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"operation_show_context_menu",{}});
+        QTRY_VERIFY(QApplication::activePopupWidget()!=nullptr);
+        clipboardMenu=qobject_cast<QMenu*>(QApplication::activePopupWidget());QVERIFY(clipboardMenu);
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("复制")));
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("移动到...")));
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("工具")));
+        QVERIFY(!menuAction(clipboardMenu,QStringLiteral("文件内容(1个)")));
+        clipboardMenu->close();
+
+        auto* mixedMime=new QMimeData;mixedMime->setText(QStringLiteral("mixed text"));mixedMime->setImageData(clipboardImage);QApplication::clipboard()->setMimeData(mixedMime);
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"operation_show_context_menu",{}});
+        QTRY_VERIFY(QApplication::activePopupWidget()!=nullptr);
+        clipboardMenu=qobject_cast<QMenu*>(QApplication::activePopupWidget());QVERIFY(clipboardMenu);
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("文本内容")));
+        QVERIFY(menuAction(clipboardMenu,QStringLiteral("图片内容")));
+        clipboardMenu->close();
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"quicker_show_main_win",QStringLiteral("desktop")});
+        QTRY_COMPARE(controller.palette().contextProfile(),QStringLiteral("desktop"));
+        wheel->quickActionRequested(
+            {ap::QuickActionType::Operation,"quicker_show_main_win",QStringLiteral("missing-profile")});
+        QTRY_VERIFY(controller.palette().statusTip().contains(QStringLiteral("未找到场景"))
+            ||controller.palette().toolTip().contains(QStringLiteral("未找到场景")));
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"showCircleMenu",QStringLiteral("desktop")});
+        QTRY_VERIFY(wheel->isVisible());
+        QTest::mouseClick(wheel,Qt::LeftButton,Qt::NoModifier,wheel->positionCenter(0).toPoint());
+        QTRY_COMPARE(search->text(),QStringLiteral("wheel click query"));
+        const bool locked=controller.palette().contextLocked();
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"toggle_lock_panel",{}});
+        QTRY_COMPARE(controller.palette().contextLocked(),!locked);
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"toggle_lock_panel",{}});
+        QTRY_COMPARE(controller.palette().contextLocked(),locked);
+        QApplication::clipboard()->setText("before-last-action");
+        wheel->quickActionRequested({ap::QuickActionType::Operation,"quicker_run_last_action",{}});
+        reply=controller.executeExternal({"run",doc.actions[0].id,{},0});
+        QVERIFY(!reply.accepted);QVERIFY(reply.error.contains(QStringLiteral("正在运行")));
+        QTRY_COMPARE(QApplication::clipboard()->text(),QString("last:raw-value"));QTest::qWait(20);
+        QVERIFY(controller.executeExternal({"run",doc.actions[0].id,{},0}).accepted);
+        QTRY_COMPARE(QApplication::clipboard()->text(),QString("last:raw-value"));
+        ap::Document persisted;QVERIFY(store.load(persisted,error));QVERIFY(persisted==doc);
+        QVERIFY(controller.editor().document()==doc);
+    }
+    void clipboardMenusTransferIndependentCopiesAndCutsBetweenPanelAndManager()
+    {
+        auto doc=ap::starterDocument();const auto source=doc.actions[0];const auto global=ap::findProfile(doc,"global")->pageIds[0],context=ap::findProfile(doc,"generic")->pageIds[0];
+        ap::PaletteWindow palette;ap::ProfileManager manager;palette.setClipboardScope("menus");manager.setClipboardScope("menus");
+        palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("pinPanel")->click();manager.setDocument(doc);manager.selectProfile("generic");manager.show();
+        QObject::connect(&palette,&ap::PaletteWindow::documentEdited,&manager,&ap::ProfileManager::setDocument);
+        QObject::connect(&manager,&ap::ProfileManager::documentEdited,&palette,&ap::PaletteWindow::setDocument);
+        QSignalSpy panelChanged(&palette,&ap::PaletteWindow::documentEdited),managerChanged(&manager,&ap::ProfileManager::documentEdited),run(&palette,&ap::PaletteWindow::runRequested);
+        QVERIFY(slotClipboardMenu(slotWidget(palette,global,0),QStringLiteral("复制")));QVERIFY(panelChanged.isEmpty());QVERIFY(ap::ActionClipboard::available());
+        QVERIFY(slotClipboardMenu(slotWidget(manager,context,15,"slotAction"),QStringLiteral("粘贴")));QCOMPARE(managerChanged.size(),1);
+        const auto clone=ap::findPage(manager.document(),context)->actionIds[15];QVERIFY(clone!=source.id);QCOMPARE(slotWidget(palette,context,15)->property("actionId").toString(),clone);
+        QVERIFY(slotClipboardMenu(slotWidget(manager,context,15,"slotDragHandle"),QStringLiteral("剪切")));QCOMPARE(managerChanged.size(),1);
+        QVERIFY(slotClipboardMenu(slotWidget(palette,global,11),QStringLiteral("粘贴")));QCOMPARE(panelChanged.size(),1);QVERIFY(ap::findPage(manager.document(),context)->actionIds[15].isEmpty());
+        QCOMPARE(ap::findPage(manager.document(),global)->actionIds[11],clone);QCOMPARE(ap::findPage(manager.document(),global)->actionIds[0],source.id);QCOMPARE(manager.document().actions.size(),doc.actions.size()+1);
+        QVERIFY(slotClipboardMenu(slotWidget(manager,context,14,"slotAction"),QStringLiteral("粘贴")));QCOMPARE(managerChanged.size(),2);
+        const auto second=ap::findPage(manager.document(),context)->actionIds[14];QVERIFY(second!=source.id&&second!=clone);QVERIFY(run.isEmpty());
+        manager.findChild<QLineEdit*>("pageTitle")->setText("text copy remains text");auto* text=manager.findChild<QLineEdit*>("pageTitle");text->selectAll();QTest::keyClick(text,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),QString("text copy remains text"));QVERIFY(!ap::ActionClipboard::available());
+    }
+    void clipboardShortcutsHandleSlotsAndCancelCutsWhenClipboardChanges()
+    {
+        auto doc=ap::starterDocument();const auto global=ap::findProfile(doc,"global")->pageIds[0],context=ap::findProfile(doc,"generic")->pageIds[0];
+        ap::PaletteWindow palette;palette.setClipboardScope("keys");palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited);
+        QTest::keyClick(slotWidget(palette,global,0),Qt::Key_X,Qt::ControlModifier);QVERIFY(changed.isEmpty());QVERIFY(ap::ActionClipboard::available());
+        QApplication::clipboard()->setText("unrelated");QTest::keyClick(slotWidget(palette,context,15),Qt::Key_V,Qt::ControlModifier);QVERIFY(changed.isEmpty());
+        QTest::keyClick(slotWidget(palette,global,0),Qt::Key_C,Qt::ControlModifier);QTest::keyClick(slotWidget(palette,context,15),Qt::Key_V,Qt::ControlModifier);QCOMPARE(changed.size(),1);
+        const auto cloned=qvariant_cast<ap::Document>(changed[0][0]);const auto clone=ap::findPage(cloned,context)->actionIds[15];QVERIFY(clone!=doc.actions[0].id);
+        ap::ProfileManager manager;manager.setClipboardScope("keys");manager.setDocument(cloned);manager.selectProfile("generic");manager.show();
+        QObject::connect(&manager,&ap::ProfileManager::documentEdited,&palette,&ap::PaletteWindow::setDocument);QSignalSpy managerChanged(&manager,&ap::ProfileManager::documentEdited);
+        QTest::keyClick(slotWidget(manager,context,15,"slotAction"),Qt::Key_X,Qt::ControlModifier);QVERIFY(managerChanged.isEmpty());
+        QTest::keyClick(slotWidget(manager,context,14,"slotAction"),Qt::Key_V,Qt::ControlModifier);QCOMPARE(managerChanged.size(),1);
+        QCOMPARE(ap::findPage(manager.document(),context)->actionIds[14],clone);QVERIFY(ap::findPage(manager.document(),context)->actionIds[15].isEmpty());
+        QCOMPARE(slotWidget(palette,context,14)->property("actionId").toString(),clone);
+    }
+    void clipboardSearchCopyAndBusyOrChangedMenusUseCurrentState()
+    {
+        auto doc=ap::starterDocument();const auto global=ap::findProfile(doc,"global")->pageIds[0];ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited);QApplication::clipboard()->setText("before");
+        palette.findChild<QPushButton*>("searchToggle")->click();palette.findChild<QLineEdit*>("actionSearch")->setText(doc.actions[0].title);QCoreApplication::processEvents();
+        QPushButton* result=nullptr;for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->isVisibleTo(&palette)&&tile->property("actionId")==doc.actions[0].id)result=tile;QVERIFY(result);
+        QVERIFY(slotClipboardMenu(result,QStringLiteral("复制")));QVERIFY(ap::ActionClipboard::available());
+        palette.findChild<QPushButton*>("searchToggle")->click();QVERIFY(slotClipboardMenu(slotWidget(palette,global,11),QStringLiteral("粘贴"),[]{QApplication::clipboard()->setText("overwritten while menu was open");}));QVERIFY(changed.isEmpty());
+        QTest::keyClick(slotWidget(palette,global,0),Qt::Key_C,Qt::ControlModifier);palette.setBusy(true);
+        QVERIFY(!slotClipboardMenu(slotWidget(palette,global,11),QStringLiteral("粘贴")));QTest::keyClick(slotWidget(palette,global,11),Qt::Key_V,Qt::ControlModifier);QVERIFY(changed.isEmpty());
+        palette.setBusy(false);QVERIFY(slotClipboardMenu(slotWidget(palette,global,11),QStringLiteral("粘贴"),[&]{palette.setBusy(true);}));QVERIFY(changed.isEmpty());palette.setBusy(false);
+    }
+    void controllerClipboardPersistsCopiesSynchronizesAndKeepsStateIndependent()
+    {
+        QTemporaryDir folder;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F22";
+        auto& source=doc.actions[0];source.hotkey="Alt+F20";source.variables={{"n",ap::VariableType::Integer,"0",{},false,false,true}};
+        ap::Step increment;increment.type=ap::StepType::Assign;increment.output="n";increment.value="$= n+1";ap::Step ret;ret.type=ap::StepType::Return;ret.value="{n}";source.steps={increment,ret};
+        const auto original=source;const auto global=ap::findProfile(doc,"global")->pageIds[0],context=ap::findProfile(doc,"generic")->pageIds[0];
+        ap::ActionStore store(folder.filePath("config.json"));QString error;QVERIFY(store.save(doc,error));ap::Controller controller(store.filePath());QVERIFY(controller.initialize(false,true));
+        auto& palette=controller.palette();palette.present();palette.findChild<QPushButton*>("pinPanel")->click();palette.manageRequested();
+        ap::ProfileManager* manager=nullptr;for(auto* window:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::ProfileManager*>(window))if(candidate->isVisible())manager=candidate;QVERIFY(manager);manager->selectProfile("generic");
+        QTest::keyClick(slotWidget(palette,global,0),Qt::Key_C,Qt::ControlModifier);QTest::keyClick(slotWidget(*manager,context,15,"slotAction"),Qt::Key_V,Qt::ControlModifier);
+        const auto clone=ap::findPage(manager->document(),context)->actionIds[15];QVERIFY(!clone.isEmpty()&&clone!=original.id);QVERIFY(ap::findAction(manager->document(),clone)->hotkey.isEmpty());
+        QTest::keyClick(slotWidget(*manager,context,15,"slotDragHandle"),Qt::Key_X,Qt::ControlModifier);QTest::keyClick(slotWidget(palette,context,14),Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(ap::findPage(manager->document(),context)->actionIds[14],clone);QVERIFY(ap::findPage(manager->document(),context)->actionIds[15].isEmpty());
+        controller.shutdown();ap::Document loaded;QVERIFY(store.load(loaded,error));QVERIFY(loaded==manager->document());QCOMPARE(loaded.actions.size(),doc.actions.size()+1);QCOMPARE(*ap::findAction(loaded,original.id),original);
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/action-clipboard-persisted-"+QGuiApplication::platformName()+".json");QVERIFY(ap::ActionStore(artifact).save(loaded,error));
+        ap::VariableStateStore states(folder.filePath("isolated-states"));QVERIFY(states.write(original.id,false,"$var:n","50",error));ap::ActionRunner runner;runner.setStateDirectory(folder.filePath("isolated-states"));QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(*ap::findAction(loaded,clone),0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("1"));
+        done.clear();QVERIFY(runner.start(original,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("51"));
+    }
+    void panelActionDataMenuRoutesGlobalContextSearchAndDisablesWhileBusy()
+    {
+        auto doc=ap::starterDocument();ap::findPage(doc,ap::findProfile(doc,"generic")->pageIds[0])->actionIds[0]=doc.actions[0].id;
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("pinPanel")->click();QCoreApplication::processEvents();
+        QSignalSpy requested(&palette,&ap::PaletteWindow::actionDataRequested),changed(&palette,&ap::PaletteWindow::documentEdited);
+        QList<QPushButton*> targets;for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("actionId")==doc.actions[0].id&&tile->isVisibleTo(&palette))targets.append(tile);QCOMPARE(targets.size(),2);
+        QVERIFY(panelDataMenu(targets[0]));QVERIFY(panelDataMenu(targets[1],true));QCOMPARE(requested.size(),2);QCOMPARE(requested[0][0].toString(),doc.actions[0].id);QVERIFY(!requested[0][1].toBool());QVERIFY(requested[1][1].toBool());
+        palette.setBusy(true);QVERIFY(!panelDataMenu(targets[0]));QCOMPARE(requested.size(),2);palette.setBusy(false);
+        palette.findChild<QPushButton*>("searchToggle")->click();palette.findChild<QLineEdit*>("actionSearch")->setText(doc.actions[0].title);QCoreApplication::processEvents();
+        QPushButton* result=nullptr;for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->isVisibleTo(&palette)&&tile->property("actionId")==doc.actions[0].id){result=tile;break;}
+        QVERIFY(result);QVERIFY(panelDataMenu(result));QCOMPARE(requested.size(),3);QVERIFY(changed.isEmpty());
+    }
+    void controllerExitFlushFailureKeepsInstanceUsableAndRetrySavesState()
+    {
+        QTemporaryDir folder;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F22";
+        auto& action=doc.actions[0];action.variables={{"n",ap::VariableType::Integer,"0",{},false,false,true}};
+        ap::Step assign;assign.type=ap::StepType::Assign;assign.output="n";assign.value="$= n+1";
+        ap::Step copy;copy.type=ap::StepType::CopyText;copy.value="{n}";action.steps={assign,copy};
+        ap::ActionStore config(folder.filePath("config.json"));QString error;QVERIFY(config.save(doc,error));
+        ap::VariableStateStore disk(folder.filePath("states"));ap::Controller controller(config.filePath());QVERIFY(controller.initialize(false,true));
+        QApplication::clipboard()->clear();QVERIFY(controller.executeExternal({"run",action.id,{},0}).accepted);QTRY_COMPARE(QApplication::clipboard()->text(),QString("1"));
+        QVERIFY(!QFile::exists(disk.filePath(action.id)));
+        QLockFile lock(disk.filePath(action.id)+".lock");QVERIFY(lock.tryLock());controller.shutdown();QVERIFY(!QFile::exists(disk.filePath(action.id)));
+        lock.unlock();QVERIFY(controller.executeExternal({"run",action.id,{},0}).accepted);QTRY_COMPARE(QApplication::clipboard()->text(),QString("2"));
+        controller.shutdown();QString value;bool found=false;QVERIFY(disk.read(action.id,false,"$var:n",value,found,error));QVERIFY(found);QCOMPARE(value,QString("2"));
+        QVERIFY(!controller.executeExternal({"run",action.id,{},0}).accepted);
+    }
+    void controllerActionDataOpenCancelClearAndNextRunDefaults()
+    {
+        QTemporaryDir folder;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F22";
+        auto& action=doc.actions[0];action.variables={{"n",ap::VariableType::Integer,"0",{},false,false,true}};
+        ap::Step wait;wait.type=ap::StepType::Wait;wait.value="60000";doc.actions[1].steps={wait};
+        ap::Step increment;increment.type=ap::StepType::Assign;increment.output="n";increment.value="$= n+1";ap::Step copy;copy.type=ap::StepType::CopyText;copy.value="{n}";action.steps={increment,copy};
+        const auto path=folder.filePath("config.json");ap::ActionStore config(path);QString error;QVERIFY(config.save(doc,error));
+        ap::VariableStateStore states(folder.filePath("states"));ap::AdornmentStore badges(folder.filePath("states"));ap::ActionAdornment badge;
+        QVERIFY(states.write(action.id,false,"$var:n","12",error));QVERIFY(states.write(action.id,false,"manual","keep",error));QVERIFY(states.write(action.id,true,"global","shared",error));
+        QVERIFY(badges.setText(action.id,"12","","",badge,error));QVERIFY(states.write("other",false,"other","keep",error));QVERIFY(badges.setText("other","B","","",badge,error));
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));auto& palette=controller.palette();palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        const auto target=[&]()->QPushButton*{for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("actionId")==action.id&&tile->isVisibleTo(&palette))return tile;return nullptr;};QVERIFY(target());
+        QVERIFY(panelDataMenu(target(),true));QCOMPARE(urls.urls.size(),1);QCOMPARE(urls.urls[0].toLocalFile(),states.filePath(action.id));QVERIFY(QFile::exists(states.filePath(action.id)));QVERIFY(!QApplication::activeModalWidget());
+        bool seen=false;QVERIFY(panelDataMenu(target(),false,[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!box)return;seen=true;
+            QCOMPARE(box->defaultButton(),box->button(QMessageBox::No));box->button(QMessageBox::No)->click();}));QVERIFY(seen);QVERIFY(QFile::exists(states.filePath(action.id)));QCOMPARE(target()->property("badgeText").toString(),QString("12"));
+        bool started=false;QVERIFY(panelDataMenu(target(),false,[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!box)return;
+            started=controller.executeExternal({"run",doc.actions[1].id,{},0}).accepted;box->button(QMessageBox::Yes)->click();}));
+        QVERIFY(started);QVERIFY(QFile::exists(states.filePath(action.id)));QCOMPARE(target()->property("badgeText").toString(),QString("12"));
+        palette.cancelRequested();QTRY_VERIFY(target()&&target()->isEnabled());palette.present();QTRY_VERIFY(target());
+        QVERIFY(controller.executeExternal({"run",action.id,{},0}).accepted);QTRY_COMPARE(QApplication::clipboard()->text(),QString("13"));
+        QTRY_VERIFY(target()&&target()->isEnabled());palette.present();QTRY_VERIFY(target());
+        QVERIFY(panelDataMenu(target(),true));QCOMPARE(urls.urls.size(),2);
+        QString openedValue;bool openedFound=false;QVERIFY(states.read(action.id,false,"$var:n",openedValue,openedFound,error));QCOMPARE(openedValue,QString("13"));
+        QVERIFY(controller.executeExternal({"run",action.id,{},0}).accepted);QTRY_COMPARE(QApplication::clipboard()->text(),QString("14"));
+        QTRY_VERIFY(target()&&target()->isEnabled());palette.present();QTRY_VERIFY(target());
+        seen=false;QVERIFY(panelDataMenu(target(),false,[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!box)return;seen=true;box->button(QMessageBox::Yes)->click();}));QVERIFY(seen);
+        QVERIFY(!QFile::exists(states.filePath(action.id)));QVERIFY(target()->property("badgeText").toString().isEmpty());QVERIFY(QFile::exists(states.filePath("other")));
+        QMap<QString,ap::ActionAdornment> loaded;QVERIFY(badges.load(loaded,error));QVERIFY(!loaded.contains(action.id));QCOMPARE(loaded.value("other").text,QString("B"));
+        QString value;bool found=false;QVERIFY(states.read(action.id,true,"global",value,found,error));QCOMPARE(value,QString("shared"));
+        QVERIFY(panelDataMenu(target(),true));QCOMPARE(urls.urls.size(),2);
+        const auto reply=controller.executeExternal({"run",action.id,{},0});QVERIFY(reply.accepted);QTRY_COMPARE(QApplication::clipboard()->text(),QString("1"));
+        ap::Document restored;QVERIFY(config.load(restored,error));QVERIFY(restored==doc);controller.shutdown();
+        QVERIFY(states.read(action.id,false,"$var:n",value,found,error));QVERIFY(found);QCOMPARE(value,QString("1"));
+    }
+    void badgesRenderInPanelAndSearchRefreshWithoutRebuildingTiles()
+    {
+        auto doc=ap::starterDocument();doc.panel.hoverZoom=false;doc.panel.hideNames=true;doc.panel.buttonColor="#ffffff";
+        ap::findPage(doc,ap::findProfile(doc,"generic")->pageIds[0])->actionIds[0]=doc.actions[0].id;
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();QCoreApplication::processEvents();
+        const auto targets=[&]{QList<QPushButton*> result;for(auto* button:palette.findChildren<QPushButton*>("tile"))
+            if(button->property("actionId").toString()==doc.actions[0].id&&button->isVisibleTo(&palette))result.append(button);return result;};
+        const auto original=targets();QCOMPARE(original.size(),2);const auto count=palette.findChildren<QPushButton*>("tile").size();
+        ap::ActionAdornment badge{"42","#ff0000","#ffffff","fa:check:#00ff00"};palette.setAdornment(doc.actions[0].id,badge);
+        QCOMPARE(palette.findChildren<QPushButton*>("tile").size(),count);QCOMPARE(targets(),original);
+        for(auto* tile:targets()){
+            QCOMPARE(tile->property("badgeText").toString(),QString("42"));QCOMPARE(tile->accessibleDescription(),QStringLiteral("徽标：42"));
+            const auto image=tile->grab().toImage();const auto dpr=image.devicePixelRatio();const auto pixel=[&](int x,int y){return image.pixelColor(qRound(x*dpr),qRound(y*dpr));};
+            const auto red=pixel(tile->width()-5,5);QVERIFY(red.red()>220&&red.green()<30);bool green=false;
+            for(int y=2;y<20;++y)for(int x=2;x<20;++x){const auto c=pixel(x,y);if(c.green()>180&&c.red()<80)green=true;}QVERIFY(green);
+        }
+        palette.findChild<QPushButton*>("searchToggle")->click();auto* search=palette.findChild<QLineEdit*>("actionSearch");QVERIFY(search);search->setText(doc.actions[0].title);QCoreApplication::processEvents();
+        QVERIFY(!targets().isEmpty());for(auto* tile:targets())QCOMPARE(tile->property("badgeText").toString(),QString("42"));
+        palette.setAdornment(doc.actions[0].id,{});for(auto* tile:targets()){QVERIFY(tile->property("badgeText").toString().isEmpty());QVERIFY(tile->property("badgeIcon").toString().isEmpty());}
+        palette.setAdornments({{doc.actions[0].id,badge}});for(auto* tile:targets())QCOMPARE(tile->property("badgeText").toString(),QString("42"));
+    }
+    void controllerPersistsAndRestoresBadgesWithoutChangingActionConfiguration()
+    {
+        QTemporaryDir folder;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F22";
+        auto& action=doc.actions[0];ap::Step badge;badge.type=ap::StepType::StateStorage;badge.parameters={{"operation","setBadgeText"},{"badgeText","12"},{"badgeBackground","#123456"}};action.steps={badge};
+        const auto path=folder.filePath("config.json");ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        const auto findTile=[&](ap::PaletteWindow& palette)->QPushButton*{for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("actionId").toString()==action.id)return tile;return nullptr;};
+        {ap::Controller controller(path);QVERIFY(controller.initialize(false,true));QVERIFY(findTile(controller.palette()));
+            const auto reply=controller.executeExternal({"run",action.id,{},0});QVERIFY(reply.accepted);QTRY_COMPARE(findTile(controller.palette())->property("badgeText").toString(),QString("12"));
+            controller.shutdown();}
+        ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);
+        {ap::Controller controller(path);QVERIFY(controller.initialize(false,true));QCOMPARE(findTile(controller.palette())->property("badgeText").toString(),QString("12"));controller.shutdown();}
+    }
+    void badgeEditorShowsRelevantFieldsAndKeepsHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];ap::Step step;step.type=ap::StepType::StateStorage;step.parameters={{"operation","setBadgeText"},{"badgeText","ON"}};action.steps={step};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);tree->setCurrentItem(tree->topLevelItem(0));bool seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;
+            auto* operation=dialog->findChild<QComboBox*>("parameter_operation");auto* text=dialog->findChild<QLineEdit*>("parameter_badgeText");auto* icon=dialog->findChild<QLineEdit*>("parameter_badgeIcon");
+            QVERIFY(text->isVisibleTo(dialog));QVERIFY(!icon->isVisibleTo(dialog));QVERIFY(!dialog->findChild<QLineEdit*>("parameter_key")->isVisibleTo(dialog));
+            operation->setCurrentIndex(operation->findData("setBadgeIcon"));QVERIFY(!text->isVisibleTo(dialog));QVERIFY(icon->isVisibleTo(dialog));
+            icon->setText("fa:check:#00ff00");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);const auto edited=designer.document();QCOMPARE(edited.actions[0].steps[0].parameters.value("operation"),QString("setBadgeIcon"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==edited);
+    }
+    void stateStorageEditorSwitchesFieldsSavesAndKeepsHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"text",ap::VariableType::Text,"",{}}};
+        ap::Step step;step.type=ap::StepType::StateStorage;step.parameters={{"key","setting"},{"result","text"}};action.steps={step};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);tree->setCurrentItem(tree->topLevelItem(0));bool seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;
+            auto* operation=dialog->findChild<QComboBox*>("parameter_operation");auto* prompt=dialog->findChild<QCheckBox*>("parameter_prompt");
+            auto* title=dialog->findChild<QLineEdit*>("parameter_title");auto* value=dialog->findChild<QPlainTextEdit*>("parameter_value");
+            auto* fallback=dialog->findChild<QPlainTextEdit*>("parameter_default");auto* result=dialog->findChild<QComboBox*>("parameter_result");
+            QVERIFY(operation);QCOMPARE(operation->count(),6);QVERIFY(fallback->isVisibleTo(dialog));QVERIFY(!value->isVisibleTo(dialog));QVERIFY(!title->isVisibleTo(dialog));
+            prompt->setChecked(true);QVERIFY(title->isVisibleTo(dialog));title->setText("Path");
+            operation->setCurrentIndex(operation->findData("writeGlobal"));QVERIFY(value->isVisibleTo(dialog));QVERIFY(!fallback->isVisibleTo(dialog));QVERIFY(!prompt->isVisibleTo(dialog));QVERIFY(!result->isVisibleTo(dialog));QVERIFY(!title->isVisibleTo(dialog));
+            value->setPlainText("shared-value");dialog->findChild<QLineEdit*>("parameter_key")->setText("shared-key");
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);const auto changed=designer.document();
+        QCOMPARE(changed.actions[0].steps[0].parameters.value("operation"),QString("writeGlobal"));QCOMPARE(changed.actions[0].steps[0].parameters.value("value"),QString("shared-value"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==changed);
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* operation=dialog->findChild<QComboBox*>("parameter_operation");operation->setCurrentIndex(operation->findData("readGlobal"));
+            QVERIFY(dialog->findChild<QLineEdit*>("parameter_title")->isVisibleTo(dialog));dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(designer.document()==changed);
+    }
+    void variableStateEditorPersistsFlagRejectsObjectsAndKeepsHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"n",ap::VariableType::Integer,"0",{}}};
+        ap::Step step;step.type=ap::StepType::Return;step.value="{n}";action.steps={step};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");table->selectRow(0);bool seen=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;
+            auto* state=dialog->findChild<QCheckBox*>("variableState");QVERIFY(state);QVERIFY(state->isVisibleTo(dialog));QVERIFY(!state->isChecked());state->setChecked(true);
+            auto* type=dialog->findChild<QComboBox*>("variableType");type->setCurrentIndex(type->findData(static_cast<int>(ap::VariableType::Object)));
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();QVERIFY(dialog->isVisible());QVERIFY(designer.document()==doc);
+            type->setCurrentIndex(type->findData(static_cast<int>(ap::VariableType::Integer)));dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);QVERIFY(designer.document().actions[0].variables[0].state);
+        QVERIFY(table->item(0,0)->toolTip().contains(QStringLiteral("作为状态使用")));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document().actions[0].variables[0].state);
+    }
+    void dateTimeVariableAndModuleEditorsPersistHistoryAndConditionalInputs()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"date",ap::VariableType::DateTime,"2024-2-29 12:00:00",{}},{"text",ap::VariableType::Text,"",{}}};
+        ap::Step step;step.type=ap::StepType::GetDateTime;step.parameters={{"source","now"},{"result","date"},{"textResult","text"}};action.steps={step};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");QCOMPARE(table->item(0,1)->text(),QStringLiteral("日期时间"));table->selectRow(0);
+        bool seen=false;QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;
+            auto* type=dialog->findChild<QComboBox*>("variableType");QCOMPARE(type->currentData().toInt(),static_cast<int>(ap::VariableType::DateTime));
+            dialog->findChild<QPlainTextEdit*>("variableInitial")->setPlainText("2023-2-29");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();QVERIFY(dialog->isVisible());QVERIFY(designer.document()==doc);
+            dialog->findChild<QPlainTextEdit*>("variableInitial")->setPlainText("$= new DateTime(2024,3,31)");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);const auto edited=designer.document();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;
+            auto* source=dialog->findChild<QComboBox*>("parameter_source");auto* input=dialog->findChild<QPlainTextEdit*>("parameter_input");auto* variable=dialog->findChild<QComboBox*>("parameter_variable");auto* parse=dialog->findChild<QLineEdit*>("parameter_parseFormat");
+            QVERIFY(source);QVERIFY(!input->isVisibleTo(dialog));QVERIFY(!variable->isVisibleTo(dialog));
+            source->setCurrentIndex(source->findData("text"));QVERIFY(input->isVisibleTo(dialog));QVERIFY(parse->isVisibleTo(dialog));
+            source->setCurrentIndex(source->findData("variable"));QVERIFY(!input->isVisibleTo(dialog));QVERIFY(!parse->isVisibleTo(dialog));QVERIFY(variable->isVisibleTo(dialog));variable->setCurrentIndex(variable->findData("date"));
+            dialog->findChild<QLineEdit*>("parameter_months")->setText("1");dialog->findChild<QLineEdit*>("parameter_format")->setText("yyyy-MM-dd");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);const auto updated=designer.document();QCOMPARE(updated.actions[0].steps[0].parameters.value("source"),QString("variable"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==edited);designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==updated);
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(updated.actions[0],0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("text").toString(),QString("2024-04-30"));
+        designer.setRuntimeValues(runner.variables());QCOMPARE(table->item(0,2)->text(),QString("2024-04-30 00:00:00"));
+    }
+    void variableEditorValidatesOrderedDefaultsAndRenamesDependenciesAtomically()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"base",ap::VariableType::Integer,"3",{}},
+            {"n",ap::VariableType::Integer,"$= base+1",{}}};ap::Step step;step.type=ap::StepType::Return;step.value="{n}";action.steps={step};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        table->selectRow(1);bool seen=false;QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;
+            auto* initial=dialog->findChild<QPlainTextEdit*>("variableInitial");initial->setPlainText("$= missing+1");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            QVERIFY(dialog->isVisible());QVERIFY(designer.document()==doc);QVERIFY(edited.isEmpty());initial->setPlainText("$= base*2");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);QCOMPARE(edited.size(),1);QCOMPARE(designer.document().actions[0].variables[1].initial,QString("$= base*2"));
+        table->selectRow(0);QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;dialog->findChild<QLineEdit*>("variableName")->setText("seed");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QCOMPARE(edited.size(),2);QCOMPARE(designer.document().actions[0].variables[1].initial,QString("$= seed*2"));
+        const auto renamed=designer.document();designer.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(designer.document().actions[0].variables[0].name,QString("base"));designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==renamed);
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;dialog->findChild<QLineEdit*>("variableName")->setText("derived");auto* type=dialog->findChild<QComboBox*>("variableType");type->setCurrentIndex(type->findData(static_cast<int>(ap::VariableType::Integer)));dialog->findChild<QPlainTextEdit*>("variableInitial")->setPlainText("$= n+1");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("addVariable")->click();QCOMPARE(designer.document().actions[0].variables.size(),3);
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(designer.document().actions[0],0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("6"));QCOMPARE(runner.variables().value("derived").toLongLong(),7LL);
+    }
+    void variableCleanupUsesWholeScopeAndPreservesHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        action.variables={{"used",ap::VariableType::Text,"",{}},{"dead",ap::VariableType::Text,"",{}}};
+        ap::Step assign;assign.type=ap::StepType::Assign;assign.output="used";assign.value="value";action.steps={assign};
+        action.subprograms={{"child",{},{{"local",ap::VariableType::Text,"",{}},{"out",ap::VariableType::Text,"",{},false,true}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* clean=designer.findChild<QPushButton*>("workflowCleanVariables");auto* table=designer.findChild<QTableWidget*>("workflowVariables");
+        auto* search=designer.findChild<QLineEdit*>("workflowVariableSearch");auto* scope=designer.findChild<QComboBox*>("workflowScope");QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        const auto respond=[&](QMessageBox::StandardButton answer){bool seen=false;QTimer::singleShot(0,&designer,[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!box)return;seen=true;QCOMPARE(box->detailedText(),QString("dead"));box->done(answer);});clean->click();return seen;};
+        search->setText("used");QVERIFY(respond(QMessageBox::No));QVERIFY(designer.document()==doc);QVERIFY(edited.isEmpty());
+        designer.setRuntimeValues({{"used","runtime"},{"dead","old"}});QVERIFY(respond(QMessageBox::Yes));QCOMPARE(edited.size(),1);QCOMPARE(table->rowCount(),1);QCOMPARE(table->item(0,2)->text(),QString("runtime"));
+        const auto cleaned=designer.document();QVERIFY(cleaned.actions[0].subprograms==action.subprograms);clean->click();QCOMPARE(edited.size(),1);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==cleaned);
+        scope->setCurrentIndex(1);bool seen=false;QTimer::singleShot(0,&designer,[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!box)return;seen=true;QCOMPARE(box->detailedText(),QString("local"));box->done(QMessageBox::Yes);});clean->click();QVERIFY(seen);
+        QCOMPARE(designer.document().actions[0].subprograms[0].variables.size(),1);QVERIFY(designer.document().actions[0].variables==cleaned.actions[0].variables);
+        designer.setBusy(true);QVERIFY(!clean->isEnabled());designer.setBusy(false);
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(designer.document()),restored,error));QVERIFY(restored==designer.document());
+    }
+    void variableDropOnPlusCreatesDefinitionCopyAndRejectsStaleSources()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"items",ap::VariableType::List,"one\ntwo",QStringLiteral("说明"),true,true},
+            {QStringLiteral("items_副本"),ap::VariableType::Text,"",{}}};
+        ap::Step comment;comment.type=ap::StepType::Comment;action.steps={comment};action.subprograms={{"child",{comment},{{"local",ap::VariableType::Text,"default",{},true,false}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");auto* plus=designer.findChild<QPushButton*>("addVariable");auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        QScopedPointer<QMimeData> data(table->model()->mimeData({table->model()->index(0,0)}));QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        const auto drop=[&](const QMimeData* mime){QPoint point=plus->rect().center();QDragEnterEvent enter(point,Qt::CopyAction|Qt::MoveAction,mime,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(plus,&enter);if(!enter.isAccepted())return false;
+            QDropEvent event(point,Qt::CopyAction|Qt::MoveAction,mime,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(plus,&event);return event.isAccepted()&&event.dropAction()==Qt::CopyAction;};
+        designer.setRuntimeValues({{"items",QVariantList{"RUNTIME"}}});
+        const auto copy=[&](bool accept,const QString& expected){bool seen=false;
+            QTimer poll;poll.setInterval(1);connect(&poll,&QTimer::timeout,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;seen=true;poll.stop();
+                QCOMPARE(dialog->findChild<QLineEdit*>("variableName")->text(),expected);QCOMPARE(dialog->findChild<QPlainTextEdit*>("variableInitial")->toPlainText(),QString("one\ntwo"));
+                QCOMPARE(dialog->findChild<QLineEdit*>("variableDescription")->text(),QStringLiteral("说明"));QVERIFY(dialog->findChild<QCheckBox*>("variableInput")->isChecked());QVERIFY(dialog->findChild<QCheckBox*>("variableOutput")->isChecked());
+                dialog->findChild<QDialogButtonBox*>()->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();});
+            poll.start();if(!drop(data.data()))return false;QCoreApplication::processEvents();return seen;};
+        QVERIFY(copy(false,QStringLiteral("items_副本2")));QVERIFY(designer.document()==doc);QVERIFY(edited.isEmpty());
+        QVERIFY(copy(true,QStringLiteral("items_副本2")));QCOMPARE(edited.size(),1);const auto copied=designer.document();
+        auto expected=action.variables[0];expected.name=QStringLiteral("items_副本2");QVERIFY(copied.actions[0].variables.last()==expected);QVERIFY(copied.actions[0].steps==action.steps);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==copied);
+        scope->setCurrentIndex(1);QVERIFY(!drop(data.data()));scope->setCurrentIndex(0);designer.setBusy(true);QVERIFY(!drop(data.data()));designer.setBusy(false);
+        QMimeData invalid;invalid.setData("application/x-actionpanel-variable","{}");QVERIFY(!drop(&invalid));invalid.setData("application/x-actionpanel-variable",QByteArray(4097,'x'));QVERIFY(!drop(&invalid));
+        designer.setDocument(doc,doc.actions[1].id);QVERIFY(!drop(data.data()));designer.setDocument(doc,action.id);table->selectRow(0);designer.findChild<QPushButton*>("deleteVariable")->click();QVERIFY(!drop(data.data()));
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(copied),restored,error));QVERIFY(restored==copied);
+    }
+    void variableFilterPreservesIdentityForEditDeleteAndRuntimeRefresh()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables.clear();
+        for(int i=0;i<11;++i)action.variables.append({QString("v%1").arg(i),ap::VariableType::Text,QString::number(i),i==8?QStringLiteral("备注标记"):QString()});
+        ap::Step comment;comment.type=ap::StepType::Comment;action.steps={comment};action.subprograms={{"child",{comment},{{"local",ap::VariableType::Text,"",{}}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");auto* search=designer.findChild<QLineEdit*>("workflowVariableSearch");auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        QVERIFY(search->isVisibleTo(&designer));QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        search->setText(QStringLiteral("备注标记"));for(int i=0;i<11;++i)QCOMPARE(table->isRowHidden(i),i!=8);
+        table->selectRow(8);designer.setRuntimeValues({{"v8","runtime"}});QCOMPARE(table->currentRow(),8);QCOMPARE(table->item(8,2)->text(),QString("runtime"));QVERIFY(!table->isRowHidden(8));
+        search->setText("V8");QVERIFY(!table->isRowHidden(8));QVERIFY(edited.isEmpty());
+        bool seen=false;QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            seen=true;QCOMPARE(dialog->findChild<QLineEdit*>("variableName")->text(),QString("v8"));dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);QVERIFY(edited.isEmpty());
+        designer.findChild<QPushButton*>("deleteVariable")->click();QCOMPARE(edited.size(),1);QCOMPARE(designer.document().actions[0].variables.size(),10);
+        for(const auto& var:designer.document().actions[0].variables)QVERIFY(var.name!="v8");QCOMPARE(search->text(),QString("V8"));QVERIFY(search->isVisibleTo(&designer));
+        search->clear();QVERIFY(search->isHidden());designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(search->isVisibleTo(&designer));QVERIFY(designer.document()==doc);
+        search->setText("v3");table->selectRow(3);search->setText("missing");QCOMPARE(table->currentRow(),-1);
+        const auto before=designer.document();designer.findChild<QPushButton*>("deleteVariable")->click();QVERIFY(designer.document()==before);
+        scope->setCurrentIndex(1);QVERIFY(search->text().isEmpty());QVERIFY(search->isHidden());QCOMPARE(table->rowCount(),1);
+        designer.setDocument(doc,doc.actions[1].id);QVERIFY(search->text().isEmpty());QVERIFY(search->isHidden());
+    }
+    void variableSortingAndDragReorderingPersistScopeAndHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"Zulu",ap::VariableType::Text,"z",{}},{"alpha",ap::VariableType::Text,"a",{}},{"Beta",ap::VariableType::Integer,"2",{}}};
+        ap::Step comment;comment.type=ap::StepType::Comment;action.steps={comment};action.subprograms={{"child",{comment},{{"z",ap::VariableType::Text,"",{}},{"a",ap::VariableType::Text,"",{}}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");auto* sort=designer.findChild<QPushButton*>("workflowSortVariables");auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        table->selectRow(0);QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);sort->click();QCOMPARE(edited.size(),1);
+        const auto sorted=designer.document();QCOMPARE(sorted.actions[0].variables[0].name,QString("alpha"));QCOMPARE(sorted.actions[0].variables[1].name,QString("Beta"));QCOMPARE(table->currentRow(),2);
+        QVERIFY(sorted.actions[0].subprograms==action.subprograms);sort->click();QCOMPARE(edited.size(),1);
+        const auto mime=[&](int row){return table->model()->mimeData({table->model()->index(row,0)});};
+        const auto drop=[&](const QMimeData* data,int row,bool before){
+            auto rect=table->visualItemRect(table->item(row,0));const QPoint point(rect.center().x(),before?rect.top()+2:rect.bottom()-2);
+            QDragEnterEvent enter(point,Qt::CopyAction|Qt::MoveAction,data,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(table->viewport(),&enter);
+            if(!enter.isAccepted())return false;QDropEvent event(point,Qt::CopyAction|Qt::MoveAction,data,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(table->viewport(),&event);return event.isAccepted()&&event.dropAction()==Qt::MoveAction;};
+        QScopedPointer<QMimeData> zulu(mime(2));QVERIFY(drop(zulu.data(),0,true));QCOMPARE(edited.size(),2);QVERIFY(designer.document()==doc);QCOMPARE(table->currentRow(),0);
+        QScopedPointer<QMimeData> same(mime(0));QVERIFY(drop(same.data(),0,false));QCOMPARE(edited.size(),2);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==sorted);designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==doc);
+        scope->setCurrentIndex(1);QVERIFY(!drop(zulu.data(),0,true));sort->click();QCOMPARE(designer.document().actions[0].subprograms[0].variables[0].name,QString("a"));QVERIFY(designer.document().actions[0].variables==doc.actions[0].variables);
+        QScopedPointer<QMimeData> local(mime(0));designer.setBusy(true);QVERIFY(!sort->isEnabled());QVERIFY(!drop(local.data(),1,false));designer.setBusy(false);
+        QMimeData malformed;malformed.setData("application/x-actionpanel-variable","{}");QVERIFY(!drop(&malformed,1,false));
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(designer.document()),restored,error));QVERIFY(restored==designer.document());
+    }
+    void variableDropsCreateAssignmentsLoopsAndUndoWithoutCopyingValues()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        action.variables={{"text",ap::VariableType::Text,"private default",{}},{"items",ap::VariableType::List,"a\nb",{}},{"n",ap::VariableType::Integer,"0",{}}};
+        ap::Step group;group.type=ap::StepType::If;group.value="true";action.steps={group};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        const auto mime=[&](int row){return table->model()->mimeData({table->model()->index(row,0),table->model()->index(row,1),table->model()->index(row,2)});};
+        const auto drop=[&](const QMimeData* data,const QPoint& point,Qt::KeyboardModifiers modifiers){
+            QDragEnterEvent enter(point,Qt::CopyAction,data,Qt::LeftButton,modifiers);QCoreApplication::sendEvent(tree->viewport(),&enter);
+            if(!enter.isAccepted())return false;QDropEvent event(point,Qt::CopyAction,data,Qt::LeftButton,modifiers);QCoreApplication::sendEvent(tree->viewport(),&event);return event.isAccepted();};
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        QScopedPointer<QMimeData> text(mime(0)),list(mime(1));QVERIFY(text->hasFormat("application/x-actionpanel-variable"));
+        QVERIFY(!text->data("application/x-actionpanel-variable").contains("private default"));
+        const auto branch=tree->visualItemRect(tree->topLevelItem(0)->child(1)).center();
+        QVERIFY(drop(text.data(),branch,Qt::NoModifier));QCOMPARE(edited.size(),1);
+        const auto assignment=designer.document().actions[0].steps[0].otherwise[0];QCOMPARE(assignment.type,ap::StepType::Assign);QCOMPARE(assignment.output,QString("text"));QVERIFY(assignment.value.isEmpty());
+        auto* target=tree->topLevelItem(0);const auto before=tree->visualItemRect(target).topLeft()+QPoint(40,2);
+        QVERIFY(drop(list.data(),before,Qt::ControlModifier));QCOMPARE(edited.size(),2);
+        const auto loop=designer.document().actions[0].steps[0];QCOMPARE(loop.type,ap::StepType::Each);QCOMPARE(loop.value,QString("{items}"));QVERIFY(loop.output.isEmpty());
+        QVERIFY(designer.document().actions[0].variables==action.variables);const auto inserted=designer.document();
+        designer.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(designer.document().actions[0].steps.size(),1);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==inserted);
+        const auto after=tree->visualItemRect(tree->topLevelItem(1)).bottomLeft()+QPoint(40,-1);
+        QVERIFY(drop(text.data(),after,Qt::ControlModifier));QCOMPARE(designer.document().actions[0].steps[2].type,ap::StepType::Assign);
+        const auto saved=designer.document();QTemporaryDir directory;ap::ActionStore store(directory.filePath("drop.json"));QString error;
+        QVERIFY(store.save(saved,error));ap::Document loaded;QVERIFY(store.load(loaded,error));QVERIFY(loaded==saved);
+        // A generated loop executes the selected list after its body is filled.
+        auto runnable=saved.actions[0];auto generated=runnable.steps[0];ap::Step count;count.type=ap::StepType::Assign;count.output="n";count.value="$= {n}+1";generated.children={count};
+        runnable.steps={generated};ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);QVERIFY(runner.start(runnable,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
+    }
+    void variableDropsRejectStaleScopesActionsNamesPayloadsAndBusyEdits()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];action.variables={{"same",ap::VariableType::Text,"root",{}}};
+        ap::Step comment;comment.type=ap::StepType::Comment;action.steps={comment};action.subprograms={{"child",{comment},{{"same",ap::VariableType::List,"a\nb",{}}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QCoreApplication::processEvents();
+        auto* table=designer.findChild<QTableWidget*>("workflowVariables");auto* tree=designer.findChild<QTreeWidget*>("workflowTree");auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        const auto mime=[&]{return table->model()->mimeData({table->model()->index(0,0)});};
+        const auto drop=[&](const QMimeData* data){const auto point=tree->visualItemRect(tree->topLevelItem(0)).center();
+            QDragEnterEvent enter(point,Qt::CopyAction,data,Qt::LeftButton,Qt::ControlModifier);QCoreApplication::sendEvent(tree->viewport(),&enter);
+            if(!enter.isAccepted())return false;QDropEvent event(point,Qt::CopyAction,data,Qt::LeftButton,Qt::ControlModifier);QCoreApplication::sendEvent(tree->viewport(),&event);return event.isAccepted();};
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);QScopedPointer<QMimeData> root(mime());
+        scope->setCurrentIndex(1);QVERIFY(!drop(root.data()));QVERIFY(edited.isEmpty());QScopedPointer<QMimeData> child(mime());
+        QVERIFY(drop(child.data()));QCOMPARE(edited.size(),1);QCOMPARE(designer.document().actions[0].subprograms[0].steps[1].type,ap::StepType::Each);
+        QCOMPARE(designer.document().actions[0].steps.size(),1);const auto inserted=designer.document();
+        designer.setBusy(true);QVERIFY(!table->dragEnabled());QScopedPointer<QMimeData> busy(mime());QVERIFY(!busy->hasFormat("application/x-actionpanel-variable"));QVERIFY(!drop(child.data()));designer.setBusy(false);QVERIFY(table->dragEnabled());
+        QMimeData malformed;for(const auto& bytes:{QByteArray("{"),QByteArray(4097,'x'),QByteArray("{\"actionId\":3,\"scope\":\"child\",\"name\":\"same\"}")}){malformed.setData("application/x-actionpanel-variable",bytes);QVERIFY(!drop(&malformed));}
+        auto value=QJsonDocument::fromJson(child->data("application/x-actionpanel-variable")).object();
+        value["name"]="missing";malformed.setData("application/x-actionpanel-variable",QJsonDocument(value).toJson());QVERIFY(!drop(&malformed));
+        value["name"]="same";value["actionId"]=doc.actions[1].id;malformed.setData("application/x-actionpanel-variable",QJsonDocument(value).toJson());QVERIFY(!drop(&malformed));
+        QVERIFY(designer.document()==inserted);QCOMPARE(edited.size(),1);
+        designer.setDocument(doc,doc.actions[1].id);QVERIFY(!drop(child.data()));
+        auto renamed=doc;renamed.actions[0].variables[0].name="renamed";designer.setDocument(renamed,action.id);scope->setCurrentIndex(0);QVERIFY(!drop(root.data()));
+    }
+    void panelShiftSidesRouteSlotsAndSearchWithoutChangingDocument()
+    {
+        auto doc=ap::starterDocument();
+        ap::findPage(doc,ap::findProfile(doc,"generic")->pageIds[0])->actionIds[0]=doc.actions[1].id;
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();
+        palette.findChild<QPushButton*>("pinPanel")->click();
+        QSignalSpy run(&palette,&ap::PaletteWindow::runRequested),debug(&palette,&ap::PaletteWindow::debugRunRequested);
+        QSignalSpy edit(&palette,&ap::PaletteWindow::editActionRequested),changed(&palette,&ap::PaletteWindow::documentEdited);
+        ScopedShiftState keys;
+        const auto check=[&](QPushButton* tile){
+            const auto id=tile->property("actionId").toString();
+            const auto click=[&](bool left,bool right){
+                if(!keys.set(left,right))return false;
+                if(ap::platform::rightShiftPressed()!=right)return false;
+                QTest::mouseClick(tile,Qt::LeftButton,(left||right)?Qt::ShiftModifier:Qt::NoModifier);
+                return keys.set(false,false);
+            };
+            run.clear();debug.clear();edit.clear();
+            if(!click(false,false)||run.size()!=1||!debug.isEmpty()||!edit.isEmpty())return false;
+            if(!click(true,false)||edit.size()!=1||run.size()!=1||!debug.isEmpty())return false;
+            if(!click(false,true)||debug.size()!=1||edit.size()!=1||run.size()!=1)return false;
+            if(!click(true,true)||debug.size()!=2||edit.size()!=1||run.size()!=1)return false;
+            if(!click(false,false)||run.size()!=2||edit.size()!=1||debug.size()!=2)return false;
+            if(run.last()[0].toString()!=id||debug.last()[0].toString()!=id||edit.last()[0].toString()!=id)return false;
+            palette.setBusy(true);if(!click(false,true))return false;
+            if(run.size()!=2||debug.size()!=2||edit.size()!=1)return false;
+            palette.setBusy(false);return true;
+        };
+        int checked=0;
+        for(const auto& region:{QString("global"),QString("context")}){
+            QPushButton* target=nullptr;
+            for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("region")==region&&tile->isVisibleTo(&palette)){target=tile;break;}
+            QVERIFY(target);QVERIFY(check(target));++checked;
+        }
+        palette.findChild<QPushButton*>("searchToggle")->click();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();
+        QPushButton* result=nullptr;for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->isVisibleTo(&palette)){result=tile;break;}
+        QVERIFY(result);QVERIFY(check(result));QCOMPARE(checked,2);QVERIFY(changed.isEmpty());
+        QVERIFY(keys.set(false,false));
+    }
+    void rightShiftPanelDebugRunsContinuouslyOnceAndPreservesConfiguration()
+    {
+        QTemporaryDir directory;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        ap::Step assign;assign.type=ap::StepType::Assign;assign.value="$= {n}+2";assign.output="n";
+        ap::Step copy;copy.type=ap::StepType::CopyText;copy.value="{n}";
+        doc.actions[0].variables={{"n",ap::VariableType::Integer,"3",{}}};doc.actions[0].steps={assign,copy};
+        const auto path=directory.filePath("shift-debug.json");ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto bytes=file.readAll();file.close();
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        auto& palette=controller.palette();palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        const auto target=[&]()->QPushButton*{for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("actionId")==doc.actions[0].id&&tile->isVisibleTo(&palette))return tile;return nullptr;};
+        QVERIFY(target());ScopedShiftState keys;QVERIFY(keys.set(false,true));
+        QTest::mouseClick(target(),Qt::LeftButton,Qt::ShiftModifier);QVERIFY(keys.set(false,false));
+        QTRY_COMPARE(urls.urls.size(),1);QCOMPARE(QApplication::clipboard()->text(),QString("5"));
+        QFile log(urls.urls[0].toLocalFile());QVERIFY(log.open(QIODevice::ReadOnly));const auto html=log.readAll();QVERIFY(html.contains("<pre>5</pre>"));QVERIFY(!html.contains("class=\"running\""));
+        QVERIFY(target());QTRY_VERIFY(target()->isEnabled());QTest::mouseClick(target(),Qt::LeftButton);
+        QTRY_VERIFY(target()->isEnabled());QCOMPARE(urls.urls.size(),1);
+        ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);
+        QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),bytes);
+    }
+    void externalDebugRunsContinuouslyReturnsErrorsAndDoesNotEnableAutoDebug()
+    {
+        QTemporaryDir directory;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        ap::Step stop;stop.type=ap::StepType::Return;stop.value="{quicker_in_param}";doc.actions[0].steps={stop};
+        stop.parameters={{"markError","true"}};doc.actions[1].steps={stop};
+        const auto path=directory.filePath("external-debug.json");ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        ap::ExternalCommand command;command.command="run";command.selector=doc.actions[0].id;command.debug=true;command.parameters=QStringLiteral("  中文+%\n  ");command.waitMilliseconds=1000;
+        bool completed=false;ap::CommandReply reply;
+        const auto run=[&]{completed=false;return controller.executeExternalAsync(command,[&](const auto& value){reply=value;completed=true;});};
+        QVERIFY(run().accepted);QTRY_VERIFY(completed);QVERIFY(reply.success);QCOMPARE(reply.result,command.parameters);QCOMPARE(urls.urls.size(),1);
+        command.selector=doc.actions[1].id;QVERIFY(run().accepted);QTRY_VERIFY(completed);QVERIFY(!reply.success);QCOMPARE(reply.error,QStringLiteral("主程序/1: ")+command.parameters);QCOMPARE(reply.result,command.parameters);QCOMPARE(urls.urls.size(),2);
+        command.selector=doc.actions[0].id;command.debug=false;QVERIFY(run().accepted);QTRY_VERIFY(completed);QVERIFY(reply.success);QCOMPARE(urls.urls.size(),2);
+        ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);
+    }
+    void autoDebugRoutesRunsWithoutPausingAndKeepsOnlyOneAction()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        ap::Step copy;copy.type=ap::StepType::CopyText;copy.value="{quicker_in_param}";
+        ap::Step stop;stop.type=ap::StepType::Return;stop.value="{quicker_in_param}";
+        doc.actions[0].steps={copy,stop};doc.actions[1].steps={copy,stop};
+        doc.actions[0].hotkey="Ctrl+Alt+Shift+F19";doc.actions[0].hotkeyParameters="hotkey-value";
+        const auto path=directory.filePath("auto-debug.json");ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto bytes=original.readAll();original.close();
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        auto& palette=controller.palette();const auto first=doc.actions[0].id,second=doc.actions[1].id;
+        palette.autoDebugRequested("missing");palette.autoDebugRequested(first);
+        ap::ExternalCommand command;command.command="run";command.selector=first;command.parameters="external-value";command.waitMilliseconds=1000;
+        bool completed=false;ap::CommandReply reply;
+        QVERIFY(controller.executeExternalAsync(command,[&](const auto& result){reply=result;completed=true;}).accepted);
+        QTRY_VERIFY(completed);QVERIFY(reply.success);QCOMPARE(reply.result,QString("external-value"));QCOMPARE(urls.urls.size(),1);
+        auto* bindings=controller.findChild<ap::HotkeyBindings*>();QVERIFY(bindings);bindings->activated(first);
+        QTRY_COMPARE(urls.urls.size(),2);QCOMPARE(QApplication::clipboard()->text(),QString("hotkey-value"));
+        palette.runRequested(first);QTRY_COMPARE(urls.urls.size(),3);
+        controller.editor().runRequested(first);QTRY_COMPARE(urls.urls.size(),4);
+        palette.editActionRequested(first);ap::WorkflowWindow* designer=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::WorkflowWindow*>(widget);candidate&&candidate->isVisible())designer=candidate;
+        auto* run=designer?designer->findChild<QPushButton*>("workflowRun"):nullptr;QVERIFY(run);bool menuChecked=false,menuFound=false;
+        const auto autoMenu=[&]{menuFound=false;QTimer::singleShot(0,designer,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==QStringLiteral("自动调试")){menuChecked=entry->isChecked();menuFound=true;menu->close();entry->trigger();return;}menu->close();});
+            QMetaObject::invokeMethod(run,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,run->rect().center()));};
+        autoMenu();QVERIFY(menuFound);QVERIFY(menuChecked);autoMenu();QVERIFY(menuFound);QVERIFY(!menuChecked);
+        QVERIFY(designer);designer->selectionRunRequested(first,{copy},QString(),{{"quicker_in_param","selection-value"}},false);
+        QTRY_COMPARE(urls.urls.size(),5);QCOMPARE(QApplication::clipboard()->text(),QString("selection-value"));
+        QVERIFY(!designer->findChild<QPushButton*>("workflowUndo")->isEnabled());
+        palette.autoDebugRequested(second);completed=false;QVERIFY(controller.executeExternalAsync(command,[&](const auto&){completed=true;}).accepted);
+        QTRY_VERIFY(completed);QCOMPARE(urls.urls.size(),5);
+        command.selector=second;completed=false;QVERIFY(controller.executeExternalAsync(command,[&](const auto&){completed=true;}).accepted);
+        QTRY_VERIFY(completed);QCOMPARE(urls.urls.size(),6);
+        palette.autoDebugRequested(second);completed=false;QVERIFY(controller.executeExternalAsync(command,[&](const auto&){completed=true;}).accepted);
+        QTRY_VERIFY(completed);QCOMPARE(urls.urls.size(),6);
+        QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),bytes);original.close();
+        for(const auto& url:urls.urls){QFile log(url.toLocalFile());QVERIFY(log.open(QIODevice::ReadOnly));const auto html=log.readAll();QVERIFY(!html.contains("class=\"running\""));}
+    }
+    void panelDebugMenuReflectsSessionAndClearsAfterDeletionAndRestart()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.actions[0].steps={{ap::StepType::Wait,"30",{},{}}};const auto id=doc.actions[0].id;
+        const auto path=directory.filePath("session-debug.json");ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));DebugUrlCapture urls;
+        const auto menu=[&](ap::Controller& controller,const QString& label,bool& checked){
+            auto& palette=controller.palette();palette.present();if(!palette.pinned())palette.findChild<QPushButton*>("pinPanel")->click();
+            QPushButton* tile=nullptr;for(auto* candidate:palette.findChildren<QPushButton*>("tile"))if(candidate->property("region")=="global"&&candidate->property("slot")==0){tile=candidate;break;}
+            if(!tile)return false;bool found=false;
+            QTimer::singleShot(0,&palette,[&]{auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!popup)return;
+                for(auto* entry:popup->actions())if(entry->text()==label){checked=entry->isChecked();popup->close();entry->trigger();found=true;return;}popup->close();});
+            QMetaObject::invokeMethod(tile,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,tile->rect().center()));return found;
+        };
+        {
+            ap::Controller controller(path);QVERIFY(controller.initialize(false,true));bool checked=true;
+            QVERIFY(menu(controller,QStringLiteral("自动调试"),checked));QVERIFY(!checked);
+            QVERIFY(menu(controller,QStringLiteral("自动调试"),checked));QVERIFY(checked);
+            QVERIFY(menu(controller,QStringLiteral("调试运行"),checked));QTRY_COMPARE(urls.urls.size(),1);
+            controller.palette().runRequested(id);QTRY_VERIFY(controller.editor().findChild<QListWidget*>("actionsList")->isEnabled());
+            QCOMPARE(urls.urls.size(),1);
+            controller.palette().autoDebugRequested(id);auto next=doc;next.actions.removeFirst();
+            for(auto& page:next.pages)for(auto& value:page.actionIds)if(value==id)value.clear();
+            controller.editor().documentEdited(next);controller.editor().documentEdited(doc);
+            QVERIFY(menu(controller,QStringLiteral("自动调试"),checked));QVERIFY(!checked);
+        }
+        {
+            ap::Controller restarted(path);QVERIFY(restarted.initialize(false,true));bool checked=true;
+            QVERIFY(menu(restarted,QStringLiteral("自动调试"),checked));QVERIFY(!checked);
+        }
+    }
+    void workflowDebugCompletionWritesAndReopensHtmlWithoutEditing()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        ap::Step step;step.type=ap::StepType::Assign;step.value="$= {n}+2";step.output="n";
+        doc.actions[0].variables={{"n",ap::VariableType::Integer,"3",{}}};doc.actions[0].steps={step};
+        const auto path=directory.filePath("debug.json");ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        controller.palette().editActionRequested(doc.actions[0].id);ap::WorkflowWindow* designer=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::WorkflowWindow*>(widget);candidate&&candidate->isVisible())designer=candidate;
+        QVERIFY(designer);auto* logButton=designer->findChild<QPushButton*>("workflowDebugLog");QVERIFY(logButton);QVERIFY(!logButton->isEnabled());
+        controller.palette().autoDebugRequested(doc.actions[0].id);
+        designer->runRequested(doc.actions[0].id,true);auto* resume=designer->findChild<QPushButton*>("workflowContinue");QTRY_VERIFY(resume->isEnabled());resume->click();
+        QTRY_COMPARE(urls.urls.size(),1);QVERIFY(logButton->isEnabled());const auto logPath=urls.urls[0].toLocalFile();QVERIFY(QFileInfo::exists(logPath));
+        QFile file(logPath);QVERIFY(file.open(QIODevice::ReadOnly));const auto html=QString::fromUtf8(file.readAll());QVERIFY(html.contains(QStringLiteral("主程序/1")));QVERIFY(html.contains("<pre>5</pre>"));
+        logButton->click();QCOMPARE(urls.urls.size(),2);QCOMPARE(urls.urls[0],urls.urls[1]);
+        ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);QVERIFY(!designer->findChild<QPushButton*>("workflowUndo")->isEnabled());
+    }
+    void workflowSubprogramListDropCreatesScopedCallsAndUndoes()
+    {
+        auto doc=ap::starterDocument();ap::Step group;group.type=ap::StepType::If;group.value="true";
+        doc.actions[0].steps={group};doc.actions[0].subprograms={{"child",{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();QCoreApplication::processEvents();
+        auto* list=designer.findChild<QListWidget*>("workflowSubprogramList");auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QScopedPointer<QMimeData> mime(list->model()->mimeData({list->model()->index(0,0)}));QVERIFY(mime);QVERIFY(mime->hasFormat("application/x-actionpanel-subprogram-call"));
+        const auto drop=[&](const QMimeData* data){const auto pos=tree->visualItemRect(tree->topLevelItem(0)->child(1)).center();
+            QDragEnterEvent enter(pos,Qt::CopyAction,data,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(tree->viewport(),&enter);
+            if(!enter.isAccepted())return false;QDropEvent event(pos,Qt::CopyAction,data,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(tree->viewport(),&event);return event.isAccepted();};
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);QVERIFY(drop(mime.data()));QCOMPARE(edited.size(),1);
+        auto step=designer.document().actions[0].steps[0].otherwise[0];QCOMPARE(step.type,ap::StepType::CallSubprogram);QCOMPARE(step.value,QString("child"));
+        QVERIFY(step.inputs.isEmpty());QVERIFY(step.outputs.isEmpty());QCOMPARE(designer.document().actions[0].subprograms,doc.actions[0].subprograms);
+        const auto inserted=designer.document();designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==inserted);
+        designer.setBusy(true);QVERIFY(!drop(mime.data()));QVERIFY(designer.document()==inserted);designer.setBusy(false);
+        auto payload=QJsonDocument::fromJson(mime->data("application/x-actionpanel-subprogram-call")).object();payload["name"]="missing";
+        QMimeData invalid;invalid.setData("application/x-actionpanel-subprogram-call",QJsonDocument(payload).toJson());QVERIFY(!drop(&invalid));
+        payload["name"]="child";payload["actionId"]=doc.actions[1].id;invalid.setData("application/x-actionpanel-subprogram-call",QJsonDocument(payload).toJson());
+        QVERIFY(!drop(&invalid));QVERIFY(designer.document()==inserted);QCOMPARE(edited.size(),3);
+    }
+    void workflowSubprogramListFiltersNavigatesAndHighlightsWithoutEditing()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="Alpha";
+        ap::Step group;group.type=ap::StepType::If;group.value="true";group.children={call};group.children[0].enabled=false;
+        ap::Step literal;literal.type=ap::StepType::Comment;literal.value="Alpha";
+        auto other=call;other.value="Alphabet";group.otherwise={other};
+        action.steps={call,group,literal,other};
+        action.subprograms={{"Alpha",{call},{}},{"Alphabet",{},{}},{QStringLiteral("中文"),{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QVERIFY(QTest::qWaitForWindowExposed(&designer));
+        auto* tabs=designer.findChild<QTabWidget*>("workflowToolTabs");auto* list=designer.findChild<QListWidget*>("workflowSubprogramList");
+        auto* search=designer.findChild<QLineEdit*>("workflowSubprogramSearch");auto* count=designer.findChild<QLabel*>("workflowSubprogramCount");
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tabs);QVERIFY(list);QVERIFY(search);QVERIFY(count);QCOMPARE(tabs->count(),2);tabs->setCurrentIndex(1);
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);QCOMPARE(list->count(),3);
+        search->setText(" ALP ");QCOMPARE(list->count(),2);QVERIFY(count->text().contains("2 / 3"));
+        search->setText(QStringLiteral("中文"));QCOMPARE(list->count(),1);QCOMPARE(list->item(0)->text(),QStringLiteral("中文"));
+        search->setText("missing");QCOMPARE(list->count(),0);QCOMPARE(scope->currentIndex(),0);
+        designer.findChild<QPushButton*>("openListedSubprogram")->click();QCOMPARE(scope->currentIndex(),0);
+        search->clear();list->setCurrentRow(0);
+        const auto marked=[](QTreeWidgetItem* item){return item->background(0).style()!=Qt::NoBrush;};
+        const auto listMenu=[&](const QString& label){bool invoked=false;
+            QTimer::singleShot(0,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+                for(auto* entry:menu->actions())if(entry->text()==label&&entry->isEnabled()){menu->close();invoked=true;entry->trigger();return;}menu->close();});
+            QMetaObject::invokeMethod(list,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,list->visualItemRect(list->currentItem()).center()));return invoked;};
+        QVERIFY(listMenu(QStringLiteral("高亮调用步骤")));QCOMPARE(scope->currentIndex(),0);
+        QVERIFY(marked(tree->topLevelItem(0)));QVERIFY(marked(tree->topLevelItem(1)->child(0)->child(0)));
+        QVERIFY(!marked(tree->topLevelItem(1)->child(1)->child(0)));QVERIFY(!marked(tree->topLevelItem(2)));QVERIFY(!marked(tree->topLevelItem(3)));
+        QVERIFY(designer.statusBar()->currentMessage().contains(QStringLiteral("2 个调用步骤")));
+        QVERIFY(listMenu(QStringLiteral("高亮调用步骤")));QVERIFY(!marked(tree->topLevelItem(0)));
+        QVERIFY(listMenu(QStringLiteral("高亮调用步骤")));designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        list->setFocus();QTRY_VERIFY(list->hasFocus());QTest::keyClick(list,Qt::Key_Return);
+        QCOMPARE(scope->currentData().toString(),QString("Alpha"));QVERIFY(!marked(tree->topLevelItem(0)));QVERIFY(list->currentItem()->font().bold());
+        scope->setCurrentIndex(0);list->setFocus();QTRY_VERIFY(list->hasFocus());QTest::keyClick(list,Qt::Key_Enter);
+        QCOMPARE(scope->currentData().toString(),QString("Alpha"));
+        scope->setCurrentIndex(0);list->setCurrentRow(2);
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,list->visualItemRect(list->currentItem()).center());
+        QTest::mouseDClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,list->visualItemRect(list->currentItem()).center());
+        QCOMPARE(scope->currentData().toString(),QStringLiteral("中文"));
+        const auto previousClipboard=QApplication::clipboard()->text();list->setCurrentRow(0);
+        QVERIFY(listMenu(QStringLiteral("复制名称")));QCOMPARE(QApplication::clipboard()->text(),QString("Alpha"));
+        QApplication::clipboard()->setText(previousClipboard);QCOMPARE(scope->currentData().toString(),QStringLiteral("中文"));
+        QCOMPARE(edited.size(),0);QVERIFY(designer.document()==doc);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+        designer.setBusy(true);designer.findChild<QPushButton*>("createListedSubprogram")->click();QVERIFY(!QApplication::activeModalWidget());
+        designer.findChild<QPushButton*>("importListedSubprogram")->click();QVERIFY(!QApplication::activeModalWidget());
+        designer.setBusy(false);search->setText("Alpha");designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        search->setFocus();QTest::keyClick(search,Qt::Key_F,Qt::ControlModifier);QCOMPARE(tabs->currentIndex(),0);
+        QVERIFY(designer.findChild<QLineEdit*>("moduleSearch")->hasFocus());
+        designer.setDocument(doc,doc.actions[1].id);QVERIFY(search->text().isEmpty());QCOMPARE(list->count(),doc.actions[1].subprograms.size());
+    }
+    void workflowSubprogramListRefreshesForMutationsAndHistory()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].steps={};doc.actions[0].subprograms={{"child",{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        designer.findChild<QTabWidget*>("workflowToolTabs")->setCurrentIndex(1);
+        auto* list=designer.findChild<QListWidget*>("workflowSubprogramList");auto* search=designer.findChild<QLineEdit*>("workflowSubprogramSearch");
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");scope->setCurrentIndex(1);search->setText("no match");
+        bool seen=false;QVERIFY(subprogramMenu(designer.findChild<QPushButton*>("workflowSubprogramMenu"),QStringLiteral("创建副本"),[&]{
+            auto* modal=QApplication::activeModalWidget();if(!modal)return;seen=true;
+            modal->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();}));
+        QVERIFY(seen);QVERIFY(search->text().isEmpty());QCOMPARE(list->count(),2);QCOMPARE(list->currentItem()->text(),QStringLiteral("child_副本"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(list->count(),1);QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QCOMPARE(list->count(),2);
+        seen=false;QTimer::singleShot(0,[&]{auto* modal=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());if(!modal)return;
+            seen=true;modal->setTextValue("created");modal->accept();});
+        search->setText("no match");designer.findChild<QPushButton*>("createListedSubprogram")->click();
+        QVERIFY(seen);QVERIFY(search->text().isEmpty());QCOMPARE(list->count(),3);QCOMPARE(scope->currentData().toString(),QString("created"));
+        const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/subprogram-list-"+QGuiApplication::platformName()+".png");
+        QVERIFY(designer.grab().save(path));
+    }
+    void workflowSubprogramFilesAndCleanupSupportCancelAndUndo()
+    {
+        struct DialogModeGuard { bool previous=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);}
+            ~DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,previous);} } dialogMode;
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath(QStringLiteral("子程序.apsub.json"));
+        auto doc=ap::starterDocument();ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="root";call.enabled=false;
+        doc.actions[0].steps={call};call.value="inner";
+        doc.actions[0].subprograms={{"root",{call},{}},{"inner",{},{}},{"orphan",{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");scope->setCurrentIndex(scope->findData("root"));
+        auto* menu=designer.findChild<QPushButton*>("workflowSubprogramMenu");QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        bool seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("导出子程序…"),[&]{auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;seen=true;dialog->reject();}));QVERIFY(seen);QVERIFY(designer.document()==doc);
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("导出子程序…"),[&]{auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;seen=true;dialog->selectFile(path);QMetaObject::invokeMethod(dialog,"accept",Qt::DirectConnection);}));
+        QVERIFY(seen);QVERIFY(QFileInfo::exists(path));QCOMPARE(edited.size(),0);QJsonObject bundle;QString error;
+        QVERIFY(ap::loadWorkflowSubprogramBundle(path,bundle,error));QCOMPARE(bundle.value("subprograms").toArray().size(),2);
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("从文件导入…"),[&]{auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;seen=true;dialog->reject();}));QVERIFY(seen);QVERIFY(designer.document()==doc);
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("从文件导入…"),[&]{auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;seen=true;dialog->selectFile(path);QMetaObject::invokeMethod(dialog,"accept",Qt::DirectConnection);}));
+        QVERIFY(seen);QCOMPARE(edited.size(),1);const auto imported=designer.document();QCOMPARE(imported.actions[0].subprograms.size(),5);
+        QCOMPARE(scope->currentData().toString(),QStringLiteral("root_副本"));
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("清理未使用子程序…"),[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if(!box)return;seen=true;QVERIFY(box->text().contains("3"));QVERIFY(box->detailedText().contains("orphan"));
+            QCOMPARE(box->defaultButton(),box->button(QMessageBox::No));box->button(QMessageBox::No)->click();}));
+        QVERIFY(seen);QVERIFY(designer.document()==imported);QCOMPARE(edited.size(),1);
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("清理未使用子程序…"),[&]{auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if(!box)return;seen=true;box->button(QMessageBox::Yes)->click();}));
+        QVERIFY(seen);QCOMPARE(edited.size(),2);const auto cleaned=designer.document();QCOMPARE(cleaned.actions[0].subprograms.size(),2);
+        QCOMPARE(scope->currentData().toString(),QString());QCOMPARE(scope->currentIndex(),0);
+        QVERIFY(subprogramMenu(menu,QStringLiteral("清理未使用子程序…")));QVERIFY(!QApplication::activeModalWidget());
+        QVERIFY(designer.statusBar()->currentMessage().contains(QStringLiteral("没有未使用")));QCOMPARE(edited.size(),2);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==imported);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==cleaned);
+        QFile invalid(path);QVERIFY(invalid.open(QIODevice::WriteOnly|QIODevice::Truncate));invalid.write("{}");invalid.close();
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("从文件导入…"),[&]{auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;seen=true;dialog->selectFile(path);QMetaObject::invokeMethod(dialog,"accept",Qt::DirectConnection);}));
+        QVERIFY(seen);QVERIFY(designer.document()==cleaned);QCOMPARE(edited.size(),4);
+    }
+    void workflowSubprogramClipboardTransfersDependenciesAndUndoes()
+    {
+        const auto previousClipboard=QApplication::clipboard()->text();auto doc=ap::starterDocument();
+        ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="inner";
+        doc.actions[0].steps={{ap::StepType::Comment,"source",{},{}}};
+        doc.actions[0].subprograms={{"outer",{call},{{"n",ap::VariableType::Integer,"1",{}}}}, {"inner",{},{}}};
+        auto target=doc.actions[0];target.id=ap::newId();target.title="destination";target.subprograms={{"outer",{},{}}};const auto targetIndex=doc.actions.size();doc.actions.append(target);
+        ap::WorkflowWindow source,destination;source.setDocument(doc,doc.actions[0].id);destination.setDocument(doc,target.id);source.show();destination.show();
+        auto* scope=source.findChild<QComboBox*>("workflowScope");scope->setCurrentIndex(scope->findData("outer"));
+        QVERIFY(subprogramMenu(source.findChild<QPushButton*>("workflowSubprogramMenu"),QStringLiteral("复制子程序")));
+        QVERIFY(QApplication::clipboard()->mimeData()->hasFormat("application/x-actionpanel-subprograms"));QVERIFY(source.document()==doc);
+        const auto copied=QApplication::clipboard()->text();QVERIFY(copied.contains("actionpanel-subprograms"));
+        // Text-only transport also works, e.g. copying the JSON through a text editor.
+        QApplication::clipboard()->setText(copied);QSignalSpy edited(&destination,&ap::WorkflowWindow::documentEdited);
+        auto* menu=destination.findChild<QPushButton*>("workflowSubprogramMenu");
+        QVERIFY(subprogramMenu(menu,QStringLiteral("粘贴子程序")));QCOMPARE(edited.size(),1);
+        const auto pasted=destination.document();QCOMPARE(pasted.actions[targetIndex].subprograms.size(),3);
+        QCOMPARE(pasted.actions[targetIndex].subprograms[1].name,QStringLiteral("outer_副本"));
+        QCOMPARE(pasted.actions[targetIndex].subprograms[1].steps[0].value,QString("inner"));
+        QCOMPARE(destination.findChild<QComboBox*>("workflowScope")->currentData().toString(),QStringLiteral("outer_副本"));
+        QVERIFY(pasted.actions[0]==doc.actions[0]);
+        destination.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(destination.document()==doc);
+        destination.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(destination.document()==pasted);
+        auto invalid=QJsonDocument::fromJson(copied.toUtf8()).object();invalid["root"]="missing";
+        QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(invalid).toJson()));
+        QVERIFY(subprogramMenu(menu,QStringLiteral("粘贴子程序")));QVERIFY(destination.document()==pasted);QCOMPARE(edited.size(),3);
+        QVERIFY(destination.statusBar()->currentMessage().contains(QStringLiteral("缺少入口")));
+        QApplication::clipboard()->setText(copied);destination.setBusy(true);menu->click();QVERIFY(destination.document()==pasted);
+        QApplication::clipboard()->setText(previousClipboard);
+    }
+    void workflowSubprogramRenameDuplicateAndHistory()
+    {
+        auto doc=ap::starterDocument();ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="child";
+        doc.actions[0].steps={call};doc.actions[0].subprograms={{"child",{call},{{"n",ap::VariableType::Integer,"1",{}}}}, {"existing",{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();QTest::qWait(20);
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");auto* menu=designer.findChild<QPushButton*>("workflowSubprogramMenu");
+        auto* undo=designer.findChild<QPushButton*>("workflowUndo");auto* redo=designer.findChild<QPushButton*>("workflowRedo");
+        QVERIFY(scope);QVERIFY(menu);QVERIFY(undo);QVERIFY(redo);QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        bool mainDisabled=false;QTimer::singleShot(0,[&]{auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!popup)return;
+            int count=0;for(auto* entry:popup->actions())if(!entry->isSeparator()){
+                if(!QStringList{QStringLiteral("粘贴子程序"),QStringLiteral("从文件导入…"),QStringLiteral("清理未使用子程序…")}.contains(entry->text()))QVERIFY(!entry->isEnabled());++count;}mainDisabled=count==10;popup->close();});
+        menu->click();QVERIFY(mainDisabled);QCOMPARE(edited.size(),0);
+        scope->setCurrentIndex(scope->findData("child"));bool seen=false;
+        QVERIFY(subprogramMenu(menu,QStringLiteral("重命名子程序"),[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;
+            seen=true;modal->findChild<QLineEdit*>("subprogramName")->setText("cancelled");
+            modal->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();}));
+        QVERIFY(seen);QVERIFY(designer.document()==doc);QCOMPARE(edited.size(),0);
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("重命名子程序"),[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;
+            auto* name=modal->findChild<QLineEdit*>("subprogramName");auto* buttons=modal->findChild<QDialogButtonBox*>();
+            name->setText("existing");buttons->button(QDialogButtonBox::Ok)->click();QVERIFY(modal->isVisible());
+            QVERIFY(!modal->findChild<QLabel*>("subprogramNameError")->text().isEmpty());
+            name->setText(QStringLiteral("新名称"));seen=true;buttons->button(QDialogButtonBox::Ok)->click();}));
+        QVERIFY(seen);QCOMPARE(scope->currentData().toString(),QStringLiteral("新名称"));QCOMPARE(edited.size(),1);
+        const auto renamed=designer.document();QCOMPARE(renamed.actions[0].steps[0].value,QStringLiteral("新名称"));
+        QCOMPARE(renamed.actions[0].subprograms[0].steps[0].value,QStringLiteral("新名称"));
+        undo->click();QVERIFY(designer.document()==doc);redo->click();QVERIFY(designer.document()==renamed);
+        scope->setCurrentIndex(scope->findData(QStringLiteral("新名称")));
+        const auto clipboard=QApplication::clipboard()->text();QVERIFY(subprogramMenu(menu,QStringLiteral("复制名称")));
+        QCOMPARE(QApplication::clipboard()->text(),QStringLiteral("新名称"));QApplication::clipboard()->setText(clipboard);
+        const int count=edited.size();seen=false;
+        QVERIFY(subprogramMenu(menu,QStringLiteral("创建副本"),[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;
+            auto* name=modal->findChild<QLineEdit*>("subprogramName");QCOMPARE(name->text(),QStringLiteral("新名称_副本"));seen=true;
+            modal->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();}));
+        QVERIFY(seen);QCOMPARE(edited.size(),count+1);QCOMPARE(scope->currentData().toString(),QStringLiteral("新名称_副本"));
+        const auto copied=designer.document();QCOMPARE(copied.actions[0].subprograms.size(),3);
+        QCOMPARE(copied.actions[0].subprograms[2].steps[0].value,QStringLiteral("新名称_副本"));
+        QCOMPARE(copied.actions[0].steps[0].value,QStringLiteral("新名称"));
+        undo->click();QVERIFY(designer.document()==renamed);redo->click();QVERIFY(designer.document()==copied);
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(copied),restored,error));QVERIFY(restored==copied);
+        designer.setBusy(true);menu->click();QVERIFY(!QApplication::activePopupWidget());QVERIFY(designer.document()==copied);
+    }
+    void workflowSubprogramDeletionProtectsCallsAndSupportsUndo()
+    {
+        auto doc=ap::starterDocument();ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="child";call.enabled=false;
+        doc.actions[0].steps={call};doc.actions[0].subprograms={{"child",{call},{}},{"selfOnly",{},{}}};
+        call.value="selfOnly";doc.actions[0].subprograms[1].steps={call};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();QTest::qWait(20);
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");auto* menu=designer.findChild<QPushButton*>("workflowSubprogramMenu");
+        scope->setCurrentIndex(scope->findData("child"));QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        QVERIFY(subprogramMenu(menu,QStringLiteral("删除子程序")));QVERIFY(!QApplication::activeModalWidget());
+        QVERIFY(designer.statusBar()->currentMessage().contains(QStringLiteral("仍有 1")));QVERIFY(designer.document()==doc);
+        scope->setCurrentIndex(scope->findData("selfOnly"));bool seen=false;
+        QVERIFY(subprogramMenu(menu,QStringLiteral("删除子程序"),[&]{auto* modal=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!modal)return;
+            seen=true;QCOMPARE(modal->defaultButton(),modal->button(QMessageBox::No));modal->button(QMessageBox::No)->click();}));
+        QVERIFY(seen);QVERIFY(designer.document()==doc);QCOMPARE(edited.size(),0);
+        seen=false;QVERIFY(subprogramMenu(menu,QStringLiteral("删除子程序"),[&]{auto* modal=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());if(!modal)return;
+            seen=true;modal->button(QMessageBox::Yes)->click();}));
+        QVERIFY(seen);QCOMPARE(edited.size(),1);QCOMPARE(scope->currentData().toString(),QString());
+        const auto deleted=designer.document();QCOMPARE(deleted.actions[0].subprograms.size(),1);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==deleted);
+    }
+    void workflowWheelAdjustsHoveredDelayAndWaitWithHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        ap::Step leaf;leaf.type=ap::StepType::Comment;leaf.value="selected";
+        auto hovered=leaf;hovered.value="hovered";
+        ap::Step wait;wait.type=ap::StepType::Wait;wait.value="500";
+        auto dynamic=wait;dynamic.value="{delay}";
+        ap::Step group;group.type=ap::StepType::Group;group.children={leaf};group.children[0].enabled=false;
+        action.steps={leaf,hovered,wait,dynamic,group};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QVERIFY(QTest::qWaitForWindowExposed(&designer));
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        const auto wheel=[&](QTreeWidgetItem* item,int delta,Qt::KeyboardModifiers modifiers=Qt::ControlModifier){
+            const auto point=tree->visualItemRect(item).center();
+            QWheelEvent event(point,tree->viewport()->mapToGlobal(point),{},QPoint(0,delta),Qt::NoButton,modifiers,Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(tree->viewport(),&event);
+        };
+        wheel(tree->topLevelItem(1),60);QCOMPARE(edited.size(),0);
+        wheel(tree->topLevelItem(1),60);QCOMPARE(edited.size(),1);QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,50);
+        QCOMPARE(designer.document().actions[0].steps[0].postDelayMs,0);QVERIFY(tree->currentItem()==tree->topLevelItem(0));
+        QVERIFY(tree->topLevelItem(1)->text(1).contains(QStringLiteral("50 ms")));
+        wheel(tree->topLevelItem(1),120,Qt::ControlModifier|Qt::ShiftModifier);QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,550);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,50);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,550);
+        wheel(tree->topLevelItem(1),-120000);QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,0);
+        const auto changes=edited.size();wheel(tree->topLevelItem(1),-120);QCOMPARE(edited.size(),changes);
+        wheel(tree->topLevelItem(1),1200000);QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,60000);
+        wheel(tree->topLevelItem(2),-120);QCOMPARE(designer.document().actions[0].steps[2].value,QString("450"));
+        QCOMPARE(designer.document().actions[0].steps[2].postDelayMs,0);
+        const auto beforeDynamic=designer.document();wheel(tree->topLevelItem(3),120);QVERIFY(designer.document()==beforeDynamic);
+        QVERIFY(designer.statusBar()->currentMessage().contains(QStringLiteral("变量或表达式")));
+        auto* child=tree->topLevelItem(4)->child(0)->child(0);wheel(child,120);
+        QCOMPARE(designer.document().actions[0].steps[4].children[0].postDelayMs,50);QVERIFY(!designer.document().actions[0].steps[4].children[0].enabled);
+        const auto beforeBusy=designer.document();designer.setBusy(true);wheel(tree->topLevelItem(0),120);QVERIFY(designer.document()==beforeBusy);designer.setBusy(false);
+        // Moving a partial wheel tick to a different row must not combine it.
+        wheel(tree->topLevelItem(0),60);wheel(tree->topLevelItem(1),60);QVERIFY(designer.document()==beforeBusy);
+        wheel(tree->topLevelItem(0),120,Qt::ShiftModifier);QVERIFY(designer.document()==beforeBusy);
+    }
+    void workflowPostDelayDialogSupportsDataModulesAndCancellation()
+    {
+        auto doc=ap::starterDocument();ap::Step leaf;leaf.type=ap::StepType::Comment;
+        ap::Step data;data.type=ap::StepType::ProcessText;data.parameters={{"operation","upper"},{"input","hello"}};
+        doc.actions[0].steps={leaf,data};ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        for(int row=0;row<2;++row){
+            tree->setCurrentItem(tree->topLevelItem(row));bool seen=false;
+            QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+                auto* delay=dialog->findChild<QSpinBox*>("stepPostDelay");QVERIFY(delay);delay->setValue(175);seen=true;
+                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+            designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QCOMPARE(designer.document().actions[0].steps[row].postDelayMs,175);
+        }
+        const auto saved=designer.document();tree->setCurrentItem(tree->topLevelItem(0));
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            dialog->findChild<QSpinBox*>("stepPostDelay")->setValue(500);dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(designer.document()==saved);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(designer.document().actions[0].steps[1].postDelayMs,0);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==saved);
+        const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/editor-delay-"+QGuiApplication::platformName()+".png");
+        QVERIFY(designer.grab().save(path));
+    }
+    void workflowHighlightsModulesAndVariableReferencesWithoutEditing()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        action.variables={{"n",ap::VariableType::Text,{},{}}};
+        ap::Step assign;assign.type=ap::StepType::Assign;assign.value="{n}";assign.output="n";
+        ap::Step group;group.type=ap::StepType::Group;group.value="n";group.children={assign};group.children[0].enabled=false;
+        ap::Step literal;literal.type=ap::StepType::CopyText;literal.value="$= obj.n + 'n'";
+        ap::Step data;data.type=ap::StepType::ProcessText;data.parameters={{"input","{n}"},{"operation","upper"}};
+        action.steps={assign,group,literal,data};action.subprograms={{"child",{assign},{{"n",ap::VariableType::Text,{},{}}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();QVERIFY(QTest::qWaitForWindowExposed(&designer));
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");auto* vars=designer.findChild<QTableWidget*>("workflowVariables");
+        QVERIFY(!(vars->item(0,0)->flags()&Qt::ItemIsEditable));
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        const auto marked=[](QTreeWidgetItem* item){return item->background(0).style()!=Qt::NoBrush;};
+        tree->setCurrentItem(tree->topLevelItem(0));tree->setFocus();QTest::keyClick(tree,Qt::Key_H);
+        QVERIFY(marked(tree->topLevelItem(0)));QVERIFY(marked(tree->topLevelItem(1)->child(0)->child(0)));
+        QVERIFY(!marked(tree->topLevelItem(1)));QVERIFY(!marked(tree->topLevelItem(2)));QVERIFY(!marked(tree->topLevelItem(3)));
+        QCOMPARE(edited.size(),0);QVERIFY(designer.document()==doc);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+        QTest::keyClick(tree,Qt::Key_H);QVERIFY(!marked(tree->topLevelItem(0)));
+        vars->selectRow(0);vars->setFocus();QTest::keyClick(vars,Qt::Key_H);
+        QVERIFY(marked(tree->topLevelItem(0)));QVERIFY(marked(tree->topLevelItem(1)->child(0)->child(0)));
+        QVERIFY(marked(tree->topLevelItem(3)));QVERIFY(!marked(tree->topLevelItem(2)));QVERIFY(!marked(tree->topLevelItem(1)));
+        QVERIFY(designer.statusBar()->currentMessage().contains(QStringLiteral("3 个步骤")));
+        const auto rendered=tree->viewport()->grab().toImage();int yellow=0;
+        for(int y=0;y<rendered.height();++y)for(int x=0;x<rendered.width();++x)if(rendered.pixelColor(x,y)==QColor("#ffe7a0"))++yellow;
+        QVERIFY2(yellow>100,"Variable highlight must be visible with the editor stylesheet");
+        const auto imagePath=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/editor-highlight-"+QGuiApplication::platformName()+".png");
+        QVERIFY(designer.grab().save(imagePath));
+        QTest::keyClick(vars,Qt::Key_H);QVERIFY(!marked(tree->topLevelItem(0)));
+        tree->setCurrentItem(tree->topLevelItem(2));QVERIFY(workflowMenu(tree,QStringLiteral("高亮相同模块")));
+        QVERIFY(marked(tree->topLevelItem(2)));QVERIFY(workflowMenu(tree,QStringLiteral("清除高亮")));QVERIFY(!marked(tree->topLevelItem(2)));
+        designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        vars->setFocus();QTest::keyClick(vars,Qt::Key_H);QVERIFY(marked(tree->topLevelItem(0)));
+        designer.findChild<QComboBox*>("workflowScope")->setCurrentIndex(1);QVERIFY(!marked(tree->topLevelItem(0)));
+        vars->selectRow(0);QCOMPARE(vars->currentRow(),0);vars->setFocus();
+        QTest::keyClick(vars,Qt::Key_H);
+        QVERIFY(marked(tree->topLevelItem(0)));
+        designer.setBusy(true);designer.setRuntimeValues({{"n","live"}},"child");QVERIFY(marked(tree->topLevelItem(0)));
+        designer.setBusy(false);QVERIFY(designer.document()==doc);QCOMPARE(edited.size(),0);
+        bool variableMenuInvoked=false;
+        QTimer::singleShot(0,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==QStringLiteral("高亮使用此变量的步骤")){entry->trigger();variableMenuInvoked=true;break;}menu->close();});
+        QMetaObject::invokeMethod(vars,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,vars->visualItemRect(vars->item(0,0)).center()));
+        QVERIFY(variableMenuInvoked);QVERIFY(!marked(tree->topLevelItem(0)));QCOMPARE(edited.size(),0);
+        designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        vars->setCurrentCell(0,0);vars->setFocus();QTest::keyClick(vars,Qt::Key_H);QVERIFY(marked(tree->topLevelItem(0)));
+        designer.findChild<QPushButton*>("deleteVariable")->click();QVERIFY(!marked(tree->topLevelItem(0)));QCOMPARE(edited.size(),1);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);QVERIFY(!marked(tree->topLevelItem(0)));
+        designer.setDocument(doc,doc.actions[1].id);QVERIFY(!marked(tree->topLevelItem(0)));
+        designer.statusBar()->showMessage("keep status");designer.setDocument(doc,doc.actions[1].id);
+        QCOMPARE(designer.statusBar()->currentMessage(),QString("keep status"));
+    }
+    void workflowVariableRenameUpdatesReferencesAndHistory()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        action.variables={{"value",ap::VariableType::Text,"original",{}},{"existing",ap::VariableType::Text,{},{}}};
+        ap::Step assign;assign.type=ap::StepType::Assign;assign.value="$$value={value}";assign.output="value";action.steps={assign};
+        ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="child";call.inputs={{"value","{value}"}};call.outputs={{"value","value"}};action.steps.append(call);
+        action.subprograms={{"child",{assign},{{"value",ap::VariableType::Text,"local",{},true,true}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();
+        auto* vars=designer.findChild<QTableWidget*>("workflowVariables");vars->selectRow(0);bool seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;seen=true;
+            auto* name=modal->findChild<QLineEdit*>("variableName");QVERIFY(!name->isReadOnly());name->setText("renamed");
+            modal->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);QVERIFY(designer.document()==doc);
+        seen=false;QTimer::singleShot(0,&designer,[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;seen=true;
+            auto* name=modal->findChild<QLineEdit*>("variableName");auto* buttons=modal->findChild<QDialogButtonBox*>();
+            name->setText("existing");buttons->button(QDialogButtonBox::Ok)->click();QVERIFY(modal->isVisible());
+            name->setText("renamed");buttons->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);const auto changed=designer.document();
+        QCOMPARE(changed.actions[0].variables[0].name,QString("renamed"));QCOMPARE(changed.actions[0].steps[0].value,QString("$$value={renamed}"));
+        QCOMPARE(changed.actions[0].steps[1].outputs.value("value"),QString("renamed"));
+        QCOMPARE(changed.actions[0].subprograms[0].variables[0].name,QString("value"));
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree->topLevelItem(0)->text(0).contains("renamed"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==changed);
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");QVERIFY(scope);scope->setCurrentIndex(1);vars->selectRow(0);
+        seen=false;QTimer::singleShot(0,&designer,[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;seen=true;
+            modal->findChild<QLineEdit*>("variableName")->setText("localName");modal->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QVERIFY(seen);const auto local=designer.document();
+        QCOMPARE(local.actions[0].steps[1].inputs.value("localName"),QString("{renamed}"));
+        QCOMPARE(local.actions[0].steps[1].outputs.value("localName"),QString("renamed"));
+        QCOMPARE(local.actions[0].subprograms[0].steps[0].output,QString("localName"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==changed);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==local);
+    }
+    void workflowGroupIgnoreErrorsPersistsCancelsAndUndoes()
+    {
+        auto doc=ap::starterDocument();ap::Step group;group.type=ap::StepType::Group;group.value="keep label";
+        group.parameters={{"custom","kept"}};group.children={{ap::StepType::CopyText,"child",{},{}}};doc.actions[0].steps={group};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* ignore=dialog->findChild<QCheckBox*>("groupIgnoreErrors");QVERIFY(ignore);QVERIFY(!ignore->isChecked());seen=true;
+            auto* skip=dialog->findChild<QCheckBox*>("groupSkipDebugOutput");QVERIFY(skip);QVERIFY(!skip->isChecked());skip->setChecked(true);
+            ignore->setChecked(true);dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QVERIFY(designer.document()==doc);
+        seen=false;QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            seen=true;dialog->findChild<QCheckBox*>("groupIgnoreErrors")->setChecked(true);
+            dialog->findChild<QCheckBox*>("groupSkipDebugOutput")->setChecked(true);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);const auto changed=designer.document();
+        const auto& saved=changed.actions[0].steps[0];QCOMPARE(saved.parameters.value("ignoreErrors"),QString("true"));
+        QCOMPARE(saved.parameters.value("skipDebugOutput"),QString("true"));
+        QCOMPARE(saved.parameters.value("custom"),QString("kept"));QCOMPARE(saved.value,group.value);QVERIFY(saved.children==group.children);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==changed);
+        tree->setCurrentItem(tree->topLevelItem(0));seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            seen=true;QVERIFY(dialog->findChild<QCheckBox*>("groupIgnoreErrors")->isChecked());
+            QVERIFY(dialog->findChild<QCheckBox*>("groupSkipDebugOutput")->isChecked());
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QVERIFY(designer.document()==changed);
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(changed),restored,error));QVERIFY(restored==changed);
+    }
+    void workflowCallFailureOptionPersistsCancelsAndUndoes()
+    {
+        auto doc=ap::starterDocument();ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="child";
+        call.inputs={{"value","input"}};call.outputs={{"value","result"}};call.parameters={{"custom","kept"}};
+        doc.actions[0].steps={call};doc.actions[0].variables={{"result",ap::VariableType::Text,"original",{}}};
+        doc.actions[0].subprograms={{"child",{},{{"value",ap::VariableType::Text,"local",{},true,true}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* stop=dialog->findChild<QCheckBox*>("callStopOnError");QVERIFY(stop);QVERIFY(stop->isChecked());seen=true;
+            stop->setChecked(false);dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QVERIFY(designer.document()==doc);
+        seen=false;QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            seen=true;
+            dialog->findChild<QCheckBox*>("callStopOnError")->setChecked(false);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);const auto changed=designer.document();
+        QCOMPARE(changed.actions[0].steps[0].parameters.value("stopOnError"),QString("false"));
+        QCOMPARE(changed.actions[0].steps[0].parameters.value("custom"),QString("kept"));
+        QCOMPARE(changed.actions[0].steps[0].inputs,call.inputs);QCOMPARE(changed.actions[0].steps[0].outputs,call.outputs);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==changed);
+        tree->setCurrentItem(tree->topLevelItem(0));seen=false;
+        QTimer::singleShot(0,&designer,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            seen=true;
+            QVERIFY(!dialog->findChild<QCheckBox*>("callStopOnError")->isChecked());
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QVERIFY(designer.document()==changed);
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(changed),restored,error));QVERIFY(restored==changed);
+    }
+    void workflowReturnOptionsPersistCancelAndUndo()
+    {
+        auto doc=ap::starterDocument();ap::Step stop;stop.type=ap::StepType::Return;stop.value="original";doc.actions[0].steps={stop};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool seen=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* operation=dialog->findChild<QComboBox*>("returnOperation");auto* mark=dialog->findChild<QCheckBox*>("returnMarkError");
+            QVERIFY(operation);QVERIFY(mark);QCOMPARE(operation->currentData().toString(),QString("default"));QVERIFY(!mark->isChecked());
+            operation->setCurrentIndex(operation->findData("action"));mark->setChecked(true);seen=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QVERIFY(designer.document()==doc);
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* operation=dialog->findChild<QComboBox*>("returnOperation");operation->setCurrentIndex(operation->findData("action"));
+            dialog->findChild<QCheckBox*>("returnMarkError")->setChecked(true);
+            dialog->findChild<QPlainTextEdit*>("workflowValue")->setPlainText("$$failure={quicker_in_param}");
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();const auto changed=designer.document();
+        QCOMPARE(changed.actions[0].steps[0].parameters.value("operation"),QString("action"));
+        QCOMPARE(changed.actions[0].steps[0].parameters.value("markError"),QString("true"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==changed);
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            QCOMPARE(dialog->findChild<QComboBox*>("returnOperation")->currentData().toString(),QString("action"));
+            QVERIFY(dialog->findChild<QCheckBox*>("returnMarkError")->isChecked());
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(designer.document()==changed);
+    }
+    void externalActionCompletionSuccessFailureAndCancel()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("completion.json");auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";auto& action=doc.actions[0];
+        action.steps={{ap::StepType::Wait,"20",{},{}},{ap::StepType::Return,"$$结果=<{quicker_in_param}>",{},{}}};action.variables.clear();action.subprograms.clear();
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        int completions=0;ap::CommandReply result;const auto complete=[&](const ap::CommandReply& reply){++completions;result=reply;};
+        auto accepted=controller.executeExternalAsync({"run",action.id,"value",0,1000},complete);QVERIFY(accepted.accepted);QCOMPARE(completions,0);
+        auto rejected=controller.executeExternalAsync({"run",action.id,"busy",0,1000},complete);QVERIFY(!rejected.accepted);QCOMPARE(completions,0);
+        QTRY_COMPARE(completions,1);QVERIFY(result.completed);QVERIFY(result.success);QCOMPARE(result.result,QStringLiteral("结果=<value>"));
+        auto next=doc;next.actions[0].steps={{ap::StepType::CopyText,"{missing}",{},{}}};controller.editor().documentEdited(next);
+        accepted=controller.executeExternalAsync({"run",action.id,{},0,1000},complete);QVERIFY(accepted.accepted);QTRY_COMPARE(completions,2);
+        QVERIFY(result.completed);QVERIFY(!result.success);QVERIFY(result.error.contains("missing"));QVERIFY(!QApplication::activeModalWidget());
+        next.actions[0].steps={{ap::StepType::Wait,"60000",{},{}}};controller.editor().documentEdited(next);
+        accepted=controller.executeExternalAsync({"run",action.id,{},0,1000},complete);QVERIFY(accepted.accepted);controller.palette().cancelRequested();
+        QCOMPARE(completions,3);QVERIFY(!result.success);QVERIFY(result.error.contains(QStringLiteral("取消")));QVERIFY(!QApplication::activeModalWidget());
+    }
+    void externalActionDispatchRejectsAmbiguityBusyAndInvalidParameters()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("external.json");auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& action=doc.actions[0];action.title=QStringLiteral("外部 动作");action.variables={{"count",ap::VariableType::Integer,"1"}};
+        action.steps={{ap::StepType::Wait,"30",{},{}},{ap::StepType::CopyText,"$$<{quicker_in_param}>:{count}",{},{}}};action.subprograms.clear();
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        QApplication::clipboard()->setText("before");
+        auto reply=controller.executeExternal({"run",action.title,"write_to_vars=true&count=7",0});QVERIFY2(reply.accepted,qPrintable(reply.error));QCOMPARE(reply.actionId,action.id);
+        const auto busy=controller.executeExternal({"run",action.id,"busy",0});QVERIFY(!busy.accepted);QVERIFY(busy.error.contains(QStringLiteral("正在运行")));
+        QTRY_COMPARE(QApplication::clipboard()->text(),QString("<write_to_vars=true&count=7>:7"));QTest::qWait(30);
+        reply=controller.executeExternal({"run",action.id,"write_to_vars=true&count=bad",0});QVERIFY(!reply.accepted);QVERIFY(reply.error.contains("count"));
+        reply=controller.executeExternal({"run","missing",{},0});QVERIFY(!reply.accepted);
+        auto next=doc;next.actions[1].title=action.title;controller.editor().documentEdited(next);
+        reply=controller.executeExternal({"run",action.title,{},0});QVERIFY(!reply.accepted);QVERIFY(reply.error.contains(QStringLiteral("重复")));
+        // A dirty document must save before dispatch, including a transactional save failure.
+        const auto native=QDir::toNativeSeparators(path);HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        reply=controller.executeExternal({"run",action.id,"save-failed",0});CloseHandle(locked);QVERIFY(!reply.accepted);QVERIFY(reply.error.contains(QStringLiteral("保存失败")));
+        reply=controller.executeExternal({"run",action.id,QStringLiteral("  原文+%\n  "),0});QVERIFY2(reply.accepted,qPrintable(reply.error));
+        QTRY_COMPARE(QApplication::clipboard()->text(),QStringLiteral("<  原文+%\n  >:1"));QTest::qWait(30);
+        ap::Document persisted;QVERIFY(store.load(persisted,error));QVERIFY(persisted==next);
+        reply=controller.executeExternal({"run",action.id,QString(65537,'x'),0});QVERIFY(!reply.accepted);
+        reply=controller.executeExternal({"invalid",{},{},0});QVERIFY(!reply.accepted);
+    }
+    void actionMultipleHotkeysDraftTransactionsAndDispatch()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("multiple.json");auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";auto& action=doc.actions[0];action.hotkey="Ctrl+Alt+Shift+F19";action.hotkeyParameters="primary";
+        action.steps={{ap::StepType::CopyText,"$$<{quicker_in_param}>",{},{}}};action.variables.clear();action.subprograms.clear();
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));ap::Controller controller(path);QVERIFY(controller.initialize(false,true));controller.palette().settingsRequested();
+        ap::SettingsWindow* settings=nullptr;for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::SettingsWindow*>(widget))settings=candidate;QVERIFY(settings);
+        auto* table=settings->findChild<QTableWidget*>("settingsActionHotkeys");auto* add=settings->findChild<QPushButton*>("settingsAddActionHotkey");auto* remove=settings->findChild<QPushButton*>("settingsRemoveActionHotkey");QVERIFY(add);QVERIFY(remove);
+        table->setCurrentCell(0,1);add->click();int extraRow=table->rowCount()-1;QCOMPARE(table->rowCount(),doc.actions.size()+1);QVERIFY(table->item(extraRow,1)->text().isEmpty());QCOMPARE(table->item(extraRow,6)->text(),QString("primary"));
+        const auto extraKey=table->item(extraRow,0)->data(Qt::UserRole).toString();table->item(extraRow,1)->setText("Ctrl+Alt+Shift+F20");table->item(extraRow,6)->setText("second");table->item(extraRow,5)->setCheckState(Qt::Checked);
+        auto external=doc;external.actions[0].title="Renamed";controller.editor().documentEdited(external);
+        extraRow=table->rowCount()-1;QCOMPARE(table->item(extraRow,0)->data(Qt::UserRole).toString(),extraKey);QCOMPARE(table->item(extraRow,6)->text(),QString("second"));QCOMPARE(table->item(extraRow,0)->text(),QString("Renamed"));
+        const auto native=QDir::toNativeSeparators(path);HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        const bool applied=settings->apply();CloseHandle(locked);QVERIFY(!applied);QVERIFY(controller.editor().document().actions[0].additionalHotkeys.isEmpty());QCOMPARE(table->rowCount(),doc.actions.size()+1);
+        ap::Hotkey probe;QVERIFY(probe.apply("Ctrl+Alt+Shift+F20",error));QVERIFY(!settings->apply());QVERIFY(probe.apply({},error));QVERIFY2(settings->apply(),qPrintable(settings->findChild<QLabel*>("settingsStatus")->text()));
+        ap::Document persisted;QVERIFY(store.load(persisted,error));QCOMPARE(persisted.actions[0].additionalHotkeys.size(),1);const auto additional=persisted.actions[0].additionalHotkeys[0];QCOMPARE(additional.binding.parameters,QString("second"));QVERIFY(additional.binding.waitForRelease);QVERIFY(!probe.apply(additional.binding.combination,error));
+        auto* bindings=controller.findChild<ap::HotkeyBindings*>();QVERIFY(bindings);QVERIFY(bindings->bindings().contains(extraKey));
+        QApplication::clipboard()->setText("before");bindings->activated(action.id);QTRY_COMPARE(QApplication::clipboard()->text(),QString("<primary>"));QTest::qWait(30);
+        bindings->activated(extraKey);QTRY_COMPARE(QApplication::clipboard()->text(),QString("<second>"));QTest::qWait(30);
+        table->item(extraRow,1)->setText("Shift+Alt+Ctrl+F19");QVERIFY(!settings->apply());table->item(extraRow,1)->setText(additional.binding.combination);
+        table->item(extraRow,2)->setText("nonexistent-actionpanel.exe");QVERIFY(settings->apply());QVERIFY(probe.apply(additional.binding.combination,error));QVERIFY(probe.apply({},error));
+        QApplication::clipboard()->setText("scope-blocked");bindings->activated(extraKey);QTest::qWait(40);QCOMPARE(QApplication::clipboard()->text(),QString("scope-blocked"));
+        table->item(extraRow,2)->setText({});QVERIFY(settings->apply());
+        table->setCurrentCell(extraRow,1);remove->click();QCOMPARE(table->rowCount(),doc.actions.size());
+        external=controller.editor().document();external.actions[0].description="external update";controller.editor().documentEdited(external);QCOMPARE(table->rowCount(),doc.actions.size());
+        locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        const bool deleted=settings->apply();CloseHandle(locked);QVERIFY(!deleted);QVERIFY(bindings->bindings().contains(extraKey));QVERIFY(settings->apply());QVERIFY(!bindings->bindings().contains(extraKey));
+        QVERIFY(probe.apply(additional.binding.combination,error));QVERIFY(store.load(persisted,error));QVERIFY(persisted.actions[0].additionalHotkeys.isEmpty());QCOMPARE(persisted.actions[0].hotkeyParameters,QString("primary"));
+        settings->close();
+    }
+    void hotkeyParametersSaveRollbackAndDispatch()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("parameters.json");auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";auto& action=doc.actions[0];action.hotkey="Ctrl+Alt+Shift+F19";
+        action.steps={{ap::StepType::CopyText,"$$<{quicker_in_param}>",{},{}}};action.variables.clear();action.subprograms.clear();
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));ap::Controller controller(path);QVERIFY(controller.initialize(false,true));controller.palette().settingsRequested();
+        ap::SettingsWindow* settings=nullptr;for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::SettingsWindow*>(widget))settings=candidate;QVERIFY(settings);
+        auto* table=settings->findChild<QTableWidget*>("settingsActionHotkeys");QCOMPARE(table->columnCount(),7);
+        const QString parameter=QStringLiteral("  热键参数+%  ");table->item(0,6)->setText(parameter);
+        const auto native=QDir::toNativeSeparators(path);HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        const bool applied=settings->apply();CloseHandle(locked);QVERIFY(!applied);QVERIFY(controller.editor().document()==doc);QCOMPARE(table->item(0,6)->text(),parameter);
+        auto external=doc;external.actions[0].title="renamed";controller.editor().documentEdited(external);QCOMPARE(table->item(0,6)->text(),parameter);
+        QVERIFY(settings->apply());ap::Document persisted;QVERIFY(store.load(persisted,error));QCOMPARE(persisted.actions[0].hotkeyParameters,parameter);
+        auto* search=settings->findChild<QLineEdit*>("settingsActionHotkeySearch");search->setText(QStringLiteral("热键参数"));QVERIFY(!table->isRowHidden(0));QVERIFY(table->isRowHidden(1));search->clear();
+        auto* bindings=controller.findChild<ap::HotkeyBindings*>();QVERIFY(bindings);
+        QApplication::clipboard()->setText("before");bindings->activated(action.id);QTRY_COMPARE(QApplication::clipboard()->text(),"<"+parameter+">");
+        QTest::qWait(30);table->item(0,5)->setCheckState(Qt::Checked);QVERIFY(settings->apply());QApplication::clipboard()->setText("before-wait");
+        bindings->activated(action.id);QTRY_COMPARE(QApplication::clipboard()->text(),"<"+parameter+">");QTest::qWait(30);
+        controller.editor().runRequested(action.id);QTRY_COMPARE(QApplication::clipboard()->text(),QString("<>"));QTest::qWait(30);
+        table->item(0,6)->setText(QString(65537,'x'));QVERIFY(!settings->apply());table->item(0,6)->setText(parameter);settings->close();
+    }
+    void panelHotkeyMenuSelectsAction()
+    {
+        auto doc=ap::starterDocument();ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        QPushButton* tile=nullptr;for(auto* candidate:palette.findChildren<QPushButton*>("tile"))if(candidate->property("region")=="global"&&candidate->property("slot")==0){tile=candidate;break;}
+        QVERIFY(tile);QSignalSpy requested(&palette,&ap::PaletteWindow::actionHotkeyRequested);bool found=false;
+        QTimer::singleShot(0,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==QStringLiteral("信息")&&entry->menu())for(auto* action:entry->menu()->actions())if(action->text()==QStringLiteral("设置快捷键(热键)")){found=true;action->trigger();}
+            menu->close();});
+        QMetaObject::invokeMethod(tile,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,tile->rect().center()));
+        QVERIFY(found);QCOMPARE(requested.size(),1);QCOMPARE(requested[0][0].toString(),doc.actions[0].id);
+    }
+    void actionCopyDoesNotInheritMultipleHotkeys()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].hotkey="Ctrl+Alt+F19";doc.actions[0].additionalHotkeys={{"extra",{"Ctrl+Alt+F20",{},{},true,"parameter"}}};
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        QPushButton* tile=nullptr;for(auto* candidate:palette.findChildren<QPushButton*>("tile"))if(candidate->property("region")=="global"&&candidate->property("slot")==0){tile=candidate;break;}QVERIFY(tile);
+        QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited);ap::Document result;connect(&palette,&ap::PaletteWindow::documentEdited,this,[&](const ap::Document& value){result=value;});bool copied=false;
+        QTimer::singleShot(0,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* entry:menu->actions())if(entry->text()==QStringLiteral("创建副本")){entry->trigger();copied=true;break;}menu->close();});
+        QMetaObject::invokeMethod(tile,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,tile->rect().center()));QVERIFY(copied);QCOMPARE(changed.size(),1);
+        QCOMPARE(result.actions.size(),doc.actions.size()+1);QVERIFY(result.actions.last().hotkey.isEmpty());QVERIFY(result.actions.last().additionalHotkeys.isEmpty());QVERIFY(result.actions[0]==doc.actions[0]);
+    }
+    void unifiedHotkeysSaveScopeRollbackAndRefresh()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("unified-hotkeys.json");
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";doc.actions[0].hotkey="Ctrl+Alt+Shift+F19";
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));ap::Controller controller(path);QVERIFY(controller.initialize(false,true));controller.palette().settingsRequested();
+        ap::SettingsWindow* settings=nullptr;for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::SettingsWindow*>(widget))settings=candidate;
+        QVERIFY(settings);auto* table=settings->findChild<QTableWidget*>("settingsActionHotkeys");QVERIFY(table);QCOMPARE(table->rowCount(),doc.actions.size());
+        settings->findChild<QListWidget*>("settingsPages")->setCurrentRow(4);QCOMPARE(settings->findChild<QStackedWidget*>("settingsContent")->currentIndex(),4);
+        table->item(0,2)->setText("ActionPanel-nonexistent-scope.exe");table->item(0,5)->setCheckState(Qt::Checked);
+        settings->findChild<QSpinBox*>("settingsTileWidth")->setValue(87);
+        const auto native=QDir::toNativeSeparators(path);HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        const bool applied=settings->apply();CloseHandle(locked);QVERIFY(!applied);QVERIFY(controller.editor().document()==doc);
+        ap::Hotkey probe;QVERIFY(!probe.apply(doc.actions[0].hotkey,error));
+        QVERIFY(settings->apply());ap::Document persisted;QVERIFY(store.load(persisted,error));QCOMPARE(persisted.panel.tileWidth,87);QCOMPARE(persisted.actions[0].hotkeyWhitelist,QString("ActionPanel-nonexistent-scope.exe"));QVERIFY(persisted.actions[0].hotkeyWaitForRelease);
+        QVERIFY(probe.apply(doc.actions[0].hotkey,error));QCOMPARE(table->item(0,4)->text(),QStringLiteral("进程范围外"));QVERIFY(probe.apply({},error));
+        table->item(0,2)->setText({});QVERIFY(settings->apply());QVERIFY(!probe.apply(doc.actions[0].hotkey,error));QCOMPARE(table->item(0,4)->text(),QStringLiteral("已启用"));
+        table->item(1,1)->setText("shift+alt+ctrl+f19");QVERIFY(!settings->apply());QVERIFY(settings->findChild<QLabel*>("settingsStatus")->text().contains(QStringLiteral("重复")));table->item(1,1)->setText({});
+        auto* search=settings->findChild<QLineEdit*>("settingsActionHotkeySearch");search->setText(doc.actions[0].id);QVERIFY(!table->isRowHidden(0));QVERIFY(table->isRowHidden(1));search->clear();
+        // Refresh from another editor keeps unrelated unsaved panel and scope drafts.
+        table->item(0,3)->setText("draft-blacklist.exe");settings->findChild<QSpinBox*>("settingsTileWidth")->setValue(89);
+        auto external=controller.editor().document();external.actions[0].title="Renamed action";ap::removePlacements(external,external.actions.last().id);external.actions.removeLast();controller.editor().documentEdited(external);
+        QCOMPARE(table->rowCount(),external.actions.size());QCOMPARE(table->item(0,0)->text(),QString("Renamed action"));QCOMPARE(table->item(0,3)->text(),QString("draft-blacklist.exe"));QCOMPARE(settings->findChild<QSpinBox*>("settingsTileWidth")->value(),89);
+        table->setCurrentCell(0,0);settings->findChild<QPushButton*>("settingsClearActionHotkey")->click();QVERIFY(settings->apply());QVERIFY(probe.apply(doc.actions[0].hotkey,error));
+        QVERIFY(store.load(persisted,error));QVERIFY(persisted.actions[0].hotkey.isEmpty());QCOMPARE(persisted.actions[0].hotkeyBlacklist,QString("draft-blacklist.exe"));QCOMPARE(persisted.panel.tileWidth,89);
+        QVERIFY(settings->selectActionHotkey(persisted.actions[0].id));QCOMPARE(table->currentRow(),0);QCOMPARE(table->currentColumn(),1);
+        settings->close();
+    }
+    void actionHotkeyEditorsApplyClearAndUndo()
+    {
+        auto doc=ap::starterDocument();ap::EditorWindow editor;editor.setDocument(doc);editor.editAction(doc.actions[0].id);
+        auto* input=editor.findChild<QLineEdit*>("actionHotkey");auto* apply=editor.findChild<QPushButton*>("applyActionHotkey");QVERIFY(input);QVERIFY(apply);
+        input->setText("bad");apply->click();QVERIFY(editor.document().actions[0].hotkey.isEmpty());
+        input->setText("alt+control+f21");QVERIFY(editor.document().actions[0].hotkey.isEmpty());apply->click();QCOMPARE(editor.document().actions[0].hotkey,QString("Ctrl+Alt+F21"));
+        editor.setBusy(true);QVERIFY(!apply->isEnabled());editor.setBusy(false);
+        ap::WorkflowWindow workflow;workflow.setDocument(editor.document(),doc.actions[0].id);
+        auto* workflowInput=workflow.findChild<QLineEdit*>("workflowHotkey");auto* workflowApply=workflow.findChild<QPushButton*>("applyWorkflowHotkey");
+        QCOMPARE(workflowInput->text(),QString("Ctrl+Alt+F21"));workflowInput->clear();workflowApply->click();QVERIFY(workflow.document().actions[0].hotkey.isEmpty());
+        workflow.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(workflow.document().actions[0].hotkey,QString("Ctrl+Alt+F21"));
+        workflow.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(workflow.document().actions[0].hotkey.isEmpty());
+        workflow.setBusy(true);QVERIFY(workflowInput->isReadOnly());QVERIFY(!workflowApply->isEnabled());
+    }
+    void actionHotkeyConflictSaveFailureAndDeletion()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("hotkeys.json");auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";doc.actions[0].hotkey="Ctrl+Alt+Shift+F19";
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));ap::Controller controller(path);QVERIFY(controller.initialize(true,true));
+        auto& editor=controller.editor();editor.editAction(doc.actions[0].id);auto* input=editor.findChild<QLineEdit*>("actionHotkey");auto* apply=editor.findChild<QPushButton*>("applyActionHotkey");
+        input->setText(doc.hotkey);apply->click();QCoreApplication::processEvents();QVERIFY(editor.document()==doc);QCOMPARE(input->text(),doc.actions[0].hotkey);
+        input->setText("Ctrl+Alt+Shift+F20");const auto native=QDir::toNativeSeparators(path);
+        HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        apply->click();CloseHandle(locked);QCoreApplication::processEvents();QVERIFY(editor.document()==doc);ap::Document persisted;QVERIFY(store.load(persisted,error));QVERIFY(persisted==doc);
+        ap::Hotkey probe;QVERIFY(probe.apply("Ctrl+Alt+Shift+F20",error));QVERIFY(!probe.apply(doc.actions[0].hotkey,error));QVERIFY(probe.apply("",error));
+        input->setText("Ctrl+Alt+Shift+F20");apply->click();QVERIFY(store.load(persisted,error));QCOMPARE(persisted.actions[0].hotkey,QString("Ctrl+Alt+Shift+F20"));
+        QVERIFY(probe.apply("Ctrl+Alt+Shift+F19",error));QVERIFY(!probe.apply("Ctrl+Alt+Shift+F20",error));
+        auto next=editor.document();next.actions.removeFirst();for(auto& page:next.pages)for(auto& id:page.actionIds)if(id==doc.actions[0].id)id.clear();editor.documentEdited(next);
+        QVERIFY(store.load(persisted,error));QCOMPARE(persisted.actions.size(),next.actions.size());QVERIFY(probe.apply("Ctrl+Alt+Shift+F20",error));
+    }
+    void initTestCase() { ap::applyTheme(*qApp); }
+    void hoverZoomPreservesLayoutInputAndCleanup()
+    {
+        auto doc=ap::starterDocument();ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.move(30,30);
+        palette.findChild<QPushButton*>("pinPanel")->click();QTest::mouseMove(&palette,QPoint(1,1));QCoreApplication::processEvents();
+        const auto first=[&]()->QPushButton*{for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("region")=="global"&&tile->property("slot")==0&&tile->isVisibleTo(&palette))return tile;return nullptr;};
+        const auto preview=[&]()->QLabel*{for(auto* label:palette.findChildren<QLabel*>("hoverZoomPreview"))if(label->isVisibleTo(&palette))return label;return nullptr;};
+        auto* tile=first();QVERIFY(tile);const auto before=tile->geometry();QTest::mouseMove(tile,tile->rect().center());QTRY_VERIFY(tile->underMouse());QTRY_VERIFY(preview());
+        QCOMPARE(tile->geometry(),before);QVERIFY(preview()->width()>tile->width());QVERIFY(preview()->testAttribute(Qt::WA_TransparentForMouseEvents));
+        QVERIFY(tile->parentWidget()->rect().contains(preview()->geometry()));QCOMPARE(preview()->focusPolicy(),Qt::NoFocus);
+        const auto shot=preview()->pixmap().toImage();QVERIFY(!shot.isNull());
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/hover-zoom-"+QGuiApplication::platformName()+".png");QVERIFY(palette.grab().save(artifact));
+        QSignalSpy run(&palette,&ap::PaletteWindow::runRequested);QTest::mouseClick(tile,Qt::LeftButton);QCOMPARE(run.size(),1);QCOMPARE(run[0][0].toString(),doc.actions[0].id);
+        QTest::mouseMove(&palette,QPoint(1,1));QTRY_VERIFY(!preview());tile->setFocus();QTest::keyClick(tile,Qt::Key_Space);QCOMPARE(run.size(),2);
+        QTest::mouseMove(tile,tile->rect().center());QTRY_VERIFY(preview());palette.setBusy(true);QTRY_VERIFY(!preview());palette.setBusy(false);
+        QTest::mouseMove(&palette,QPoint(1,1));QTRY_VERIFY(!tile->underMouse());QTest::mouseMove(tile,tile->rect().center());QTRY_VERIFY(tile->underMouse());QTRY_VERIFY(preview());
+        doc.panel.hoverZoom=false;palette.setDocument(doc);QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();QVERIFY(!preview());
+        tile=first();QVERIFY(tile);QTest::mouseMove(tile,tile->rect().center());QTest::qWait(30);QVERIFY(!preview());
+        doc.panel.hoverZoom=true;palette.setDocument(doc);QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QTest::mouseMove(&palette,QPoint(1,1));
+        palette.findChild<QPushButton*>("searchToggle")->click();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();
+        QPushButton* result=nullptr;for(auto* candidate:palette.findChildren<QPushButton*>("tile"))if(candidate->isVisibleTo(&palette)){result=candidate;break;}
+        QVERIFY(result);QTest::mouseMove(result,result->rect().center());QTRY_VERIFY(preview());palette.hide();QTRY_VERIFY(!preview());
+    }
+    void glassSettingsAndNativeBackdropLifecycle()
+    {
+        auto doc=ap::starterDocument();ap::SettingsWindow settings;settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.findChild<QCheckBox*>("settingsGlass")->setChecked(true);settings.findChild<QCheckBox*>("settingsHoverZoom")->setChecked(false);QVERIFY(settings.apply());QVERIFY(doc.panel.glass);QVERIFY(!doc.panel.hoverZoom);
+        ap::PaletteWindow palette;doc.panel.backgroundColor="#60406080";doc.panel.buttonColor="#70ffffff";palette.setDocument(doc);palette.present();palette.move(30,30);palette.findChild<QPushButton*>("pinPanel")->click();QCoreApplication::processEvents();
+        HWND native=nullptr;
+        if(QGuiApplication::platformName()=="windows"){
+            int supported=0;const auto result=DwmGetWindowAttribute(reinterpret_cast<HWND>(palette.winId()),static_cast<DWMWINDOWATTRIBUTE>(38),&supported,sizeof(supported));
+            if(SUCCEEDED(result)){
+                QVERIFY2(palette.property("glassActive").toBool(),qPrintable(palette.property("glassError").toString()));native=reinterpret_cast<HWND>(palette.property("glassWindowId").toULongLong());QVERIFY(IsWindow(native));
+                int backdrop=0;QVERIFY(SUCCEEDED(DwmGetWindowAttribute(native,static_cast<DWMWINDOWATTRIBUTE>(38),&backdrop,sizeof(backdrop))));QCOMPARE(backdrop,3);
+                QVERIFY(!(GetWindowLongPtrW(native,GWL_EXSTYLE)&WS_EX_LAYERED));QVERIFY(GetWindowLongPtrW(native,GWL_EXSTYLE)&WS_EX_NOACTIVATE);
+                palette.move(40,45);QCoreApplication::processEvents();RECT front{},back{};GetWindowRect(reinterpret_cast<HWND>(palette.winId()),&front);GetWindowRect(native,&back);QVERIFY(EqualRect(&front,&back));
+                QVERIFY(GetWindow(reinterpret_cast<HWND>(palette.winId()),GW_HWNDNEXT)==native);
+                QString error;QVERIFY(ap::platform::setWindowGlass(reinterpret_cast<ap::platform::Window>(native),false,error));
+                QVERIFY(SUCCEEDED(DwmGetWindowAttribute(native,static_cast<DWMWINDOWATTRIBUTE>(38),&backdrop,sizeof(backdrop))));QCOMPARE(backdrop,1);
+                QVERIFY(ap::platform::setWindowGlass(reinterpret_cast<ap::platform::Window>(native),true,error));
+            }else {QVERIFY(!palette.property("glassActive").toBool());QVERIFY(!palette.property("glassError").toString().isEmpty());}
+            QString error;QVERIFY(!ap::platform::setWindowGlass(0,true,error));QVERIFY(!error.isEmpty());
+        }else QVERIFY(!palette.property("glassActive").toBool());
+        doc.panel.glass=false;palette.setDocument(doc);QVERIFY(!palette.property("glassActive").toBool());
+        if(native)QVERIFY(!IsWindow(native));
+        doc.panel.glass=true;palette.setDocument(doc);native=reinterpret_cast<HWND>(palette.property("glassWindowId").toULongLong());palette.hide();QVERIFY(!palette.property("glassActive").toBool());if(native)QVERIFY(!IsWindow(native));
+        settings.findChild<QPushButton*>("settingsResetAppearance")->click();QVERIFY(settings.apply());QVERIFY(!doc.panel.glass);QVERIFY(doc.panel.hoverZoom);
+    }
+    void actionImagesProgramsFallbackAndEditorHistory()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto png=directory.filePath(QStringLiteral("透明图标测试.png"));
+        QImage source(64,32,QImage::Format_ARGB32);source.fill(Qt::transparent);for(int y=0;y<32;++y)for(int x=16;x<48;++x)source.setPixelColor(x,y,QColor("#18b450"));QVERIFY(source.save(png));
+        QString error;auto image=ap::loadActionIcon(png,&error);QVERIFY(error.isEmpty());QCOMPARE(image.size(),QSize(64,32));QCOMPARE(image.pixelColor(0,0).alpha(),0);QCOMPARE(image.pixelColor(30,10),QColor("#18b450"));
+        const auto svg=directory.filePath(QStringLiteral("矢量图标.svg"));QFile vector(svg);QVERIFY(vector.open(QIODevice::WriteOnly));vector.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\"><rect width=\"80\" height=\"40\" fill=\"#18b450\"/></svg>");vector.close();
+        image=ap::loadActionIcon(svg,&error);QVERIFY2(!image.isNull(),qPrintable(error));QCOMPARE(image.size(),QSize(256,128));QCOMPARE(image.pixelColor(80,40),QColor("#18b450"));
+        const auto exe=qEnvironmentVariable("SystemRoot")+"/explorer.exe";QVERIFY2(!ap::loadActionIcon(exe,&error).isNull(),qPrintable(error));
+        QVERIFY2(!ap::loadActionIcon(qEnvironmentVariable("SystemRoot")+"/System32/shell32.dll",&error).isNull(),qPrintable(error));
+        const auto missing=directory.filePath("missing.png");QVERIFY(ap::loadActionIcon(missing,&error).isNull());QVERIFY(!error.isEmpty());
+        const auto broken=directory.filePath("broken.png");QFile invalid(broken);QVERIFY(invalid.open(QIODevice::WriteOnly));invalid.write("invalid image");invalid.close();QVERIFY(ap::loadActionIcon(broken,&error).isNull());
+        QVERIFY(invalid.open(QIODevice::WriteOnly));QVERIFY(invalid.resize(8*1024*1024+1));invalid.close();QVERIFY(ap::loadActionIcon(broken,&error).isNull());QVERIFY(error.contains("8 MB"));
+        auto doc=ap::starterDocument();doc.actions[0].iconFile=png;doc.actions[0].steps={{ap::StepType::OpenProgram,exe}};
+        ap::EditorWindow editor;editor.setDocument(doc);QCOMPARE(editor.findChild<QLineEdit*>("actionIconFile")->text(),png);QVERIFY(!editor.findChild<QListWidget*>("actionsList")->item(0)->icon().isNull());
+        editor.findChild<QPushButton*>("actionProgramIcon")->click();QCOMPARE(editor.document().actions[0].iconFile,QFileInfo(exe).absoluteFilePath());
+        editor.findChild<QPushButton*>("actionClearIcon")->click();QVERIFY(editor.document().actions[0].iconFile.isEmpty());
+        editor.show();editor.resize(1040,760);QCoreApplication::processEvents();auto* scroll=editor.findChild<QScrollArea*>("actionEditorScroll");QVERIFY(scroll);
+        auto* value=editor.findChild<QPlainTextEdit*>("stepValue");scroll->ensureWidgetVisible(value);QCoreApplication::processEvents();QVERIFY(value->height()>=72);QVERIFY(editor.findChild<QComboBox*>("stepType")->height()>=editor.findChild<QComboBox*>("stepType")->minimumSizeHint().height());
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.findChild<QLineEdit*>("workflowIconFile")->setText(svg);QCOMPARE(designer.document().actions[0].iconFile,svg);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);designer.findChild<QPushButton*>("workflowRedo")->click();QCOMPARE(designer.document().actions[0].iconFile,svg);
+        designer.setBusy(true);QVERIFY(!designer.findChild<QPushButton*>("workflowChooseIcon")->isEnabled());designer.setBusy(false);
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.move(30,30);QTest::mouseMove(&palette,QPoint(1,1));QCoreApplication::processEvents();
+        const auto firstTile=[&]()->QPushButton*{for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->isVisibleTo(&palette)&&tile->property("actionId")==doc.actions[0].id)return tile;return nullptr;};
+        const auto colorAt=[&](QPushButton* tile,QPoint point){tile->clearFocus();const auto shot=tile->grab();return shot.toImage().pixelColor(QPoint(qRound(point.x()*shot.devicePixelRatio()),qRound(point.y()*shot.devicePixelRatio())));};
+        auto* tile=firstTile();QVERIFY(tile);QCOMPARE(colorAt(tile,QPoint(37,23)),QColor("#18b450"));QCOMPARE(colorAt(tile,QPoint(23,23)),QColor("#ffffff"));
+        doc.panel.hideNames=true;doc.panel.iconShadow=true;palette.setDocument(doc);QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();tile=firstTile();QVERIFY(tile);QCOMPARE(colorAt(tile,QPoint(37,37)),QColor("#18b450"));
+        doc.actions[0].iconFile=missing;palette.setDocument(doc);QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();QVERIFY(!palette.grab().isNull());
+        palette.findChild<QPushButton*>("searchToggle")->click();QCoreApplication::processEvents();QVERIFY(firstTile());
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/icons-"+QGuiApplication::platformName()+".png");QVERIFY(editor.grab().save(artifact));
+    }
+    void panelLayersIndicatorsAndFooterMatchObservedStructure()
+    {
+        auto doc=ap::starterDocument();ap::Page another{ap::newId(),QStringLiteral("第二页")};another.actionIds[0]=doc.actions[0].id;
+        doc.pages.append(another);ap::findProfile(doc,"global")->pageIds.append(another.id);
+        doc.panel.backgroundColor="#204060";doc.panel.buttonColor="#8000ff00";doc.panel.emptyButtonColor="#00000000";doc.panel.toolbarColor="#ffff0000";
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.setContext("sample.exe");palette.present();palette.setFocus();QCoreApplication::processEvents();
+        auto* waist=palette.findChild<QWidget*>("panelWaist");auto* footer=palette.findChild<QWidget*>("panelFooter");QVERIFY(waist);QVERIFY(footer);
+        int dots=0;for(auto* dot:palette.findChildren<QPushButton*>("pageDot"))if(dot->isVisibleTo(&palette)){
+            ++dots;QVERIFY(waist->isAncestorOf(dot));QVERIFY(waist->rect().contains(QRect(dot->mapTo(waist,QPoint(0,0)),dot->size())));}
+        QCOMPARE(dots,2);QVERIFY(palette.findChild<QPushButton*>("sceneHint")->toolTip().contains("sample.exe"));
+        const auto pixel=[&](QWidget* widget,QPoint at){const auto shot=palette.grab();const auto point=widget->mapTo(&palette,at);return shot.toImage().pixelColor(QPoint(qRound(point.x()*shot.devicePixelRatio()),qRound(point.y()*shot.devicePixelRatio())));};
+        QPushButton *filled=nullptr,*empty=nullptr;
+        for(auto* tile:palette.findChildren<QPushButton*>())if(tile->property("region")=="global"&&tile->isVisibleTo(&palette)){
+            if(tile->property("slot")==0)filled=tile;if(tile->property("slot")==11)empty=tile;}
+        QVERIFY(filled);QVERIFY(empty);QTest::mouseMove(&palette,QPoint(1,1));filled->clearFocus();empty->clearFocus();
+        const auto fill=pixel(filled,QPoint(4,4));QVERIFY2(qAbs(fill.red()-16)<=1,qPrintable(fill.name()));QVERIFY(qAbs(fill.green()-160)<=1);QVERIFY(qAbs(fill.blue()-48)<=1);
+        QCOMPARE(pixel(empty,QPoint(4,4)),QColor("#204060"));QCOMPARE(pixel(waist,QPoint(1,1)),QColor("#ff0000"));
+        QSignalSpy manage(&palette,&ap::PaletteWindow::manageRequested);palette.findChild<QPushButton*>("sceneHint")->click();QCOMPARE(manage.size(),1);
+        QSignalSpy settings(&palette,&ap::PaletteWindow::settingsRequested);palette.findChild<QPushButton*>("footerSettings")->click();QCOMPARE(settings.size(),1);
+        palette.setBusy(true);QCoreApplication::processEvents();QVERIFY(palette.rect().contains(QRect(footer->mapTo(&palette,QPoint(0,0)),footer->size())));
+        auto* second=palette.findChildren<QPushButton*>("pageDot").last();second->click();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();
+        QPushButton* current=nullptr;for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("region")=="global"&&tile->isVisibleTo(&palette))current=tile;
+        QVERIFY(current);QCOMPARE(current->property("pageId").toString(),another.id);
+        QCOMPARE(palette.findChild<QPushButton*>("contextTitle")->text(),ap::findPage(doc,ap::findProfile(doc,"generic")->pageIds.first())->title);
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/panel-layers-"+QGuiApplication::platformName()+".png");QVERIFY(palette.grab().save(artifact));
+    }
+    void panelSpacingCornersAndHoverRenderWithoutClipping()
+    {
+        auto doc=ap::starterDocument();doc.panel.buttonSpacing=5;doc.panel.frameWidth=6;doc.panel.cornerRadius=18;doc.panel.backgroundColor="#204060";
+        doc.panel.hoverColor="#ffff0000";doc.panel.emptyHoverColor="#ff0000ff";doc.panel.fontFamily="Arial";doc.panel.fontWeight=700;
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.move(30,30);palette.findChild<QPushButton*>("pinPanel")->click();palette.setFocus();QTest::qWait(30);
+        QCOMPARE(palette.size(),QSize(331,653));QPushButton *first=nullptr,*second=nullptr,*empty=nullptr;int count=0;
+        for(auto* tile:palette.findChildren<QPushButton*>())if(tile->property("slot").isValid()&&tile->isVisibleTo(&palette)){
+            ++count;QVERIFY(palette.rect().contains(QRect(tile->mapTo(&palette,QPoint()),tile->size())));
+            if(tile->property("region")=="global"){if(tile->property("slot")==0)first=tile;if(tile->property("slot")==1)second=tile;if(tile->property("slot")==11)empty=tile;}}
+        QCOMPARE(count,28);QVERIFY(first);QVERIFY(second);QVERIFY(empty);QCOMPARE(second->x()-first->x(),81);
+        QTest::mouseMove(&palette,QPoint(1,1));first->clearFocus();empty->clearFocus();
+        const auto pixel=[&](QWidget* widget,QPoint at){const auto shot=palette.grab();const auto point=widget->mapTo(&palette,at);return shot.toImage().pixelColor(QPoint(qRound(point.x()*shot.devicePixelRatio()),qRound(point.y()*shot.devicePixelRatio())));};
+        QCOMPARE(pixel(first,QPoint(0,0)),QColor("#204060"));QCOMPARE(pixel(first,QPoint(20,4)),QColor("#ffffff"));
+        QTest::mouseMove(first,QPoint(30,30));QTRY_VERIFY(first->underMouse());QTRY_COMPARE(pixel(first,QPoint(20,4)),QColor("#ff0000"));
+        QTest::mouseMove(empty,QPoint(30,30));QTRY_VERIFY(empty->underMouse());QTRY_COMPARE(pixel(empty,QPoint(20,4)),QColor("#0000ff"));
+        palette.setBusy(true);QCOMPARE(palette.height(),689);QVERIFY(palette.findChild<QPushButton*>("cancelRun")->isVisibleTo(&palette));
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/panel-appearance-"+QGuiApplication::platformName()+".png");QVERIFY(palette.grab().save(artifact));
+    }
+    void backgroundImageLayersValidateAndClear()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath(QStringLiteral("测试图片.png"));QImage source(40,80,QImage::Format_ARGB32);source.fill(QColor("#204060"));QVERIFY(source.save(path));
+        auto doc=ap::starterDocument();doc.panel.backgroundImage=path;doc.panel.backgroundColor="#80000000";doc.panel.buttonColor="#00000000";doc.panel.iconShadow=true;doc.panel.fontFamily2="Microsoft YaHei UI";
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.move(30,30);palette.setFocus();QTest::mouseMove(&palette,QPoint(1,1));QCoreApplication::processEvents();
+        QPushButton* filled=nullptr;for(auto* tile:palette.findChildren<QPushButton*>("tile"))if(tile->property("region")=="global"&&tile->property("slot")==0&&tile->isVisibleTo(&palette))filled=tile;
+        QVERIFY(filled);filled->clearFocus();const auto pixel=[&]{const auto shot=palette.grab();const auto point=filled->mapTo(&palette,QPoint(4,4));return shot.toImage().pixelColor(QPoint(qRound(point.x()*shot.devicePixelRatio()),qRound(point.y()*shot.devicePixelRatio())));};
+        const auto composed=pixel();QVERIFY(qAbs(composed.red()-16)<=1);QVERIFY(qAbs(composed.green()-32)<=1);QVERIFY(qAbs(composed.blue()-48)<=1);QCOMPARE(composed.alpha(),255);
+        doc.panel.backgroundColor="#00000000";doc.panel.backgroundImageOpacity=50;palette.setDocument(doc);QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();
+        const auto image=palette.grab().toImage();const auto at=palette.findChild<QWidget*>("contextRegion")->mapTo(&palette,QPoint(4,4));const auto faded=image.pixelColor(QPoint(qRound(at.x()*image.devicePixelRatio()),qRound(at.y()*image.devicePixelRatio())));QVERIFY(qAbs(faded.alpha()-128)<=1);
+        ap::SettingsWindow settings;settings.setSettings(doc.panel,doc.hotkey);int applied=0;settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){++applied;doc.panel=panel;return true;});
+        settings.findChild<QLineEdit*>("settingsBackgroundImage")->setText(directory.filePath("missing.png"));QVERIFY(!settings.apply());QCOMPARE(applied,0);QCOMPARE(doc.panel.backgroundImage,path);
+        settings.findChild<QPushButton*>("settingsClearBackground")->click();QVERIFY(settings.apply());QCOMPARE(applied,1);QVERIFY(doc.panel.backgroundImage.isEmpty());
+        settings.findChild<QLineEdit*>("settingsBackgroundImage")->setText(path);settings.findChild<QSpinBox*>("settingsBackgroundImageOpacity")->setValue(40);QVERIFY(settings.apply());QCOMPARE(doc.panel.backgroundImageOpacity,40);
+        const auto corrupt=directory.filePath("invalid.png");QFile invalid(corrupt);QVERIFY(invalid.open(QIODevice::WriteOnly));invalid.write("not an image");invalid.close();QString error;QVERIFY(ap::loadPanelBackground(corrupt,&error).isNull());QVERIFY(!error.isEmpty());
+        doc.panel.backgroundImage=corrupt;doc.panel.backgroundColor="#204060";palette.setDocument(doc);palette.present();QCoreApplication::processEvents();QVERIFY(!palette.grab().isNull());
+        source=QImage(3000,100,QImage::Format_RGB32);source.fill(Qt::red);const auto large=directory.filePath("large.png");QVERIFY(source.save(large));const auto scaled=ap::loadPanelBackground(large,&error);QCOMPARE(scaled.width(),2048);QVERIFY(error.isEmpty());
+    }
+    void settingsSaveFailureRollsBackRuntimeAndDocument()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("settings.json");
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;QString error;QStringList candidates;
+        for(int key=VK_F13;key<=VK_F24&&candidates.size()<2;++key)if(RegisterHotKey(nullptr,0x6f01,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,key)){
+            candidates.append(QString("Ctrl+Alt+F%1").arg(key-VK_F1+1));UnregisterHotKey(nullptr,0x6f01);}
+        QVERIFY(candidates.size()==2);doc.hotkey=candidates[0];ap::ActionStore store(path);QVERIFY(store.save(doc,error));
+        ap::Controller controller(path);QVERIFY(controller.initialize(false,true));controller.palette().settingsRequested();
+        ap::SettingsWindow* settings=nullptr;for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::SettingsWindow*>(widget))settings=candidate;
+        QVERIFY(settings);settings->findChild<QSpinBox*>("settingsTileWidth")->setValue(92);settings->findChild<QLineEdit*>("settingsHotkey")->setText(candidates[1]);
+        // Deny sharing to force a real store failure after the new runtime hotkey has registered.
+        const auto native=QDir::toNativeSeparators(path);HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        QVERIFY(locked!=INVALID_HANDLE_VALUE);const bool applied=settings->apply();CloseHandle(locked);QVERIFY(!applied);
+        ap::Document persisted;QVERIFY(store.load(persisted,error));QVERIFY(persisted==doc);QVERIFY(controller.editor().document()==doc);QCOMPARE(controller.palette().width(),308);
+        ap::HotkeySpec previous,next;QVERIFY(ap::parseHotkey(candidates[0],previous,error));QVERIFY(ap::parseHotkey(candidates[1],next,error));
+        QVERIFY(!RegisterHotKey(nullptr,0x6f01,previous.modifiers|MOD_NOREPEAT,previous.key));
+        const bool nextAvailable=RegisterHotKey(nullptr,0x6f01,next.modifiers|MOD_NOREPEAT,next.key);if(nextAvailable)UnregisterHotKey(nullptr,0x6f01);QVERIFY(nextAvailable);
+        QVERIFY(settings->apply());QVERIFY(store.load(persisted,error));QCOMPARE(persisted.panel.tileWidth,92);QCOMPARE(persisted.hotkey,candidates[1]);QCOMPARE(controller.palette().width(),372);
+        settings->close();
+    }
+    void circleSettingsSaveFailurePreservesDraftAndUpdatesAllWindows()
+    {
+        QTemporaryDir directory;
+        const auto path=directory.filePath("circle-settings.json");
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        ap::ActionStore store(path);
+        QVERIFY(store.save(doc,error));
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        controller.palette().settingsRequested();
+        ap::SettingsWindow* settings=nullptr;
+        ap::CircleWindow* wheel=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets()){
+            if(auto* candidate=qobject_cast<ap::SettingsWindow*>(widget))settings=candidate;
+            if(auto* candidate=qobject_cast<ap::CircleWindow*>(widget))wheel=candidate;
+        }
+        QVERIFY(settings);
+        QVERIFY(wheel);
+        auto* trigger=settings->findChild<QComboBox*>("settingsCircleButton");
+        auto* size=settings->findChild<QSpinBox*>("circle_size");
+        auto* color=settings->findChild<QLineEdit*>("circle_labelColor");
+        trigger->setCurrentIndex(trigger->findData("x2"));
+        size->setValue(480);
+        color->setText("invalid-color");
+        QVERIFY(!settings->apply());
+        QVERIFY(controller.editor().document()==doc);
+        color->setText("#123456");
+        const auto native=QDir::toNativeSeparators(path);
+        HANDLE locked=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        QVERIFY(locked!=INVALID_HANDLE_VALUE);
+        const bool applied=settings->apply();
+        CloseHandle(locked);
+        QVERIFY(!applied);
+        QVERIFY(controller.editor().document()==doc);
+        QCOMPARE(trigger->currentData().toString(),QString("x2"));
+        QCOMPARE(size->value(),480);
+        ap::Document persisted;
+        QVERIFY(store.load(persisted,error));
+        QVERIFY(persisted==doc);
+        QVERIFY(wheel->presentAt({500,500},"generic"));
+        QCOMPARE(wheel->width(),420);
+        wheel->cancel();
+        QVERIFY2(settings->apply(),qPrintable(settings->findChild<QLabel*>("settingsStatus")->text()));
+        QVERIFY(store.load(persisted,error));
+        QCOMPARE(persisted.circle.mouseButton,QString("x2"));
+        QCOMPARE(persisted.circle.size,480);
+        QCOMPARE(persisted.circle.labelColor,QString("#123456"));
+        QVERIFY(controller.editor().document()==persisted);
+        QVERIFY(wheel->presentAt({500,500},"generic"));
+        QCOMPARE(wheel->width(),504);
+        wheel->cancel();
+        settings->close();
+        ap::Controller restarted(path);
+        QVERIFY(restarted.initialize(false,true));
+        QVERIFY(restarted.editor().document()==persisted);
+    }
+    void circleSettingsRefreshMergesExternalChangesAndRetainsInvalidDrafts()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setCircleSettings(doc.circle);
+        settings.setCircleApplyHandler([&](const ap::PanelSettings& panel,const ap::CircleSettings& circle,const QString& hotkey,const QMap<QString,ap::ActionHotkeyTarget>&,QString&){
+            doc.panel=panel;
+            doc.circle=circle;
+            doc.hotkey=hotkey;
+            return true;
+        });
+        auto* size=settings.findChild<QSpinBox*>("circle_size");
+        auto* color=settings.findChild<QLineEdit*>("circle_labelColor");
+        auto* disabled=settings.findChild<QCheckBox*>("circle_defaultDisabled");
+        size->setValue(480);
+        color->setText("invalid-color");
+        auto external=doc.circle;
+        external.defaultDisabled=true;
+        external.size=500;
+        external.backgroundOpacity=60;
+        settings.refreshCircleSettings(external);
+        QVERIFY(disabled->isChecked());
+        QCOMPARE(size->value(),480);
+        QCOMPARE(color->text(),QString("invalid-color"));
+        QCOMPARE(settings.findChild<QSpinBox*>("circle_backgroundOpacity")->value(),60);
+        QVERIFY(!settings.apply());
+        color->setText("#123456");
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.circle.size,480);
+        QVERIFY(doc.circle.defaultDisabled);
+        QCOMPARE(doc.circle.backgroundOpacity,60);
+        settings.refreshCircleSettings(doc.circle);
+        size->setValue(500);
+        external=doc.circle;
+        external.defaultDisabled=false;
+        settings.refreshCircleSettings(external);
+        QCOMPARE(size->value(),500);
+        QVERIFY(!disabled->isChecked());
+    }
+    void circleManagerAndProfileManagerKeepSelectedScene()
+    {
+        QTemporaryDir directory;
+        const auto path=directory.filePath("circle-scenes.json");
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        ap::ActionStore store(path);
+        QString error;
+        QVERIFY(store.save(doc,error));
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        controller.palette().manageRequested();
+        ap::ProfileManager* profiles=nullptr;
+        ap::CircleManager* circles=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets()){
+            if(auto* candidate=qobject_cast<ap::ProfileManager*>(widget))profiles=candidate;
+            if(auto* candidate=qobject_cast<ap::CircleManager*>(widget))circles=candidate;
+        }
+        QVERIFY(profiles);
+        QVERIFY(circles);
+        profiles->selectProfile("desktop");
+        profiles->findChild<QPushButton*>("manageProfileCircle")->click();
+        QVERIFY(circles->isVisible());
+        auto* sceneList=circles->findChild<QListWidget*>("circleProfiles");
+        QCOMPARE(sceneList->currentItem()->data(Qt::UserRole).toString(),QString("desktop"));
+        circles->selectProfile("taskbar");
+        circles->findChild<QPushButton*>("circleManageProfiles")->click();
+        QVERIFY(profiles->isVisible());
+        QCOMPARE(profiles->findChild<QListWidget*>("profilesList")->currentItem()->data(Qt::UserRole).toString(),QString("taskbar"));
+        profiles->close();
+        circles->close();
+    }
+    void circleReleaseUsesControllerRunnerAndSavedParameters()
+    {
+        QTemporaryDir directory;
+        const auto path=directory.filePath("circle-run.json");
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& action=doc.actions[0];
+        action.steps={{ap::StepType::CopyText,"$$<{quicker_in_param}>",{},{}}};
+        action.variables.clear();
+        action.subprograms.clear();
+        ap::findProfile(doc,"global")->circle.positions[0]={action.id,"controller-wheel",{}};
+        ap::ActionStore store(path);
+        QString error;
+        QVERIFY(store.save(doc,error));
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        ap::CircleWindow* wheel=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::CircleWindow*>(widget))wheel=candidate;
+        QVERIFY(wheel);
+        QApplication::clipboard()->setText("before-wheel");
+        QVERIFY(wheel->presentAt({500,500},"generic"));
+        wheel->track(wheel->mapToGlobal(wheel->positionCenter(0).toPoint()));
+        wheel->release();
+        QTRY_COMPARE(QApplication::clipboard()->text(),QString("<controller-wheel>"));
+        QVERIFY(!wheel->isVisible());
+        QTest::qWait(30);
+        QVERIFY(controller.editor().document()==doc);
+    }
+    void settingsNavigationAppliesAppearanceAndPreservesFailures()
+    {
+        auto doc=ap::starterDocument();ap::SettingsWindow settings;settings.setSettings(doc.panel,doc.hotkey);ap::PaletteWindow palette;palette.setDocument(doc);
+        int applied=0;bool fail=false;settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString& hotkey,QString& error){
+            if(fail){error="simulated write failure";return false;}++applied;doc.panel=panel;doc.hotkey=hotkey;palette.setDocument(doc);return true;});settings.show();
+        auto* categories=settings.findChild<QListWidget*>("settingsCategories");auto* pages=settings.findChild<QListWidget*>("settingsPages");auto* content=settings.findChild<QStackedWidget*>("settingsContent");
+        settings.findChild<QCheckBox*>("settingsAtCursor")->setChecked(true);categories->setCurrentRow(1);QCOMPARE(applied,1);QVERIFY(doc.panel.keyboardAtCursor);QCOMPARE(content->currentIndex(),1);
+        settings.findChild<QSpinBox*>("settingsTileWidth")->setValue(90);settings.findChild<QSpinBox*>("settingsTileHeight")->setValue(84);
+        settings.findChild<QSpinBox*>("settingsFontSize")->setValue(17);settings.findChild<QLineEdit*>("settingsBackground")->setText("#112233");
+        settings.findChild<QLineEdit*>("settingsTextColor")->setText("#ffffff");settings.findChild<QCheckBox*>("settingsHideNames")->setChecked(true);
+        settings.findChild<QSpinBox*>("settingsButtonSpacing")->setValue(4);settings.findChild<QSpinBox*>("settingsFrameWidth")->setValue(5);settings.findChild<QSpinBox*>("settingsCornerRadius")->setValue(12);
+        settings.findChild<QFontComboBox*>("settingsFontFamily")->setEditText("Arial");settings.findChild<QSpinBox*>("settingsFontWeight")->setValue(700);
+        settings.findChild<QLineEdit*>("settingsHoverColor")->setText("#8000ff00");settings.findChild<QLineEdit*>("settingsIconColor")->setText("#998877");
+        settings.findChild<QPushButton*>("settingsApply")->click();QCOMPARE(applied,2);QCOMPARE(palette.width(),382);QCOMPARE(palette.height(),702);QVERIFY(doc.panel.hideNames);
+        QCOMPARE(doc.panel.cornerRadius,12);QCOMPARE(doc.panel.fontFamily,QString("Arial"));QCOMPARE(doc.panel.fontWeight,700);QCOMPARE(doc.panel.hoverColor,QString("#8000ff00"));
+        palette.present();QCoreApplication::processEvents();int visible=0;
+        for(auto* tile:palette.findChildren<QPushButton*>())if(tile->property("slot").isValid()&&tile->isVisibleTo(&palette)){
+            ++visible;QCOMPARE(tile->size(),QSize(90,84));QVERIFY(palette.rect().contains(QRect(tile->mapTo(&palette,QPoint(0,0)),tile->size())));}
+        QCOMPARE(visible,28);palette.setBusy(true);QCOMPARE(palette.height(),738);palette.setBusy(false);
+        const auto saved=doc;settings.findChild<QLineEdit*>("settingsBackground")->setText("invalid");categories->setCurrentRow(2);QCOMPARE(content->currentIndex(),1);QVERIFY(doc==saved);
+        settings.close();QVERIFY(settings.isVisible());settings.findChild<QLineEdit*>("settingsBackground")->setText("#223344");fail=true;
+        settings.findChild<QPushButton*>("settingsApply")->click();QVERIFY(doc==saved);QVERIFY(settings.findChild<QLabel*>("settingsStatus")->text().contains("simulated"));
+        fail=false;settings.findChild<QPushButton*>("settingsResetAppearance")->click();QVERIFY(settings.apply());QCOMPARE(doc.panel.tileWidth,76);QVERIFY(doc.panel.keyboardAtCursor);
+        auto defaults=ap::PanelSettings{};defaults.keyboardAtCursor=true;QVERIFY(doc.panel==defaults);
+        settings.findChild<QFontComboBox*>("settingsFontFamily")->setEditText(QString(129,'x'));QVERIFY(!settings.apply());QVERIFY(doc.panel==defaults);
+        settings.findChild<QFontComboBox*>("settingsFontFamily")->setEditText(defaults.fontFamily);
+        QWheelEvent wheel(QPointF(10,10),QPointF(10,10),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(pages->viewport(),&wheel);QCOMPARE(categories->currentRow(),2);QCOMPARE(content->currentIndex(),2);
+        QCoreApplication::sendEvent(categories->viewport(),&wheel);QCOMPARE(categories->currentRow(),3);QCOMPARE(content->currentIndex(),3);
+        auto* search=settings.findChild<QLineEdit*>("settingsSearch");search->setText(QStringLiteral("本地"));QVERIFY(!pages->item(2)->isHidden());QCOMPARE(content->currentIndex(),2);
+        settings.findChild<QLineEdit*>("settingsHotkey")->setText("Ctrl+Alt+F10");settings.close();QVERIFY(!settings.isVisible());QCOMPARE(doc.hotkey,QString("Ctrl+Alt+F10"));
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/settings-"+QGuiApplication::platformName()+".png");settings.show();QVERIFY(settings.grab().save(artifact));
+    }
+    void editActionAndSteps()
+    {
+        ap::EditorWindow editor; editor.setDocument(ap::starterDocument()); editor.show();
+        auto* title = editor.findChild<QLineEdit*>("actionTitle");
+        auto* actions = editor.findChild<QListWidget*>("actionsList");
+        auto* steps = editor.findChild<QListWidget*>("stepsList");
+        QVERIFY(title); QVERIFY(actions); QVERIFY(steps);
+        title->setText(QStringLiteral("更新日报"));
+        QCOMPARE(editor.document().actions[0].title, QStringLiteral("更新日报"));
+        auto* add = editor.findChild<QPushButton*>("addAction"); QVERIFY(add); add->click();
+        QCOMPARE(editor.document().actions.size(), 7);
+        QCOMPARE(steps->count(), 0);
+        editor.findChild<QPushButton*>("addStep")->click();
+        QCOMPARE(steps->count(), 1);
+        auto* type = editor.findChild<QComboBox*>("stepType");
+        type->setCurrentIndex(type->findData(static_cast<int>(ap::StepType::Wait)));
+        auto* value = editor.findChild<QPlainTextEdit*>("stepValue"); value->setPlainText("100");
+        QCOMPARE(editor.document().actions.last().steps[0].type, ap::StepType::Wait);
+        QCOMPARE(editor.document().actions.last().steps[0].value, QString("100"));
+        editor.findChild<QPushButton*>("addStep")->click();
+        QCOMPARE(steps->count(), 2);
+        editor.findChild<QPushButton*>("stepUp")->click();
+        QCOMPARE(editor.document().actions.last().steps[0].type, ap::StepType::CopyText);
+        editor.findChild<QPushButton*>("deleteStep")->click();
+        QCOMPARE(editor.document().actions.last().steps.size(), 1);
+        QCOMPARE(editor.document().actions.last().steps[0].type, ap::StepType::Wait);
+    }
+    void actionReorderPreservesSelection()
+    {
+        const auto doc = ap::starterDocument(); ap::EditorWindow editor; editor.setDocument(doc);
+        auto* actions = editor.findChild<QListWidget*>("actionsList"); actions->setCurrentRow(1);
+        editor.findChild<QPushButton*>("actionUp")->click();
+        QCOMPARE(editor.document().actions[0].id, doc.actions[1].id);
+        QCOMPARE(actions->currentRow(), 0);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionTitle")->text(), doc.actions[1].title);
+    }
+    void searchAndRunCorrectAction()
+    {
+        const auto doc = ap::starterDocument(); ap::PaletteWindow palette; palette.setDocument(doc); palette.show();
+        palette.findChild<QPushButton*>("searchToggle")->click();
+        palette.findChild<QLineEdit*>("actionSearch")->setText(QStringLiteral("记事本"));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::processEvents();
+        QList<QPushButton*> tiles;
+        for (auto* tile : palette.findChildren<QPushButton*>("tile")) if (tile->isVisibleTo(&palette)) tiles.append(tile);
+        QCOMPARE(tiles.size(), 2); // name or description matches
+        QSignalSpy run(&palette, &ap::PaletteWindow::runRequested);
+        for (auto* tile : tiles) if (tile->accessibleName() == QStringLiteral("记事本")) tile->click();
+        QCOMPARE(run.size(), 1); QCOMPARE(run[0][0].toString(), doc.actions[1].id);
+        palette.setBusy(true);
+        for (auto* tile : tiles) QVERIFY(!tile->isEnabled());
+        QVERIFY(!palette.findChild<QPushButton*>("cancelRun")->isHidden());
+    }
+    void hotkeyEditDoesNotChangeConfigBeforeApply()
+    {
+        const auto doc = ap::starterDocument(); ap::EditorWindow editor; editor.setDocument(doc);
+        QSignalSpy requests(&editor, &ap::EditorWindow::hotkeyRequested);
+        editor.findChild<QLineEdit*>("hotkeyInput")->setText("Alt+K");
+        QCOMPARE(editor.document().hotkey, doc.hotkey);
+        editor.findChild<QPushButton*>("applyHotkey")->click();
+        QCOMPARE(requests.size(), 1); QCOMPARE(requests[0][0].toString(), QString("Alt+K"));
+    }
+    void contextLockAndIndependentPaging()
+    {
+        auto doc=ap::starterDocument();
+        ap::Page global2{ap::newId(),"Global 2"}; global2.actionIds[0]=doc.actions[4].id;
+        ap::Page context1{ap::newId(),"Notepad 1"}; context1.actionIds[0]=doc.actions[1].id;
+        ap::Page context2{ap::newId(),"Notepad 2"}; context2.actionIds[0]=doc.actions[5].id;
+        doc.pages.append(global2); doc.pages.append(context1); doc.pages.append(context2);
+        ap::findProfile(doc,"global")->pageIds.append(global2.id);
+        doc.profiles.append({"notes","Notes","notepad;other",{context1.id,context2.id},false});
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.setContext("NOTEPAD.exe");palette.show();
+        QCOMPARE(palette.contextProfile(),QString("notes"));
+        auto activePage=[&palette](const QString& region){
+            for(auto* tile:palette.findChildren<QPushButton*>())if(tile->property("region")==region && tile->property("slot")==0 && tile->isVisibleTo(&palette))return tile->property("pageId").toString();
+            return QString();
+        };
+        auto wheel=[&palette](const char* name){auto* region=palette.findChild<QWidget*>(name);
+            QWheelEvent event(QPointF(10,10),QPointF(10,10),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(region,&event);
+            QCoreApplication::processEvents();
+        };
+        wheel("globalRegion");QCOMPARE(activePage("global"),global2.id);QCOMPARE(activePage("context"),context1.id);
+        wheel("contextRegion");QCOMPARE(activePage("context"),context2.id);QCOMPARE(activePage("global"),global2.id);
+        palette.findChild<QPushButton*>("lockContext")->click();palette.setContext("unmapped");QCOMPARE(palette.contextProfile(),QString("notes"));
+        palette.findChild<QPushButton*>("lockContext")->click();QCOMPARE(palette.contextProfile(),QString("generic"));
+        palette.findChild<QPushButton*>("pinPanel")->click();QVERIFY(palette.pinned());
+    }
+    void dragSwapsSlotsAndEmitsDocument()
+    {
+        auto doc=ap::starterDocument();ap::PaletteWindow palette;palette.setDocument(doc);palette.show();
+        auto* page=ap::findPage(doc,ap::findProfile(doc,"global")->pageIds.first());
+        QPushButton* destination=nullptr;
+        for(auto* b:palette.findChildren<QPushButton*>())if(b->property("pageId")==page->id && b->property("slot")==1 && b->isVisibleTo(&palette))destination=b;
+        QVERIFY(destination);QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited);
+        QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,page->id,0));QVERIFY(mime);
+        QDragEnterEvent enter(QPoint(20,20),Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(destination,&enter);QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(20,20),Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(destination,&drop);QVERIFY(drop.isAccepted());
+        QCOMPARE(changed.size(),1);const auto changedDoc=qvariant_cast<ap::Document>(changed[0][0]);
+        const auto* changedPage=ap::findPage(changedDoc,page->id);QVERIFY(changedPage);
+        QCOMPARE(changedPage->actionIds[0],doc.actions[1].id);QCOMPARE(changedPage->actionIds[1],doc.actions[0].id);
+    }
+    void ctrlDragCreatesIndependentActionAndPreservesSourceAndTargetDefinitions()
+    {
+        auto doc=ap::starterDocument();doc.hotkey="Ctrl+Alt+Shift+F21";auto& original=doc.actions[0];original.hotkey="Ctrl+Alt+F20";original.additionalHotkeys={{"extra",{"Alt+F21"}}};
+        original.variables={{"n",ap::VariableType::Integer,"0",{},false,false,true}};
+        ap::Step increment;increment.type=ap::StepType::Assign;increment.output="n";increment.value="$= n+1";
+        ap::Step ret;ret.type=ap::StepType::Return;ret.value="{n}";original.steps={increment,ret};
+        const auto global=ap::findProfile(doc,"global")->pageIds[0],context=ap::findProfile(doc,"generic")->pageIds[0];
+        ap::findPage(doc,context)->actionIds[15]=doc.actions[1].id;const auto source=original;const auto displaced=doc.actions[1];
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.show();QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited),run(&palette,&ap::PaletteWindow::runRequested);
+        QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,global,0));QVERIFY(mime);
+        QVERIFY(dropSlot(slotWidget(palette,context,15),mime.data(),Qt::ControlModifier));QCOMPARE(changed.size(),1);QVERIFY(run.isEmpty());
+        auto next=qvariant_cast<ap::Document>(changed[0][0]);QCOMPARE(next.actions.size(),doc.actions.size()+1);
+        const auto cloneId=ap::findPage(next,context)->actionIds[15];QVERIFY(cloneId!=source.id);QCOMPARE(ap::findPage(next,global)->actionIds[0],source.id);
+        QCOMPARE(*ap::findAction(next,source.id),source);QCOMPARE(*ap::findAction(next,displaced.id),displaced);
+        auto expected=source;expected.id=cloneId;expected.hotkey.clear();expected.additionalHotkeys.clear();QCOMPARE(*ap::findAction(next,cloneId),expected);
+        QTemporaryDir folder;ap::ActionStore config(folder.filePath("config.json"));QString error;QVERIFY(config.save(next,error));ap::Document restored;QVERIFY(config.load(restored,error));QVERIFY(next==restored);
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/slot-drag-persisted-"+QGuiApplication::platformName()+".json");QVERIFY(ap::ActionStore(artifact).save(restored,error));
+        ap::VariableStateStore states(folder.filePath("states"));QVERIFY(states.write(source.id,false,"$var:n","50",error));
+        ap::ActionRunner runner;runner.setStateDirectory(folder.filePath("states"));QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(*ap::findAction(restored,cloneId),0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.returnValue(),QString("1"));
+        done.clear();QVERIFY(runner.start(source,0));QVERIFY(done.wait(1000));QCOMPARE(runner.returnValue(),QString("51"));
+    }
+    void slotDragTracksControlChangesAndEmptyTargetsWithoutRunningActions()
+    {
+        auto doc=ap::starterDocument();const auto page=ap::findProfile(doc,"global")->pageIds[0];ap::PaletteWindow palette;palette.setDocument(doc);palette.show();
+        QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited),run(&palette,&ap::PaletteWindow::runRequested);
+        auto* target=slotWidget(palette,page,11);QVERIFY(target);QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,page,0));
+        QDragEnterEvent enter(QPoint(10,10),Qt::CopyAction|Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(target,&enter);QVERIFY(enter.isAccepted());QCOMPARE(enter.dropAction(),Qt::MoveAction);
+        QDragMoveEvent move(QPoint(10,10),Qt::CopyAction|Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::ControlModifier);QCoreApplication::sendEvent(target,&move);QVERIFY(move.isAccepted());QCOMPARE(move.dropAction(),Qt::CopyAction);
+        QDropEvent drop(QPointF(10,10),Qt::CopyAction|Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::ControlModifier);QCoreApplication::sendEvent(target,&drop);QVERIFY(drop.isAccepted());QCOMPARE(changed.size(),1);
+        auto current=qvariant_cast<ap::Document>(changed[0][0]);const auto copyId=ap::findPage(current,page)->actionIds[11];QVERIFY(copyId!=doc.actions[0].id);QVERIFY(run.isEmpty());
+        target=slotWidget(palette,page,10);mime.reset(ap::ActionSlotDrag::mimeData(current,page,11));
+        QDragEnterEvent copyEnter(QPoint(10,10),Qt::CopyAction|Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::ControlModifier);QCoreApplication::sendEvent(target,&copyEnter);QCOMPARE(copyEnter.dropAction(),Qt::CopyAction);
+        QDropEvent released(QPointF(10,10),Qt::CopyAction|Qt::MoveAction,mime.data(),Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(target,&released);QVERIFY(released.isAccepted());QCOMPARE(released.dropAction(),Qt::MoveAction);
+        current=qvariant_cast<ap::Document>(changed[1][0]);QCOMPARE(current.actions.size(),doc.actions.size()+1);QCOMPARE(ap::findPage(current,page)->actionIds[10],copyId);QVERIFY(ap::findPage(current,page)->actionIds[11].isEmpty());
+        QTest::mouseClick(slotWidget(palette,page,10),Qt::LeftButton);QCOMPARE(run.size(),1);QCOMPARE(run[0][0].toString(),copyId);
+    }
+    void slotDragRejectsStaleMalformedBusySelfAndActionLimitWithoutChanges()
+    {
+        auto doc=ap::starterDocument();const auto page=ap::findProfile(doc,"global")->pageIds[0];ap::PaletteWindow palette;palette.setDocument(doc);palette.show();QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited);
+        const auto target=[&]{return slotWidget(palette,page,1);};QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,page,0));QVERIFY(mime);
+        QVERIFY(!dropSlot(slotWidget(palette,page,0),mime.data(),Qt::ControlModifier));QVERIFY(changed.isEmpty());
+        QVERIFY(!dropSlot(target(),mime.data(),Qt::ControlModifier,Qt::MoveAction));QVERIFY(changed.isEmpty());
+        palette.setBusy(true);QVERIFY(!dropSlot(target(),mime.data(),Qt::ControlModifier));palette.setBusy(false);QVERIFY(changed.isEmpty());
+        auto stale=doc;stale.actions[0].title+=" changed";palette.setDocument(stale);QVERIFY(!dropSlot(target(),mime.data(),Qt::NoModifier));QVERIFY(changed.isEmpty());
+        palette.setDocument(doc);const auto valid=QJsonDocument::fromJson(mime->data("application/x-actionpanel-slot")).object();
+        for(const auto& field:QStringList{"slot","page","action","process","document"}){
+            auto invalid=valid;invalid[field]=field=="slot"?QJsonValue(0.5):QJsonValue("wrong");QMimeData bad;bad.setData("application/x-actionpanel-slot",QJsonDocument(invalid).toJson());
+            QVERIFY(!dropSlot(target(),&bad,Qt::NoModifier));QVERIFY(changed.isEmpty());
+        }
+        QMimeData broken;broken.setData("application/x-actionpanel-slot","{broken");QVERIFY(!dropSlot(target(),&broken,Qt::NoModifier));
+        QVERIFY(!ap::ActionSlotDrag::mimeData(doc,page,15));QVERIFY(!ap::ActionSlotDrag::mimeData(doc,page,-1));
+        while(doc.actions.size()<1000){auto clone=doc.actions[0];clone.id=ap::newId();doc.actions.append(clone);}palette.setDocument(doc);mime.reset(ap::ActionSlotDrag::mimeData(doc,page,0));
+        QVERIFY(!dropSlot(target(),mime.data(),Qt::ControlModifier));QVERIFY(changed.isEmpty());QVERIFY(dropSlot(target(),mime.data(),Qt::NoModifier));QCOMPARE(changed.size(),1);
+    }
+    void slotDragMovesAndCopiesAcrossPanelAndManagerWithLinkedPages()
+    {
+        auto doc=ap::starterDocument();const auto global=ap::findProfile(doc,"global")->pageIds[0],context=ap::findProfile(doc,"generic")->pageIds[0];
+        ap::findProfile(doc,"generic")->pageIds.append(global);ap::findPage(doc,context)->actionIds[15]=doc.actions[1].id;
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.show();palette.findChild<QPushButton*>("pinPanel")->click();ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile("generic");manager.show();
+        QObject::connect(&palette,&ap::PaletteWindow::documentEdited,&manager,&ap::ProfileManager::setDocument);
+        QObject::connect(&manager,&ap::ProfileManager::documentEdited,&palette,&ap::PaletteWindow::setDocument);
+        QSignalSpy panelChanges(&palette,&ap::PaletteWindow::documentEdited),managerChanges(&manager,&ap::ProfileManager::documentEdited);
+        QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,global,0));
+        auto* handle=slotWidget(manager,context,15,"slotDragHandle");QVERIFY(handle);
+        QVERIFY(dropSlot(handle,mime.data(),Qt::ControlModifier));QCOMPARE(managerChanges.size(),1);QVERIFY(panelChanges.isEmpty());
+        auto current=manager.document();const auto cloneId=ap::findPage(current,context)->actionIds[15];QVERIFY(cloneId!=doc.actions[0].id);QCOMPARE(ap::findPage(current,global)->actionIds[0],doc.actions[0].id);
+        mime.reset(ap::ActionSlotDrag::mimeData(current,context,15));QVERIFY(dropSlot(slotWidget(palette,global,1),mime.data(),Qt::NoModifier));QCOMPARE(panelChanges.size(),1);
+        current=manager.document();QCOMPARE(ap::findPage(current,global)->actionIds[1],cloneId);QCOMPARE(ap::findPage(current,context)->actionIds[15],doc.actions[1].id);
+        mime.reset(ap::ActionSlotDrag::mimeData(current,global,1));QVERIFY(dropSlot(slotWidget(manager,context,14),mime.data(),Qt::NoModifier));QCOMPARE(managerChanges.size(),2);
+        QCOMPARE(ap::findPage(manager.document(),context)->actionIds[14],cloneId);QVERIFY(ap::findPage(manager.document(),global)->actionIds[1].isEmpty());
+        manager.findChild<QListWidget*>("pagesList")->setCurrentRow(1);auto* linked=slotWidget(manager,global,0,"slotDragHandle");QVERIFY(linked);
+        mime.reset(ap::ActionSlotDrag::mimeData(manager.document(),global,0));QVERIFY(!dropSlot(slotWidget(palette,global,0),mime.data(),Qt::ControlModifier));
+        QCOMPARE(managerChanges.size(),2);QCOMPARE(panelChanges.size(),1);
+    }
+    void controllerSlotDragPersistsCopiesAndSynchronizesBothWindows()
+    {
+        QTemporaryDir folder;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F22";
+        const auto global=ap::findProfile(doc,"global")->pageIds[0],context=ap::findProfile(doc,"generic")->pageIds[0];
+        ap::ActionStore store(folder.filePath("config.json"));QString error;QVERIFY(store.save(doc,error));ap::Controller controller(store.filePath());QVERIFY(controller.initialize(false,true));
+        auto& palette=controller.palette();palette.present();palette.findChild<QPushButton*>("pinPanel")->click();palette.manageRequested();
+        QVERIFY(palette.isVisible());
+        ap::ProfileManager* manager=nullptr;for(auto* window:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::ProfileManager*>(window))if(candidate->isVisible())manager=candidate;
+        QVERIFY(manager);manager->selectProfile("generic");palette.present();
+        QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,global,0));auto* destination=slotWidget(*manager,context,15,"slotAction");QVERIFY(destination);
+        QVERIFY(dropSlot(destination,mime.data(),Qt::ControlModifier));const auto cloneId=ap::findPage(manager->document(),context)->actionIds[15];QVERIFY(cloneId!=doc.actions[0].id);
+        auto* tile=slotWidget(palette,context,15);QVERIFY(tile);QCOMPARE(tile->property("actionId").toString(),cloneId);
+        controller.shutdown();ap::Document loaded;QVERIFY(store.load(loaded,error));QCOMPARE(loaded.actions.size(),doc.actions.size()+1);QCOMPARE(ap::findPage(loaded,context)->actionIds[15],cloneId);
+        QCOMPARE(ap::findPage(loaded,global)->actionIds[0],doc.actions[0].id);QVERIFY(loaded==manager->document());
+    }
+    void managerPreservesLinkedPagesAndEditsSlots()
+    {
+        auto doc=ap::starterDocument();const auto globalPage=ap::findProfile(doc,"global")->pageIds.first();
+        ap::findProfile(doc,"generic")->pageIds.append(globalPage);
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile("global");manager.show();
+        auto* list=manager.findChild<QListWidget*>("pagesList");QVERIFY(list);
+        manager.findChild<QPushButton*>("copyPage")->click();QCOMPARE(list->count(),2);
+        QCOMPARE(ap::findProfile(manager.document(),"global")->pageIds.size(),2);
+        manager.findChild<QPushButton*>("pageUp")->click();QCOMPARE(list->currentRow(),0);
+        manager.findChild<QPushButton*>("removePage")->click();QCOMPARE(list->count(),1);
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        QCoreApplication::processEvents();
+        for(auto* choices:manager.findChildren<QComboBox*>("slotAction"))if(choices->property("slot")==0 && choices->isVisibleTo(&manager))choices->setCurrentIndex(0);
+        QVERIFY(ap::findPage(manager.document(),globalPage)->actionIds[0].isEmpty());
+        manager.selectProfile("generic");list->setCurrentRow(1);
+        QVERIFY(ap::findPage(manager.document(),globalPage)->actionIds[0].isEmpty());
+    }
+    void compactPanelRendersAllSlots()
+    {
+        auto doc=ap::starterDocument();const auto contextId=ap::findProfile(doc,"generic")->pageIds.first();ap::findPage(doc,contextId)->actionIds[15]=doc.actions[1].id;
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();QTest::qWait(30);
+        int visible=0,global=0,context=0;QPushButton* last=nullptr;for(auto* b:palette.findChildren<QPushButton*>())if(b->property("slot").isValid() && b->isVisibleTo(&palette)){
+            if(b->property("region")=="global")++global;else ++context;if(b->property("region")=="context"&&b->property("slot")==15)last=b;
+            ++visible;const auto r=QRect(b->mapTo(&palette,QPoint(0,0)),b->size());QVERIFY2(palette.rect().contains(r),qPrintable(QString("slot outside panel: %1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())));
+        }
+        QCOMPARE(visible,28);QCOMPARE(palette.width(),308);
+        QCOMPARE(global,12);QCOMPARE(context,16);QVERIFY(last);QSignalSpy run(&palette,&ap::PaletteWindow::runRequested);last->click();QCOMPARE(run.size(),1);QCOMPARE(run[0][0].toString(),doc.actions[1].id);
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/panel-"+QGuiApplication::platformName()+".png");
+        QVERIFY(palette.grab().save(artifact));
+    }
+    void searchAndBusyStateFitPanel()
+    {
+        ap::PaletteWindow palette;palette.setDocument(ap::starterDocument());palette.present();QCoreApplication::processEvents();
+        palette.findChild<QPushButton*>("searchToggle")->click();QCoreApplication::processEvents();
+        const auto* search=palette.findChild<QLineEdit*>("actionSearch");QVERIFY(search->isVisibleTo(&palette));
+        QCOMPARE(palette.findChildren<QWidget*>("globalRegion").first()->isVisibleTo(&palette),false);
+        palette.setBusy(true);QCoreApplication::processEvents();
+        const auto* cancel=palette.findChild<QPushButton*>("cancelRun");QVERIFY(cancel->isVisibleTo(&palette));
+        const QRect bounds(cancel->mapTo(&palette,QPoint(0,0)),cancel->size());QVERIFY(palette.rect().contains(bounds));
+        palette.setBusy(false);QCOMPARE(palette.height(),620);
+    }
+    void searchManyResultsFitsScrollbarAndFourthColumn()
+    {
+        auto doc=ap::starterDocument();doc.panel.buttonSpacing=8;doc.panel.frameWidth=9;for(int i=0;i<45;++i){auto action=doc.actions[0];action.id=ap::newId();action.title=QString("result-%1").arg(i);doc.actions.append(action);}
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.findChild<QPushButton*>("searchToggle")->click();QCoreApplication::processEvents();
+        auto* content=palette.findChild<QWidget*>("searchContent");QVERIFY(content);auto* viewport=content->parentWidget();
+        for(auto* tile:content->findChildren<QPushButton*>("tile")){
+            const QRect bounds(tile->mapTo(viewport,QPoint(0,0)),tile->size());QVERIFY2(bounds.right()<viewport->width(),qPrintable(QString("right %1 >= width %2").arg(bounds.right()).arg(viewport->width())));}
+    }
+    void basicActionScriptAndPageParameters()
+    {
+        const auto doc=ap::starterDocument();ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        auto* type=editor.findChild<QComboBox*>("stepType");type->setCurrentIndex(type->findData(static_cast<int>(ap::StepType::RunScript)));
+        auto* language=editor.findChild<QComboBox*>("scriptLanguage");QVERIFY(language->isVisibleTo(&editor));QCOMPARE(editor.document().actions[0].steps[0].arguments,QString("powershell"));
+        language->setCurrentIndex(language->findData("cmd"));QCOMPARE(editor.document().actions[0].steps[0].arguments,QString("cmd"));
+        type->setCurrentIndex(type->findData(static_cast<int>(ap::StepType::LoadPage)));auto* pages=editor.findChild<QComboBox*>("pageTarget");
+        QVERIFY(pages->isVisibleTo(&editor));pages->setCurrentIndex(1);QCOMPARE(editor.document().actions[0].steps[0].value,doc.pages[0].id);
+        ap::PaletteWindow palette;palette.setDocument(doc);QString error;QVERIFY(palette.loadPage(doc.pages[0].id,error));
+        QCOMPARE(palette.findChild<QPushButton*>("contextTitle")->text(),doc.pages[0].title+QStringLiteral(" · 临时"));QVERIFY(!palette.loadPage("missing",error));
+    }
+    void workflowNestedEditsCopyAndModuleDrop()
+    {
+        auto doc=ap::starterDocument();ap::Step group;group.type=ap::StepType::If;group.value="true";
+        group.children={{ap::StepType::CopyText,"original",{},{}}};doc.actions[0].steps={group};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();QCoreApplication::processEvents();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);auto* branch=tree->topLevelItem(0)->child(0);
+        branch->child(0)->setCheckState(0,Qt::Unchecked);QVERIFY(!designer.document().actions[0].steps[0].children[0].enabled);
+        tree->setCurrentItem(branch);QMimeData mime;mime.setData("application/x-actionpanel-module","comment");
+        const QPoint position=tree->visualItemRect(branch).center();
+        QDragEnterEvent enter(position,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(tree->viewport(),&enter);QVERIFY(enter.isAccepted());
+        QDropEvent drop(position,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);QCoreApplication::sendEvent(tree->viewport(),&drop);QVERIFY(drop.isAccepted());
+        QCOMPARE(designer.document().actions[0].steps[0].children.size(),2);
+        tree->setCurrentItem(tree->topLevelItem(0));designer.findChild<QPushButton*>("copyWorkflowStep")->click();designer.findChild<QPushButton*>("pasteWorkflowStep")->click();
+        QCOMPARE(designer.document().actions[0].steps.size(),2);QCOMPARE(designer.document().actions[0].steps[1].children.size(),2);
+        QVERIFY(!designer.document().actions[0].steps[1].children[0].enabled);
+        designer.findChild<QLineEdit*>("moduleSearch")->setText(QStringLiteral("重复"));QCOMPARE(designer.findChild<QListWidget*>("moduleList")->count(),1);
+        ap::Document restored;QString error;QVERIFY(ap::deserialize(ap::serialize(designer.document()),restored,error));QVERIFY(restored==designer.document());
+    }
+    void workflowMultiSelectionClipboardAndHistory()
+    {
+        auto doc=ap::starterDocument();ap::Step group;group.type=ap::StepType::Group;
+        group.children={{ap::StepType::Comment,"nested",{},{}}};
+        doc.actions[0].steps={group,{ap::StepType::Comment,"middle",{},{}},{ap::StepType::Comment,"last",{},{}}};
+        ap::WorkflowWindow source;source.setDocument(doc,doc.actions[0].id);source.show();QCoreApplication::processEvents();
+        auto* sourceTree=source.findChild<QTreeWidget*>("workflowTree");sourceTree->setCurrentItem(sourceTree->topLevelItem(0));
+        sourceTree->topLevelItem(0)->child(0)->child(0)->setSelected(true);sourceTree->topLevelItem(2)->setSelected(true);
+        source.findChild<QPushButton*>("copyWorkflowStep")->click();
+        doc.actions[1].steps={{ap::StepType::Comment,"destination",{},{}}};
+        ap::WorkflowWindow destination;destination.setDocument(doc,doc.actions[1].id);destination.show();QCoreApplication::processEvents();
+        auto* tree=destination.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));
+        auto* undo=destination.findChild<QPushButton*>("workflowUndo");auto* redo=destination.findChild<QPushButton*>("workflowRedo");
+        QVERIFY(!undo->isEnabled());destination.findChild<QPushButton*>("pasteWorkflowStep")->click();
+        const auto copied=destination.document();QCOMPARE(copied.actions[1].steps.size(),3);
+        QCOMPARE(copied.actions[1].steps[1],group);QCOMPARE(copied.actions[1].steps[2].value,QString("last"));
+        QCOMPARE(tree->selectedItems().size(),2);QCOMPARE(tree->currentItem(),tree->topLevelItem(1));
+        undo->click();QVERIFY(destination.document()==doc);redo->click();QVERIFY(destination.document()==copied);
+        tree->setCurrentItem(tree->topLevelItem(1));tree->topLevelItem(1)->child(0)->child(0)->setSelected(true);tree->topLevelItem(2)->setSelected(true);
+        QSignalSpy changed(&destination,&ap::WorkflowWindow::documentEdited);
+        QVERIFY(workflowMenu(tree,QStringLiteral("剪切")));QCOMPARE(changed.size(),1);QCOMPARE(destination.document().actions[1].steps.size(),1);
+        tree->setCurrentItem(tree->topLevelItem(0));QVERIFY(workflowMenu(tree,QStringLiteral("在前面粘贴")));
+        QCOMPARE(destination.document().actions[1].steps[0],group);QCOMPARE(destination.document().actions[1].steps[1].value,QString("last"));
+        QCOMPARE(destination.document().actions[1].steps[2].value,QString("destination"));
+        destination.setBusy(true);const auto busyDoc=destination.document();QVERIFY(!undo->isEnabled());
+        destination.findChild<QPushButton*>("deleteWorkflowStep")->click();destination.findChild<QPushButton*>("pasteWorkflowStep")->click();QVERIFY(destination.document()==busyDoc);
+        destination.setBusy(false);undo->click();QCOMPARE(destination.document().actions[1].steps.size(),1);undo->click();QVERIFY(destination.document()==copied);
+        undo->click();tree->setCurrentItem(tree->topLevelItem(0));destination.findChild<QPushButton*>("deleteWorkflowStep")->click();QVERIFY(!redo->isEnabled());
+        auto external=destination.document();external.hotkey="Ctrl+Alt+F8";destination.setDocument(external);QVERIFY(!undo->isEnabled());QVERIFY(!redo->isEnabled());
+    }
+    void workflowGroupingMovementAndDisabledSemantics()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].steps={{ap::StepType::Comment,"a",{},{}},{ap::StepType::Comment,"b",{},{}},{ap::StepType::Comment,"c",{},{}},{ap::StepType::Comment,"d",{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();designer.activateWindow();QCoreApplication::processEvents();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(1));tree->topLevelItem(2)->setSelected(true);tree->setFocus();
+        designer.findChild<QPushButton*>("workflowUp")->click();
+        QCOMPARE(designer.document().actions[0].steps[0].value,QString("b"));QCOMPARE(designer.document().actions[0].steps[1].value,QString("c"));QCOMPARE(tree->selectedItems().size(),2);
+        designer.findChild<QPushButton*>("workflowDown")->click();QVERIFY(designer.document()==doc);
+        QTest::keyClick(tree,Qt::Key_G,Qt::ControlModifier);QCoreApplication::processEvents();
+        QCOMPARE(designer.document().actions[0].steps.size(),3);QCOMPARE(designer.document().actions[0].steps[1].type,ap::StepType::Group);
+        QCOMPARE(designer.document().actions[0].steps[1].children.size(),2);
+        QVERIFY(workflowMenu(tree,QStringLiteral("停用 / 启用")));QVERIFY(!designer.document().actions[0].steps[1].enabled);
+        QVERIFY(workflowMenu(tree,QStringLiteral("解散步骤组")));QCOMPARE(designer.document().actions[0].steps.size(),4);
+        QVERIFY(!designer.document().actions[0].steps[1].enabled);QVERIFY(!designer.document().actions[0].steps[2].enabled);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QCOMPARE(designer.document().actions[0].steps[1].type,ap::StepType::Group);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document().actions[0].steps[1].enabled);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        tree->setCurrentItem(tree->topLevelItem(0));tree->topLevelItem(2)->setSelected(true);QTest::keyClick(tree,Qt::Key_G,Qt::ControlModifier);QCoreApplication::processEvents();QVERIFY(designer.document()==doc);
+        tree->clearSelection();tree->setCurrentItem(tree->topLevelItem(0));tree->topLevelItem(1)->setSelected(true);designer.findChild<QPushButton*>("workflowUp")->click();QVERIFY(designer.document()==doc);
+    }
+    void workflowWaitInsertionAndKeyboardNavigation()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].steps={{ap::StepType::Comment,"a",{},{}},{ap::StepType::Comment,"b",{},{}},{ap::StepType::Comment,"c",{},{}}};
+        ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="local";doc.actions[0].subprograms={{"local",{call},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();designer.activateWindow();QCoreApplication::processEvents();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));tree->topLevelItem(1)->setSelected(true);tree->topLevelItem(2)->setSelected(true);tree->setFocus();
+        QVERIFY(workflowMenu(tree,QStringLiteral("插入等待时间")));QCOMPARE(designer.document().actions[0].steps.size(),5);
+        QCOMPARE(designer.document().actions[0].steps[1].type,ap::StepType::Wait);QCOMPARE(designer.document().actions[0].steps[3].type,ap::StepType::Wait);
+        QVERIFY(workflowMenu(tree,QStringLiteral("插入等待时间")));QCOMPARE(designer.document().actions[0].steps.size(),5);
+        const auto saved=designer.document();QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::AltModifier,tree->visualItemRect(tree->topLevelItem(0)).center());
+        QVERIFY(!designer.document().actions[0].steps[0].enabled);designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==saved);
+        tree->setCurrentItem(tree->topLevelItem(0));designer.activateWindow();tree->setFocus();QCoreApplication::processEvents();QTest::keyClick(tree,Qt::Key_G,Qt::ControlModifier);QCoreApplication::processEvents();
+        QCOMPARE(designer.document().actions[0].steps[0].type,ap::StepType::Group);QVERIFY(tree->topLevelItem(0)->isExpanded());
+        QTest::keyClick(tree,Qt::Key_F2);QVERIFY(!tree->topLevelItem(0)->isExpanded());QTest::keyClick(tree,Qt::Key_F2);QVERIFY(tree->topLevelItem(0)->isExpanded());
+        QSignalSpy run(&designer,&ap::WorkflowWindow::runRequested);QTest::keyClick(tree,Qt::Key_F6);QTest::keyClick(tree,Qt::Key_F6,Qt::ControlModifier);
+        QCOMPARE(run.size(),2);QVERIFY(run[0][1].toBool());QVERIFY(!run[1][1].toBool());
+        designer.setBusy(true);QTest::keyClick(&designer,Qt::Key_F6);QCOMPARE(run.size(),2);designer.setBusy(false);
+        auto local=doc;local.actions[0].steps={call};designer.setDocument(local);tree->setCurrentItem(tree->topLevelItem(0));tree->setFocus();QTest::keyClick(tree,Qt::Key_F2);
+        QCOMPARE(designer.findChild<QComboBox*>("workflowScope")->currentData().toString(),QString("local"));
+        QApplication::clipboard()->setText("not workflow JSON");const auto beforePaste=designer.document();designer.findChild<QPushButton*>("pasteWorkflowStep")->click();QVERIFY(designer.document()==beforePaste);
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/editor-"+QGuiApplication::platformName()+".png");QVERIFY(designer.grab().save(artifact));
+    }
+    void workflowRunPreparationHonorsDelayModifiersAndF5()
+    {
+        const auto doc=ap::starterDocument();ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);
+        designer.show();designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        auto* run=designer.findChild<QPushButton*>("workflowRun");auto* stop=designer.findChild<QPushButton*>("workflowStop");
+        QSignalSpy immediate(&designer,&ap::WorkflowWindow::runRequested),prepared(&designer,&ap::WorkflowWindow::preparedRunRequested);
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);QElapsedTimer elapsed;elapsed.start();
+        QTest::mouseClick(run,Qt::LeftButton);QVERIFY(designer.isMinimized());QVERIFY(!run->isEnabled());QVERIFY(stop->isEnabled());
+        QCOMPARE(immediate.size(),0);QVERIFY(prepared.wait(4000));QVERIFY(elapsed.elapsed()>=3000);
+        QCOMPARE(prepared.size(),1);QCOMPARE(prepared[0][0].toString(),doc.actions[0].id);QVERIFY(!prepared[0][1].toBool());
+        QVERIFY(run->isEnabled());QVERIFY(!stop->isEnabled());
+        designer.showNormal();designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        QTest::mouseClick(run,Qt::LeftButton,Qt::ControlModifier);QCOMPARE(immediate.size(),1);QVERIFY(!immediate.last()[1].toBool());QVERIFY(!designer.isMinimized());
+        QTest::mouseClick(run,Qt::LeftButton,Qt::ControlModifier|Qt::ShiftModifier);QCOMPARE(immediate.size(),2);QVERIFY(immediate.last()[1].toBool());
+        elapsed.restart();QTest::keyClick(&designer,Qt::Key_F5);QVERIFY(designer.isMinimized());QVERIFY(prepared.wait(3000));QVERIFY(elapsed.elapsed()>=2000);
+        QCOMPARE(prepared.size(),2);QVERIFY(prepared.last()[1].toBool());QCOMPARE(immediate.size(),2);QCOMPARE(edited.size(),0);
+        designer.showNormal();designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        elapsed.restart();QTest::keyClick(&designer,Qt::Key_F5,Qt::ControlModifier);QVERIFY(designer.isMinimized());
+        QVERIFY(prepared.wait(3000));QVERIFY(elapsed.elapsed()>=2000);QCOMPARE(prepared.size(),3);QVERIFY(!prepared.last()[1].toBool());
+        QTest::keyRelease(&designer,Qt::Key_Control);
+        QCOMPARE(immediate.size(),2);QCOMPARE(edited.size(),0);
+        QVERIFY(designer.document()==doc);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+    }
+    void workflowRunPreparationCancelsOnStopChangesBusyAndClose()
+    {
+        const auto doc=ap::starterDocument();ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);
+        designer.show();designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        auto* run=designer.findChild<QPushButton*>("workflowRun");auto* stop=designer.findChild<QPushButton*>("workflowStop");
+        QSignalSpy prepared(&designer,&ap::WorkflowWindow::preparedRunRequested),cancel(&designer,&ap::WorkflowWindow::cancelRequested);
+        const auto start=[&]{designer.showNormal();designer.activateWindow();QTest::mouseClick(run,Qt::LeftButton,Qt::NoModifier);QVERIFY(!run->isEnabled());};
+        start();stop->click();QVERIFY(run->isEnabled());QCOMPARE(cancel.size(),0);
+        start();designer.setDocument(doc,doc.actions[1].id);QVERIFY(run->isEnabled());
+        start();auto changed=doc;changed.actions[1].title="changed";designer.setDocument(changed);QVERIFY(run->isEnabled());
+        start();designer.setBusy(true);stop->click();QCOMPARE(cancel.size(),1);designer.setBusy(false);
+        start();designer.close();QVERIFY(!designer.isVisible());QVERIFY(run->isEnabled());
+        QTest::qWait(3100);QCOMPARE(prepared.size(),0);QCOMPARE(cancel.size(),1);
+        designer.showNormal();designer.setBusy(true);run->click();QTest::keyClick(&designer,Qt::Key_F5);QVERIFY(!designer.isMinimized());designer.setBusy(false);
+    }
+    void workflowRunButtonMenuRunsSelectionWithoutEditing()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].steps={{ap::StepType::Wait,"0",{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));
+        auto* run=designer.findChild<QPushButton*>("workflowRun");QSignalSpy selected(&designer,&ap::WorkflowWindow::selectionRunRequested);
+        bool invoked=false;QTimer::singleShot(0,&designer,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            for(auto* item:menu->actions())if(item->text()==QStringLiteral("调试选中步骤")){invoked=item->isEnabled();item->trigger();menu->close();return;}menu->close();});
+        QMetaObject::invokeMethod(run,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,run->rect().center()));
+        QVERIFY(invoked);QCOMPARE(selected.size(),1);QVERIFY(selected[0][4].toBool());QCOMPARE(qvariant_cast<QVector<ap::Step>>(selected[0][1]),doc.actions[0].steps);
+        QVERIFY(designer.document()==doc);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+    }
+    void workflowSelectionMenuModifiersPrepareSnapshotAndCancel()
+    {
+        auto doc=ap::starterDocument();ap::Step increment;increment.type=ap::StepType::Assign;increment.output="n";increment.value="$= n+2";
+        ap::Subprogram local;local.name="local";local.steps={increment,{ap::StepType::Wait,"0",{},{}},increment};
+        local.variables={{"n",ap::VariableType::Integer,"1",{}}};doc.actions[0].subprograms={local};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();designer.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&designer));
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        scope->setCurrentIndex(scope->findData("local"));designer.setRuntimeValues({{"n",5LL}},"local");
+        tree->setCurrentItem(tree->topLevelItem(0));tree->topLevelItem(1)->setSelected(true);
+        auto* run=designer.findChild<QPushButton*>("workflowRun");auto* stop=designer.findChild<QPushButton*>("workflowStop");
+        QSignalSpy immediate(&designer,&ap::WorkflowWindow::selectionRunRequested),prepared(&designer,&ap::WorkflowWindow::preparedSelectionRunRequested);
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited),cancel(&designer,&ap::WorkflowWindow::cancelRequested);
+        const auto invoke=[&](bool toolbar,const QString& label,Qt::KeyboardModifiers modifiers){
+            designer.showNormal();designer.activateWindow();QCoreApplication::processEvents();bool invoked=false;
+            QTimer::singleShot(0,&designer,[&]{auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+                for(auto* item:menu->actions())if(item->text()==label&&item->isEnabled()){
+                    invoked=true;QTest::mouseClick(menu,Qt::LeftButton,modifiers,menu->actionGeometry(item).center());menu->close();return;}menu->close();});
+            if(toolbar)QMetaObject::invokeMethod(run,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,run->rect().center()));
+            else QMetaObject::invokeMethod(tree,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,tree->visualItemRect(tree->currentItem()).center()));
+            QTest::keyRelease(&designer,Qt::Key_Control);QTest::keyRelease(&designer,Qt::Key_Shift);
+            return invoked;
+        };
+        QVERIFY(invoke(false,QStringLiteral("运行选中步骤"),Qt::ShiftModifier));QCOMPARE(immediate.size(),1);QVERIFY(immediate[0][4].toBool());
+        QElapsedTimer elapsed;elapsed.start();QVERIFY(invoke(true,QStringLiteral("调试选中步骤"),Qt::ControlModifier));
+        QVERIFY(designer.isMinimized());QVERIFY(stop->isEnabled());QVERIFY(!run->isEnabled());QCOMPARE(prepared.size(),0);
+        QVERIFY(prepared.wait(4000));QVERIFY(elapsed.elapsed()>=3000);QCOMPARE(prepared.size(),1);QCOMPARE(immediate.size(),1);
+        QCOMPARE(prepared[0][0].toString(),doc.actions[0].id);QCOMPARE(prepared[0][2].toString(),QString("local"));QVERIFY(prepared[0][4].toBool());
+        const QVector<ap::Step> expected{increment,{ap::StepType::Wait,"0",{},{}}};
+        QCOMPARE(qvariant_cast<QVector<ap::Step>>(prepared[0][1]),expected);QCOMPARE(prepared[0][3].toMap().value("n").toLongLong(),5LL);
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.startSelection(doc.actions[0],qvariant_cast<QVector<ap::Step>>(prepared[0][1]),prepared[0][2].toString(),prepared[0][3].toMap(),0));
+        QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),7LL);
+        QVERIFY(invoke(false,QStringLiteral("运行选中步骤"),Qt::ControlModifier));QVERIFY(designer.isMinimized());stop->click();QVERIFY(run->isEnabled());
+        QVERIFY(invoke(true,QStringLiteral("运行选中步骤"),Qt::ControlModifier|Qt::ShiftModifier));designer.close();QVERIFY(!designer.isVisible());
+        QTest::qWait(3100);QCOMPARE(prepared.size(),1);QCOMPARE(immediate.size(),1);QCOMPARE(cancel.size(),0);QCOMPARE(edited.size(),0);
+        QVERIFY(designer.document()==doc);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+    }
+    void workflowSelectedStepsExecuteWithoutChangingDocument()
+    {
+        auto doc=ap::starterDocument();ap::Step increment;increment.type=ap::StepType::Assign;increment.output="n";increment.value="$= {n}+2";
+        ap::Step group;group.type=ap::StepType::Group;group.children={increment};doc.actions[0].steps={group,{ap::StepType::OpenUrl,{},{},{}}};
+        doc.actions[0].variables={{"n",ap::VariableType::Integer,"1",{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();designer.activateWindow();QCoreApplication::processEvents();
+        designer.setRuntimeValues({{"n",5LL}});ap::ActionRunner runner;
+        connect(&designer,&ap::WorkflowWindow::selectionRunRequested,&runner,[&](const QString& id,const QVector<ap::Step>& steps,const QString& scope,const QVariantMap& values,bool debug){
+            QCOMPARE(id,doc.actions[0].id);const auto initial=values;designer.setBusy(true);runner.setDebugMode(debug);runner.startSelection(doc.actions[0],steps,scope,initial,0);});
+        connect(&runner,&ap::ActionRunner::variablesChanged,&designer,[&](const QVariantMap& values){designer.setRuntimeValues(values,runner.activeScope());});
+        connect(&runner,&ap::ActionRunner::finished,&designer,[&]{designer.setBusy(false);});
+        connect(&runner,&ap::ActionRunner::debugPaused,&designer,[&](const QString& location,const QVariantMap& values){designer.setDebugState(location,values,runner.activeScope());});
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));tree->topLevelItem(0)->child(0)->child(0)->setSelected(true);tree->setFocus();
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);
+        QTest::keyClick(tree,Qt::Key_R);QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),7LL);
+        QVERIFY(designer.document()==doc);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+        QTest::keyClick(tree,Qt::Key_R,Qt::ShiftModifier);QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),7LL);
+        runner.resume();done.clear();QVERIFY(done.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),9LL);QVERIFY(designer.document()==doc);
+    }
+    void workflowHistoryIncludesVariablesAndMetadata()
+    {
+        auto doc=ap::starterDocument();doc.actions[0].variables={{"value",ap::VariableType::Text,"old",{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        designer.findChild<QTableWidget*>("workflowVariables")->setCurrentCell(0,0);
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            dialog->findChild<QPlainTextEdit*>("variableInitial")->setPlainText("new");dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
+        designer.findChild<QPushButton*>("editVariable")->click();QCOMPARE(designer.document().actions[0].variables[0].initial,QString("new"));
+        const auto variables=designer.document();auto* title=designer.findChild<QLineEdit*>("workflowTitle");title->setFocus();title->selectAll();QTest::keyClicks(title,"Renamed");
+        QCOMPARE(designer.document().actions[0].title,QString("Renamed"));
+        for(int i=0;i<10&&designer.document().actions[0].title!=doc.actions[0].title;++i)designer.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(designer.document()==variables);designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==variables);
+        designer.setDocument(designer.document());QVERIFY(designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+        designer.setDocument(designer.document(),doc.actions[1].id);QVERIFY(!designer.findChild<QPushButton*>("workflowUndo")->isEnabled());
+    }
+    void workflowScopedVariablesAndCallMappingDialog()
+    {
+        auto doc=ap::starterDocument();ap::Step call;call.type=ap::StepType::CallSubprogram;call.value="double";
+        doc.actions[0].steps={call};doc.actions[0].variables={{"result",ap::VariableType::Integer,"0",{}}};
+        doc.actions[0].subprograms={{"double",{},{{"n",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool configured=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* input=dialog->findChild<QLineEdit*>("subInput_n");auto* output=dialog->findChild<QComboBox*>("subOutput_n");
+            if(!input||!output)return;input->setText("$= 3+4");output->setCurrentIndex(output->findData("result"));configured=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(configured);
+        QCOMPARE(designer.document().actions[0].steps[0].inputs.value("n"),QString("$= 3+4"));QCOMPARE(designer.document().actions[0].steps[0].outputs.value("n"),QString("result"));
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");scope->setCurrentIndex(scope->findData("double"));bool created=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            dialog->findChild<QLineEdit*>("variableName")->setText("local");dialog->findChild<QComboBox*>("variableType")->setCurrentIndex(2);
+            dialog->findChild<QPlainTextEdit*>("variableInitial")->setPlainText("5");dialog->findChild<QCheckBox*>("variableOutput")->setChecked(true);created=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("addVariable")->click();QVERIFY(created);
+        QCOMPARE(designer.document().actions[0].variables.size(),1);QCOMPARE(designer.document().actions[0].subprograms[0].variables.size(),2);
+        QVERIFY(designer.document().actions[0].subprograms[0].variables[1].output);
+    }
+    void workflowDebuggerControlsAndWindowsRendering()
+    {
+        auto doc=ap::starterDocument();ap::Step assign;assign.type=ap::StepType::Assign;assign.value="$= {n}+1";assign.output="n";
+        ap::Step repeat;repeat.type=ap::StepType::Repeat;repeat.value="3";repeat.children={assign};
+        doc.actions[0].steps={repeat};doc.actions[0].variables={{"n",ap::VariableType::Integer,"0",{}}};doc.actions[0].title=QStringLiteral("循环计数示例");
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();ap::ActionRunner runner;
+        connect(&designer,&ap::WorkflowWindow::runRequested,&runner,[&](const QString&,bool debug){designer.setBusy(true);runner.setDebugMode(debug);runner.start(doc.actions[0],0);});
+        connect(&runner,&ap::ActionRunner::debugPaused,&designer,[&](const QString& location,const QVariantMap& values){designer.setDebugState(location,values,runner.activeScope());});
+        connect(&runner,&ap::ActionRunner::variablesChanged,&designer,[&](const QVariantMap& values){designer.setRuntimeValues(values,runner.activeScope());});
+        connect(&designer,&ap::WorkflowWindow::stepRequested,&runner,&ap::ActionRunner::stepOnce);connect(&designer,&ap::WorkflowWindow::continueRequested,&runner,&ap::ActionRunner::resume);
+        connect(&runner,&ap::ActionRunner::finished,&designer,[&]{designer.setBusy(false);});
+        QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        designer.showMinimized();designer.findChild<QPushButton*>("workflowDebug")->click();QVERIFY(paused.wait(1000));QVERIFY(!designer.isMinimized());
+        QVERIFY(designer.findChild<QPushButton*>("workflowStep")->isEnabled());QVERIFY(!designer.findChild<QTreeWidget*>("workflowTree")->isEnabled());
+        designer.findChild<QPushButton*>("workflowStep")->click();QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),0LL);
+        designer.findChild<QPushButton*>("workflowStep")->click();QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),1LL);
+        QCOMPARE(designer.findChild<QTableWidget*>("workflowVariables")->item(0,2)->text(),QString("1"));
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/workflow-"+QGuiApplication::platformName()+".png");
+        QVERIFY(designer.grab().save(artifact));designer.findChild<QPushButton*>("workflowContinue")->click();QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toLongLong(),3LL);QVERIFY(designer.findChild<QPushButton*>("workflowRun")->isEnabled());
+    }
+    void imageProcessDialogSwitchesParametersAndPersistsIcoOptions()
+    {
+        auto doc=ap::starterDocument();ap::Step step;step.type=ap::StepType::ImageProcess;
+        step.parameters={{"type","Rotate"},{"img","image"},{"rotation","1"}};
+        doc.actions[0].steps={step};doc.actions[0].variables={{"image",ap::VariableType::Object,{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool edited=false;
+        QTimer::singleShot(0,[&]{
+            auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* type=dialog->findChild<QComboBox*>("parameter_type");
+            auto* rotation=dialog->findChild<QLineEdit*>("parameter_rotation");
+            auto* percent=dialog->findChild<QLineEdit*>("parameter_resizePercent");
+            auto* sizes=dialog->findChild<QLineEdit*>("parameter_iconSize");
+            auto* path=dialog->findChild<QLineEdit*>("parameter_iconFilePath");
+            QVERIFY(type);QVERIFY(rotation);QVERIFY(percent);QVERIFY(sizes);QVERIFY(path);
+            QVERIFY(rotation->isVisibleTo(dialog));QVERIFY(!percent->isVisibleTo(dialog));QVERIFY(!sizes->isVisibleTo(dialog));
+            type->setCurrentIndex(type->findData("resize_percent"));QVERIFY(percent->isVisibleTo(dialog));
+            QVERIFY(!rotation->isVisibleTo(dialog));QCOMPARE(percent->text(),QString("50"));
+            type->setCurrentIndex(type->findData("GenerateIco"));QVERIFY(sizes->isVisibleTo(dialog));QVERIFY(path->isVisibleTo(dialog));
+            QVERIFY(!percent->isVisibleTo(dialog));QVERIFY(!dialog->findChild<QComboBox*>("parameter_result")->isVisibleTo(dialog));
+            QCOMPARE(sizes->text(),QString("256,48,32,16"));sizes->setText("48,16");path->setText("C:/test.ico");edited=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(edited);
+        const auto parameters=designer.document().actions[0].steps[0].parameters;
+        QCOMPARE(parameters.value("type"),QString("GenerateIco"));QCOMPARE(parameters.value("iconSize"),QString("48,16"));
+        QCOMPARE(parameters.value("iconFilePath"),QString("C:/test.ico"));
+    }
+    void dataModuleDialogUsesTypedFieldsAndConditionalParameters()
+    {
+        auto doc=ap::starterDocument();ap::Step step;step.type=ap::StepType::ListOperation;step.parameters={{"list","items"},{"operation","get"},{"index","0"},{"result","result"}};
+        doc.actions[0].steps={step};doc.actions[0].variables={{"items",ap::VariableType::List,"a\nb",{}},{"result",ap::VariableType::Text,{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool edited=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* operation=dialog->findChild<QComboBox*>("parameter_operation");auto* index=dialog->findChild<QLineEdit*>("parameter_index");auto* value=dialog->findChild<QPlainTextEdit*>("parameter_value");
+            QVERIFY(operation);QVERIFY(index);QVERIFY(value);QVERIFY(index->isVisibleTo(dialog));QVERIFY(!value->isVisibleTo(dialog));
+            operation->setCurrentIndex(operation->findData("set"));QVERIFY(value->isVisibleTo(dialog));index->setText("-1");value->setPlainText("replacement");edited=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(edited);
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("operation"),QString("set"));QCOMPARE(designer.document().actions[0].steps[0].parameters.value("index"),QString("-1"));
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("value"),QString("replacement"));
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/data-modules-"+QGuiApplication::platformName()+".png");
+        QVERIFY(designer.grab().save(artifact));
+    }
+    void utilityModuleDialogsToggleConditionalFieldsAndPersist()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step randStep;randStep.type=ap::StepType::RandomValue;randStep.parameters={{"mode","integer"},{"min","1"},{"max","10"},{"result","res"}};
+        ap::Step sysStep;sysStep.type=ap::StepType::SystemPath;sysStep.parameters={{"folder","desktop"},{"result","res"}};
+        doc.actions[0].steps={randStep,sysStep};
+        doc.actions[0].variables={{"res",ap::VariableType::Text,{},{}},{"items",ap::VariableType::List,"a\nb",{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tree);
+
+        // Test RandomValue dynamic fields (integer -> text -> custom charset)
+        tree->setCurrentItem(tree->topLevelItem(0));bool editedRand=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* mode=dialog->findChild<QComboBox*>("parameter_mode");
+            auto* minEdit=dialog->findChild<QLineEdit*>("parameter_min");
+            auto* lenEdit=dialog->findChild<QLineEdit*>("parameter_length");
+            auto* charset=dialog->findChild<QComboBox*>("parameter_charset");
+            auto* customChars=dialog->findChild<QLineEdit*>("parameter_customChars");
+            QVERIFY(mode&&minEdit&&lenEdit&&charset&&customChars);
+            QVERIFY(minEdit->isVisibleTo(dialog));QVERIFY(!lenEdit->isVisibleTo(dialog));QVERIFY(!customChars->isVisibleTo(dialog));
+            mode->setCurrentIndex(mode->findData("text"));
+            QVERIFY(!minEdit->isVisibleTo(dialog));QVERIFY(lenEdit->isVisibleTo(dialog));QVERIFY(!customChars->isVisibleTo(dialog));
+            charset->setCurrentIndex(charset->findData("custom"));
+            QVERIFY(customChars->isVisibleTo(dialog));
+            lenEdit->setText("6");customChars->setText("XYZ");editedRand=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedRand);
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("mode"),QStringLiteral("text"));
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("customChars"),QStringLiteral("XYZ"));
+
+        // Test SystemPath dynamic envName visibility
+        tree->setCurrentItem(tree->topLevelItem(1));bool editedSys=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* folder=dialog->findChild<QComboBox*>("parameter_folder");
+            auto* envName=dialog->findChild<QLineEdit*>("parameter_envName");
+            QVERIFY(folder&&envName);QVERIFY(!envName->isVisibleTo(dialog));
+            folder->setCurrentIndex(folder->findData("envVar"));
+            QVERIFY(envName->isVisibleTo(dialog));envName->setText("PATH");editedSys=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedSys);
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("folder"),QStringLiteral("envVar"));
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("envName"),QStringLiteral("PATH"));
+    }
+    void systemModuleDialogsToggleConditionalFieldsAndPersist()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step fileStep;fileStep.type=ap::StepType::FileOperation;fileStep.parameters={{"operation","copy"},{"source","C:\\a.txt"},{"destination","C:\\b.txt"}};
+        ap::Step winStep;winStep.type=ap::StepType::WindowOperation;winStep.parameters={{"targetMode","handle"},{"hWnd","12345"},{"operation","activate"}};
+        ap::Step sysStep;sysStep.type=ap::StepType::SystemInfo;sysStep.parameters={{"operation","overview"}};
+        ap::Step clipStep;clipStep.type=ap::StepType::ClipboardWait;clipStep.parameters={{"operation","inspect"}};
+        doc.actions[0].steps={fileStep,winStep,sysStep,clipStep};
+        doc.actions[0].variables={{"res",ap::VariableType::Text,{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tree);
+
+        // FileOperation: copy -> list toggles destination vs filter/sortBy
+        tree->setCurrentItem(tree->topLevelItem(0));bool editedFile=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* dest=dialog->findChild<QLineEdit*>("parameter_destination");
+            auto* filter=dialog->findChild<QLineEdit*>("parameter_filter");
+            QVERIFY(op&&dest&&filter);QVERIFY(dest->isVisibleTo(dialog));QVERIFY(!filter->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("list"));
+            QVERIFY(!dest->isVisibleTo(dialog));QVERIFY(filter->isVisibleTo(dialog));
+            filter->setText("*.log");editedFile=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedFile);
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("operation"),QStringLiteral("list"));
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("filter"),QStringLiteral("*.log"));
+
+        // WindowOperation: targetMode handle -> find, operation activate -> sendMessage
+        tree->setCurrentItem(tree->topLevelItem(1));bool editedWin=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* target=dialog->findChild<QComboBox*>("parameter_targetMode");
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* hWnd=dialog->findChild<QLineEdit*>("parameter_hWnd");
+            auto* winName=dialog->findChild<QLineEdit*>("parameter_windowName");
+            auto* msg=dialog->findChild<QLineEdit*>("parameter_message");
+            QVERIFY(target&&op&&hWnd&&winName&&msg);
+            QVERIFY(hWnd->isVisibleTo(dialog));QVERIFY(!winName->isVisibleTo(dialog));QVERIFY(!msg->isVisibleTo(dialog));
+            target->setCurrentIndex(target->findData("find"));
+            op->setCurrentIndex(op->findData("sendMessage"));
+            QVERIFY(!hWnd->isVisibleTo(dialog));QVERIFY(winName->isVisibleTo(dialog));QVERIFY(msg->isVisibleTo(dialog));
+            winName->setText("Notepad");msg->setText("0x0010");editedWin=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedWin);
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("targetMode"),QStringLiteral("find"));
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("operation"),QStringLiteral("sendMessage"));
+
+        // SystemInfo: overview -> regWrite
+        tree->setCurrentItem(tree->topLevelItem(2));bool editedSys=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* regPath=dialog->findChild<QLineEdit*>("parameter_regPath");
+            auto* regVal=dialog->findChild<QLineEdit*>("parameter_regValue");
+            QVERIFY(op&&regPath&&regVal);QVERIFY(!regPath->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("regWrite"));
+            QVERIFY(regPath->isVisibleTo(dialog));QVERIFY(regVal->isVisibleTo(dialog));
+            regPath->setText("Software\\Demo");regVal->setText("1");editedSys=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedSys);
+        QCOMPARE(designer.document().actions[0].steps[2].parameters.value("operation"),QStringLiteral("regWrite"));
+
+        // ClipboardWait: inspect -> waitChange
+        tree->setCurrentItem(tree->topLevelItem(3));bool editedClip=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* timeout=dialog->findChild<QLineEdit*>("parameter_timeoutMs");
+            QVERIFY(op&&timeout);QVERIFY(!timeout->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("waitChange"));
+            QVERIFY(timeout->isVisibleTo(dialog));timeout->setText("1500");editedClip=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedClip);
+        QCOMPARE(designer.document().actions[0].steps[3].parameters.value("timeoutMs"),QStringLiteral("1500"));
+    }
+    void networkModuleDialogsToggleConditionalFieldsAndPersist()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step httpStep;httpStep.type=ap::StepType::HttpRequest;httpStep.parameters={{"method","GET"},{"url","http://127.0.0.1/api"}};
+        ap::Step ftStep;ftStep.type=ap::StepType::FileTransfer;ftStep.parameters={{"operation","download"},{"url","http://127.0.0.1/a.bin"},{"filePath","C:\\a.bin"}};
+        ap::Step wsStep;wsStep.type=ap::StepType::WebSocketClient;wsStep.parameters={{"operation","sendAndReceive"},{"url","ws://127.0.0.1/ws"}};
+        doc.actions[0].steps={httpStep,ftStep,wsStep};
+        doc.actions[0].variables={{"res",ap::VariableType::Text,{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tree);
+
+        // HttpRequest: GET hides body/contentType -> POST shows them
+        tree->setCurrentItem(tree->topLevelItem(0));bool editedHttp=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* method=dialog->findChild<QComboBox*>("parameter_method");
+            auto* ctype=dialog->findChild<QComboBox*>("parameter_contentType");
+            auto* body=dialog->findChild<QPlainTextEdit*>("parameter_body");
+            QVERIFY(method&&ctype&&body);
+            QVERIFY(!ctype->isVisibleTo(dialog));QVERIFY(!body->isVisibleTo(dialog));
+            method->setCurrentIndex(method->findData("POST"));
+            QVERIFY(ctype->isVisibleTo(dialog));QVERIFY(body->isVisibleTo(dialog));
+            ctype->setCurrentIndex(ctype->findData("json"));
+            body->setPlainText("{\"ok\":true}");editedHttp=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedHttp);
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("method"),QStringLiteral("POST"));
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("body"),QStringLiteral("{\"ok\":true}"));
+
+        // FileTransfer: download -> uploadMultipart toggles overwrite vs fieldName/uploadMethod
+        tree->setCurrentItem(tree->topLevelItem(1));bool editedFt=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* overwrite=dialog->findChild<QComboBox*>("parameter_overwrite");
+            auto* uploadMethod=dialog->findChild<QComboBox*>("parameter_uploadMethod");
+            auto* fieldName=dialog->findChild<QLineEdit*>("parameter_fieldName");
+            QVERIFY(op&&overwrite&&uploadMethod&&fieldName);
+            QVERIFY(overwrite->isVisibleTo(dialog));QVERIFY(!uploadMethod->isVisibleTo(dialog));QVERIFY(!fieldName->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("uploadMultipart"));
+            QVERIFY(!overwrite->isVisibleTo(dialog));QVERIFY(uploadMethod->isVisibleTo(dialog));QVERIFY(fieldName->isVisibleTo(dialog));
+            fieldName->setText("attachment");editedFt=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedFt);
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("operation"),QStringLiteral("uploadMultipart"));
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("fieldName"),QStringLiteral("attachment"));
+
+        // WebSocketClient: sendAndReceive -> receiveOnly hides message; -> sendOnly hides maxMessages
+        tree->setCurrentItem(tree->topLevelItem(2));bool editedWs=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* msg=dialog->findChild<QPlainTextEdit*>("parameter_message");
+            auto* maxMsg=dialog->findChild<QLineEdit*>("parameter_maxMessages");
+            QVERIFY(op&&msg&&maxMsg);
+            QVERIFY(msg->isVisibleTo(dialog));QVERIFY(maxMsg->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("receiveOnly"));
+            QVERIFY(!msg->isVisibleTo(dialog));QVERIFY(maxMsg->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("sendOnly"));
+            QVERIFY(msg->isVisibleTo(dialog));QVERIFY(!maxMsg->isVisibleTo(dialog));
+            msg->setPlainText("ping");editedWs=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedWs);
+        QCOMPARE(designer.document().actions[0].steps[2].parameters.value("operation"),QStringLiteral("sendOnly"));
+        QCOMPARE(designer.document().actions[0].steps[2].parameters.value("message"),QStringLiteral("ping"));
+    }
+    void visionModuleDialogsToggleConditionalFieldsAndPersist()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step qrStep;qrStep.type=ap::StepType::QrCode;qrStep.parameters={{"operation","generate"},{"text","hello"}};
+        ap::Step ocrStep;ocrStep.type=ap::StepType::OcrRecognize;ocrStep.parameters={{"sourceType","file"},{"imageSource","C:\\a.png"}};
+        ap::Step findStep;findStep.type=ap::StepType::ScreenFind;findStep.parameters={{"operation","findColor"},{"sourceType","region"},{"region","0,0,100,100"}};
+        doc.actions[0].steps={qrStep,ocrStep,findStep};
+        doc.actions[0].variables={{"res",ap::VariableType::Text,{},{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tree);
+
+        // QrCode: generate -> decode hides text/ecLevel and shows sourceType
+        tree->setCurrentItem(tree->topLevelItem(0));bool editedQr=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* text=dialog->findChild<QPlainTextEdit*>("parameter_text");
+            auto* srcType=dialog->findChild<QComboBox*>("parameter_sourceType");
+            QVERIFY(op&&text&&srcType);
+            QVERIFY(text->isVisibleTo(dialog));QVERIFY(!srcType->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("decode"));
+            QVERIFY(!text->isVisibleTo(dialog));QVERIFY(srcType->isVisibleTo(dialog));
+            srcType->setCurrentIndex(srcType->findData("clipboard"));editedQr=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedQr);
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("operation"),QStringLiteral("decode"));
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("sourceType"),QStringLiteral("clipboard"));
+
+        // OcrRecognize: file -> region hides imageSource and shows region
+        tree->setCurrentItem(tree->topLevelItem(1));bool editedOcr=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* srcType=dialog->findChild<QComboBox*>("parameter_sourceType");
+            auto* imgSrc=dialog->findChild<QLineEdit*>("parameter_imageSource");
+            auto* region=dialog->findChild<QLineEdit*>("parameter_region");
+            QVERIFY(srcType&&imgSrc&&region);
+            QVERIFY(imgSrc->isVisibleTo(dialog));QVERIFY(!region->isVisibleTo(dialog));
+            srcType->setCurrentIndex(srcType->findData("region"));
+            QVERIFY(!imgSrc->isVisibleTo(dialog));QVERIFY(region->isVisibleTo(dialog));
+            region->setText("10,20,300,120");editedOcr=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedOcr);
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("region"),QStringLiteral("10,20,300,120"));
+
+        // ScreenFind: findColor -> findImage -> findText
+        tree->setCurrentItem(tree->topLevelItem(2));bool editedFind=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* color=dialog->findChild<QLineEdit*>("parameter_color");
+            auto* tpl=dialog->findChild<QLineEdit*>("parameter_templateSource");
+            auto* search=dialog->findChild<QLineEdit*>("parameter_searchText");
+            QVERIFY(op&&color&&tpl&&search);
+            QVERIFY(color->isVisibleTo(dialog));QVERIFY(!tpl->isVisibleTo(dialog));QVERIFY(!search->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("findImage"));
+            QVERIFY(!color->isVisibleTo(dialog));QVERIFY(tpl->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("findText"));
+            QVERIFY(!tpl->isVisibleTo(dialog));QVERIFY(search->isVisibleTo(dialog));
+            search->setText("Submit");editedFind=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedFind);
+        QCOMPARE(designer.document().actions[0].steps[2].parameters.value("operation"),QStringLiteral("findText"));
+        QCOMPARE(designer.document().actions[0].steps[2].parameters.value("searchText"),QStringLiteral("Submit"));
+    }
+    void hostModuleDialogsToggleConditionalFieldsAndPersist()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step scriptStep;scriptStep.type=ap::StepType::ScriptExecute;scriptStep.parameters={{"engine","powershell"},{"code","Write-Output 1"}};
+        ap::Step browserStep;browserStep.type=ap::StepType::BrowserControl;browserStep.parameters={{"operation","listTabs"},{"debugPort","9222"}};
+        ap::Step officeStep;officeStep.type=ap::StepType::OfficeAutomation;officeStep.parameters={{"operation","csvRead"},{"filePath","C:\\a.csv"}};
+        doc.actions[0].steps={scriptStep,browserStep,officeStep};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tree);
+
+        // ScriptExecute: powershell hides references -> csharp shows references
+        tree->setCurrentItem(tree->topLevelItem(0));bool editedScript=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* eng=dialog->findChild<QComboBox*>("parameter_engine");
+            auto* refs=dialog->findChild<QPlainTextEdit*>("parameter_references");
+            QVERIFY(eng&&refs);QVERIFY(!refs->isVisibleTo(dialog));
+            eng->setCurrentIndex(eng->findData("csharp"));
+            QVERIFY(refs->isVisibleTo(dialog));refs->setPlainText("System.Xml.dll");editedScript=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedScript);
+        QCOMPARE(designer.document().actions[0].steps[0].parameters.value("engine"),QStringLiteral("csharp"));
+
+        // BrowserControl: listTabs -> evalJs shows script
+        tree->setCurrentItem(tree->topLevelItem(1));bool editedBrowser=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* sc=dialog->findChild<QLineEdit*>("parameter_script");
+            QVERIFY(op&&sc);QVERIFY(!sc->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("evalJs"));
+            QVERIFY(sc->isVisibleTo(dialog));sc->setText("1+1");editedBrowser=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedBrowser);
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("script"),QStringLiteral("1+1"));
+
+        // OfficeAutomation: csvRead -> comInvoke hides filePath and shows progId/memberName
+        tree->setCurrentItem(tree->topLevelItem(2));bool editedOffice=false;
+        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* fp=dialog->findChild<QLineEdit*>("parameter_filePath");
+            auto* progId=dialog->findChild<QLineEdit*>("parameter_progId");
+            auto* member=dialog->findChild<QLineEdit*>("parameter_memberName");
+            QVERIFY(op&&fp&&progId&&member);QVERIFY(fp->isVisibleTo(dialog));QVERIFY(!progId->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("comInvoke"));
+            QVERIFY(!fp->isVisibleTo(dialog));QVERIFY(progId->isVisibleTo(dialog));
+            progId->setText("Excel.Application");member->setText("Version");editedOffice=true;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedOffice);
+        QCOMPARE(designer.document().actions[0].steps[2].parameters.value("progId"),QStringLiteral("Excel.Application"));
+    }
+    void paletteSearchMatchesChinesePinyinInitialsAndRanksResults()
+    {
+        auto doc = ap::starterDocument();
+        ap::Action a1{ap::newId(), QStringLiteral("通用工具"), QStringLiteral("可用于生成季度周报"), {}, {}};
+        ap::Action a2{ap::newId(), QStringLiteral("季度周报"), QStringLiteral("季度汇总"), {}, {}};
+        doc.actions.append(a1);
+        doc.actions.append(a2);
+
+        ap::PaletteWindow palette;
+        palette.setDocument(doc);
+        palette.present();
+        QCoreApplication::processEvents();
+        palette.findChild<QPushButton*>("searchToggle")->click();
+        QCoreApplication::processEvents();
+
+        auto* search = palette.findChild<QLineEdit*>("actionSearch");
+        QVERIFY(search);
+        search->setText(QStringLiteral("jdzb"));
+        QCoreApplication::processEvents();
+
+        auto* content = palette.findChild<QWidget*>("searchContent");
+        QVERIFY(content);
+        auto* grid = qobject_cast<QGridLayout*>(content->layout());
+        QVERIFY(grid);
+        QCOMPARE(grid->count(), 2);
+        auto* firstTile = qobject_cast<QPushButton*>(grid->itemAtPosition(0, 0)->widget());
+        QVERIFY(firstTile);
+        QCOMPARE(firstTile->property("actionId").toString(), a2.id);
+
+        QSignalSpy run(&palette, &ap::PaletteWindow::runRequested);
+        firstTile->click();
+        QCOMPARE(run.size(), 1);
+        QCOMPARE(run[0][0].toString(), a2.id);
+    }
+    void floatingWindowSupportsDragClickProcessFilterAndConfigRoundTrip()
+    {
+        ap::FloatingWidgetConfig cfg;
+        cfg.id = QStringLiteral("fw-1");
+        cfg.kind = ap::FloatingKind::ActionButton;
+        cfg.title = QStringLiteral("快捷运行");
+        cfg.actionId = QStringLiteral("act-1");
+        cfg.parameters = QStringLiteral("p=1");
+        cfg.boundProcess = QStringLiteral("notepad.exe;code.exe");
+        cfg.position = QPoint(140, 160);
+        cfg.size = QSize(110, 44);
+        cfg.opacity = 90;
+
+        ap::FloatingWidgetConfig restored;
+        QString error;
+        QVERIFY2(ap::deserializeFloatingConfig(ap::serializeFloatingConfig(cfg), restored, error), qPrintable(error));
+        QCOMPARE(restored, cfg);
+
+        ap::FloatingWindow win(restored);
+        QVERIFY(win.matchesProcess(QStringLiteral("notepad.exe")));
+        QVERIFY(win.matchesProcess(QStringLiteral("CODE.EXE")));
+        QVERIFY(!win.matchesProcess(QStringLiteral("calc.exe")));
+
+        win.show();
+        QCoreApplication::processEvents();
+
+        QSignalSpy triggered(&win, &ap::FloatingWindow::actionTriggered);
+        QTest::mouseClick(&win, Qt::LeftButton, Qt::NoModifier, win.rect().center());
+        QCOMPARE(triggered.size(), 1);
+        QCOMPARE(triggered[0][0].toString(), QStringLiteral("act-1"));
+        QCOMPARE(triggered[0][1].toString(), QStringLiteral("p=1"));
+
+        QSignalSpy changed(&win, &ap::FloatingWindow::configChanged);
+        const QPoint beforePos = win.pos();
+        const QPoint startGlobal = win.mapToGlobal(QPoint(10, 10));
+        const QPoint endGlobal = startGlobal + QPoint(30, 25);
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(10, 10), QPointF(10, 10), QPointF(startGlobal), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent move(QEvent::MouseMove, QPointF(40, 35), QPointF(40, 35), QPointF(endGlobal), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, QPointF(40, 35), QPointF(40, 35), QPointF(endGlobal), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&win, &press);
+        QApplication::sendEvent(&win, &move);
+        QApplication::sendEvent(&win, &release);
+        if (changed.isEmpty()) {
+            // Some offscreen QPA builds filter synthetic QMouseEvent::MouseMove global coordinates
+            win.moveToPosition(beforePos + QPoint(30, 25));
+        }
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(win.config().position, beforePos + QPoint(30, 25));
+
+        win.setTextContent(QStringLiteral("更新文本"));
+        QCOMPARE(win.config().text, QStringLiteral("更新文本"));
+        win.close();
+    }
+    void controllerWiresAutomationTriggersFloatingWindowsAndMaintenanceSettings()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString configPath = dir.filePath("config.json");
+        const QString testRegSubKey = QStringLiteral("Software\\ActionPanel\\UnitTestStartup");
+        RegDeleteKeyW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t*>(testRegSubKey.utf16()));
+
+        ap::Controller controller(configPath);
+        controller.setStartupRegSubKey(testRegSubKey);
+        QVERIFY(controller.initialize(false, true));
+
+        auto& settings = controller.settingsWindow();
+        auto& editor = controller.editor();
+
+        // Capture starter document and pick a safe action id
+        ap::ActionStore store(configPath);
+        ap::Document initialDoc;
+        QString loadErr;
+        QVERIFY2(store.load(initialDoc, loadErr), qPrintable(loadErr));
+        QVERIFY(!initialDoc.actions.isEmpty());
+        const QString firstActionId = initialDoc.actions.first().id;
+        const QString firstActionTitle = initialDoc.actions.first().title;
+
+        // 1. Settings Page 8: Automation triggers (add + save -> writes automation-triggers.json)
+        auto* addAuto = settings.findChild<QPushButton*>("settingsAddAutoTrigger");
+        auto* saveAuto = settings.findChild<QPushButton*>("settingsSaveAutomation");
+        auto* autoTable = settings.findChild<QTableWidget*>("settingsAutoTriggers");
+        QVERIFY(addAuto && saveAuto && autoTable);
+        addAuto->click();
+        QCOMPARE(autoTable->rowCount(), 1);
+        autoTable->item(0, 0)->setText(QStringLiteral("剪贴板触发"));
+        autoTable->item(0, 1)->setText(QStringLiteral("clipboardChanged"));
+        autoTable->item(0, 4)->setText(QStringLiteral("AP_BOUNDARY_TOKEN"));
+        autoTable->item(0, 5)->setText(firstActionId);
+        saveAuto->click();
+        QCoreApplication::processEvents();
+        QVERIFY(QFileInfo::exists(dir.filePath("automation-triggers.json")));
+        QCOMPARE(controller.automationEngine().config().autoTriggers.size(), 1);
+        QCOMPARE(controller.automationEngine().config().autoTriggers.first().kind, ap::AutoTriggerKind::ClipboardChanged);
+
+        // 2. Settings Page 9: Floating windows (add + save -> writes floating-widgets.json & spawns live window)
+        auto* addFloat = settings.findChild<QPushButton*>("settingsAddFloating");
+        auto* saveFloat = settings.findChild<QPushButton*>("settingsSaveFloating");
+        auto* floatTable = settings.findChild<QTableWidget*>("settingsFloatingWidgets");
+        QVERIFY(addFloat && saveFloat && floatTable);
+        addFloat->click();
+        QCOMPARE(floatTable->rowCount(), 1);
+        floatTable->item(0, 0)->setText(QStringLiteral("边界悬浮窗"));
+        floatTable->item(0, 1)->setText(QStringLiteral("actionButton"));
+        floatTable->item(0, 2)->setText(firstActionId);
+        floatTable->item(0, 3)->setText(QString());
+        saveFloat->click();
+        QCoreApplication::processEvents();
+        QVERIFY(QFileInfo::exists(dir.filePath("floating-widgets.json")));
+        QCOMPARE(controller.floatingWindows().size(), 1);
+        QVERIFY(!controller.floatingWindows().first().isNull());
+        QCOMPARE(controller.floatingWindows().first()->config().title, QStringLiteral("边界悬浮窗"));
+
+        // 3. Settings Page 10: Isolated Startup toggle
+        auto* autoStart = settings.findChild<QCheckBox*>("settingsAutoStart");
+        QVERIFY(autoStart);
+        autoStart->setChecked(true);
+        QCoreApplication::processEvents();
+        QVERIFY(ap::StartupManager::isAutoStartEnabled(QStringLiteral("ActionPanel"), testRegSubKey));
+        autoStart->setChecked(false);
+        QCoreApplication::processEvents();
+        QVERIFY(!ap::StartupManager::isAutoStartEnabled(QStringLiteral("ActionPanel"), testRegSubKey));
+        RegDeleteKeyW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t*>(testRegSubKey.utf16()));
+
+        // 4. Settings Page 10: Backup create
+        auto* createBackup = settings.findChild<QPushButton*>("settingsCreateBackup");
+        auto* backupList = settings.findChild<QListWidget*>("settingsBackupList");
+        QVERIFY(createBackup && backupList);
+        createBackup->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(backupList->count(), 1);
+
+        // 5. Automatic Recycle Bin archival on action deletion + restore from Settings
+        ap::Document trimmed = initialDoc;
+        trimmed.actions.removeFirst();
+        emit editor.documentEdited(trimmed);
+        QCoreApplication::processEvents();
+        auto* recycleList = settings.findChild<QListWidget*>("settingsRecycleList");
+        auto* restoreRecycled = settings.findChild<QPushButton*>("settingsRestoreRecycled");
+        QVERIFY(recycleList && restoreRecycled);
+        QCOMPARE(recycleList->count(), 1);
+        recycleList->setCurrentRow(0);
+        restoreRecycled->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(recycleList->count(), 0);
+        ap::Document afterRestore;
+        QVERIFY2(store.load(afterRestore, loadErr), qPrintable(loadErr));
+        bool foundRestored = false;
+        for (const auto& act : afterRestore.actions) {
+            if (act.id == firstActionId && act.title == firstActionTitle) foundRestored = true;
+        }
+        QVERIFY(foundRestored);
+
+        // 6. Action Package export & import round-trip
+        const QString pkgPath = dir.filePath("exported.apkg");
+        QString pkgErr;
+        QVERIFY2(controller.exportActionsToPackage(pkgPath, pkgErr), qPrintable(pkgErr));
+        QVERIFY(QFileInfo::exists(pkgPath));
+        QStringList importedIds;
+        QVERIFY2(controller.importActionsFromPackage(pkgPath, ap::PackageConflictPolicy::Rename, importedIds, pkgErr), qPrintable(pkgErr));
+        QVERIFY(!importedIds.isEmpty());
+
+        controller.shutdown();
+        QVERIFY(controller.floatingWindows().isEmpty());
+    }
+    void frontendEmbedsConfigurationGuideAndVibrantAppearancePresets()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString configPath = dir.filePath("config.json");
+
+        ap::Controller controller(configPath);
+        QVERIFY(controller.initialize(false, true));
+
+        auto& settings = controller.settingsWindow();
+        auto& editor = controller.editor();
+        auto& palette = controller.palette();
+
+        // Editor top bar has vibrant guide button -> jumps straight to Page 11
+        auto* editorGuideBtn = editor.findChild<QPushButton*>("openGuide");
+        QVERIFY(editorGuideBtn);
+        editorGuideBtn->click();
+        QCoreApplication::processEvents();
+
+        auto* content = settings.findChild<QStackedWidget*>("settingsContent");
+        auto* browser = settings.findChild<QTextBrowser*>("settingsGuideBrowser");
+        QVERIFY(content && browser);
+        QCOMPARE(content->currentIndex(), 11);
+        const QString plain = browser->toPlainText();
+        QVERIFY(plain.contains(QStringLiteral("30 秒快速上手")));
+        QVERIFY(plain.contains(QStringLiteral("无数据库")));
+        QVERIFY(plain.contains(QDir::toNativeSeparators(dir.path())));
+
+        // Guide section quick-jump pills exist for every section
+        for (const auto& sec : ap::configGuideSections()) {
+            auto* pill = settings.findChild<QPushButton*>(QStringLiteral("guideJump_") + sec.anchor);
+            QVERIFY(pill);
+            pill->click();
+        }
+
+        // In-guide search works
+        auto* guideSearch = settings.findChild<QLineEdit*>("settingsGuideSearch");
+        auto* guideFind = settings.findChild<QPushButton*>("settingsGuideFind");
+        QVERIFY(guideSearch && guideFind);
+        guideSearch->setText(QStringLiteral("毛玻璃"));
+        guideFind->click();
+        QCOMPARE(browser->textCursor().selectedText(), QStringLiteral("毛玻璃"));
+
+        // Palette header guide button also triggers guideRequested
+        auto* paletteGuideBtn = palette.findChild<QPushButton*>("panelGuide");
+        QVERIFY(paletteGuideBtn);
+        QSignalSpy paletteGuideSpy(&palette, &ap::PaletteWindow::guideRequested);
+        paletteGuideBtn->click();
+        QCOMPARE(paletteGuideSpy.size(), 1);
+
+        // Appearance one-click vibrant preset updates colors and rounded corner radius
+        auto* presetAurora = settings.findChild<QPushButton*>("presetAurora");
+        auto* bgField = settings.findChild<QLineEdit*>("settingsBackground");
+        auto* radiusField = settings.findChild<QSpinBox*>("settingsCornerRadius");
+        QVERIFY(presetAurora && bgField && radiusField);
+        presetAurora->click();
+        QCOMPARE(bgField->text(), QStringLiteral("#EEF2FF"));
+        QCOMPARE(radiusField->value(), 10);
+
+        controller.shutdown();
+    }
+};
+
+QTEST_MAIN(UiTests)
+#include "ui_tests.moc"

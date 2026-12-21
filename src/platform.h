@@ -1,0 +1,31 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+#include <QtGlobal>
+#include <QVector>
+
+namespace ap::platform {
+
+using Window = quintptr;
+bool registerUriProtocol(QString& error);
+Window foregroundWindow();
+bool isExternalWindow(Window window);
+QString processName(Window window);
+QString windowSurface(Window window);
+bool restoreWindow(Window window);
+bool isForeground(Window window);
+bool modifiersReleased();
+bool hotkeyModifiersReleased();
+bool rightShiftPressed();
+bool paste(Window window, QString& error);
+bool parseKeys(const QString& text, QVector<QVector<quint16>>& chords, QString& error);
+bool sendKeys(Window window, const QString& text, QString& error);
+bool openTarget(const QString& source, QString& error);
+QStringList splitArguments(const QString& text);
+bool setWindowGlass(Window window, bool enabled, QString& error);
+Window createGlassBackdrop(Window panel, QString& error);
+void positionGlassBackdrop(Window backdrop, Window panel);
+void destroyGlassBackdrop(Window backdrop);
+
+} // namespace ap::platform
