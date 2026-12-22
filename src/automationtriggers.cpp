@@ -1,7 +1,9 @@
 #include "automationtriggers.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <algorithm>
+#include <utility>
 
 namespace ap {
 namespace {
@@ -138,12 +140,10 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
         evaluateScheduledTick(QDateTime::currentDateTime());
     });
     connect(&fileWatcher_, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
-        evaluateFileModified(path);
-        if (QFileInfo::exists(path) && !fileWatcher_.files().contains(path))
-            fileWatcher_.addPath(path);
+        handleWatchedFileChanged(path);
     });
     connect(&fileWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& path) {
-        evaluateFileModified(path);
+        handleWatchedDirectoryChanged(path);
     });
 }
 
@@ -153,21 +153,126 @@ void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
     rebuildFileWatchers();
 }
 
-void AutomationTriggerEngine::rebuildFileWatchers()
+void AutomationTriggerEngine::rebuildFileWatchers(bool detectMissedChanges)
 {
+    const auto previousFingerprints = watchedFileFingerprints_;
     if (!fileWatcher_.files().isEmpty())
         fileWatcher_.removePaths(fileWatcher_.files());
     if (!fileWatcher_.directories().isEmpty())
         fileWatcher_.removePaths(fileWatcher_.directories());
+    watchedFileTargets_.clear();
+    watchedDirectoryTargets_.clear();
+    watchedParentDirectories_.clear();
+    watchedFileFingerprints_.clear();
+
     for (const auto& rule : config_.autoTriggers) {
         if (!rule.enabled || rule.kind != AutoTriggerKind::FileModified)
             continue;
         const QString target = rule.matchTarget.trimmed();
         if (target.isEmpty())
             continue;
-        if (QFileInfo::exists(target))
-            fileWatcher_.addPath(target);
+        const QString absoluteTarget = normalizedPath(target);
+        const QFileInfo info(absoluteTarget);
+        if (info.exists() && info.isDir()) {
+            watchedDirectoryTargets_.insert(absoluteTarget);
+            if (!fileWatcher_.directories().contains(absoluteTarget))
+                fileWatcher_.addPath(absoluteTarget);
+        } else {
+            // Watch the file when it exists. A parent watcher also covers a
+            // deleted file and lets a missing target become watchable later.
+            watchedFileTargets_.insert(absoluteTarget);
+            if (info.exists() && !fileWatcher_.files().contains(absoluteTarget))
+                fileWatcher_.addPath(absoluteTarget);
+        }
+
+        const QString fingerprint = fileFingerprint(absoluteTarget);
+        watchedFileFingerprints_.insert(absoluteTarget, fingerprint);
+        if (detectMissedChanges && previousFingerprints.contains(absoluteTarget)
+            && previousFingerprints.value(absoluteTarget) != fingerprint)
+            evaluateFileModified(absoluteTarget);
+        const QString parent = existingParentDirectory(absoluteTarget);
+        if (QFileInfo(parent).isDir() && !watchedParentDirectories_.contains(parent)) {
+            watchedParentDirectories_.insert(parent);
+            if (!fileWatcher_.directories().contains(parent))
+                fileWatcher_.addPath(parent);
+        }
     }
+}
+
+QString AutomationTriggerEngine::normalizedPath(const QString& path)
+{
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
+QString AutomationTriggerEngine::existingParentDirectory(const QString& path)
+{
+    QString parent = normalizedPath(QFileInfo(path).absolutePath());
+    while (!QFileInfo(parent).isDir()) {
+        const QString next = normalizedPath(QFileInfo(parent).absolutePath());
+        if (next == parent)
+            return {};
+        parent = next;
+    }
+    return parent;
+}
+
+QString AutomationTriggerEngine::fileFingerprint(const QString& path)
+{
+    const QFileInfo info(path);
+    if (!info.exists())
+        return QStringLiteral("missing");
+    return QStringLiteral("%1:%2:%3:%4")
+        .arg(info.isDir() ? QStringLiteral("directory") : QStringLiteral("file"))
+        .arg(info.size())
+        .arg(info.lastModified().toMSecsSinceEpoch())
+        .arg(info.fileName());
+}
+
+void AutomationTriggerEngine::handleWatchedFileChanged(const QString& path, bool forceTrigger)
+{
+    const QString absolutePath = normalizedPath(path);
+    if (!watchedFileTargets_.contains(absolutePath)
+        && !watchedDirectoryTargets_.contains(absolutePath))
+        return;
+
+    const QString fingerprint = fileFingerprint(absolutePath);
+    const QString previous = watchedFileFingerprints_.value(absolutePath);
+    watchedFileFingerprints_.insert(absolutePath, fingerprint);
+    if (forceTrigger || fingerprint != previous)
+        evaluateFileModified(absolutePath);
+
+    const QFileInfo info(absolutePath);
+    if (info.isDir() && !fileWatcher_.directories().contains(absolutePath))
+        fileWatcher_.addPath(absolutePath);
+    else if (info.isFile() && !fileWatcher_.files().contains(absolutePath))
+        fileWatcher_.addPath(absolutePath);
+}
+
+void AutomationTriggerEngine::handleWatchedDirectoryChanged(const QString& path)
+{
+    const QString changedDirectory = normalizedPath(path);
+
+    // A directory rule receives the directory path itself as the event target.
+    if (watchedDirectoryTargets_.contains(changedDirectory))
+        handleWatchedFileChanged(changedDirectory, true);
+    else if (watchedFileTargets_.contains(changedDirectory) && QFileInfo(changedDirectory).isDir())
+        handleWatchedFileChanged(changedDirectory, true);
+
+    // Parent directory notifications cover file creation, deletion and
+    // replacement. Compare the file fingerprint so unrelated sibling changes
+    // do not trigger a file-specific rule.
+    QSet<QString> targets = watchedFileTargets_;
+    targets.unite(watchedDirectoryTargets_);
+    for (const QString& target : std::as_const(targets)) {
+        if (existingParentDirectory(target) != changedDirectory)
+            continue;
+        handleWatchedFileChanged(target);
+    }
+
+    // New or removed parent folders change which existing path must be watched.
+    // Rebuilding also switches a newly created directory target to a direct
+    // directory watch and restores watches dropped by rename/delete operations.
+    rebuildFileWatchers(true);
 }
 
 bool AutomationTriggerEngine::processMatches(const QString& filter, const QString& activeProcess)

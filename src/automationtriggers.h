@@ -2,9 +2,11 @@
 
 #include <QDateTime>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QVector>
@@ -97,13 +99,18 @@ public:
     // Start/stop internal 1-second timer for Interval/DailyTime triggers and live file watcher
     void startScheduler();
     void stopScheduler();
-    void rebuildFileWatchers();
+    void rebuildFileWatchers(bool detectMissedChanges = false);
 
 signals:
     void actionTriggered(const QString& actionId, const QString& parameters, const QString& reason);
 
 private:
     static bool processMatches(const QString& filter, const QString& activeProcess);
+    static QString normalizedPath(const QString& path);
+    static QString existingParentDirectory(const QString& path);
+    static QString fileFingerprint(const QString& path);
+    void handleWatchedFileChanged(const QString& path, bool forceTrigger = false);
+    void handleWatchedDirectoryChanged(const QString& path);
 
     AutomationTriggerConfig config_;
     QString textBuffer_;
@@ -113,6 +120,10 @@ private:
     QMap<QString, QString> lastDailyFireDate_;
     QTimer schedulerTimer_;
     QFileSystemWatcher fileWatcher_;
+    QSet<QString> watchedFileTargets_;
+    QSet<QString> watchedDirectoryTargets_;
+    QSet<QString> watchedParentDirectories_;
+    QHash<QString, QString> watchedFileFingerprints_;
 };
 
 } // namespace ap

@@ -1,3 +1,18 @@
+# v0.72.0 文件变化监听增强与发行包验证（2026-12-23）
+
+本轮完成自动化文件变化触发的健壮性补齐，并更新到 v0.72.0：
+- `src/automationtriggers.cpp/.h` 支持缺失的多层父目录后续创建，目标文件首次创建、修改、删除、重建，目录目标及目录子项变化。
+- 文件规则只对目标路径做指纹比较，忽略同目录无关文件，并在重命名、删除和重建后恢复监听。
+- `tests/core_tests.cpp` 新增真实临时文件系统测试 `automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 与 `automationTriggerEngineWatchesDirectoryTargets`。
+- `tests/datamodule_tests.cpp` 的置顶测试改为比较 `GetWindowLongPtrW` 实际状态，避免离屏环境的窗口限制造成误报。
+- `scripts/build.ps1` 现在生成 `dist\SHA256SUMS.txt`，包含压缩包和可执行文件 SHA-256。
+
+验证结果：
+1. `scripts\build.ps1 -Package` 完成 Release 构建，CTest **7/7 全部通过**，总测试时间 58.04 秒。
+2. `dist\ActionPanel\ActionPanel.exe --version` 输出 `ActionPanel 0.72.0`。
+3. 发行包 `dist\ActionPanel-0.72.0-win-x64.zip` 大小为 14,606,510 字节，SHA-256 为 `b5e8aeb60f1ab64aa708af0e2f39c954beeeba4fe530176ea7df4282ca42a9ad`。
+4. `dist\ActionPanel\ActionPanel.exe` SHA-256 为 `e191de8ca544c70289867206ecac4b26a65a1af1a9549fb7c2904f83e6bac94e`，与 `dist\SHA256SUMS.txt` 一致。
+5. 压缩包包含可执行文件、Qt6 运行库、平台插件、TLS 插件、示例和许可证文件。
 # 0.50.0+ 边界优化、设置管理页、实时运行接入与零警告重打包（2026-12-21）
 
 针对上轮标注的可收敛本地边界完成专项补齐、集成接线与全量复验：

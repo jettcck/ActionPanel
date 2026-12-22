@@ -1,9 +1,16 @@
 param(
-    [string]$QtRoot = (Join-Path $env:LOCALAPPDATA 'ActionPanelBuild\Qt\6.8.3\msvc2022_64'),
+    [string]$QtRoot = '',
     [switch]$Package
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($QtRoot)) {
+    if (![string]::IsNullOrWhiteSpace($env:QT_ROOT_DIR)) {
+        $QtRoot = $env:QT_ROOT_DIR
+    } else {
+        $QtRoot = Join-Path $env:LOCALAPPDATA 'ActionPanelBuild\Qt\6.8.3\msvc2022_64'
+    }
+}
 if (!(Test-Path -LiteralPath (Join-Path $QtRoot 'lib\cmake\Qt6\Qt6Config.cmake'))) {
     throw "Qt 6 SDK not found at $QtRoot. Pass -QtRoot with the installed msvc2022_64 path."
 }
@@ -34,6 +41,15 @@ if ($Package) {
     if (Test-Path -LiteralPath $licenseSource) { Copy-Item -LiteralPath $licenseSource -Destination $destination -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'ALIGNMENT.md') -Destination $destination -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination $destination -Recurse -Force
-    Compress-Archive -Path (Join-Path $destination '*') -DestinationPath (Join-Path $projectRoot 'dist\ActionPanel-0.71.0-win-x64.zip') -Force
+    $packagePath = Join-Path $projectRoot 'dist\ActionPanel-0.72.0-win-x64.zip'
+    Compress-Archive -Path (Join-Path $destination '*') -DestinationPath $packagePath -Force
+    $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $executableHash = (Get-FileHash -LiteralPath (Join-Path $destination 'ActionPanel.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    @(
+        "$packageHash  ActionPanel-0.72.0-win-x64.zip"
+        "$executableHash  ActionPanel.exe"
+    ) | Set-Content -LiteralPath (Join-Path $projectRoot 'dist\SHA256SUMS.txt') -Encoding ascii
+    Write-Output "Package SHA-256: $packageHash"
+    Write-Output "Executable SHA-256: $executableHash"
     Write-Output "Package: $destination"
 }

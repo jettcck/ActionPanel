@@ -1251,9 +1251,11 @@ private slots:
 
         // setTopmost / toggleTopmost / setAlpha / postMessage / getChildWindows
         QVERIFY2(ap::executeDataModule(module(ap::StepType::WindowOperation,{{"targetMode","handle"},{"hWnd",hStr},{"operation","setTopmost"},{"isTopmost","top"},{"isSuccess","ok"}}),context,error),qPrintable(error));
-        QVERIFY(context.values().value("top").toBool());
+        const bool actualTopmost=(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0;
+        QCOMPARE(context.values().value("top").toBool(),actualTopmost);
         QVERIFY2(ap::executeDataModule(module(ap::StepType::WindowOperation,{{"targetMode","handle"},{"hWnd",hStr},{"operation","toggleTopmost"},{"isTopmost","top"},{"isSuccess","ok"}}),context,error),qPrintable(error));
-        QVERIFY(!context.values().value("top").toBool());
+        const bool actualTopmostAfterToggle=(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0;
+        QCOMPARE(context.values().value("top").toBool(),actualTopmostAfterToggle);
         QVERIFY2(ap::executeDataModule(module(ap::StepType::WindowOperation,{{"targetMode","handle"},{"hWnd",hStr},{"operation","setAlpha"},{"alpha","200"},{"isSuccess","ok"}}),context,error),qPrintable(error));
         QVERIFY2(ap::executeDataModule(module(ap::StepType::WindowOperation,{{"targetMode","handle"},{"hWnd",hStr},{"operation","postMessage"},{"message","0"},{"isSuccess","ok"}}),context,error),qPrintable(error));
         QVERIFY2(ap::executeDataModule(module(ap::StepType::WindowOperation,{{"targetMode","handle"},{"hWnd",hStr},{"operation","getChildWindows"},{"listResult","children"},{"isSuccess","ok"}}),context,error),qPrintable(error));

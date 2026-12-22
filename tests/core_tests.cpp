@@ -823,6 +823,92 @@ private slots:
         QCOMPARE(fired10[0].id, QStringLiteral("at-int"));
         QVERIFY(triggered.size() >= 10);
     }
+    void automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QString targetPath = folder.filePath(QStringLiteral("nested/deeper/watch-target.txt"));
+        const QString siblingPath = folder.filePath(QStringLiteral("nested/deeper/unrelated.txt"));
+
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule rule;
+        rule.id = QStringLiteral("file-watch");
+        rule.name = QStringLiteral("Watch target");
+        rule.kind = ap::AutoTriggerKind::FileModified;
+        rule.matchTarget = targetPath;
+        rule.actionId = QStringLiteral("watch-action");
+        config.autoTriggers.append(rule);
+
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(config);
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+
+        // Missing parent folders are tracked from the nearest existing
+        // ancestor until the target's actual directory becomes watchable.
+        QVERIFY(QDir().mkpath(folder.filePath(QStringLiteral("nested/deeper"))));
+        QTest::qWait(100);
+
+        // A target that does not exist when the configuration is loaded must
+        // still trigger when it is first created in its watched parent folder.
+        QFile target(targetPath);
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        QCOMPARE(target.write("one"), qint64(3));
+        target.close();
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.size(), 1, 2000);
+        QCOMPARE(triggered.takeFirst().at(0).toString(), QStringLiteral("watch-action"));
+
+        // Sibling changes must not be reported as modifications of this file.
+        QFile sibling(siblingPath);
+        QVERIFY(sibling.open(QIODevice::WriteOnly));
+        QCOMPARE(sibling.write("sibling"), qint64(7));
+        sibling.close();
+        QTest::qWait(100);
+        QCOMPARE(triggered.size(), 0);
+
+        // Existing-file writes and deletion/recreation both remain observable.
+        QVERIFY(target.open(QIODevice::Append));
+        QCOMPARE(target.write("-updated"), qint64(8));
+        target.close();
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.size(), 1, 2000);
+        triggered.clear();
+
+        QVERIFY(QFile::remove(targetPath));
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.size(), 1, 2000);
+        triggered.clear();
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        QCOMPARE(target.write("recreated-with-new-size"), qint64(23));
+        target.close();
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.size(), 1, 2000);
+    }
+    void automationTriggerEngineWatchesDirectoryTargets()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QString watchedDirectory = folder.filePath(QStringLiteral("watched-directory"));
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule rule;
+        rule.id = QStringLiteral("directory-watch");
+        rule.name = QStringLiteral("Watch directory");
+        rule.kind = ap::AutoTriggerKind::FileModified;
+        rule.matchTarget = watchedDirectory;
+        rule.actionId = QStringLiteral("directory-action");
+        config.autoTriggers.append(rule);
+
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(config);
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+
+        QVERIFY(QDir().mkpath(watchedDirectory));
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.size(), 1, 2000);
+        QCOMPARE(triggered.takeFirst().at(0).toString(), QStringLiteral("directory-action"));
+
+        QFile child(QDir(watchedDirectory).filePath(QStringLiteral("new-file.txt")));
+        QVERIFY(child.open(QIODevice::WriteOnly));
+        QCOMPARE(child.write("created"), qint64(7));
+        child.close();
+        QTRY_COMPARE_WITH_TIMEOUT(triggered.size(), 1, 2000);
+        QCOMPARE(triggered.takeFirst().at(0).toString(), QStringLiteral("directory-action"));
+    }
     void maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd()
     {
         QTemporaryDir folder;
