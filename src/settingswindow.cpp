@@ -13,6 +13,7 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QDesktopServices>
+#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QFontComboBox>
 #include <QFileDialog>
@@ -239,6 +240,19 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     moveTc->setObjectName("settingsMoveTextCommands");
     tcLayout->addWidget(moveTc);
     autoPage->addRow(tcTools);
+    auto* tcFiles = new QWidget;
+    auto* tcFileLayout = new QHBoxLayout(tcFiles);
+    tcFileLayout->setContentsMargins(0, 0, 0, 0);
+    auto* exportTc = new QPushButton(QStringLiteral("导出选中规则…"));
+    exportTc->setObjectName("settingsExportTextCommands");
+    tcFileLayout->addWidget(exportTc);
+    auto* importTc = new QPushButton(QStringLiteral("导入规则包…"));
+    importTc->setObjectName("settingsImportTextCommands");
+    tcFileLayout->addWidget(importTc);
+    tcFileLayout->addStretch();
+    autoPage->addRow(tcFiles);
+    connect(exportTc, &QPushButton::clicked, this, &SettingsWindow::exportTextCommandSelection);
+    connect(importTc, &QPushButton::clicked, this, &SettingsWindow::importTextCommandSelection);
     connect(textCommandSearch_, &QLineEdit::textChanged, this, &SettingsWindow::filterTextCommands);
     connect(textCommandGroup_, &QComboBox::currentIndexChanged, this, &SettingsWindow::filterTextCommands);
     connect(textCommandsTable_, &QTableWidget::itemChanged, this, [this](const QTableWidgetItem* item) {
@@ -853,6 +867,104 @@ QList<int> SettingsWindow::selectedTextCommandRows() const
         if (!textCommandsTable_->isRowHidden(index.row())) result.append(index.row());
     }
     return result;
+}
+
+void SettingsWindow::exportTextCommandSelection()
+{
+    auto rows = selectedTextCommandRows();
+    if (rows.isEmpty()) {
+        setAutomationStatus(QStringLiteral("请选择要导出的文本指令。"));
+        return;
+    }
+    std::sort(rows.begin(), rows.end());
+    const auto config = pendingAutomationConfig();
+    QVector<TextCommandRule> rules;
+    for (const int row : rows) rules.append(config.textCommands.at(row));
+    QFileDialog picker(this, QStringLiteral("导出文本指令"), dataFolderPath_,
+                       QStringLiteral("文本指令包 (*.aptext.json)"));
+    picker.setAcceptMode(QFileDialog::AcceptSave);
+    picker.setDefaultSuffix(QStringLiteral("aptext.json"));
+    picker.selectFile(QStringLiteral("text-commands.aptext.json"));
+    if (picker.exec() != QDialog::Accepted) return;
+    QString error;
+    if (!saveTextCommandPackage(picker.selectedFiles().constFirst(), rules, error)) {
+        setAutomationStatus(QStringLiteral("导出文本指令失败：%1").arg(error));
+        return;
+    }
+    setAutomationStatus(QStringLiteral("已导出 %1 条文本指令。").arg(rules.size()));
+}
+
+void SettingsWindow::importTextCommandSelection()
+{
+    const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("导入文本指令"), dataFolderPath_,
+        QStringLiteral("文本指令包 (*.aptext.json);;JSON 文件 (*.json)"));
+    if (path.isEmpty()) return;
+    QVector<TextCommandRule> rules;
+    QString error;
+    if (!loadTextCommandPackage(path, rules, error)) {
+        setAutomationStatus(QStringLiteral("导入文本指令失败：%1").arg(error));
+        return;
+    }
+    const auto config = pendingAutomationConfig();
+    const auto conflictsWith = [&config](const TextCommandRule& rule, const QVector<TextCommandRule>& existing) {
+        return std::any_of(existing.cbegin(), existing.cend(), [&](const TextCommandRule& other) {
+            return textCommandConflicts(rule, other, config.textCommandDefaultKey);
+        });
+    };
+    QDialog preview(this);
+    preview.setObjectName("settingsTextCommandImportPreview");
+    preview.setWindowTitle(QStringLiteral("选择要导入的文本指令"));
+    preview.resize(540, 330);
+    auto* layout = new QVBoxLayout(&preview);
+    auto* hint = new QLabel(QStringLiteral("冲突规则会跳过。引用本机不存在的动作时，规则会以停用状态导入。"));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* list = new QListWidget;
+    list->setObjectName("settingsTextCommandImportRules");
+    layout->addWidget(list);
+    for (auto& rule : rules) {
+        const bool conflict = conflictsWith(rule, config.textCommands);
+        const bool missing = !rule.actionId.isEmpty() && !actionTitles_.contains(rule.actionId);
+        QString label = rule.keyword;
+        if (!rule.description.isEmpty()) label += QStringLiteral(" · ") + rule.description;
+        if (conflict) label += QStringLiteral("（与本地规则冲突）");
+        if (missing) {
+            label += QStringLiteral("（动作不存在，将停用）");
+            rule.enabled = false;
+        }
+        auto* item = new QListWidgetItem(label, list);
+        item->setFlags(conflict ? item->flags() & ~Qt::ItemIsEnabled : item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(conflict ? Qt::Unchecked : Qt::Checked);
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("导入选中规则"));
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &preview, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &preview, &QDialog::reject);
+    if (preview.exec() != QDialog::Accepted) return;
+
+    QVector<TextCommandRule> accepted;
+    for (int row = 0; row < list->count(); ++row) {
+        auto rule = rules.at(row);
+        const auto* item = list->item(row);
+        if (!(item->flags() & Qt::ItemIsEnabled) || item->checkState() != Qt::Checked
+            || conflictsWith(rule, accepted)) continue;
+        rule.id = newId();
+        accepted.append(std::move(rule));
+    }
+    if (accepted.isEmpty()) {
+        setAutomationStatus(QStringLiteral("没有导入任何文本指令。"));
+        return;
+    }
+    {
+        const QSignalBlocker blocked(textCommandsTable_);
+        for (const auto& rule : accepted) appendTextCommand(rule);
+    }
+    textCommandSearch_->clear();
+    textCommandGroup_->setCurrentIndex(0);
+    refreshTextCommandGroups();
+    setAutomationStatus(QStringLiteral("已导入 %1 条，跳过 %2 条。保存后生效。")
+                        .arg(accepted.size()).arg(rules.size() - accepted.size()));
 }
 
 void SettingsWindow::setAutomationStatus(const QString& message)

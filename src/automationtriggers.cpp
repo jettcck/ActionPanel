@@ -1,14 +1,21 @@
 #include "automationtriggers.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QUrl>
 #include <algorithm>
 #include <utility>
 
 namespace ap {
 namespace {
+
+constexpr qint64 textCommandPackageMaxBytes = 2 * 1024 * 1024;
+constexpr qsizetype textCommandPackageMaxRules = 500;
+constexpr auto textCommandPackageFormat = "actionpanel.text-commands";
 
 QString extKindKey(ExtendedHotkeyKind k)
 {
@@ -208,6 +215,104 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
     }
     config = std::move(next);
     return true;
+}
+
+bool saveTextCommandPackage(const QString& path, const QVector<TextCommandRule>& rules, QString& error)
+{
+    if (rules.isEmpty() || rules.size() > textCommandPackageMaxRules) {
+        error = QStringLiteral("文本指令包须包含 1 至 %1 条规则。").arg(textCommandPackageMaxRules);
+        return false;
+    }
+    for (const auto& rule : rules) {
+        error = validateTextCommand(rule);
+        if (!error.isEmpty()) return false;
+    }
+    AutomationTriggerConfig config;
+    config.textCommands = rules;
+    const auto data = QJsonDocument(QJsonObject{
+        {"format", QLatin1StringView(textCommandPackageFormat)}, {"version", 1},
+        {"textCommands", serializeAutomationConfig(config).value("textCommands")}
+    }).toJson(QJsonDocument::Indented);
+    if (data.size() > textCommandPackageMaxBytes) {
+        error = QStringLiteral("文本指令包超过 2 MiB。");
+        return false;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        error = file.errorString();
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules, QString& error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) { error = file.errorString(); return false; }
+    const auto bytes = file.read(textCommandPackageMaxBytes + 1);
+    if (file.error() != QFileDevice::NoError) { error = file.errorString(); return false; }
+    if (bytes.size() > textCommandPackageMaxBytes) {
+        error = QStringLiteral("文本指令包超过 2 MiB。");
+        return false;
+    }
+    const auto document = QJsonDocument::fromJson(bytes);
+    const auto root = document.object();
+    const auto entries = root.value("textCommands").toArray();
+    if (root.value("format").toString() != QLatin1StringView(textCommandPackageFormat)
+        || root.value("version") != QJsonValue(1) || entries.isEmpty() || entries.size() > textCommandPackageMaxRules) {
+        error = QStringLiteral("文本指令包格式、版本或规则数量无效。");
+        return false;
+    }
+    for (const auto& entry : entries) {
+        if (!entry.isObject()) { error = QStringLiteral("文本指令必须是 JSON 对象。"); return false; }
+        const auto fields = entry.toObject();
+        for (const auto* key : {"id", "keyword", "actionId", "replacementText", "parameters", "processFilter",
+                "triggerKey", "description", "group"}) {
+            if (fields.contains(key) && !fields.value(key).isString()) {
+                error = QStringLiteral("文本指令字段 %1 须为字符串。").arg(QString::fromLatin1(key));
+                return false;
+            }
+        }
+        for (const auto* key : {"enabled", "caseSensitive", "regularExpression", "passFirstCaptureAsParameter"}) {
+            if (fields.contains(key) && !fields.value(key).isBool()) {
+                error = QStringLiteral("文本指令字段 %1 须为布尔值。").arg(QString::fromLatin1(key));
+                return false;
+            }
+        }
+    }
+    AutomationTriggerConfig incoming;
+    if (!deserializeAutomationConfig(QJsonObject{{"textCommands", entries}}, incoming, error)) return false;
+    for (const auto& rule : incoming.textCommands) {
+        error = validateTextCommand(rule);
+        if (!error.isEmpty()) return false;
+    }
+    rules = std::move(incoming.textCommands);
+    error.clear();
+    return true;
+}
+
+bool textCommandConflicts(const TextCommandRule& a, const TextCommandRule& b, const QString& defaultKey)
+{
+    const auto effectiveKey = [&defaultKey](const TextCommandRule& rule) {
+        return rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
+            ? defaultKey : rule.triggerKey;
+    };
+    if (effectiveKey(a).compare(effectiveKey(b), Qt::CaseInsensitive) != 0
+        || a.regularExpression != b.regularExpression) return false;
+    const auto cs = (a.regularExpression || (a.caseSensitive && b.caseSensitive))
+        ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    if (a.keyword.compare(b.keyword, cs) != 0) return false;
+    if (a.processFilter.trimmed().isEmpty() || b.processFilter.trimmed().isEmpty()) return true;
+    QSet<QString> processes;
+    for (const auto& entry : a.processFilter.split(QLatin1Char(';'))) {
+        const auto process = normalizedProcess(entry);
+        if (!process.isEmpty()) processes.insert(process);
+    }
+    for (const auto& entry : b.processFilter.split(QLatin1Char(';'))) {
+        if (processes.contains(normalizedProcess(entry))) return true;
+    }
+    return false;
 }
 
 AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(parent)

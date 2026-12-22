@@ -78,6 +78,9 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config);
 bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error);
 QString validateTextCommand(const TextCommandRule& rule);
 QString normalizeTextCommandTriggerKey(const QString& key);
+bool saveTextCommandPackage(const QString& path, const QVector<TextCommandRule>& rules, QString& error);
+bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules, QString& error);
+bool textCommandConflicts(const TextCommandRule& a, const TextCommandRule& b, const QString& defaultKey);
 
 struct TextCommandMatch {
     TextCommandRule rule;

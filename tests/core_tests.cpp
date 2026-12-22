@@ -911,6 +911,58 @@ private slots:
         QCOMPARE(match.parameters, QStringLiteral(" ;old"));
         QCOMPARE(match.replacementText, QStringLiteral(" expanded "));
     }
+    void textCommandPackagesRoundTripAndRejectMalformedInput()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("规则.aptext.json"));
+        ap::TextCommandRule rule;
+        rule.id = "first";
+        rule.keyword = ";test";
+        rule.triggerKey = "Default";
+        rule.processFilter = "notepad.exe";
+        rule.group = QStringLiteral("示例");
+        rule.description = QStringLiteral("多行内容");
+        rule.replacementText = QStringLiteral("  第一行\n第二行  ");
+        auto variant = rule;
+        variant.id = "second";
+        variant.keyword = ";TEST";
+        variant.triggerKey = "Enter";
+        variant.processFilter = "Notepad";
+        const QVector<ap::TextCommandRule> expected{rule, variant};
+        QVector<ap::TextCommandRule> restored;
+        QString error;
+        QVERIFY2(ap::saveTextCommandPackage(path, expected, error), qPrintable(error));
+        QVERIFY2(ap::loadTextCommandPackage(path, restored, error), qPrintable(error));
+        QCOMPARE(restored, expected);
+        QVERIFY(ap::textCommandConflicts(rule, variant, "Enter"));
+        QVERIFY(!ap::textCommandConflicts(rule, variant, "Tab"));
+        variant.processFilter = "word.exe";
+        QVERIFY(!ap::textCommandConflicts(rule, variant, "Enter"));
+        variant.processFilter.clear();
+        QVERIFY(ap::textCommandConflicts(rule, variant, "Enter"));
+        QVERIFY(!ap::saveTextCommandPackage(path, {}, error));
+        QVERIFY(ap::loadTextCommandPackage(path, restored, error));
+        QCOMPARE(restored, expected);
+        const auto overwrite = [&](const QByteArray& data) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data) == data.size();
+        };
+        QVERIFY(overwrite(R"({"format":"actionpanel.text-commands","version":2,"textCommands":[{"keyword":"abc"}]})"));
+        QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
+        QCOMPARE(restored, expected);
+        QVERIFY(overwrite(R"({"format":"actionpanel.text-commands","version":1,"textCommands":[{"keyword":"abc","enabled":"false"}]})"));
+        QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
+        QCOMPARE(restored, expected);
+        const QJsonObject invalidPattern{{"format", "actionpanel.text-commands"}, {"version", 1},
+            {"textCommands", QJsonArray{QJsonObject{{"keyword", "("}, {"regularExpression", true}}}}};
+        QVERIFY(overwrite(QJsonDocument(invalidPattern).toJson()));
+        QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
+        QCOMPARE(restored, expected);
+        QVERIFY(overwrite(QByteArray(2 * 1024 * 1024 + 1, ' ')));
+        QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
+        QCOMPARE(restored, expected);
+    }
     void textCommandDefaultsExclusionsAndGlobalToggle()
     {
         ap::AutomationTriggerConfig config;

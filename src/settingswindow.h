@@ -78,6 +78,8 @@ private:
     void refreshTextCommandGroups();
     void filterTextCommands();
     QList<int> selectedTextCommandRows() const;
+    void exportTextCommandSelection();
+    void importTextCommandSelection();
     PanelSettings pending() const;
     PanelSettings saved_;
     CircleSettings savedCircle_;

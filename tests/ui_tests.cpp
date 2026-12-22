@@ -3037,6 +3037,90 @@ private slots:
         QCOMPARE(after.constFirst().id, QStringLiteral("rule-c"));
         QCOMPARE(groups->currentIndex(), 0);
     }
+    void settingsTextCommandPackagesChooseRulesAndPreserveDraft()
+    {
+        struct DialogModeGuard {
+            bool previous = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            DialogModeGuard() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true); }
+            ~DialogModeGuard() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previous); }
+        } guard;
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto inPath = folder.filePath(QStringLiteral("输入.aptext.json"));
+        const auto outPath = folder.filePath(QStringLiteral("输出.aptext.json"));
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule local;
+        local.id = "existing";
+        local.keyword = ";local";
+        local.replacementText = "local";
+        config.textCommands = {local};
+        auto imported = local;
+        imported.keyword = ";remote";
+        imported.description = QStringLiteral("导入规则");
+        imported.actionId = "missing";
+        auto duplicate = imported;
+        duplicate.keyword = ";REMOTE";
+        auto deselected = imported;
+        deselected.keyword = ";skip";
+        QString error;
+        QVERIFY2(ap::saveTextCommandPackage(inPath, {local, imported, duplicate, deselected}, error), qPrintable(error));
+
+        ap::SettingsWindow settings;
+        settings.setDataFolderPath(folder.path());
+        settings.setAutomationConfig(config);
+        auto* add = settings.findChild<QPushButton*>("settingsImportTextCommands");
+        auto* save = settings.findChild<QPushButton*>("settingsExportTextCommands");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(add && save && table);
+        QSignalSpy applied(&settings, &ap::SettingsWindow::automationConfigChanged);
+        const auto openImport = [&](bool accept) {
+            bool previewSeen = false;
+            bool conflictSeen = false;
+            QTimer::singleShot(0, &settings, [&] {
+                auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                if (!picker) return;
+                picker->selectFile(inPath);
+                QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
+                QTimer::singleShot(0, &settings, [&] {
+                    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if (!dialog) return;
+                    auto* list = dialog->findChild<QListWidget*>("settingsTextCommandImportRules");
+                    if (!list || list->count() != 4) { dialog->reject(); return; }
+                    previewSeen = true;
+                    conflictSeen = !(list->item(0)->flags() & Qt::ItemIsEnabled);
+                    list->item(3)->setCheckState(Qt::Unchecked);
+                    if (accept) dialog->accept(); else dialog->reject();
+                });
+            });
+            add->click();
+            return previewSeen && conflictSeen;
+        };
+        QVERIFY(openImport(false));
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+        QVERIFY(openImport(true));
+        const auto pending = settings.pendingAutomationConfig();
+        QCOMPARE(pending.textCommands.size(), 2);
+        QCOMPARE(pending.textCommands.at(0), local);
+        const auto& loadedRule = pending.textCommands.at(1);
+        QCOMPARE(loadedRule.keyword, imported.keyword);
+        QCOMPARE(loadedRule.description, imported.description);
+        QCOMPARE(loadedRule.actionId, imported.actionId);
+        QVERIFY(!loadedRule.enabled && loadedRule.id != local.id && !loadedRule.id.isEmpty());
+        QCOMPARE(applied.size(), 0);
+
+        table->selectRow(1);
+        QTimer::singleShot(0, &settings, [&] {
+            auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if (!picker) return;
+            picker->selectFile(outPath);
+            QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
+        });
+        save->click();
+        QVector<ap::TextCommandRule> exported;
+        QVERIFY2(ap::loadTextCommandPackage(outPath, exported, error), qPrintable(error));
+        QCOMPARE(exported, QVector<ap::TextCommandRule>{loadedRule});
+        QCOMPARE(applied.size(), 0);
+    }
     void settingsPreservesHiddenAutomationAndFloatingFieldsAndRefreshesSettings()
     {
         ap::SettingsWindow settings;
