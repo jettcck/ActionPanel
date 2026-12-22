@@ -42,7 +42,8 @@ namespace ap {
 namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
-                         CaseSensitive, Regex, FirstCapture, Description, Group, ImeBackspace, TextCommandColumnCount };
+                         CaseSensitive, Regex, FirstCapture, Description, Group, Shortcut, ImeBackspace,
+                         TextCommandColumnCount };
 
 constexpr auto captureKeyItem = "__capture_key__";
 
@@ -289,7 +290,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("缩写 / 正则"),QStringLiteral("动作 ID"),
         QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
         QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组"),
-        QStringLiteral("说明"),QStringLiteral("分组"),QStringLiteral("输入法开启时退格")});
+        QStringLiteral("说明"),QStringLiteral("分组"),QStringLiteral("发送快捷键"),QStringLiteral("输入法开启时退格")});
     textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
     auto* textHeader = textCommandsTable_->horizontalHeader();
     textHeader->moveSection(textHeader->visualIndex(Description), 1);
@@ -893,6 +894,7 @@ void SettingsWindow::populateTextCommandRow(int row, const TextCommandRule& rule
     put(Parameters, rule.parameters);
     put(Description, rule.description);
     put(Group, rule.group);
+    put(Shortcut, rule.shortcut);
     check(Enabled, rule.enabled);
     check(CaseSensitive, rule.caseSensitive);
     check(Regex, rule.regularExpression);
@@ -929,6 +931,7 @@ TextCommandRule SettingsWindow::textCommandAt(int row) const
     rule.regularExpression = checked(Regex);
     rule.passFirstCaptureAsParameter = checked(FirstCapture);
     rule.imeBackspace = checked(ImeBackspace);
+    rule.shortcut = item(Shortcut)->text().trimmed();
     rule.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(row, TriggerKey))->currentData().toString();
     return rule;
 }
@@ -979,6 +982,8 @@ void SettingsWindow::editTextCommand(int row)
     replacement->setObjectName("textCommandEditReplacement");
     replacement->setMaximumHeight(80);
     form->addRow(QStringLiteral("替换文本"), replacement);
+    auto* shortcut = line(QStringLiteral("发送快捷键"), rule.shortcut, "textCommandEditShortcut");
+    shortcut->setPlaceholderText(QStringLiteral("例如 Ctrl+B"));
     auto* status = new QLabel;
     status->setObjectName("textCommandEditStatus");
     status->setWordWrap(true);
@@ -1000,6 +1005,7 @@ void SettingsWindow::editTextCommand(int row)
         rule.actionId = action->text().trimmed();
         rule.parameters = params->text();
         rule.replacementText = replacement->toPlainText();
+        rule.shortcut = shortcut->text().trimmed();
         const auto error = validateTextCommand(rule);
         if (!error.isEmpty()) { status->setText(error); return; }
         dialog.accept();
@@ -1073,7 +1079,7 @@ void SettingsWindow::filterTextCommands()
             return item ? item->text() : QString();
         };
         bool matches = query.isEmpty();
-        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters}) {
+        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters, Shortcut}) {
             if (matches) break;
             matches = field(column).contains(query, Qt::CaseInsensitive);
         }

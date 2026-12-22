@@ -30,6 +30,7 @@ struct TextCommandRule {
     QString description;
     QString group;
     bool imeBackspace = true;   // false = Esc while the target IME is open
+    QString shortcut;          // optional shortcut instead of text or an action
     bool operator==(const TextCommandRule&) const = default;
 };
 

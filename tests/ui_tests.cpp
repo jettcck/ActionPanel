@@ -2948,6 +2948,33 @@ private slots:
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }
+    void settingsTextCommandShortcutValidatesAndPreservesDraft()
+    {
+        ap::SettingsWindow settings;
+        auto* add = settings.findChild<QPushButton*>("settingsAddTextCommand");
+        auto* save = settings.findChild<QPushButton*>("settingsSaveAutomation");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(add && save && table);
+        add->click();
+        const int column = table->columnCount() - 2;
+        QCOMPARE(table->horizontalHeaderItem(column)->text(), QStringLiteral("发送快捷键"));
+        auto* cell = table->item(0, column);
+        QSignalSpy saves(&settings, &ap::SettingsWindow::automationConfigChanged);
+        cell->setText("not-a-key");
+        save->click();
+        QCOMPARE(saves.size(), 0);
+        cell->setText("Ctrl+B");
+        table->item(0, 2)->setText("conflicting replacement");
+        save->click();
+        QCOMPARE(saves.size(), 0);
+        table->item(0, 2)->setText({});
+        save->click();
+        QCOMPARE(saves.size(), 1);
+        const auto config = settings.pendingAutomationConfig();
+        QCOMPARE(config.textCommands.first().shortcut, QStringLiteral("Ctrl+B"));
+        settings.setAutomationConfig(config);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+    }
     void settingsTextCommandImeOptionRoundTrip()
     {
         ap::SettingsWindow settings;

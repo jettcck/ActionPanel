@@ -1,5 +1,6 @@
 #include "automationtriggers.h"
 #include "circlemodel.h"
+#include "platform.h"
 
 #include <QDir>
 #include <QFile>
@@ -132,6 +133,13 @@ QString normalizeTextCommandTriggerKey(const QString& key)
 QString validateTextCommand(const TextCommandRule& rule)
 {
     if (rule.keyword.isEmpty()) return QStringLiteral("请填写缩写或正则表达式。");
+    if (!rule.shortcut.isEmpty()) {
+        if (!rule.actionId.isEmpty() || !rule.replacementText.isEmpty())
+            return QStringLiteral("发送快捷键、替换文本和运行动作须分别配置。");
+        QVector<QVector<quint16>> chords;
+        QString error;
+        if (!platform::parseKeys(rule.shortcut, chords, error)) return error;
+    }
     if (!rule.triggerKey.isEmpty() && rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive)
         && normalizeTextCommandTriggerKey(rule.triggerKey).isEmpty())
         return QStringLiteral("请选择一个不带修饰键的触发键、默认键或即时触发。");
@@ -155,7 +163,8 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
             {"enabled", r.enabled}, {"caseSensitive", r.caseSensitive},
             {"regularExpression", r.regularExpression},
             {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter},
-            {"description", r.description}, {"group", r.group}, {"imeBackspace", r.imeBackspace}});
+            {"description", r.description}, {"group", r.group}, {"imeBackspace", r.imeBackspace},
+            {"shortcut", r.shortcut}});
     }
     for (const auto& r : config.extendedHotkeys) {
         ehArr.append(QJsonObject{
@@ -203,6 +212,15 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
         r.description = o.value("description").toString();
         r.group = o.value("group").toString();
         r.imeBackspace = o.value("imeBackspace").toBool(true);
+        if (o.contains("shortcut") && !o.value("shortcut").isString()) {
+            error = QStringLiteral("文本指令快捷键须为字符串。");
+            return false;
+        }
+        r.shortcut = o.value("shortcut").toString();
+        if (!r.shortcut.isEmpty()) {
+            error = validateTextCommand(r);
+            if (!error.isEmpty()) return false;
+        }
         next.textCommands.append(r);
     }
     for (const auto& v : obj.value("extendedHotkeys").toArray()) {
@@ -295,7 +313,7 @@ bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules
         if (!entry.isObject()) { error = QStringLiteral("文本指令必须是 JSON 对象。"); return false; }
         const auto fields = entry.toObject();
         for (const auto* key : {"id", "keyword", "actionId", "replacementText", "parameters", "processFilter",
-                "triggerKey", "description", "group"}) {
+                "triggerKey", "description", "group", "shortcut"}) {
             if (fields.contains(key) && !fields.value(key).isString()) {
                 error = QStringLiteral("文本指令字段 %1 须为字符串。").arg(QString::fromLatin1(key));
                 return false;
@@ -550,7 +568,7 @@ bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigge
         for (qsizetype i = 0; i < config_.textCommands.size(); ++i) {
             const auto& rule = config_.textCommands.at(i);
             if (!rule.enabled || rule.keyword.isEmpty()
-                || (rule.actionId.isEmpty() && rule.replacementText.isEmpty())) continue;
+                || (rule.actionId.isEmpty() && rule.replacementText.isEmpty() && rule.shortcut.isEmpty())) continue;
             const QString key = rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
                 ? config_.textCommandDefaultKey : rule.triggerKey;
             if (delimited ? key.compare(trigger, Qt::CaseInsensitive) != 0 : !key.isEmpty()) continue;

@@ -29,7 +29,7 @@ Window focusedControl(Window window);
 enum class TextErase { Backspace, Escape, Cancel };
 TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen);
 bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, bool imeBackspace,
-                      QString& error);
+                      const QString& shortcut, QString& error);
 bool openTarget(const QString& source, QString& error);
 QStringList splitArguments(const QString& text);
 bool setWindowGlass(Window window, bool enabled, QString& error);

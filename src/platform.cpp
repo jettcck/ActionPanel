@@ -176,6 +176,17 @@ Window focusedControl(Window window)
 }
 
 namespace {
+INPUT shortcutKeyInput(quint16 key, bool release)
+{
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = key;
+    if (release) input.ki.dwFlags |= KEYEVENTF_KEYUP;
+    if ((key >= VK_PRIOR && key <= VK_DOWN) || key == VK_INSERT || key == VK_DELETE ||
+        key == VK_APPS || key == VK_LWIN) input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    return input;
+}
+
 std::optional<bool> focusedImeOpen(Window focus)
 {
     constexpr WPARAM getOpenStatus = 0x0005;  // IMC_GETOPENSTATUS
@@ -200,7 +211,7 @@ TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen)
 }
 
 bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, bool imeBackspace,
-                      QString& error)
+                      const QString& shortcut, QString& error)
 {
     const auto canSend = [&] {
         return isExternalWindow(window) && isForeground(window) && focus && focus == focusedControl(window)
@@ -214,6 +225,8 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
         error = QStringLiteral("文本指令超出输入长度限制。");
         return false;
     }
+    QVector<QVector<quint16>> chords;
+    if (!shortcut.isEmpty() && !parseKeys(shortcut, chords, error)) return false;
     const auto erase = textCommandEraseMode(imeBackspace, imeBackspace || !eraseLength
         ? std::optional<bool>(false) : focusedImeOpen(focus));
     if (erase == TextErase::Cancel) {
@@ -239,6 +252,12 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
         if (ch == QLatin1Char('\n')) append(VK_RETURN, 0, 0);
         else append(0, ch.unicode(), KEYEVENTF_UNICODE);
     }
+    const auto shortcutOffset = static_cast<UINT>(events.size());
+    for (const auto& chord : chords) {
+        for (const auto key : chord) events.append(shortcutKeyInput(key, false));
+        for (auto it = chord.crbegin(); it != chord.crend(); ++it)
+            events.append(shortcutKeyInput(*it, true));
+    }
     if (!events.isEmpty()) {
         if (!canSend()) {
             error = QStringLiteral("目标输入框或修饰键状态已改变，文本指令已取消。");
@@ -247,7 +266,21 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
         const auto expected = static_cast<UINT>(events.size());
         const auto sent = SendInput(expected, events.data(), sizeof(INPUT));
         if (sent != expected) {
-            if (sent % 2 != 0) SendInput(1, events.data() + sent, sizeof(INPUT));
+            if (sent < shortcutOffset && sent % 2 != 0)
+                SendInput(1, events.data() + sent, sizeof(INPUT));
+            if (sent > shortcutOffset) {
+                QVector<INPUT> held;
+                for (UINT i = shortcutOffset; i < sent; ++i) {
+                    auto input = events.at(i);
+                    if (input.ki.dwFlags & KEYEVENTF_KEYUP) held.removeLast();
+                    else {
+                        input.ki.dwFlags |= KEYEVENTF_KEYUP;
+                        held.append(input);
+                    }
+                }
+                std::reverse(held.begin(), held.end());
+                if (!held.isEmpty()) SendInput(static_cast<UINT>(held.size()), held.data(), sizeof(INPUT));
+            }
             error = QStringLiteral("Windows 未接受完整文本输入（%1/%2）。").arg(sent).arg(expected);
             return false;
         }
@@ -397,12 +430,7 @@ bool sendKeys(Window window,const QString& text,QString& error)
         error=QStringLiteral("目标焦点或修饰键状态已变化，未发送按键。");return false;
     }
     QVector<INPUT> input;
-    const auto append=[&input](quint16 key,bool release){
-        INPUT item{};item.type=INPUT_KEYBOARD;item.ki.wVk=key;
-        if(release)item.ki.dwFlags|=KEYEVENTF_KEYUP;
-        if((key>=VK_PRIOR && key<=VK_DOWN)||key==VK_INSERT||key==VK_DELETE||key==VK_APPS||key==VK_LWIN)item.ki.dwFlags|=KEYEVENTF_EXTENDEDKEY;
-        input.append(item);
-    };
+    const auto append=[&input](quint16 key,bool release){input.append(shortcutKeyInput(key,release));};
     for(const auto& chord:chords){for(auto key:chord)append(key,false);for(auto it=chord.crbegin();it!=chord.crend();++it)append(*it,true);}
     const auto sent=SendInput(static_cast<UINT>(input.size()),input.data(),sizeof(INPUT));
     if(sent!=input.size()){

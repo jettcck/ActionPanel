@@ -967,6 +967,45 @@ private slots:
         QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
         QCOMPARE(restored, expected);
     }
+    void textCommandShortcutValidatesAndMatchesWithoutAnAction()
+    {
+        ap::TextCommandRule rule;
+        rule.id = "shortcut";
+        rule.keyword = "bold";
+        rule.triggerKey = "Tab";
+        rule.shortcut = "Ctrl+B";
+        QVERIFY(ap::validateTextCommand(rule).isEmpty());
+        auto bad = rule;
+        bad.shortcut = "not-a-key";
+        QVERIFY(!ap::validateTextCommand(bad).isEmpty());
+        bad = rule;
+        bad.actionId = "some-action";
+        QVERIFY(!ap::validateTextCommand(bad).isEmpty());
+        bad = rule;
+        bad.replacementText = "text";
+        QVERIFY(!ap::validateTextCommand(bad).isEmpty());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QString error;
+        const auto file = directory.filePath("shortcut.aptext.json");
+        QVERIFY2(ap::saveTextCommandPackage(file, {rule}, error), qPrintable(error));
+        QVector<ap::TextCommandRule> rules;
+        QVERIFY2(ap::loadTextCommandPackage(file, rules, error), qPrintable(error));
+        QCOMPARE(rules, QVector<ap::TextCommandRule>{rule});
+        ap::AutomationTriggerConfig config;
+        config.textCommands = rules;
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(config);
+        QSignalSpy actions(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+        ap::TextCommandMatch match;
+        for (const auto ch : rule.keyword)
+            QVERIFY(!engine.feedTypedChar(ch, "notepad.exe", match));
+        QVERIFY(engine.feedTypedChar(QLatin1Char('\t'), "notepad.exe", match));
+        QCOMPARE(match.rule.shortcut, rule.shortcut);
+        QCOMPARE(match.eraseLength, 4);
+        QVERIFY(match.consumesTriggerKey);
+        QCOMPARE(actions.size(), 0);
+    }
     void textCommandImeOptionPreservesBackspaceAndSelectsEscape()
     {
         using ap::platform::TextErase;

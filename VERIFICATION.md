@@ -1,3 +1,15 @@
+# v0.80.0 文本指令快捷键与发行包验证（2026-12-23）
+
+- 文本指令规则可配置向当前焦点发送快捷键，支持 `Ctrl+B`、`F5` 和最多连续四组按键。命中后清除缩写，再发送按键序列。快捷键与替换文本、动作 ID 互斥，失败时尝试释放已按下的按键。
+- Release 构建及完整 CTest **7/7 通过**，核心专项 `textCommandShortcutValidatesAndMatchesWithoutAnAction` 与 Windows UI 专项 `settingsTextCommandShortcutValidatesAndPreservesDraft` 通过。
+- 解压包包含 37 项。清除 Qt 开发环境变量、仅保留系统 PATH 后，从解压目录运行 `ActionPanel.exe --version` 得到 `ActionPanel 0.80.0`。Qt 翻译路径警告仍有输出。
+- 真实外部编辑器、输入法候选框和原版同 DPI 界面对照仍待执行。发送快捷键使用 Windows `SendInput`，已通过自动化规则和 UI 配置测试。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `ActionPanel-0.80.0-win-x64.zip` | `30638604f7ffd41a03d6e8dadc38bc39bbbd9e9f1a914d7645216dcafb9d8709` |
+| `ActionPanel.exe` | `be988be8594beaa6b7c6d9b170e1a24ad26d8f4c807f847455189a982617f263` |
+
 # v0.79.0 文本指令编辑窗与发行包验证（2026-12-23）
 
 - 文本指令可双击、点击编辑按钮或从右键菜单打开编辑窗。可查看和修改完整参数，支持多行替换文本、无效输入校验和取消。确认修改保留规则 ID 与排序，只更新设置草稿。
