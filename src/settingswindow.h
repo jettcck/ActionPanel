@@ -75,6 +75,11 @@ private:
     void selectPage(int row);
     void populateSettings(const PanelSettings& panel, const QString& hotkey);
     void appendTextCommand(const TextCommandRule& rule);
+    void populateTextCommandRow(int row, const TextCommandRule& rule);
+    TextCommandRule textCommandAt(int row) const;
+    void editTextCommand(int row);
+    void moveSelectedTextCommands();
+    void removeSelectedTextCommands();
     void refreshTextCommandGroups();
     void filterTextCommands();
     QList<int> selectedTextCommandRows() const;

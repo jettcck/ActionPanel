@@ -3036,6 +3036,89 @@ private slots:
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }
+    void settingsTextCommandEditorAndContextMenuPreserveDraft()
+    {
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id = "edit-me";
+        rule.keyword = "first";
+        rule.replacementText = "value";
+        rule.triggerKey = "F8";
+        rule.imeBackspace = false;
+        config.textCommands.append(rule);
+        rule.id = "other";
+        rule.keyword = "second";
+        config.textCommands.append(rule);
+        ap::SettingsWindow settings;
+        settings.setAutomationConfig(config);
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(table);
+        QSignalSpy saves(&settings, &ap::SettingsWindow::automationConfigChanged);
+        bool ran = false;
+        bool rejectedInvalid = false;
+        const auto edit = [&](bool accept) {
+            ran = false;
+            QTimer::singleShot(0, &settings, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog || dialog->objectName() != "settingsEditTextCommand") {
+                    if (dialog) dialog->reject();
+                    return;
+                }
+                auto* keyword = dialog->findChild<QLineEdit*>("textCommandEditKeyword");
+                auto* group = dialog->findChild<QLineEdit*>("textCommandEditGroup");
+                auto* value = dialog->findChild<QPlainTextEdit*>("textCommandEditReplacement");
+                auto* status = dialog->findChild<QLabel*>("textCommandEditStatus");
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                if (!keyword || !group || !value || !status || !buttons) { dialog->reject(); return; }
+                ran = true;
+                keyword->clear();
+                group->setText("docs");
+                value->setPlainText(QStringLiteral(" first line\nsecond line "));
+                if (accept) {
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    rejectedInvalid = dialog->isVisible() && !status->text().isEmpty();
+                    keyword->setText("first-edit");
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    if (dialog->isVisible()) dialog->reject();
+                } else {
+                    buttons->button(QDialogButtonBox::Cancel)->click();
+                }
+            });
+            QVERIFY(QMetaObject::invokeMethod(table, "cellDoubleClicked", Q_ARG(int, 0), Q_ARG(int, 0)));
+            QVERIFY(ran);
+        };
+        edit(false);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+        edit(true);
+        QVERIFY(rejectedInvalid);
+        QCOMPARE(saves.size(), 0);
+        const auto changed = settings.pendingAutomationConfig();
+        QCOMPARE(changed.textCommands[0].id, QStringLiteral("edit-me"));
+        QCOMPARE(changed.textCommands[0].keyword, QStringLiteral("first-edit"));
+        QCOMPARE(changed.textCommands[0].group, QStringLiteral("docs"));
+        QCOMPARE(changed.textCommands[0].replacementText, QStringLiteral(" first line\nsecond line "));
+        QCOMPARE(changed.textCommands[0].triggerKey, QStringLiteral("F8"));
+        QVERIFY(!changed.textCommands[0].imeBackspace);
+        QCOMPARE(changed.textCommands[1], config.textCommands[1]);
+        table->selectRow(1);
+        bool menuShown = false;
+        QTimer::singleShot(0, &settings, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            menuShown = menu->objectName() == "settingsTextCommandMenu";
+            for (auto* action : menu->actions()) {
+                if (action->text() != QStringLiteral("删除")) continue;
+                menu->setActiveAction(action);
+                QTest::keyClick(menu, Qt::Key_Return);
+                break;
+            }
+            if (menu->isVisible()) menu->close();
+        });
+        QVERIFY(QMetaObject::invokeMethod(table, "customContextMenuRequested", Q_ARG(QPoint, QPoint(-1, -1))));
+        QVERIFY(menuShown);
+        QCOMPARE(settings.pendingAutomationConfig().textCommands, QVector<ap::TextCommandRule>{changed.textCommands[0]});
+        QCOMPARE(saves.size(), 0);
+    }
     void settingsTextCommandFiltersAndMovesSelectedGroups()
     {
         ap::AutomationTriggerConfig config;

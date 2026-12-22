@@ -34,6 +34,8 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QMenu>
+#include <QPlainTextEdit>
 #include <algorithm>
 #include <iterator>
 namespace ap {
@@ -317,6 +319,9 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     autoPage->addRow(textHint);
     auto* tcTools=new QWidget;auto* tcLayout=new QHBoxLayout(tcTools);tcLayout->setContentsMargins(0,0,0,0);
     auto* addTc=new QPushButton(QStringLiteral("添加文本指令"));addTc->setObjectName("settingsAddTextCommand");tcLayout->addWidget(addTc);
+    auto* editTc = new QPushButton(QStringLiteral("编辑文本指令…"));
+    editTc->setObjectName("settingsEditTextCommandButton");
+    tcLayout->addWidget(editTc);
     auto* delTc=new QPushButton(QStringLiteral("删除文本指令"));delTc->setObjectName("settingsRemoveTextCommand");tcLayout->addWidget(delTc);
     auto* moveTc = new QPushButton(QStringLiteral("移动到分组"));
     moveTc->setObjectName("settingsMoveTextCommands");
@@ -355,27 +360,37 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         refreshTextCommandGroups();
         textCommandsTable_->setCurrentCell(textCommandsTable_->rowCount() - 1, Keyword);
     });
-    connect(delTc, &QPushButton::clicked, this, [this] {
-        auto rows = selectedTextCommandRows();
-        std::sort(rows.begin(), rows.end(), std::greater<int>());
-        for (const auto row : rows) textCommandsTable_->removeRow(row);
-        refreshTextCommandGroups();
+    connect(delTc, &QPushButton::clicked, this, &SettingsWindow::removeSelectedTextCommands);
+    connect(editTc, &QPushButton::clicked, this, [this] {
+        const auto rows = selectedTextCommandRows();
+        if (rows.size() == 1) editTextCommand(rows.constFirst());
+        else setAutomationStatus(QStringLiteral("请选择一条要编辑的文本指令。"));
     });
-    connect(moveTc, &QPushButton::clicked, this, [this] {
+    connect(moveTc, &QPushButton::clicked, this, &SettingsWindow::moveSelectedTextCommands);
+    textCommandsTable_->setEditTriggers(QAbstractItemView::EditKeyPressed | QAbstractItemView::SelectedClicked);
+    connect(textCommandsTable_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        editTextCommand(row);
+    });
+    textCommandsTable_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(textCommandsTable_, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const auto index = textCommandsTable_->indexAt(pos);
+        if (index.isValid() && !textCommandsTable_->selectionModel()->isRowSelected(index.row(), {}))
+            textCommandsTable_->selectRow(index.row());
         const auto rows = selectedTextCommandRows();
         if (rows.isEmpty()) return;
-        QStringList groups{QString()};
-        for (int i = 2; i < textCommandGroup_->count(); ++i)
-            groups.append(textCommandGroup_->itemData(i).toString());
-        bool accepted = false;
-        const auto group = QInputDialog::getItem(this, QStringLiteral("移动到分组"),
-            QStringLiteral("选择或输入分组名称，留空移到未分组。"), groups, 0, true, &accepted).trimmed();
-        if (!accepted) return;
-        {
-            const QSignalBlocker blocked(textCommandsTable_);
-            for (const auto row : rows) textCommandsTable_->item(row, Group)->setText(group);
-        }
-        refreshTextCommandGroups();
+        QMenu menu(textCommandsTable_);
+        menu.setObjectName("settingsTextCommandMenu");
+        auto* edit = menu.addAction(QStringLiteral("编辑…"));
+        edit->setEnabled(rows.size() == 1);
+        auto* move = menu.addAction(QStringLiteral("移动到分组…"));
+        auto* exportRules = menu.addAction(QStringLiteral("导出选中规则…"));
+        menu.addSeparator();
+        auto* remove = menu.addAction(QStringLiteral("删除"));
+        const auto* chosen = menu.exec(textCommandsTable_->viewport()->mapToGlobal(pos));
+        if (chosen == edit) editTextCommand(rows.constFirst());
+        else if (chosen == move) moveSelectedTextCommands();
+        else if (chosen == exportRules) exportTextCommandSelection();
+        else if (chosen == remove) removeSelectedTextCommands();
     });
     refreshTextCommandGroups();
 
@@ -853,9 +868,14 @@ bool SettingsWindow::eventFilter(QObject* watched,QEvent* event)
 }
 void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
 {
+    const int row = textCommandsTable_->rowCount();
+    textCommandsTable_->insertRow(row);
+    populateTextCommandRow(row, rule);
+}
+
+void SettingsWindow::populateTextCommandRow(int row, const TextCommandRule& rule)
+{
     auto* table = textCommandsTable_;
-    const int row = table->rowCount();
-    table->insertRow(row);
     const auto put = [table, row](int column, const QString& value) {
         table->setItem(row, column, new QTableWidgetItem(value));
     };
@@ -889,6 +909,134 @@ void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
     const auto key = normalizeTextCommandTriggerKey(rule.triggerKey);
     selectTextCommandKey(*trigger, key.isEmpty() ? rule.triggerKey : key);
     table->setCellWidget(row, TriggerKey, trigger);
+}
+
+TextCommandRule SettingsWindow::textCommandAt(int row) const
+{
+    const auto item = [&](int column) { return textCommandsTable_->item(row, column); };
+    const auto checked = [&](int column) { return item(column)->checkState() == Qt::Checked; };
+    TextCommandRule rule;
+    rule.id = item(Keyword)->data(Qt::UserRole).toString();
+    rule.keyword = item(Keyword)->text();
+    rule.actionId = item(ActionId)->text().trimmed();
+    rule.replacementText = item(Replacement)->text();
+    rule.processFilter = item(Process)->text().trimmed();
+    rule.parameters = item(Parameters)->text();
+    rule.description = item(Description)->text();
+    rule.group = item(Group)->text().trimmed();
+    rule.enabled = checked(Enabled);
+    rule.caseSensitive = checked(CaseSensitive);
+    rule.regularExpression = checked(Regex);
+    rule.passFirstCaptureAsParameter = checked(FirstCapture);
+    rule.imeBackspace = checked(ImeBackspace);
+    rule.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(row, TriggerKey))->currentData().toString();
+    return rule;
+}
+
+void SettingsWindow::editTextCommand(int row)
+{
+    if (row < 0 || row >= textCommandsTable_->rowCount() || textCommandsTable_->isRowHidden(row)) return;
+    auto rule = textCommandAt(row);
+    QDialog dialog(this);
+    dialog.setObjectName("settingsEditTextCommand");
+    dialog.setWindowTitle(QStringLiteral("编辑文本指令"));
+    dialog.resize(520, 465);
+    auto* form = new QFormLayout(&dialog);
+    const auto line = [&](const QString& label, const QString& value, const char* name) {
+        auto* field = new QLineEdit(value);
+        field->setObjectName(QString::fromLatin1(name));
+        form->addRow(label, field);
+        return field;
+    };
+    const auto check = [&](const QString& label, bool value) {
+        auto* field = new QCheckBox(label);
+        field->setChecked(value);
+        form->addRow(field);
+        return field;
+    };
+    auto* keyword = line(QStringLiteral("缩写 / 正则"), rule.keyword, "textCommandEditKeyword");
+    auto* enabled = check(QStringLiteral("启用"), rule.enabled);
+    auto* regex = check(QStringLiteral("使用正则表达式"), rule.regularExpression);
+    auto* first = check(QStringLiteral("取首个正则捕获组作为动作参数"), rule.passFirstCaptureAsParameter);
+    first->setEnabled(regex->isChecked());
+    connect(regex, &QCheckBox::toggled, first, &QWidget::setEnabled);
+    auto* cs = check(QStringLiteral("区分大小写"), rule.caseSensitive);
+    auto* ime = check(QStringLiteral("输入法开启时用退格删除缩写"), rule.imeBackspace);
+    auto* description = line(QStringLiteral("说明"), rule.description, "textCommandEditDescription");
+    auto* group = line(QStringLiteral("分组"), rule.group, "textCommandEditGroup");
+    auto* process = line(QStringLiteral("生效进程"), rule.processFilter, "textCommandEditProcess");
+    auto* trigger = new QComboBox;
+    trigger->addItem(QStringLiteral("即时"), QString());
+    trigger->addItem(QStringLiteral("默认"), QStringLiteral("Default"));
+    for (const auto* key : {"Tab", "Enter", "Space"})
+        trigger->addItem(QString::fromLatin1(key), QString::fromLatin1(key));
+    enableTextCommandKeyCapture(*trigger, QStringLiteral("Default"));
+    selectTextCommandKey(*trigger, rule.triggerKey);
+    form->addRow(QStringLiteral("触发键"), trigger);
+    auto* action = line(QStringLiteral("动作 ID"), rule.actionId, "textCommandEditAction");
+    auto* params = line(QStringLiteral("动作参数"), rule.parameters, "textCommandEditParameters");
+    auto* replacement = new QPlainTextEdit(rule.replacementText);
+    replacement->setObjectName("textCommandEditReplacement");
+    replacement->setMaximumHeight(80);
+    form->addRow(QStringLiteral("替换文本"), replacement);
+    auto* status = new QLabel;
+    status->setObjectName("textCommandEditStatus");
+    status->setWordWrap(true);
+    form->addRow(status);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        rule.keyword = keyword->text();
+        rule.enabled = enabled->isChecked();
+        rule.regularExpression = regex->isChecked();
+        rule.passFirstCaptureAsParameter = first->isChecked();
+        rule.caseSensitive = cs->isChecked();
+        rule.imeBackspace = ime->isChecked();
+        rule.description = description->text();
+        rule.group = group->text().trimmed();
+        rule.processFilter = process->text().trimmed();
+        rule.triggerKey = trigger->currentData().toString();
+        rule.actionId = action->text().trimmed();
+        rule.parameters = params->text();
+        rule.replacementText = replacement->toPlainText();
+        const auto error = validateTextCommand(rule);
+        if (!error.isEmpty()) { status->setText(error); return; }
+        dialog.accept();
+    });
+    if (dialog.exec() != QDialog::Accepted) return;
+    {
+        const QSignalBlocker blocked(textCommandsTable_);
+        populateTextCommandRow(row, rule);
+    }
+    refreshTextCommandGroups();
+    setAutomationStatus(QStringLiteral("文本指令草稿已更新。保存后生效。"));
+}
+
+void SettingsWindow::removeSelectedTextCommands()
+{
+    auto rows = selectedTextCommandRows();
+    std::sort(rows.begin(), rows.end(), std::greater<int>());
+    for (const auto row : rows) textCommandsTable_->removeRow(row);
+    refreshTextCommandGroups();
+}
+
+void SettingsWindow::moveSelectedTextCommands()
+{
+    const auto rows = selectedTextCommandRows();
+    if (rows.isEmpty()) return;
+    QStringList groups{QString()};
+    for (int i = 2; i < textCommandGroup_->count(); ++i)
+        groups.append(textCommandGroup_->itemData(i).toString());
+    bool accepted = false;
+    const auto group = QInputDialog::getItem(this, QStringLiteral("移动到分组"),
+        QStringLiteral("选择或输入分组名称，留空移到未分组。"), groups, 0, true, &accepted).trimmed();
+    if (!accepted) return;
+    {
+        const QSignalBlocker blocked(textCommandsTable_);
+        for (const auto row : rows) textCommandsTable_->item(row, Group)->setText(group);
+    }
+    refreshTextCommandGroups();
 }
 
 void SettingsWindow::refreshTextCommandGroups()
@@ -1104,26 +1252,8 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
     cfg.textCommandDefaultKey = textCommandDefaultKey_->currentData().toString();
     cfg.textCommandExcludedProcesses = textCommandExcludedProcesses_->text().trimmed();
     const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
-    for(int r=0;r<textCommandsTable_->rowCount();++r){
-        const auto item = [&](int column) { return textCommandsTable_->item(r, column); };
-        const auto checked = [&](int column) { return item(column)->checkState() == Qt::Checked; };
-        TextCommandRule tc;
-        tc.id = item(Keyword)->data(Qt::UserRole).toString();
-        tc.keyword = item(Keyword)->text();
-        tc.actionId = item(ActionId)->text().trimmed();
-        tc.replacementText = item(Replacement)->text();
-        tc.processFilter = item(Process)->text().trimmed();
-        tc.parameters = item(Parameters)->text();
-        tc.description = item(Description)->text();
-        tc.group = item(Group)->text().trimmed();
-        tc.enabled = checked(Enabled);
-        tc.caseSensitive = checked(CaseSensitive);
-        tc.regularExpression = checked(Regex);
-        tc.passFirstCaptureAsParameter = checked(FirstCapture);
-        tc.imeBackspace = checked(ImeBackspace);
-        tc.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(r, TriggerKey))->currentData().toString();
-        cfg.textCommands.append(tc);
-    }
+    for (int row = 0; row < textCommandsTable_->rowCount(); ++row)
+        cfg.textCommands.append(textCommandAt(row));
     for(int r=0;r<extendedHotkeysTable_->rowCount();++r){
         const QString key=cell(extendedHotkeysTable_,r,1);if(key.isEmpty())continue;
         QString id=extendedHotkeysTable_->item(r,0)->data(Qt::UserRole).toString();if(id.isEmpty())id=newId();
