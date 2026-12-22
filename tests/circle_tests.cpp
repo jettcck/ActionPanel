@@ -39,10 +39,10 @@ class CircleTests : public QObject {
         trigger.setPaused(false);
         int calls = 0;
         int resets = 0;
-        trigger.setTextCommandHandler([&](QChar ch, quintptr, quintptr) {
-            if (ch.isNull()) { ++resets; return false; }
+        trigger.setTextCommandHandler([&](QChar ch, const QString& key, quintptr, quintptr) {
+            if (ch.isNull() && key.isEmpty()) { ++resets; return false; }
             ++calls;
-            return ch == QLatin1Char('\t');
+            return key == QStringLiteral("Tab") || key == QStringLiteral("F8");
         });
         KBDLLHOOKSTRUCT key{};
         key.vkCode = VK_TAB;
@@ -59,10 +59,19 @@ class CircleTests : public QObject {
         key.vkCode = VK_RETURN;
         QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw) != LRESULT(1));
         QCOMPARE(calls, 2);
-        trigger.setPaused(true);
+        key.vkCode = VK_F8;
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
+        QCOMPARE(calls, 3);
+        key.flags = LLKHF_ALTDOWN;
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_SYSKEYDOWN, raw) != LRESULT(1));
+        QCOMPARE(calls, 3);
         QCOMPARE(resets, 1);
+        key.flags = 0;
+        trigger.setPaused(true);
+        QCOMPARE(resets, 2);
         ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw);
-        QCOMPARE(calls, 2);
+        QCOMPARE(calls, 3);
     }
     static ap::Document document()
     {

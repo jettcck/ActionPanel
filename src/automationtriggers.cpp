@@ -1,4 +1,5 @@
 #include "automationtriggers.h"
+#include "circlemodel.h"
 
 #include <QDir>
 #include <QFile>
@@ -9,6 +10,7 @@
 #include <QUrl>
 #include <algorithm>
 #include <utility>
+#include <windows.h>
 
 namespace ap {
 namespace {
@@ -95,14 +97,36 @@ QString expandCaptures(const QString& value, const QStringList& groups, bool enc
 
 } // namespace
 
+QString textCommandVirtualKeyName(unsigned int virtualKey)
+{
+    switch (virtualKey) {
+    case VK_TAB: return QStringLiteral("Tab");
+    case VK_RETURN: return QStringLiteral("Enter");
+    case VK_BACK:
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_MENU: case VK_LMENU: case VK_RMENU:
+    case VK_LWIN: case VK_RWIN:
+    case VK_PROCESSKEY: case VK_PACKET:
+        return {};
+    default:
+        return virtualKey >= VK_TAB ? circleVirtualKeyName(virtualKey) : QString();
+    }
+}
+
 QString normalizeTextCommandTriggerKey(const QString& key)
 {
     const auto trimmed = key.trimmed();
-    for (const auto* supported : {"Tab", "Enter", "Space"}) {
-        if (trimmed.compare(QLatin1StringView(supported), Qt::CaseInsensitive) == 0)
-            return QString::fromLatin1(supported);
-    }
-    return {};
+    if (trimmed.isEmpty()) return {};
+    static const auto names = [] {
+        QHash<QString, QString> result;
+        for (unsigned int vk = VK_TAB; vk < 255; ++vk) {
+            const auto name = textCommandVirtualKeyName(vk);
+            if (!name.isEmpty()) result.insert(name.toUpper(), name);
+        }
+        return result;
+    }();
+    return names.value(trimmed.toUpper());
 }
 
 QString validateTextCommand(const TextCommandRule& rule)
@@ -110,7 +134,7 @@ QString validateTextCommand(const TextCommandRule& rule)
     if (rule.keyword.isEmpty()) return QStringLiteral("请填写缩写或正则表达式。");
     if (!rule.triggerKey.isEmpty() && rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive)
         && normalizeTextCommandTriggerKey(rule.triggerKey).isEmpty())
-        return QStringLiteral("触发键须为默认、Tab、Enter、Space 或即时触发。");
+        return QStringLiteral("请选择一个不带修饰键的触发键、默认键或即时触发。");
     if (rule.regularExpression) {
         const auto pattern = textPattern(rule);
         if (!pattern.isValid()) return QStringLiteral("正则表达式无效（%1）。").arg(pattern.errorString());
@@ -170,6 +194,8 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
         r.parameters = o.value("parameters").toString();
         r.processFilter = o.value("processFilter").toString();
         r.triggerKey = o.value("triggerKey").toString();
+        if (const auto key = normalizeTextCommandTriggerKey(r.triggerKey); !key.isEmpty())
+            r.triggerKey = key;
         r.enabled = o.value("enabled").toBool(true);
         r.caseSensitive = o.value("caseSensitive").toBool(false);
         r.regularExpression = o.value("regularExpression").toBool(false);
@@ -493,26 +519,30 @@ void AutomationTriggerEngine::resetTextBuffer()
 bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProcess,
                                            TextCommandMatch& outMatch, bool dispatchAction)
 {
+    QString key;
+    if (ch == QLatin1Char('\t')) key = QStringLiteral("Tab");
+    if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n')) key = QStringLiteral("Enter");
+    if (ch == QLatin1Char(' ')) key = QStringLiteral("Space");
+    return feedTextCommandKey(ch, key, activeProcess, outMatch, dispatchAction);
+}
+
+bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigger, const QString& activeProcess,
+                                                TextCommandMatch& outMatch, bool dispatchAction)
+{
     const QString process = normalizedProcess(activeProcess);
     if (!config_.textCommandsEnabled || (!textCommandExcludedProcesses_.isEmpty()
         && (process.isEmpty() || textCommandExcludedProcesses_.contains(process)))) {
         resetTextBuffer();
         return false;
     }
-    if (textBufferProcess_ != process || ch.isNull()) {
+    if (textBufferProcess_ != process || (ch.isNull() && trigger.isEmpty())) {
         resetTextBuffer();
         textBufferProcess_ = process;
     }
-    if (ch.isNull()) return false;
     if (ch == QLatin1Char('\b')) {
         if (!textBuffer_.isEmpty()) textBuffer_.chop(1);
         return false;
     }
-
-    QString trigger;
-    if (ch == QLatin1Char('\t')) trigger = QStringLiteral("Tab");
-    if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n')) trigger = QStringLiteral("Enter");
-    if (ch == QLatin1Char(' ')) trigger = QStringLiteral("Space");
 
     const auto matchesRule = [&](bool delimited) {
         for (qsizetype i = 0; i < config_.textCommands.size(); ++i) {
@@ -562,7 +592,7 @@ bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProce
     };
 
     if (!trigger.isEmpty() && matchesRule(true)) return true;
-    if (trigger == QStringLiteral("Tab") || trigger == QStringLiteral("Enter") || !ch.isPrint()) {
+    if (!ch.isPrint()) {
         textBuffer_.clear();
         return false;
     }

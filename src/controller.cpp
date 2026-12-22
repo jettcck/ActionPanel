@@ -1437,22 +1437,22 @@ bool Controller::saveAutomationConfig(const AutomationTriggerConfig& config, QSt
 
 void Controller::refreshAutomationKeyboard()
 {
-    handleTextCommandKey({}, 0, 0);
+    handleTextCommandKey({}, {}, 0, 0);
     const auto& config = automation_.config();
     const auto enabled = [](const auto& rule) { return rule.enabled; };
     trigger_.setGlobalKeyboardTriggersEnabled(std::any_of(config.extendedHotkeys.cbegin(), config.extendedHotkeys.cend(), enabled));
     if (config.textCommandsEnabled && std::any_of(config.textCommands.cbegin(), config.textCommands.cend(), enabled))
-        trigger_.setTextCommandHandler([this](QChar ch, quintptr target, quintptr focus) {
-            return handleTextCommandKey(ch, target, focus);
+        trigger_.setTextCommandHandler([this](QChar ch, const QString& key, quintptr target, quintptr focus) {
+            return handleTextCommandKey(ch, key, target, focus);
         });
     else
         trigger_.setTextCommandHandler({});
 }
 
-bool Controller::handleTextCommandKey(QChar ch, quintptr target, quintptr focus)
+bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus)
 {
     const auto generation = ++textCommandGeneration_;
-    if (quitting_ || ch.isNull() || !focus || !platform::isExternalWindow(target)) {
+    if (quitting_ || (ch.isNull() && key.isEmpty()) || !focus || !platform::isExternalWindow(target)) {
         automation_.resetTextBuffer();
         textCommandWindow_ = textCommandFocus_ = 0;
         textCommandProcess_.clear();
@@ -1464,7 +1464,7 @@ bool Controller::handleTextCommandKey(QChar ch, quintptr target, quintptr focus)
     textCommandFocus_ = focus;
 
     TextCommandMatch match;
-    if (!automation_.feedTypedChar(ch, textCommandProcess_, match, false)) return false;
+    if (!automation_.feedTextCommandKey(ch, key, textCommandProcess_, match, false)) return false;
     if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return false;
     if (match.replacementText.size() > 32768) return false;
     QMetaObject::invokeMethod(this, [this, target, focus, generation, match] {

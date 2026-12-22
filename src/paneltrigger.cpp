@@ -1,4 +1,5 @@
 #include "paneltrigger.h"
+#include "automationtriggers.h"
 #include "platform.h"
 #include "circlemodel.h"
 #include "quickcapture.h"
@@ -162,7 +163,7 @@ void PanelTrigger::setGlobalKeyboardTriggersEnabled(bool enabled)
     globalKbEnabled_ = enabled;
     refreshHookInstallation();
 }
-void PanelTrigger::setTextCommandHandler(std::function<bool(QChar, quintptr, quintptr)> handler)
+void PanelTrigger::setTextCommandHandler(std::function<bool(QChar, const QString&, quintptr, quintptr)> handler)
 {
     const bool installationChanged = bool(handler) != bool(textCommandHandler_);
     textCommandHandler_ = std::move(handler);
@@ -220,7 +221,7 @@ void PanelTrigger::queueCircleEvent(std::function<void()> event)
 void PanelTrigger::setPaused(bool paused)
 {
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
-    if (textCommandHandler_) textCommandHandler_({}, 0, 0);
+    if (textCommandHandler_) textCommandHandler_({}, {}, 0, 0);
     if(paused)cancelCircle(circleSequence_);
 }
 void PanelTrigger::activate(bool mouse,POINT point)
@@ -237,7 +238,7 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         self->ctrlCandidate_=false;
         if (self->textCommandHandler_ && (message == WM_LBUTTONDOWN || message == WM_MBUTTONDOWN
             || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN))
-            self->textCommandHandler_({}, 0, 0);
+            self->textCommandHandler_({}, {}, 0, 0);
         if(self->consumedMouseUps_.remove(mouseMessageKey(message,data->mouseData)))return 1;
         const auto quickButton=normalizeQuickCaptureTrigger(self->settings_.quickCaptureTrigger);
         const auto quickX=quickButton=="x1"?XBUTTON1:XBUTTON2;
@@ -525,8 +526,12 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
             const DWORD thread = GetWindowThreadProcessId(reinterpret_cast<HWND>(target), nullptr);
             const auto focus = platform::focusedControl(target);
             const auto ch = translateVirtualKeyToChar(data->vkCode, data->scanCode, thread);
+            const bool unconstrained = !((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)
+                | GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000)
+                && !(data->flags & LLKHF_ALTDOWN);
+            const auto key = unconstrained ? textCommandVirtualKeyName(data->vkCode) : QString();
             if (!ch.isNull() || (data->vkCode != VK_SHIFT && data->vkCode != VK_LSHIFT && data->vkCode != VK_RSHIFT)) {
-                if (self->textCommandHandler_(ch, target, focus)) {
+                if (self->textCommandHandler_(ch, key, target, focus)) {
                     self->trackedKeyVk_ = 0;
                     self->trackedKeyClean_ = false;
                     self->ctrlCandidate_ = false;

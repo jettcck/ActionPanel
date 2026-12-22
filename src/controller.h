@@ -98,7 +98,7 @@ private:
     void loadSidecarConfigs();
     bool saveAutomationConfig(const AutomationTriggerConfig& config, QString& error);
     void refreshAutomationKeyboard();
-    bool handleTextCommandKey(QChar ch, quintptr target, quintptr focus);
+    bool handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus);
     void saveFloatingConfigs();
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);

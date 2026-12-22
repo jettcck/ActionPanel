@@ -963,6 +963,49 @@ private slots:
         QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
         QCOMPARE(restored, expected);
     }
+    void textCommandSingleKeysMatchBeforeUpdatingBuffer()
+    {
+        ap::TextCommandRule rule;
+        rule.id = "single-key";
+        rule.keyword = "go";
+        rule.replacementText = "done";
+        rule.triggerKey = "Default";
+        ap::AutomationTriggerConfig config;
+        config.textCommandDefaultKey = "F8";
+        config.textCommands = {rule};
+        ap::AutomationTriggerConfig restored;
+        QString error;
+        QVERIFY(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), restored, error));
+        QCOMPARE(restored, config);
+        QCOMPARE(ap::normalizeTextCommandTriggerKey(" oemsemicolon "), QStringLiteral("OemSemicolon"));
+        QCOMPARE(ap::normalizeTextCommandTriggerKey("f8"), QStringLiteral("F8"));
+        QVERIFY(ap::normalizeTextCommandTriggerKey("Ctrl+F8").isEmpty());
+        QVERIFY(ap::normalizeTextCommandTriggerKey("Backspace").isEmpty());
+        QVERIFY(ap::normalizeTextCommandTriggerKey("VK_10").isEmpty());
+        ap::AutomationTriggerEngine engine;
+        ap::TextCommandMatch match;
+        const QString process = "notepad.exe";
+        const auto type = [&] {
+            for (const auto ch : QStringLiteral("go"))
+                QVERIFY(!engine.feedTypedChar(ch, process, match, false));
+        };
+        engine.setConfig(restored);
+        type();
+        QVERIFY(engine.feedTextCommandKey({}, "F8", process, match, false));
+        QVERIFY(match.consumesTriggerKey);
+        QCOMPARE(match.eraseLength, 2);
+        QVERIFY(!engine.feedTextCommandKey({}, "F8", process, match, false));
+        type();
+        QVERIFY(!engine.feedTextCommandKey({}, "F8", "other.exe", match, false));
+        config.textCommands[0].triggerKey = "OemSemicolon";
+        engine.setConfig(config);
+        type();
+        QVERIFY(engine.feedTextCommandKey(QLatin1Char(';'), "OemSemicolon", process, match, false));
+        QCOMPARE(match.matchedText, QStringLiteral("go"));
+        type();
+        QVERIFY(!engine.feedTextCommandKey(QLatin1Char(';'), {}, process, match, false));
+        QVERIFY(!engine.feedTextCommandKey(QLatin1Char(';'), "OemSemicolon", process, match, false));
+    }
     void textCommandDefaultsExclusionsAndGlobalToggle()
     {
         ap::AutomationTriggerConfig config;

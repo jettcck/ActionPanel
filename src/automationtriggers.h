@@ -22,7 +22,7 @@ struct TextCommandRule {
     QString replacementText;   // optional direct text expansion
     QString parameters;
     QString processFilter;     // semicolon-separated process names (empty = global)
-    QString triggerKey;        // empty = immediate, Default = global setting, or Tab / Enter / Space
+    QString triggerKey;        // empty = immediate, Default = global setting, otherwise one key
     bool enabled = true;
     bool caseSensitive = false;
     bool regularExpression = false;
@@ -78,6 +78,7 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config);
 bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error);
 QString validateTextCommand(const TextCommandRule& rule);
 QString normalizeTextCommandTriggerKey(const QString& key);
+QString textCommandVirtualKeyName(unsigned int virtualKey);
 bool saveTextCommandPackage(const QString& path, const QVector<TextCommandRule>& rules, QString& error);
 bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules, QString& error);
 bool textCommandConflicts(const TextCommandRule& a, const TextCommandRule& b, const QString& defaultKey);
@@ -102,6 +103,8 @@ public:
     // Feed typed characters to match text commands; returns match if triggered.
     bool feedTypedChar(QChar ch, const QString& activeProcess, TextCommandMatch& outMatch,
                        bool dispatchAction = true);
+    bool feedTextCommandKey(QChar ch, const QString& key, const QString& activeProcess,
+                            TextCommandMatch& outMatch, bool dispatchAction = true);
     void dispatchTextCommand(const TextCommandMatch& match);
     void resetTextBuffer();
 

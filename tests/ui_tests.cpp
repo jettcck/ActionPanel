@@ -2948,6 +2948,51 @@ private slots:
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }
+    void settingsTextCommandSingleKeyCaptureAndReset()
+    {
+        ap::SettingsWindow settings;
+        auto* global = settings.findChild<QComboBox*>("settingsTextCommandDefaultKey");
+        auto* add = settings.findChild<QPushButton*>("settingsAddTextCommand");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(global && add && table);
+        add->click();
+        auto* rule = qobject_cast<QComboBox*>(table->cellWidget(0, 5));
+        QVERIFY(rule);
+        const auto record = [&](QComboBox* box, Qt::Key key, bool cancel = false) {
+            auto* timer = new QTimer(box);
+            timer->setSingleShot(true);
+            connect(timer, &QTimer::timeout, box, [&, timer] {
+                timer->deleteLater();
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* field = dialog->findChild<QLineEdit*>("settingsTextCommandKeyCaptureField");
+                if (!field || cancel) { dialog->reject(); return; }
+                QTest::keyClick(field, Qt::Key_F9, Qt::ControlModifier);
+                QTest::keyClick(field, key);
+                if (dialog->isVisible()) dialog->reject();
+            });
+            const int item = box->findData(QStringLiteral("__capture_key__"));
+            QVERIFY(item >= 0);
+            timer->start(0);
+            box->setCurrentIndex(item);
+            QVERIFY(QMetaObject::invokeMethod(box, "activated", Q_ARG(int, item)));
+        };
+        record(global, Qt::Key_F8);
+        record(rule, Qt::Key_A);
+        QCOMPARE(settings.pendingAutomationConfig().textCommandDefaultKey, QStringLiteral("F8"));
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().triggerKey, QStringLiteral("A"));
+        const auto saved = settings.pendingAutomationConfig();
+        settings.setAutomationConfig(saved);
+        QCOMPARE(settings.pendingAutomationConfig(), saved);
+        rule = qobject_cast<QComboBox*>(table->cellWidget(0, 5));
+        QVERIFY(rule);
+        record(rule, Qt::Key_F9, true);
+        QCOMPARE(settings.pendingAutomationConfig(), saved);
+        record(rule, Qt::Key_Backspace);
+        record(global, Qt::Key_Backspace);
+        QCOMPARE(settings.pendingAutomationConfig().textCommandDefaultKey, QStringLiteral("Tab"));
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().triggerKey, QStringLiteral("Default"));
+    }
     void settingsTextCommandDefaultsAndExclusionsRoundTrip()
     {
         ap::SettingsWindow settings;

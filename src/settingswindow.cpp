@@ -33,6 +33,7 @@
 #include <QTextBrowser>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <algorithm>
 #include <iterator>
 namespace ap {
@@ -40,6 +41,85 @@ namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
                          CaseSensitive, Regex, FirstCapture, Description, Group, TextCommandColumnCount };
+
+constexpr auto captureKeyItem = "__capture_key__";
+
+class TextCommandKeyField final : public QLineEdit {
+public:
+    explicit TextCommandKeyField(QDialog& dialog) : QLineEdit(&dialog), dialog_(dialog)
+    {
+        setObjectName("settingsTextCommandKeyCaptureField");
+        setAccessibleName(QStringLiteral("录入触发键"));
+        setPlaceholderText(QStringLiteral("按下一个键"));
+        setReadOnly(true);
+    }
+    QString key;
+protected:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::ShortcutOverride) {
+            event->accept();
+            return true;
+        }
+        if (event->type() != QEvent::KeyPress) return QLineEdit::event(event);
+        const auto* press = static_cast<QKeyEvent*>(event);
+        if (press->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier))
+            return true;
+        if (press->key() != Qt::Key_Backspace) {
+            key = textCommandVirtualKeyName(press->nativeVirtualKey());
+            if (key.isEmpty() && !press->nativeVirtualKey()) {
+                const auto name = QKeySequence(press->key()).toString(QKeySequence::PortableText);
+                key = normalizeTextCommandTriggerKey(name == QStringLiteral("Esc") ? QStringLiteral("Escape") : name);
+            }
+            if (key.isEmpty()) return true;
+        }
+        dialog_.accept();
+        return true;
+    }
+private:
+    QDialog& dialog_;
+};
+
+void selectTextCommandKey(QComboBox& box, const QString& key)
+{
+    const int existing = box.findData(key);
+    if (existing >= 0) {
+        box.setCurrentIndex(existing);
+        return;
+    }
+    box.insertItem(box.findData(QLatin1StringView(captureKeyItem).toString()), key, key);
+    box.setCurrentIndex(box.findData(key));
+}
+
+void enableTextCommandKeyCapture(QComboBox& box, const QString& fallback)
+{
+    const auto capture = QString::fromLatin1(captureKeyItem);
+    box.addItem(QStringLiteral("录入单键…"), capture);
+    QObject::connect(&box, &QComboBox::currentIndexChanged, &box, [&box, capture] {
+        if (box.currentData().toString() != capture)
+            box.setProperty("previousTextCommandKey", box.currentData().toString());
+    });
+    box.setProperty("previousTextCommandKey", box.currentData().toString());
+    QObject::connect(&box, &QComboBox::activated, &box, [&box, capture, fallback] {
+        if (box.currentData().toString() != capture) return;
+        const auto previous = box.property("previousTextCommandKey").toString();
+        selectTextCommandKey(box, previous);
+        QDialog dialog(&box);
+        dialog.setObjectName("settingsTextCommandKeyCapture");
+        dialog.setWindowTitle(QStringLiteral("录入文本指令触发键"));
+        auto* layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel(QStringLiteral("按下一个键以确认。按退格键恢复默认设置。")));
+        auto* field = new TextCommandKeyField(dialog);
+        layout->addWidget(field);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        field->setFocus();
+        if (dialog.exec() == QDialog::Accepted)
+            selectTextCommandKey(box, field->key.isEmpty() ? fallback : field->key);
+    });
+}
+
 const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
@@ -195,7 +275,9 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     autoPage->addRow(textCommandsEnabled_);
     textCommandDefaultKey_ = new QComboBox;
     textCommandDefaultKey_->setObjectName("settingsTextCommandDefaultKey");
-    textCommandDefaultKey_->addItems({QStringLiteral("Tab"), QStringLiteral("Enter"), QStringLiteral("Space")});
+    for (const auto* key : {"Tab", "Enter", "Space"})
+        textCommandDefaultKey_->addItem(QString::fromLatin1(key), QString::fromLatin1(key));
+    enableTextCommandKeyCapture(*textCommandDefaultKey_, QStringLiteral("Tab"));
     autoPage->addRow(QStringLiteral("默认触发键"), textCommandDefaultKey_);
     textCommandExcludedProcesses_ = new QLineEdit;
     textCommandExcludedProcesses_->setObjectName("settingsTextCommandExcludedProcesses");
@@ -800,18 +882,9 @@ void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
     trigger->addItem(QStringLiteral("默认"), QStringLiteral("Default"));
     for (const auto* key : {"Tab", "Enter", "Space"})
         trigger->addItem(QString::fromLatin1(key), QString::fromLatin1(key));
-    int index = -1;
-    for (int i = 0; i < trigger->count(); ++i) {
-        if (trigger->itemData(i).toString().compare(rule.triggerKey, Qt::CaseInsensitive) == 0) {
-            index = i;
-            break;
-        }
-    }
-    if (index < 0) {
-        trigger->addItem(rule.triggerKey, rule.triggerKey);
-        index = trigger->count() - 1;
-    }
-    trigger->setCurrentIndex(index);
+    enableTextCommandKeyCapture(*trigger, QStringLiteral("Default"));
+    const auto key = normalizeTextCommandTriggerKey(rule.triggerKey);
+    selectTextCommandKey(*trigger, key.isEmpty() ? rule.triggerKey : key);
     table->setCellWidget(row, TriggerKey, trigger);
 }
 
@@ -976,8 +1049,8 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
 {
     QSignalBlocker b1(textCommandsTable_),b2(extendedHotkeysTable_),b3(autoTriggersTable_);
     textCommandsEnabled_->setChecked(config.textCommandsEnabled);
-    const int defaultIndex = textCommandDefaultKey_->findText(config.textCommandDefaultKey);
-    textCommandDefaultKey_->setCurrentIndex(qMax(0, defaultIndex));
+    const auto key = normalizeTextCommandTriggerKey(config.textCommandDefaultKey);
+    selectTextCommandKey(*textCommandDefaultKey_, key.isEmpty() ? QStringLiteral("Tab") : key);
     textCommandExcludedProcesses_->setText(config.textCommandExcludedProcesses);
     savedExtendedHotkeys_.clear();savedAutoTriggers_.clear();
     textCommandsTable_->setRowCount(0);
@@ -1025,7 +1098,7 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
 {
     AutomationTriggerConfig cfg;
     cfg.textCommandsEnabled = textCommandsEnabled_->isChecked();
-    cfg.textCommandDefaultKey = textCommandDefaultKey_->currentText();
+    cfg.textCommandDefaultKey = textCommandDefaultKey_->currentData().toString();
     cfg.textCommandExcludedProcesses = textCommandExcludedProcesses_->text().trimmed();
     const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
     for(int r=0;r<textCommandsTable_->rowCount();++r){
