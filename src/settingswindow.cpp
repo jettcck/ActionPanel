@@ -31,12 +31,14 @@
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QHeaderView>
+#include <QInputDialog>
+#include <algorithm>
 #include <iterator>
 namespace ap {
 namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
-                         CaseSensitive, Regex, FirstCapture, TextCommandColumnCount };
+                         CaseSensitive, Regex, FirstCapture, Description, Group, TextCommandColumnCount };
 const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
@@ -189,8 +191,31 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     textCommandsTable_=new QTableWidget(0,TextCommandColumnCount);textCommandsTable_->setObjectName("settingsTextCommands");
     textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("缩写 / 正则"),QStringLiteral("动作 ID"),
         QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
-        QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组")});
+        QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组"),
+        QStringLiteral("说明"),QStringLiteral("分组")});
     textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
+    auto* textHeader = textCommandsTable_->horizontalHeader();
+    textHeader->moveSection(textHeader->visualIndex(Description), 1);
+    textHeader->moveSection(textHeader->visualIndex(Group), 2);
+    textCommandsTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    textCommandsTable_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    auto* tcFilters = new QWidget;
+    auto* tcFilterLayout = new QHBoxLayout(tcFilters);
+    tcFilterLayout->setContentsMargins(0, 0, 0, 0);
+    textCommandSearch_ = new QLineEdit;
+    textCommandSearch_->setObjectName("settingsTextCommandSearch");
+    textCommandSearch_->setPlaceholderText(QStringLiteral("搜索缩写、说明、进程或操作"));
+    textCommandSearch_->setClearButtonEnabled(true);
+    tcFilterLayout->addWidget(textCommandSearch_, 1);
+    textCommandGroup_ = new QComboBox;
+    textCommandGroup_->setObjectName("settingsTextCommandGroup");
+    textCommandGroup_->setAccessibleName(QStringLiteral("文本指令分组"));
+    textCommandGroup_->setMaximumWidth(180);
+    tcFilterLayout->addWidget(textCommandGroup_);
+    textCommandCount_ = new QLabel;
+    textCommandCount_->setObjectName("settingsTextCommandCount");
+    tcFilterLayout->addWidget(textCommandCount_);
+    autoPage->addRow(QStringLiteral("筛选"), tcFilters);
     autoPage->addRow(QStringLiteral("文本指令"),textCommandsTable_);
     auto* textHint = new QLabel(QStringLiteral("新规则默认按 Tab 触发。动作参数留空时传入匹配文字，填 *NULL* 时传入空值。正则可用 {$1} 引用捕获组。"));
     textHint->setWordWrap(true);
@@ -198,16 +223,53 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* tcTools=new QWidget;auto* tcLayout=new QHBoxLayout(tcTools);tcLayout->setContentsMargins(0,0,0,0);
     auto* addTc=new QPushButton(QStringLiteral("添加文本指令"));addTc->setObjectName("settingsAddTextCommand");tcLayout->addWidget(addTc);
     auto* delTc=new QPushButton(QStringLiteral("删除文本指令"));delTc->setObjectName("settingsRemoveTextCommand");tcLayout->addWidget(delTc);
+    auto* moveTc = new QPushButton(QStringLiteral("移动到分组"));
+    moveTc->setObjectName("settingsMoveTextCommands");
+    tcLayout->addWidget(moveTc);
     autoPage->addRow(tcTools);
+    connect(textCommandSearch_, &QLineEdit::textChanged, this, &SettingsWindow::filterTextCommands);
+    connect(textCommandGroup_, &QComboBox::currentIndexChanged, this, &SettingsWindow::filterTextCommands);
+    connect(textCommandsTable_, &QTableWidget::itemChanged, this, [this](const QTableWidgetItem* item) {
+        if (item->column() == Group) refreshTextCommandGroups();
+        filterTextCommands();
+    });
     connect(addTc,&QPushButton::clicked,this,[this]{
         TextCommandRule rule;
         rule.id = newId();
         rule.keyword = QStringLiteral(";cmd");
         rule.triggerKey = QStringLiteral("Tab");
-        appendTextCommand(rule);
+        rule.group = textCommandGroup_->currentData().toString();
+        {
+            const QSignalBlocker blocked(textCommandsTable_);
+            appendTextCommand(rule);
+        }
+        textCommandSearch_->clear();
+        refreshTextCommandGroups();
         textCommandsTable_->setCurrentCell(textCommandsTable_->rowCount() - 1, Keyword);
     });
-    connect(delTc,&QPushButton::clicked,this,[this]{const int r=textCommandsTable_->currentRow();if(r>=0)textCommandsTable_->removeRow(r);});
+    connect(delTc, &QPushButton::clicked, this, [this] {
+        auto rows = selectedTextCommandRows();
+        std::sort(rows.begin(), rows.end(), std::greater<int>());
+        for (const auto row : rows) textCommandsTable_->removeRow(row);
+        refreshTextCommandGroups();
+    });
+    connect(moveTc, &QPushButton::clicked, this, [this] {
+        const auto rows = selectedTextCommandRows();
+        if (rows.isEmpty()) return;
+        QStringList groups{QString()};
+        for (int i = 2; i < textCommandGroup_->count(); ++i)
+            groups.append(textCommandGroup_->itemData(i).toString());
+        bool accepted = false;
+        const auto group = QInputDialog::getItem(this, QStringLiteral("移动到分组"),
+            QStringLiteral("选择或输入分组名称，留空移到未分组。"), groups, 0, true, &accepted).trimmed();
+        if (!accepted) return;
+        {
+            const QSignalBlocker blocked(textCommandsTable_);
+            for (const auto row : rows) textCommandsTable_->item(row, Group)->setText(group);
+        }
+        refreshTextCommandGroups();
+    });
+    refreshTextCommandGroups();
 
     extendedHotkeysTable_=new QTableWidget(0,6);extendedHotkeysTable_->setObjectName("settingsExtendedHotkeys");
     extendedHotkeysTable_->setHorizontalHeaderLabels({QStringLiteral("类型(doubleTap/holdKey/keySequence)"),QStringLiteral("主键"),QStringLiteral("次键"),QStringLiteral("阈值ms"),QStringLiteral("动作ID"),QStringLiteral("启用")});
@@ -701,6 +763,8 @@ void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
     put(Replacement, rule.replacementText);
     put(Process, rule.processFilter);
     put(Parameters, rule.parameters);
+    put(Description, rule.description);
+    put(Group, rule.group);
     check(Enabled, rule.enabled);
     check(CaseSensitive, rule.caseSensitive);
     check(Regex, rule.regularExpression);
@@ -724,6 +788,60 @@ void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
     table->setCellWidget(row, TriggerKey, trigger);
 }
 
+void SettingsWindow::refreshTextCommandGroups()
+{
+    const int previous = textCommandGroup_->currentIndex();
+    const QString group = textCommandGroup_->currentData().toString();
+    QStringList groups;
+    for (int row = 0; row < textCommandsTable_->rowCount(); ++row) {
+        const auto* item = textCommandsTable_->item(row, Group);
+        const auto name = item ? item->text().trimmed() : QString();
+        if (!name.isEmpty() && !groups.contains(name)) groups.append(name);
+    }
+    groups.sort(Qt::CaseInsensitive);
+    const QSignalBlocker blocked(textCommandGroup_);
+    textCommandGroup_->clear();
+    textCommandGroup_->addItem(QStringLiteral("全部分组"));
+    textCommandGroup_->addItem(QStringLiteral("未分组"));
+    for (const auto& name : groups) textCommandGroup_->addItem(name, name);
+    const int next = previous < 2 ? previous : textCommandGroup_->findData(group);
+    textCommandGroup_->setCurrentIndex(qMax(0, next));
+    filterTextCommands();
+}
+
+void SettingsWindow::filterTextCommands()
+{
+    const QString query = textCommandSearch_->text().trimmed();
+    const int groupIndex = textCommandGroup_->currentIndex();
+    const QString group = textCommandGroup_->currentData().toString();
+    int visible = 0;
+    const int total = textCommandsTable_->rowCount();
+    for (int row = 0; row < total; ++row) {
+        const auto field = [&](int column) {
+            const auto* item = textCommandsTable_->item(row, column);
+            return item ? item->text() : QString();
+        };
+        bool matches = query.isEmpty();
+        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters}) {
+            if (matches) break;
+            matches = field(column).contains(query, Qt::CaseInsensitive);
+        }
+        const bool shown = matches && (groupIndex <= 0 || field(Group).trimmed() == group);
+        textCommandsTable_->setRowHidden(row, !shown);
+        visible += int(shown);
+    }
+    textCommandCount_->setText(QStringLiteral("%1 / %2 条").arg(visible).arg(total));
+}
+
+QList<int> SettingsWindow::selectedTextCommandRows() const
+{
+    QList<int> result;
+    for (const auto& index : textCommandsTable_->selectionModel()->selectedRows()) {
+        if (!textCommandsTable_->isRowHidden(index.row())) result.append(index.row());
+    }
+    return result;
+}
+
 void SettingsWindow::setAutomationStatus(const QString& message)
 {
     status_->setText(message);
@@ -735,6 +853,7 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
     savedExtendedHotkeys_.clear();savedAutoTriggers_.clear();
     textCommandsTable_->setRowCount(0);
     for (const auto& tc : config.textCommands) appendTextCommand(tc);
+    refreshTextCommandGroups();
     extendedHotkeysTable_->setRowCount(0);
     for(const auto& hk:config.extendedHotkeys){
         const QString id=hk.id.isEmpty()?newId():hk.id;
@@ -787,6 +906,8 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
         tc.replacementText = item(Replacement)->text();
         tc.processFilter = item(Process)->text().trimmed();
         tc.parameters = item(Parameters)->text();
+        tc.description = item(Description)->text();
+        tc.group = item(Group)->text().trimmed();
         tc.enabled = checked(Enabled);
         tc.caseSensitive = checked(CaseSensitive);
         tc.regularExpression = checked(Regex);

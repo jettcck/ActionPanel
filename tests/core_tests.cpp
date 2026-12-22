@@ -835,6 +835,8 @@ private slots:
         rule.processFilter = "NOTEPAD.EXE";
         rule.replacementText = "[{$1}]";
         rule.parameters = "label={$1}&value={$2}&full={$0}";
+        rule.description = QStringLiteral("测试指令");
+        rule.group = QStringLiteral("编辑");
         QVERIFY(ap::validateTextCommand(rule).isEmpty());
         config.textCommands = {rule};
 
@@ -902,6 +904,8 @@ private slots:
         }}}};
         QVERIFY(ap::deserializeAutomationConfig(legacy, loaded, error));
         QVERIFY(loaded.textCommands.first().triggerKey.isEmpty());
+        QVERIFY(loaded.textCommands.first().description.isEmpty());
+        QVERIFY(loaded.textCommands.first().group.isEmpty());
         engine.setConfig(loaded);
         QVERIFY(type("prefix ;old"));
         QCOMPARE(match.parameters, QStringLiteral(" ;old"));

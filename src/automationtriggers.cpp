@@ -114,7 +114,8 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
             {"processFilter", r.processFilter}, {"triggerKey", r.triggerKey},
             {"enabled", r.enabled}, {"caseSensitive", r.caseSensitive},
             {"regularExpression", r.regularExpression},
-            {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter}});
+            {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter},
+            {"description", r.description}, {"group", r.group}});
     }
     for (const auto& r : config.extendedHotkeys) {
         ehArr.append(QJsonObject{
@@ -150,6 +151,8 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
         r.caseSensitive = o.value("caseSensitive").toBool(false);
         r.regularExpression = o.value("regularExpression").toBool(false);
         r.passFirstCaptureAsParameter = o.value("passFirstCaptureAsParameter").toBool(false);
+        r.description = o.value("description").toString();
+        r.group = o.value("group").toString();
         next.textCommands.append(r);
     }
     for (const auto& v : obj.value("extendedHotkeys").toArray()) {

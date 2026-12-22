@@ -75,6 +75,9 @@ private:
     void selectPage(int row);
     void populateSettings(const PanelSettings& panel, const QString& hotkey);
     void appendTextCommand(const TextCommandRule& rule);
+    void refreshTextCommandGroups();
+    void filterTextCommands();
+    QList<int> selectedTextCommandRows() const;
     PanelSettings pending() const;
     PanelSettings saved_;
     CircleSettings savedCircle_;
@@ -112,6 +115,9 @@ private:
     QComboBox *quickCaptureAction_;
     QSpinBox *tileWidth_, *tileHeight_, *fontSize_, *opacity_, *buttonSpacing_, *frameWidth_, *cornerRadius_, *fontWeight_, *backgroundImageOpacity_;
     QTableWidget *textCommandsTable_, *extendedHotkeysTable_, *autoTriggersTable_, *floatingTable_;
+    QLineEdit* textCommandSearch_;
+    QComboBox* textCommandGroup_;
+    QLabel* textCommandCount_;
     QMap<QString, ExtendedHotkeyRule> savedExtendedHotkeys_;
     QMap<QString, AutoTriggerRule> savedAutoTriggers_;
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;

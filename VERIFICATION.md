@@ -1,3 +1,17 @@
+# v0.74.0 文本指令管理与发行包验证（2026-12-23）
+
+- 文本指令增加说明、分组、搜索、结果计数、批量移组及删除。旧规则缺少说明或分组时按空值读取。
+- `CoreTests::textCommandsMatchDelimitersCaptureParametersAndPreserveLegacyRules` 验证新增字段往返和历史配置缺省值。
+- `UiTests::settingsTextCommandFiltersAndMovesSelectedGroups` 验证说明搜索、分组与搜索叠加、筛选后保存全部规则、批量移组和只删除选中的可见规则。Qt Windows 平台专项通过。
+- `scripts/build.ps1 -Package` 构建成功，CTest **7/7 通过**，总测试时间 56.63 秒。
+- 部署目录在系统 PATH 和无 Qt 平台/插件环境变量下返回 `ActionPanel 0.74.0`。ZIP 共 37 项，大小 14,621,704 字节，平台插件和运行库齐全。ZIP 内 EXE 与部署目录文件一致。打包工具仍有翻译路径警告。
+- 实际外部编辑器的按键和输入法验证、同 DPI 原版布局对照尚未执行。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `ActionPanel-0.74.0-win-x64.zip` | `f0d543197ce40d56ba9cda130e204f73dc7e73ada6bf95c0d21d2993d150ef2a` |
+| `ActionPanel.exe` | `720d4deb3a7efe46ad6eec98b0133c06b20217832553d280683cb13196ac682f` |
+
 # v0.73.0 文本指令与发行包验证（2026-12-23）
 
 - 文本指令支持即时、Tab、Enter 和 Space 触发，支持正则捕获、URL 编码参数、进程过滤、区分大小写及替换文本。新建规则默认 Tab，现有配置保留即时触发。

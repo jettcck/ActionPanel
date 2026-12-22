@@ -27,6 +27,8 @@ struct TextCommandRule {
     bool caseSensitive = false;
     bool regularExpression = false;
     bool passFirstCaptureAsParameter = false;
+    QString description;
+    QString group;
     bool operator==(const TextCommandRule&) const = default;
 };
 

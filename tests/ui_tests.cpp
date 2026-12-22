@@ -38,6 +38,7 @@
 #include <QLockFile>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QItemSelectionModel>
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QDragEnterEvent>
@@ -58,6 +59,7 @@
 #include <QTemporaryDir>
 #include <QStatusBar>
 #include <QTextBrowser>
+#include <QTimer>
 #include <windows.h>
 #include <dwmapi.h>
 #include <algorithm>
@@ -2945,6 +2947,75 @@ private slots:
         QVERIFY(rule.caseSensitive && rule.regularExpression && rule.passFirstCaptureAsParameter);
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
+    }
+    void settingsTextCommandFiltersAndMovesSelectedGroups()
+    {
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id = "rule-a";
+        rule.keyword = ";one";
+        rule.description = QStringLiteral("发票模板");
+        rule.replacementText = "one";
+        rule.group = QStringLiteral("文档");
+        config.textCommands = {rule};
+        rule.id = "rule-b";
+        rule.keyword = ";two";
+        rule.description = QStringLiteral("日期模板");
+        rule.group.clear();
+        config.textCommands.append(rule);
+        rule.id = "rule-c";
+        rule.keyword = ";three";
+        rule.group = QStringLiteral("其他");
+        config.textCommands.append(rule);
+
+        ap::SettingsWindow settings;
+        settings.setAutomationConfig(config);
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        auto* search = settings.findChild<QLineEdit*>("settingsTextCommandSearch");
+        auto* groups = settings.findChild<QComboBox*>("settingsTextCommandGroup");
+        auto* count = settings.findChild<QLabel*>("settingsTextCommandCount");
+        auto* move = settings.findChild<QPushButton*>("settingsMoveTextCommands");
+        auto* remove = settings.findChild<QPushButton*>("settingsRemoveTextCommand");
+        QVERIFY(table && search && groups && count && move && remove);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+        QCOMPARE(groups->count(), 4);
+        search->setText(QStringLiteral("发票"));
+        QVERIFY(!table->isRowHidden(0) && table->isRowHidden(1) && table->isRowHidden(2));
+        QCOMPARE(count->text(), QStringLiteral("1 / 3 条"));
+        groups->setCurrentIndex(1);
+        QVERIFY(table->isRowHidden(0));
+        QCOMPARE(count->text(), QStringLiteral("0 / 3 条"));
+        search->clear();
+        QVERIFY(table->isRowHidden(0) && !table->isRowHidden(1) && table->isRowHidden(2));
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+
+        groups->setCurrentIndex(0);
+        auto* selection = table->selectionModel();
+        selection->select(table->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        selection->select(table->model()->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        bool dialogEntered = false;
+        QTimer::singleShot(0, &settings, [&] {
+            if (auto* dialog = settings.findChild<QInputDialog*>()) {
+                dialogEntered = true;
+                dialog->setTextValue(QStringLiteral("新分组"));
+                dialog->accept();
+            }
+        });
+        move->click();
+        QVERIFY(dialogEntered);
+        auto after = settings.pendingAutomationConfig().textCommands;
+        QCOMPARE(after[0].group, QStringLiteral("新分组"));
+        QCOMPARE(after[1].group, QStringLiteral("新分组"));
+        QCOMPARE(after[2].group, QStringLiteral("其他"));
+        QCOMPARE(after[0].id, QStringLiteral("rule-a"));
+        QCOMPARE(after[1].id, QStringLiteral("rule-b"));
+        groups->setCurrentIndex(groups->findData(QStringLiteral("新分组")));
+        selection->select(table->model()->index(2, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        remove->click();
+        after = settings.pendingAutomationConfig().textCommands;
+        QCOMPARE(after.size(), 1);
+        QCOMPARE(after.constFirst().id, QStringLiteral("rule-c"));
+        QCOMPARE(groups->currentIndex(), 0);
     }
     void settingsPreservesHiddenAutomationAndFloatingFieldsAndRefreshesSettings()
     {
