@@ -926,6 +926,7 @@ private slots:
         rule.replacementText = QStringLiteral("  第一行\n第二行  ");
         auto variant = rule;
         variant.id = "second";
+        variant.imeBackspace = false;
         variant.keyword = ";TEST";
         variant.triggerKey = "Enter";
         variant.processFilter = "Notepad";
@@ -954,6 +955,9 @@ private slots:
         QVERIFY(overwrite(R"({"format":"actionpanel.text-commands","version":1,"textCommands":[{"keyword":"abc","enabled":"false"}]})"));
         QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
         QCOMPARE(restored, expected);
+        QVERIFY(overwrite(R"({"format":"actionpanel.text-commands","version":1,"textCommands":[{"keyword":"abc","imeBackspace":"false"}]})"));
+        QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
+        QCOMPARE(restored, expected);
         const QJsonObject invalidPattern{{"format", "actionpanel.text-commands"}, {"version", 1},
             {"textCommands", QJsonArray{QJsonObject{{"keyword", "("}, {"regularExpression", true}}}}};
         QVERIFY(overwrite(QJsonDocument(invalidPattern).toJson()));
@@ -962,6 +966,33 @@ private slots:
         QVERIFY(overwrite(QByteArray(2 * 1024 * 1024 + 1, ' ')));
         QVERIFY(!ap::loadTextCommandPackage(path, restored, error));
         QCOMPARE(restored, expected);
+    }
+    void textCommandImeOptionPreservesBackspaceAndSelectsEscape()
+    {
+        using ap::platform::TextErase;
+        using ap::platform::textCommandEraseMode;
+        QCOMPARE(textCommandEraseMode(true, true), TextErase::Backspace);
+        QCOMPARE(textCommandEraseMode(true, std::nullopt), TextErase::Backspace);
+        QCOMPARE(textCommandEraseMode(false, false), TextErase::Backspace);
+        QCOMPARE(textCommandEraseMode(false, true), TextErase::Escape);
+        QCOMPARE(textCommandEraseMode(false, std::nullopt), TextErase::Cancel);
+        const QJsonObject old{{"textCommands", QJsonArray{QJsonObject{
+            {"keyword", "abc"}, {"replacementText", "replaced"}}}}};
+        ap::AutomationTriggerConfig config;
+        QString error;
+        QVERIFY(ap::deserializeAutomationConfig(old, config, error));
+        QVERIFY(config.textCommands.first().imeBackspace);
+        config.textCommands[0].imeBackspace = false;
+        ap::AutomationTriggerConfig restored;
+        QVERIFY(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), restored, error));
+        QCOMPARE(restored, config);
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(restored);
+        ap::TextCommandMatch match;
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('a'), "notepad.exe", match, false));
+        QVERIFY(!engine.feedTypedChar(QLatin1Char('b'), "notepad.exe", match, false));
+        QVERIFY(engine.feedTypedChar(QLatin1Char('c'), "notepad.exe", match, false));
+        QVERIFY(!match.rule.imeBackspace);
     }
     void textCommandSingleKeysMatchBeforeUpdatingBuffer()
     {

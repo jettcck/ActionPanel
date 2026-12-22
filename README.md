@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.77.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v0.78.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -32,7 +32,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-0.77.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-0.78.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -61,7 +61,7 @@
 | **主面板与拼音秒搜** | 3×4 全局区 + 4×4 场景区（按当前前台软件自动切换）、独立分页、场景锁定、钉住置顶、**中文拼音首字母与相关性排序搜索**（如输入 `rbmb` 秒搜「日报模板」）、拖动交换 / `Ctrl` 拖动复制 / `Ctrl+C/X/V` 跨窗口系统剪贴板 |
 | **活力外观与毛玻璃** | 自定义按钮尺寸/圆角/间距/字体/背景图/悬停放大、Windows 11 DWM 毛玻璃背景、内置 **极光靛蓝 / 薄荷晴空 / 暗夜玻璃** 一键活力预设 |
 | **轮盘菜单 & 鼠标手势** | 内圈 8 格 / 外圈 8~16 格 / 全局扩展轮盘（按住滑动即触发）、鼠标手势轨迹归一化识别与自绘轨迹、按场景继承覆盖 |
-| **快捷键与自动化触发** | 每动作最多 **64 组**独立全局快捷键。文本指令支持正则、动作传参、分组、搜索和批量移动。设置可单独关闭文本指令，录入无修饰的单键作为全局默认触发键或为单条规则单独设置，也可排除指定进程。规则可通过本地配置包选择性导入和导出。 |
+| **快捷键与自动化触发** | 每动作最多 **64 组**独立全局快捷键。文本指令支持正则、动作传参、分组、搜索和批量移动。设置可单独关闭文本指令，录入无修饰的单键作为全局默认触发键或为单条规则单独设置，也可排除指定进程。规则可通过本地配置包选择性导入和导出，并可设定输入法开启时用退格删除缩写或用 Esc 取消候选。 |
 | **桌面悬浮窗** | **设置页 9** 可视化管理悬浮动作按钮（`ActionButton`）、桌面便签（`TextNote`）、触发浮标（`TriggerOrb`），支持按进程自动显隐与拖动位置自动持久化 |
 | **快速截图与键鼠录制** | 区域/窗口/全屏截图 + 画笔/矩形/椭圆/箭头/文字/马赛克标注；低级钩子键鼠录制与变速重放 |
 | **本地安全与维护** | **设置页 10** 一键校验备份与原子恢复、删除动作自动归档**动作回收站**一键还原、`.apkg.json` 防篡改 SHA256 动作包导入导出、`HKCU\...\Run` 开机自启动管理 |
@@ -119,7 +119,7 @@
 .\scripts\build.ps1 -QtRoot "C:\Qt\6.8.3\msvc2022_64" -Package
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-0.77.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-0.78.0-win-x64.zip`。
 
 ---
 

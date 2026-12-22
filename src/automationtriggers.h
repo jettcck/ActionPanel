@@ -29,6 +29,7 @@ struct TextCommandRule {
     bool passFirstCaptureAsParameter = false;
     QString description;
     QString group;
+    bool imeBackspace = true;   // false = Esc while the target IME is open
     bool operator==(const TextCommandRule&) const = default;
 };
 

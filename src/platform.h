@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QtGlobal>
 #include <QVector>
+#include <optional>
 
 namespace ap::platform {
 
@@ -25,7 +26,10 @@ bool paste(Window window, QString& error);
 bool parseKeys(const QString& text, QVector<QVector<quint16>>& chords, QString& error);
 bool sendKeys(Window window, const QString& text, QString& error);
 Window focusedControl(Window window);
-bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, QString& error);
+enum class TextErase { Backspace, Escape, Cancel };
+TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen);
+bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, bool imeBackspace,
+                      QString& error);
 bool openTarget(const QString& source, QString& error);
 QStringList splitArguments(const QString& text);
 bool setWindowGlass(Window window, bool enabled, QString& error);

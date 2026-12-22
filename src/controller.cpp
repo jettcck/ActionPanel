@@ -1471,7 +1471,8 @@ bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr tar
         if (quitting_ || trigger_.isPaused() || generation != textCommandGeneration_) return;
         if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return;
         QString error;
-        if (!platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText, error)) {
+        if (!platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText,
+                                        match.rule.imeBackspace, error)) {
             status(error);
             return;
         }

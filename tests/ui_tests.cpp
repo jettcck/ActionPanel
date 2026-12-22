@@ -2948,6 +2948,29 @@ private slots:
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }
+    void settingsTextCommandImeOptionRoundTrip()
+    {
+        ap::SettingsWindow settings;
+        auto* add = settings.findChild<QPushButton*>("settingsAddTextCommand");
+        auto* save = settings.findChild<QPushButton*>("settingsSaveAutomation");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(add && save && table);
+        add->click();
+        const int imeColumn = table->columnCount() - 1;
+        QCOMPARE(table->horizontalHeaderItem(imeColumn)->text(), QStringLiteral("输入法开启时退格"));
+        QVERIFY(settings.pendingAutomationConfig().textCommands.first().imeBackspace);
+        table->item(0, 0)->setText("abc");
+        table->item(0, 2)->setText("replaced");
+        table->item(0, imeColumn)->setCheckState(Qt::Unchecked);
+        QSignalSpy saved(&settings, &ap::SettingsWindow::automationConfigChanged);
+        save->click();
+        QCOMPARE(saved.size(), 1);
+        const auto config = settings.pendingAutomationConfig();
+        QVERIFY(!config.textCommands.first().imeBackspace);
+        settings.setAutomationConfig(config);
+        QCOMPARE(table->item(0, imeColumn)->checkState(), Qt::Unchecked);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+    }
     void settingsTextCommandSingleKeyCaptureAndReset()
     {
         ap::SettingsWindow settings;

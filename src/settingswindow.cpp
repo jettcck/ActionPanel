@@ -40,7 +40,7 @@ namespace ap {
 namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
-                         CaseSensitive, Regex, FirstCapture, Description, Group, TextCommandColumnCount };
+                         CaseSensitive, Regex, FirstCapture, Description, Group, ImeBackspace, TextCommandColumnCount };
 
 constexpr auto captureKeyItem = "__capture_key__";
 
@@ -287,7 +287,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("缩写 / 正则"),QStringLiteral("动作 ID"),
         QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
         QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组"),
-        QStringLiteral("说明"),QStringLiteral("分组")});
+        QStringLiteral("说明"),QStringLiteral("分组"),QStringLiteral("输入法开启时退格")});
     textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
     auto* textHeader = textCommandsTable_->horizontalHeader();
     textHeader->moveSection(textHeader->visualIndex(Description), 1);
@@ -877,6 +877,9 @@ void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
     check(CaseSensitive, rule.caseSensitive);
     check(Regex, rule.regularExpression);
     check(FirstCapture, rule.passFirstCaptureAsParameter);
+    check(ImeBackspace, rule.imeBackspace);
+    table->item(row, ImeBackspace)->setToolTip(QStringLiteral(
+        "缩写已上屏时勾选，用退格删除。缩写仍在候选框中时取消勾选，用 Esc 取消候选。"));
     auto* trigger = new QComboBox;
     trigger->addItem(QStringLiteral("即时"), QString());
     trigger->addItem(QStringLiteral("默认"), QStringLiteral("Default"));
@@ -1117,6 +1120,7 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
         tc.caseSensitive = checked(CaseSensitive);
         tc.regularExpression = checked(Regex);
         tc.passFirstCaptureAsParameter = checked(FirstCapture);
+        tc.imeBackspace = checked(ImeBackspace);
         tc.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(r, TriggerKey))->currentData().toString();
         cfg.textCommands.append(tc);
     }

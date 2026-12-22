@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <dwmapi.h>
+#include <imm.h>
 #include <QDir>
 #include <QFileInfo>
 #include <QCoreApplication>
@@ -174,15 +175,49 @@ Window focusedControl(Window window)
     return thread && GetGUIThreadInfo(thread, &info) ? reinterpret_cast<Window>(info.hwndFocus) : 0;
 }
 
-bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, QString& error)
+namespace {
+std::optional<bool> focusedImeOpen(Window focus)
 {
-    if (!isExternalWindow(window) || !isForeground(window) || !focus || focus != focusedControl(window)
-        || !hotkeyModifiersReleased() || ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000)) {
+    constexpr WPARAM getOpenStatus = 0x0005;  // IMC_GETOPENSTATUS
+    const auto hwnd = reinterpret_cast<HWND>(focus);
+    const DWORD thread = GetWindowThreadProcessId(hwnd, nullptr);
+    if (!thread) return std::nullopt;
+    const auto ime = ImmGetDefaultIMEWnd(hwnd);
+    DWORD_PTR result = 0;
+    if (ime && SendMessageTimeoutW(ime, WM_IME_CONTROL, getOpenStatus, 0,
+                                   SMTO_ABORTIFHUNG | SMTO_BLOCK, 75, &result))
+        return result != 0;
+    if (!ImmIsIME(GetKeyboardLayout(thread))) return false;
+    return std::nullopt;
+}
+}
+
+TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen)
+{
+    if (imeBackspace) return TextErase::Backspace;
+    if (!imeOpen.has_value()) return TextErase::Cancel;
+    return *imeOpen ? TextErase::Escape : TextErase::Backspace;
+}
+
+bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, bool imeBackspace,
+                      QString& error)
+{
+    const auto canSend = [&] {
+        return isExternalWindow(window) && isForeground(window) && focus && focus == focusedControl(window)
+            && hotkeyModifiersReleased() && !((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000);
+    };
+    if (!canSend()) {
         error = QStringLiteral("目标输入框或修饰键状态已改变，文本指令已取消。");
         return false;
     }
     if (eraseLength < 0 || eraseLength > 256 || text.size() > 32768) {
         error = QStringLiteral("文本指令超出输入长度限制。");
+        return false;
+    }
+    const auto erase = textCommandEraseMode(imeBackspace, imeBackspace || !eraseLength
+        ? std::optional<bool>(false) : focusedImeOpen(focus));
+    if (erase == TextErase::Cancel) {
+        error = QStringLiteral("未能确认目标输入法状态，文本指令已取消。");
         return false;
     }
     QVector<INPUT> events;
@@ -197,13 +232,18 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
         event.ki.dwFlags |= KEYEVENTF_KEYUP;
         events.append(event);
     };
-    for (int i = 0; i < eraseLength; ++i) append(VK_BACK, 0, 0);
+    if (erase == TextErase::Escape) append(VK_ESCAPE, 0, 0);
+    else for (int i = 0; i < eraseLength; ++i) append(VK_BACK, 0, 0);
     for (const auto ch : text) {
         if (ch == QLatin1Char('\r')) continue;
         if (ch == QLatin1Char('\n')) append(VK_RETURN, 0, 0);
         else append(0, ch.unicode(), KEYEVENTF_UNICODE);
     }
     if (!events.isEmpty()) {
+        if (!canSend()) {
+            error = QStringLiteral("目标输入框或修饰键状态已改变，文本指令已取消。");
+            return false;
+        }
         const auto expected = static_cast<UINT>(events.size());
         const auto sent = SendInput(expected, events.data(), sizeof(INPUT));
         if (sent != expected) {

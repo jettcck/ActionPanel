@@ -155,7 +155,7 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
             {"enabled", r.enabled}, {"caseSensitive", r.caseSensitive},
             {"regularExpression", r.regularExpression},
             {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter},
-            {"description", r.description}, {"group", r.group}});
+            {"description", r.description}, {"group", r.group}, {"imeBackspace", r.imeBackspace}});
     }
     for (const auto& r : config.extendedHotkeys) {
         ehArr.append(QJsonObject{
@@ -202,6 +202,7 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
         r.passFirstCaptureAsParameter = o.value("passFirstCaptureAsParameter").toBool(false);
         r.description = o.value("description").toString();
         r.group = o.value("group").toString();
+        r.imeBackspace = o.value("imeBackspace").toBool(true);
         next.textCommands.append(r);
     }
     for (const auto& v : obj.value("extendedHotkeys").toArray()) {
@@ -300,7 +301,8 @@ bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules
                 return false;
             }
         }
-        for (const auto* key : {"enabled", "caseSensitive", "regularExpression", "passFirstCaptureAsParameter"}) {
+        for (const auto* key : {"enabled", "caseSensitive", "regularExpression", "passFirstCaptureAsParameter",
+                "imeBackspace"}) {
             if (fields.contains(key) && !fields.value(key).isBool()) {
                 error = QStringLiteral("文本指令字段 %1 须为布尔值。").arg(QString::fromLatin1(key));
                 return false;
