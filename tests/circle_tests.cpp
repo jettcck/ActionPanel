@@ -33,6 +33,37 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void textCommandHookConsumesMatchedKeyAndIgnoresInjectedEvents()
+    {
+        ap::PanelTrigger trigger;
+        trigger.setPaused(false);
+        int calls = 0;
+        int resets = 0;
+        trigger.setTextCommandHandler([&](QChar ch, quintptr, quintptr) {
+            if (ch.isNull()) { ++resets; return false; }
+            ++calls;
+            return ch == QLatin1Char('\t');
+        });
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = VK_TAB;
+        key.flags = LLKHF_INJECTED;
+        const auto raw = reinterpret_cast<LPARAM>(&key);
+        ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw);
+        QCOMPARE(calls, 0);
+        key.flags = 0;
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QCOMPARE(calls, 1);
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
+        QVERIFY(trigger.consumedKeys_.isEmpty());
+        key.vkCode = VK_RETURN;
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw) != LRESULT(1));
+        QCOMPARE(calls, 2);
+        trigger.setPaused(true);
+        QCOMPARE(resets, 1);
+        ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw);
+        QCOMPARE(calls, 2);
+    }
     static ap::Document document()
     {
         auto result=ap::starterDocument();

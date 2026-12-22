@@ -584,14 +584,18 @@ Controller::Controller(QString configPath, QObject* parent)
 
     // Wire SettingsWindow automation, floating windows & maintenance actions
     connect(&settings_, &SettingsWindow::automationConfigChanged, this, [this](const AutomationTriggerConfig& cfg) {
+        QString error;
+        if (!saveAutomationConfig(cfg, error)) {
+            settings_.setAutomationStatus(QStringLiteral("自动化规则保存失败：%1").arg(error));
+            return;
+        }
         automation_.setConfig(cfg);
-        saveAutomationConfig();
-        const bool hasKb = !cfg.textCommands.isEmpty() || !cfg.extendedHotkeys.isEmpty();
-        trigger_.setGlobalKeyboardTriggersEnabled(hasKb);
+        refreshAutomationKeyboard();
         bool needSched = false;
         for (const auto& t : cfg.autoTriggers)
             if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime || t.kind == AutoTriggerKind::FileModified)) { needSched = true; break; }
         if (needSched) automation_.startScheduler(); else automation_.stopScheduler();
+        settings_.setAutomationStatus(QStringLiteral("自动化触发规则已保存并生效"));
         status(QStringLiteral("自动化触发规则已更新"));
     });
     connect(&settings_, &SettingsWindow::floatingConfigsChanged, this, [this](const QVector<FloatingWidgetConfig>& cfgs) {
@@ -681,20 +685,6 @@ Controller::Controller(QString configPath, QObject* parent)
             settings_.setMaintenanceStatus(QStringLiteral("回收站已清空"));
         } else {
             settings_.setMaintenanceStatus(QStringLiteral("清空回收站失败：%1").arg(err));
-        }
-    });
-    // Phase 1-4 live integrations: global text commands, extended hotkeys, selection assist, clipboard history, LAN dashboard
-    connect(&trigger_, &PanelTrigger::globalCharTyped, this, [this](QChar ch, quintptr target) {
-        if (quitting_) return;
-        const QString proc = platform::processName(target);
-        TextCommandMatch match;
-        if (automation_.feedTypedChar(ch, proc, match) && !match.rule.replacementText.isEmpty()) {
-            // Erase typed keyword via Backspace and paste replacement text
-            QString ignored;
-            for (int i = 0; i < match.eraseLength; ++i)
-                platform::sendKeys(target, QStringLiteral("Backspace"), ignored);
-            QApplication::clipboard()->setText(match.rule.replacementText);
-            platform::paste(target, ignored);
         }
     });
     connect(&trigger_, &PanelTrigger::globalKeyTapped, this, [this](const QString& key, qint64 ts, quintptr target) {
@@ -928,8 +918,7 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     }
     superSearch_.setDocument(document_);
     applyEnhancedSettings();
-    const bool hasKbAuto = !automation_.config().textCommands.isEmpty() || !automation_.config().extendedHotkeys.isEmpty();
-    trigger_.setGlobalKeyboardTriggersEnabled(hasKbAuto);
+    refreshAutomationKeyboard();
     settings_.setDataFolderPath(QFileInfo(store_.filePath()).absolutePath());
     rebuildFloatingWindows();
     refreshMaintenanceViews();
@@ -1434,14 +1423,67 @@ void Controller::loadSidecarConfigs()
     }
 }
 
-void Controller::saveAutomationConfig()
+bool Controller::saveAutomationConfig(const AutomationTriggerConfig& config, QString& error)
 {
     const QString path = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/automation-triggers.json");
     QSaveFile out(path);
-    if (out.open(QIODevice::WriteOnly)) {
-        out.write(QJsonDocument(serializeAutomationConfig(automation_.config())).toJson(QJsonDocument::Indented));
-        out.commit();
+    const auto data = QJsonDocument(serializeAutomationConfig(config)).toJson(QJsonDocument::Indented);
+    if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
+        error = out.errorString();
+        return false;
     }
+    return true;
+}
+
+void Controller::refreshAutomationKeyboard()
+{
+    handleTextCommandKey({}, 0, 0);
+    const auto& config = automation_.config();
+    const auto enabled = [](const auto& rule) { return rule.enabled; };
+    trigger_.setGlobalKeyboardTriggersEnabled(std::any_of(config.extendedHotkeys.cbegin(), config.extendedHotkeys.cend(), enabled));
+    if (std::any_of(config.textCommands.cbegin(), config.textCommands.cend(), enabled))
+        trigger_.setTextCommandHandler([this](QChar ch, quintptr target, quintptr focus) {
+            return handleTextCommandKey(ch, target, focus);
+        });
+    else
+        trigger_.setTextCommandHandler({});
+}
+
+bool Controller::handleTextCommandKey(QChar ch, quintptr target, quintptr focus)
+{
+    const auto generation = ++textCommandGeneration_;
+    if (quitting_ || ch.isNull() || !focus || !platform::isExternalWindow(target)) {
+        automation_.resetTextBuffer();
+        textCommandWindow_ = textCommandFocus_ = 0;
+        textCommandProcess_.clear();
+        return false;
+    }
+    if (textCommandWindow_ != target) textCommandProcess_ = platform::processName(target);
+    if (textCommandWindow_ != target || textCommandFocus_ != focus) automation_.resetTextBuffer();
+    textCommandWindow_ = target;
+    textCommandFocus_ = focus;
+
+    TextCommandMatch match;
+    if (!automation_.feedTypedChar(ch, textCommandProcess_, match, false)) return false;
+    if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return false;
+    if (match.replacementText.size() > 32768) return false;
+    const bool immediate = match.rule.triggerKey.isEmpty();
+    QMetaObject::invokeMethod(this, [this, target, focus, generation, match] {
+        if (quitting_ || trigger_.isPaused() || generation != textCommandGeneration_) return;
+        if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return;
+        QString error;
+        if (!platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText, error)) {
+            status(error);
+            return;
+        }
+        if (!match.rule.actionId.isEmpty()) {
+            target_ = target;
+            if (!startAction(match.rule.actionId, match.parameters, false, error, false)) status(error);
+        }
+    }, Qt::QueuedConnection);
+    // Let the final character of an immediate match reach the target. If the
+    // queued replacement is cancelled, the user's original text is preserved.
+    return !immediate;
 }
 
 void Controller::saveFloatingConfigs()

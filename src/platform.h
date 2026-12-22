@@ -24,6 +24,8 @@ bool rightShiftPressed();
 bool paste(Window window, QString& error);
 bool parseKeys(const QString& text, QVector<QVector<quint16>>& chords, QString& error);
 bool sendKeys(Window window, const QString& text, QString& error);
+Window focusedControl(Window window);
+bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, QString& error);
 bool openTarget(const QString& source, QString& error);
 QStringList splitArguments(const QString& text);
 bool setWindowGlass(Window window, bool enabled, QString& error);

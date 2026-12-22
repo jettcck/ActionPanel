@@ -38,6 +38,7 @@ public:
     void setDocumentApplyHandler(std::function<bool(const PanelSettings&, const QString&, const QMap<QString, ActionHotkeyTarget>&, QString&)> handler) { documentApplyHandler_=std::move(handler); }
     void setApplyHandler(std::function<bool(const PanelSettings&, const QString&, QString&)> handler) { applyHandler_=std::move(handler); }
     void setAutomationConfig(const AutomationTriggerConfig& config);
+    void setAutomationStatus(const QString& message);
     AutomationTriggerConfig pendingAutomationConfig() const;
     void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
@@ -73,6 +74,7 @@ private:
     void filterPages();
     void selectPage(int row);
     void populateSettings(const PanelSettings& panel, const QString& hotkey);
+    void appendTextCommand(const TextCommandRule& rule);
     PanelSettings pending() const;
     PanelSettings saved_;
     CircleSettings savedCircle_;
@@ -110,7 +112,6 @@ private:
     QComboBox *quickCaptureAction_;
     QSpinBox *tileWidth_, *tileHeight_, *fontSize_, *opacity_, *buttonSpacing_, *frameWidth_, *cornerRadius_, *fontWeight_, *backgroundImageOpacity_;
     QTableWidget *textCommandsTable_, *extendedHotkeysTable_, *autoTriggersTable_, *floatingTable_;
-    QMap<QString, TextCommandRule> savedTextCommands_;
     QMap<QString, ExtendedHotkeyRule> savedExtendedHotkeys_;
     QMap<QString, AutoTriggerRule> savedAutoTriggers_;
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;

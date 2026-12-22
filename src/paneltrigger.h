@@ -18,6 +18,8 @@ public:
     bool apply(const PanelSettings& settings, const CircleSettings& circle, const GestureSettings& gesture, QString& error);
     void setPaused(bool paused);
     void setGlobalKeyboardTriggersEnabled(bool enabled);
+    void setTextCommandHandler(std::function<bool(QChar, quintptr, quintptr)> handler);
+    bool isPaused() const { return paused_; }
     void setSelectionAssistEnabled(bool enabled);
     void setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled);
     void setEdgeTriggerEnabled(bool enabled);
@@ -41,7 +43,6 @@ signals:
     void gestureInput(const QString& input);
     void gestureConfirmed(const QString& input);
     void gestureCancelled();
-    void globalCharTyped(QChar ch, quintptr target);
     void globalKeyTapped(const QString& keyName, qint64 timestampMs, quintptr target);
     void globalKeyHeld(const QString& keyName, int heldMs, quintptr target);
     void selectionGestureFinished(const QPoint& globalPos, quintptr target);
@@ -110,6 +111,7 @@ private:
     DWORD ctrlKey_ = 0;
     ULONGLONG ctrlTime_ = 0;
     bool globalKbEnabled_ = false;
+    std::function<bool(QChar, quintptr, quintptr)> textCommandHandler_;
     bool selectionAssistEnabled_ = false;
     bool x1PanelEnabled_ = false;
     bool x2PanelEnabled_ = false;

@@ -96,7 +96,9 @@ private:
     void startQuickCapture(platform::Window target);
     void finishQuickCapture(const QImage& image, const QRect& screenRect);
     void loadSidecarConfigs();
-    void saveAutomationConfig();
+    bool saveAutomationConfig(const AutomationTriggerConfig& config, QString& error);
+    void refreshAutomationKeyboard();
+    bool handleTextCommandKey(QChar ch, quintptr target, quintptr focus);
     void saveFloatingConfigs();
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
@@ -141,6 +143,10 @@ private:
     QString autoDebugActionId_;
     LocalCommandServer::Completion externalCompletion_;
     AutomationTriggerEngine automation_;
+    quint64 textCommandGeneration_ = 0;
+    quintptr textCommandWindow_ = 0;
+    quintptr textCommandFocus_ = 0;
+    QString textCommandProcess_;
     SelectionAssistPopup selectionAssist_;
     ClipboardHistoryModel clipboardHistory_;
     QPointer<ClipboardHistoryWindow> clipboardHistoryWindow_;

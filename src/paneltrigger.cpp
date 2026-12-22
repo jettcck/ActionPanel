@@ -64,19 +64,21 @@ QString canonicalVirtualKeyName(DWORD vk)
     }
 }
 
-QChar translateVirtualKeyToChar(DWORD vk, DWORD scanCode)
+QChar translateVirtualKeyToChar(DWORD vk, DWORD scanCode, DWORD targetThread)
 {
+    if ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)
+         | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) return {};
     if (vk == VK_BACK) return QChar(QLatin1Char('\b'));
+    if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT) return {};
+    if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) && (vk == VK_TAB || vk == VK_RETURN || vk == VK_SPACE)) return {};
     if (vk == VK_RETURN) return QChar(QLatin1Char('\n'));
     if (vk == VK_TAB) return QChar(QLatin1Char('\t'));
     if (vk == VK_SPACE) return QChar(QLatin1Char(' '));
     BYTE keyState[256]{};
     if (!GetKeyboardState(keyState)) return {};
     if (GetAsyncKeyState(VK_SHIFT) & 0x8000) keyState[VK_SHIFT] |= 0x80;
-    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) return {}; // ignore Ctrl+key chords
-    if (GetAsyncKeyState(VK_MENU) & 0x8000) return {};    // ignore Alt+key chords
     wchar_t buf[4]{};
-    const int n = ToUnicode(vk, scanCode, keyState, buf, 4, 0);
+    const int n = ToUnicodeEx(vk, scanCode, keyState, buf, 4, 4, GetKeyboardLayout(targetThread));
     if (n == 1 && buf[0] >= 0x20 && buf[0] != 0x7F)
         return QChar(buf[0]);
     return {};
@@ -138,8 +140,8 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     const bool advancedEnabled=std::any_of(gesture.advancedRules.cbegin(),gesture.advancedRules.cend(),[](const GestureTriggerRule& rule){return rule.enabled;});
     const auto quickButton=normalizeQuickCaptureTrigger(settings.quickCaptureTrigger);
     const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
-    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_;
-    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_;
+    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_||bool(textCommandHandler_);
+    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_||bool(textCommandHandler_);
     if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
     if(needsKeyboard && !keyboard_)keyboard_=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
     if(!needsMouse && mouse_){UnhookWindowsHookEx(mouse_);mouse_=nullptr;}
@@ -159,6 +161,12 @@ void PanelTrigger::setGlobalKeyboardTriggersEnabled(bool enabled)
     if (globalKbEnabled_ == enabled) return;
     globalKbEnabled_ = enabled;
     refreshHookInstallation();
+}
+void PanelTrigger::setTextCommandHandler(std::function<bool(QChar, quintptr, quintptr)> handler)
+{
+    const bool installationChanged = bool(handler) != bool(textCommandHandler_);
+    textCommandHandler_ = std::move(handler);
+    if (installationChanged) refreshHookInstallation();
 }
 void PanelTrigger::setSelectionAssistEnabled(bool enabled)
 {
@@ -212,6 +220,7 @@ void PanelTrigger::queueCircleEvent(std::function<void()> event)
 void PanelTrigger::setPaused(bool paused)
 {
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
+    if (textCommandHandler_) textCommandHandler_({}, 0, 0);
     if(paused)cancelCircle(circleSequence_);
 }
 void PanelTrigger::activate(bool mouse,POINT point)
@@ -226,6 +235,9 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
     auto* self=instance_;const auto* data=reinterpret_cast<MSLLHOOKSTRUCT*>(raw);
     if(code==HC_ACTION && self && !(data->flags&LLMHF_INJECTED)){
         self->ctrlCandidate_=false;
+        if (self->textCommandHandler_ && (message == WM_LBUTTONDOWN || message == WM_MBUTTONDOWN
+            || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN))
+            self->textCommandHandler_({}, 0, 0);
         if(self->consumedMouseUps_.remove(mouseMessageKey(message,data->mouseData)))return 1;
         const auto quickButton=normalizeQuickCaptureTrigger(self->settings_.quickCaptureTrigger);
         const auto quickX=quickButton=="x1"?XBUTTON1:XBUTTON2;
@@ -508,7 +520,22 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
                 const auto input=data->vkCode==VK_ESCAPE?QString("ESCAPE"):parts.join('+');self->consumedKeys_.insert(data->vkCode);self->queueCircleEvent([self,input]{emit self->gestureInput(input);});return 1;
             }
         }
-        // Global Text-Command & Extended-Hotkey (DoubleTap / HoldKey / KeySequence) observation
+        if (down && !self->paused_ && self->textCommandHandler_) {
+            const auto target = platform::foregroundWindow();
+            const DWORD thread = GetWindowThreadProcessId(reinterpret_cast<HWND>(target), nullptr);
+            const auto focus = platform::focusedControl(target);
+            const auto ch = translateVirtualKeyToChar(data->vkCode, data->scanCode, thread);
+            if (!ch.isNull() || (data->vkCode != VK_SHIFT && data->vkCode != VK_LSHIFT && data->vkCode != VK_RSHIFT)) {
+                if (self->textCommandHandler_(ch, target, focus)) {
+                    self->trackedKeyVk_ = 0;
+                    self->trackedKeyClean_ = false;
+                    self->ctrlCandidate_ = false;
+                    self->consumedKeys_.insert(data->vkCode);
+                    return 1;
+                }
+            }
+        }
+        // Extended hotkeys observe taps and holds independently of text matching.
         if(!self->paused_ && self->globalKbEnabled_) {
             const auto target = platform::foregroundWindow();
             const ULONGLONG now = GetTickCount64();
@@ -519,12 +546,6 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
                     self->trackedKeyClean_ = true;
                 } else if (self->trackedKeyVk_ != data->vkCode) {
                     self->trackedKeyClean_ = false;
-                }
-                const QChar ch = translateVirtualKeyToChar(data->vkCode, data->scanCode);
-                if (!ch.isNull()) {
-                    QMetaObject::invokeMethod(self, [self, ch, target] {
-                        emit self->globalCharTyped(ch, target);
-                    }, Qt::QueuedConnection);
                 }
             } else {
                 if (self->trackedKeyVk_ == data->vkCode) {

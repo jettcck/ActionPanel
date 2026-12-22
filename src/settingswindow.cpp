@@ -35,6 +35,8 @@
 namespace ap {
 namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
+enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
+                         CaseSensitive, Regex, FirstCapture, TextCommandColumnCount };
 const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
@@ -184,22 +186,26 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     // Page 8: Automation Triggers (Text Commands, Extended Hotkeys, Auto Triggers)
     auto* autoPage=page();
     auto* autoHint=new QLabel(QStringLiteral("配置文本指令、扩展热键（双击/长按/组合序列）以及启动、周期、每日定时、窗口/剪贴板/文件事件自动触发规则。"));autoHint->setWordWrap(true);autoPage->addRow(autoHint);
-    textCommandsTable_=new QTableWidget(0,5);textCommandsTable_->setObjectName("settingsTextCommands");
-    textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("关键词"),QStringLiteral("动作ID"),QStringLiteral("替换文本"),QStringLiteral("进程过滤"),QStringLiteral("启用")});
+    textCommandsTable_=new QTableWidget(0,TextCommandColumnCount);textCommandsTable_->setObjectName("settingsTextCommands");
+    textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("缩写 / 正则"),QStringLiteral("动作 ID"),
+        QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
+        QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组")});
     textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
     autoPage->addRow(QStringLiteral("文本指令"),textCommandsTable_);
+    auto* textHint = new QLabel(QStringLiteral("新规则默认按 Tab 触发。动作参数留空时传入匹配文字，填 *NULL* 时传入空值。正则可用 {$1} 引用捕获组。"));
+    textHint->setWordWrap(true);
+    autoPage->addRow(textHint);
     auto* tcTools=new QWidget;auto* tcLayout=new QHBoxLayout(tcTools);tcLayout->setContentsMargins(0,0,0,0);
     auto* addTc=new QPushButton(QStringLiteral("添加文本指令"));addTc->setObjectName("settingsAddTextCommand");tcLayout->addWidget(addTc);
     auto* delTc=new QPushButton(QStringLiteral("删除文本指令"));delTc->setObjectName("settingsRemoveTextCommand");tcLayout->addWidget(delTc);
     autoPage->addRow(tcTools);
     connect(addTc,&QPushButton::clicked,this,[this]{
-        const int r=textCommandsTable_->rowCount();textCommandsTable_->insertRow(r);
-        textCommandsTable_->setItem(r,0,new QTableWidgetItem(QStringLiteral(";cmd")));
-        textCommandsTable_->setItem(r,1,new QTableWidgetItem(QString()));
-        textCommandsTable_->setItem(r,2,new QTableWidgetItem(QString()));
-        textCommandsTable_->setItem(r,3,new QTableWidgetItem(QString()));
-        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(Qt::Checked);textCommandsTable_->setItem(r,4,en);
-        textCommandsTable_->item(r,0)->setData(Qt::UserRole,newId());
+        TextCommandRule rule;
+        rule.id = newId();
+        rule.keyword = QStringLiteral(";cmd");
+        rule.triggerKey = QStringLiteral("Tab");
+        appendTextCommand(rule);
+        textCommandsTable_->setCurrentCell(textCommandsTable_->rowCount() - 1, Keyword);
     });
     connect(delTc,&QPushButton::clicked,this,[this]{const int r=textCommandsTable_->currentRow();if(r>=0)textCommandsTable_->removeRow(r);});
 
@@ -244,7 +250,17 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         autoTriggersTable_->item(r,0)->setData(Qt::UserRole,newId());
     });
     connect(delAt,&QPushButton::clicked,this,[this]{const int r=autoTriggersTable_->currentRow();if(r>=0)autoTriggersTable_->removeRow(r);});
-    connect(saveAuto,&QPushButton::clicked,this,[this]{emit automationConfigChanged(pendingAutomationConfig());status_->setText(QStringLiteral("自动化触发规则已保存并生效"));});
+    connect(saveAuto,&QPushButton::clicked,this,[this]{
+        const auto config = pendingAutomationConfig();
+        for (const auto& rule : config.textCommands) {
+            const auto error = validateTextCommand(rule);
+            if (!error.isEmpty()) {
+                setAutomationStatus(QStringLiteral("文本指令“%1”有误：%2").arg(rule.keyword, error));
+                return;
+            }
+        }
+        emit automationConfigChanged(config);
+    });
 
     // Page 9: Floating Windows Manager
     auto* floatPage=page();
@@ -665,22 +681,60 @@ bool SettingsWindow::eventFilter(QObject* watched,QEvent* event)
         const int row=categories_->currentRow()+(delta>0?-1:1);if(row>=0&&row<categories_->count())categories_->setCurrentRow(row);return true;
     }return QDialog::eventFilter(watched,event);
 }
+void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
+{
+    auto* table = textCommandsTable_;
+    const int row = table->rowCount();
+    table->insertRow(row);
+    const auto put = [table, row](int column, const QString& value) {
+        table->setItem(row, column, new QTableWidgetItem(value));
+    };
+    const auto check = [table, row](int column, bool checked) {
+        auto* item = new QTableWidgetItem;
+        item->setFlags((item->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        table->setItem(row, column, item);
+    };
+    put(Keyword, rule.keyword);
+    table->item(row, Keyword)->setData(Qt::UserRole, rule.id.isEmpty() ? newId() : rule.id);
+    put(ActionId, rule.actionId);
+    put(Replacement, rule.replacementText);
+    put(Process, rule.processFilter);
+    put(Parameters, rule.parameters);
+    check(Enabled, rule.enabled);
+    check(CaseSensitive, rule.caseSensitive);
+    check(Regex, rule.regularExpression);
+    check(FirstCapture, rule.passFirstCaptureAsParameter);
+    auto* trigger = new QComboBox;
+    trigger->addItem(QStringLiteral("即时"), QString());
+    for (const auto* key : {"Tab", "Enter", "Space"})
+        trigger->addItem(QString::fromLatin1(key), QString::fromLatin1(key));
+    int index = -1;
+    for (int i = 0; i < trigger->count(); ++i) {
+        if (trigger->itemData(i).toString().compare(rule.triggerKey, Qt::CaseInsensitive) == 0) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) {
+        trigger->addItem(rule.triggerKey, rule.triggerKey);
+        index = trigger->count() - 1;
+    }
+    trigger->setCurrentIndex(index);
+    table->setCellWidget(row, TriggerKey, trigger);
+}
+
+void SettingsWindow::setAutomationStatus(const QString& message)
+{
+    status_->setText(message);
+}
+
 void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
 {
     QSignalBlocker b1(textCommandsTable_),b2(extendedHotkeysTable_),b3(autoTriggersTable_);
-    savedTextCommands_.clear();savedExtendedHotkeys_.clear();savedAutoTriggers_.clear();
+    savedExtendedHotkeys_.clear();savedAutoTriggers_.clear();
     textCommandsTable_->setRowCount(0);
-    for(const auto& tc:config.textCommands){
-        const QString id=tc.id.isEmpty()?newId():tc.id;
-        auto copy=tc;copy.id=id;savedTextCommands_.insert(id,copy);
-        const int r=textCommandsTable_->rowCount();textCommandsTable_->insertRow(r);
-        textCommandsTable_->setItem(r,0,new QTableWidgetItem(tc.keyword));
-        textCommandsTable_->setItem(r,1,new QTableWidgetItem(tc.actionId));
-        textCommandsTable_->setItem(r,2,new QTableWidgetItem(tc.replacementText));
-        textCommandsTable_->setItem(r,3,new QTableWidgetItem(tc.processFilter));
-        auto* en=new QTableWidgetItem;en->setFlags((en->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);en->setCheckState(tc.enabled?Qt::Checked:Qt::Unchecked);textCommandsTable_->setItem(r,4,en);
-        textCommandsTable_->item(r,0)->setData(Qt::UserRole,id);
-    }
+    for (const auto& tc : config.textCommands) appendTextCommand(tc);
     extendedHotkeysTable_->setRowCount(0);
     for(const auto& hk:config.extendedHotkeys){
         const QString id=hk.id.isEmpty()?newId():hk.id;
@@ -724,11 +778,20 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
     AutomationTriggerConfig cfg;
     const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
     for(int r=0;r<textCommandsTable_->rowCount();++r){
-        const QString kw=cell(textCommandsTable_,r,0);if(kw.isEmpty())continue;
-        QString id=textCommandsTable_->item(r,0)->data(Qt::UserRole).toString();if(id.isEmpty())id=newId();
-        TextCommandRule tc=savedTextCommands_.value(id);
-        tc.id=id;tc.keyword=kw;tc.actionId=cell(textCommandsTable_,r,1);tc.replacementText=cell(textCommandsTable_,r,2);
-        tc.processFilter=cell(textCommandsTable_,r,3);tc.enabled=!textCommandsTable_->item(r,4)||textCommandsTable_->item(r,4)->checkState()==Qt::Checked;
+        const auto item = [&](int column) { return textCommandsTable_->item(r, column); };
+        const auto checked = [&](int column) { return item(column)->checkState() == Qt::Checked; };
+        TextCommandRule tc;
+        tc.id = item(Keyword)->data(Qt::UserRole).toString();
+        tc.keyword = item(Keyword)->text();
+        tc.actionId = item(ActionId)->text().trimmed();
+        tc.replacementText = item(Replacement)->text();
+        tc.processFilter = item(Process)->text().trimmed();
+        tc.parameters = item(Parameters)->text();
+        tc.enabled = checked(Enabled);
+        tc.caseSensitive = checked(CaseSensitive);
+        tc.regularExpression = checked(Regex);
+        tc.passFirstCaptureAsParameter = checked(FirstCapture);
+        tc.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(r, TriggerKey))->currentData().toString();
         cfg.textCommands.append(tc);
     }
     for(int r=0;r<extendedHotkeysTable_->rowCount();++r){

@@ -1,3 +1,17 @@
+# v0.73.0 文本指令与发行包验证（2026-12-23）
+
+- 文本指令支持即时、Tab、Enter 和 Space 触发，支持正则捕获、URL 编码参数、进程过滤、区分大小写及替换文本。新建规则默认 Tab，现有配置保留即时触发。
+- 设置页增加相关字段及无效正则校验。自动化规则保存成功后才更新运行时配置。钩子丢弃自身注入的事件，文本替换前复核前台窗口和输入焦点。
+- `scripts/build.ps1 -Package` 的 Release 构建成功，CTest **7/7 通过**，总测试时间 57.63 秒。
+- Qt Windows 平台专项通过 `CoreTests::textCommandsMatchDelimitersCaptureParametersAndPreserveLegacyRules`、`CircleTests::textCommandHookConsumesMatchedKeyAndIgnoresInjectedEvents` 和 `UiTests::settingsTextCommandFieldsAndInvalidPattern`。钩子测试直接调用回调。独立外部编辑器的真实按键链路和输入法未执行。
+- 从发布目录在仅保留 Windows 系统 PATH、清除 Qt 平台与插件路径变量的环境运行 `ActionPanel.exe --version`，返回 `ActionPanel 0.73.0`。打包工具仍有翻译文件路径警告，Windows 平台插件和程序版本检查通过。
+- `dist/ActionPanel-0.73.0-win-x64.zip` 共 37 项，大小 14,614,791 字节。ZIP 内可执行文件与部署目录文件一致，压缩包和 EXE 均与 `dist/SHA256SUMS.txt` 相符。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `ActionPanel-0.73.0-win-x64.zip` | `2121b0a02d35d3ca6aab5cd777d1058416018de7b1db815c3e6de8da54b0dc1b` |
+| `ActionPanel.exe` | `16b8aff2ad53d18dad0063c872bf4e753136f2ac69fd22bc1f936fb59fd07e03` |
+
 # v0.72.0 文件变化监听增强与发行包验证（2026-12-23）
 
 本轮完成自动化文件变化触发的健壮性补齐，并更新到 v0.72.0：

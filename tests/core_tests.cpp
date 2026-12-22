@@ -823,6 +823,90 @@ private slots:
         QCOMPARE(fired10[0].id, QStringLiteral("at-int"));
         QVERIFY(triggered.size() >= 10);
     }
+    void textCommandsMatchDelimitersCaptureParametersAndPreserveLegacyRules()
+    {
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id = "capture";
+        rule.keyword = QStringLiteral(R"(#([A-Z]+)([+&]\d+))");
+        rule.regularExpression = true;
+        rule.actionId = "action";
+        rule.triggerKey = "Tab";
+        rule.processFilter = "NOTEPAD.EXE";
+        rule.replacementText = "[{$1}]";
+        rule.parameters = "label={$1}&value={$2}&full={$0}";
+        QVERIFY(ap::validateTextCommand(rule).isEmpty());
+        config.textCommands = {rule};
+
+        ap::AutomationTriggerEngine engine;
+        QSignalSpy fired(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+        ap::TextCommandMatch match;
+        const auto type = [&](const QString& input, const QString& process = "notepad") {
+            for (const auto ch : input) {
+                if (engine.feedTypedChar(ch, process, match, false)) return true;
+            }
+            return false;
+        };
+        ap::AutomationTriggerConfig loaded;
+        QString error;
+        QVERIFY(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), loaded, error));
+        QCOMPARE(loaded, config);
+        engine.setConfig(loaded);
+        QVERIFY(!type("prefix #test+42"));
+        QVERIFY(type("\t"));
+        QCOMPARE(match.matchedText, QStringLiteral("#test+42"));
+        QCOMPARE(match.eraseLength, 8);
+        QCOMPARE(match.replacementText, QStringLiteral("[test]"));
+        QCOMPARE(match.parameters, QStringLiteral("label=test&value=%2B42&full=%23test%2B42"));
+        QCOMPARE(fired.size(), 0);
+        engine.dispatchTextCommand(match);
+        QCOMPARE(fired.size(), 1);
+        QCOMPARE(fired.at(0).at(1).toString(), match.parameters);
+
+        QVERIFY(!type("#test+42\t", "word"));
+        QVERIFY(!type("#test+42"));
+        QVERIFY(!type("\n"));
+        QVERIFY(!type("\t"));
+        QVERIFY(!type("#test+42"));
+        QVERIFY(!type("\t", "word"));
+        QVERIFY(!type("\t"));
+        QVERIFY(!type("#test+42"));
+        engine.setConfig(config);
+        QVERIFY(!type("\t"));
+
+        rule.triggerKey = "Enter";
+        rule.passFirstCaptureAsParameter = true;
+        rule.caseSensitive = true;
+        config.textCommands = {rule};
+        engine.setConfig(config);
+        QVERIFY(!type("#test+42\n"));
+        QVERIFY(type("#TEST&3\n"));
+        QCOMPARE(match.parameters, QStringLiteral("TEST"));
+        rule.parameters = "*NULL*";
+        rule.triggerKey = "Space";
+        config.textCommands = {rule};
+        engine.setConfig(config);
+        QVERIFY(type("#TEST&3 "));
+        QVERIFY(match.parameters.isEmpty());
+
+        rule.keyword = "(";
+        QVERIFY(!ap::validateTextCommand(rule).isEmpty());
+        rule.keyword = ".*?";
+        rule.passFirstCaptureAsParameter = false;
+        config.textCommands = {rule};
+        engine.setConfig(config);
+        QVERIFY(!type(" "));
+
+        const QJsonObject legacy{{"textCommands", QJsonArray{QJsonObject{
+            {"id", "old"}, {"keyword", " ;old"}, {"actionId", "action"}, {"replacementText", " expanded "}
+        }}}};
+        QVERIFY(ap::deserializeAutomationConfig(legacy, loaded, error));
+        QVERIFY(loaded.textCommands.first().triggerKey.isEmpty());
+        engine.setConfig(loaded);
+        QVERIFY(type("prefix ;old"));
+        QCOMPARE(match.parameters, QStringLiteral(" ;old"));
+        QCOMPARE(match.replacementText, QStringLiteral(" expanded "));
+    }
     void automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles()
     {
         QTemporaryDir folder;

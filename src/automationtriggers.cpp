@@ -2,6 +2,8 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QUrl>
 #include <algorithm>
 #include <utility>
 
@@ -50,7 +52,57 @@ bool autoKindFromKey(const QString& s, AutoTriggerKind& out)
     return false;
 }
 
+QString normalizedProcess(QString value)
+{
+    value = value.trimmed().toCaseFolded();
+    if (value.endsWith(QStringLiteral(".exe"))) value.chop(4);
+    return value;
+}
+
+QRegularExpression textPattern(const TextCommandRule& rule)
+{
+    return QRegularExpression(QStringLiteral("(*LIMIT_MATCH=10000)(*LIMIT_DEPTH=128)(?:%1)\\z").arg(rule.keyword),
+        rule.caseSensitive ? QRegularExpression::NoPatternOption : QRegularExpression::CaseInsensitiveOption);
+}
+
+QString expandCaptures(const QString& value, const QStringList& groups, bool encode)
+{
+    static const QRegularExpression token(QStringLiteral(R"(\{\$(\d+)\})"));
+    QString result;
+    qsizetype offset = 0;
+    auto matches = token.globalMatch(value);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        result += QStringView(value).mid(offset, match.capturedStart() - offset);
+        bool ok = false;
+        const int index = match.captured(1).toInt(&ok);
+        if (ok && index >= 0 && index < groups.size()) {
+            const auto& group = groups.at(index);
+            result += encode ? QString::fromLatin1(QUrl::toPercentEncoding(group)) : group;
+        }
+        offset = match.capturedEnd();
+    }
+    result += QStringView(value).mid(offset);
+    return result;
+}
+
 } // namespace
+
+QString validateTextCommand(const TextCommandRule& rule)
+{
+    if (rule.keyword.isEmpty()) return QStringLiteral("请填写缩写或正则表达式。");
+    if (!rule.triggerKey.isEmpty() && rule.triggerKey.compare(QStringLiteral("Tab"), Qt::CaseInsensitive)
+        && rule.triggerKey.compare(QStringLiteral("Enter"), Qt::CaseInsensitive)
+        && rule.triggerKey.compare(QStringLiteral("Space"), Qt::CaseInsensitive))
+        return QStringLiteral("触发键须为 Tab、Enter、Space 或即时触发。");
+    if (rule.regularExpression) {
+        const auto pattern = textPattern(rule);
+        if (!pattern.isValid()) return QStringLiteral("正则表达式无效（%1）。").arg(pattern.errorString());
+        if (rule.passFirstCaptureAsParameter && pattern.captureCount() < 1)
+            return QStringLiteral("正则表达式须包含至少一个捕获组。");
+    }
+    return {};
+}
 
 QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
 {
@@ -59,7 +111,10 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
         tcArr.append(QJsonObject{
             {"id", r.id}, {"keyword", r.keyword}, {"actionId", r.actionId},
             {"replacementText", r.replacementText}, {"parameters", r.parameters},
-            {"processFilter", r.processFilter}, {"enabled", r.enabled}, {"caseSensitive", r.caseSensitive}});
+            {"processFilter", r.processFilter}, {"triggerKey", r.triggerKey},
+            {"enabled", r.enabled}, {"caseSensitive", r.caseSensitive},
+            {"regularExpression", r.regularExpression},
+            {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter}});
     }
     for (const auto& r : config.extendedHotkeys) {
         ehArr.append(QJsonObject{
@@ -90,8 +145,11 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
         r.replacementText = o.value("replacementText").toString();
         r.parameters = o.value("parameters").toString();
         r.processFilter = o.value("processFilter").toString();
+        r.triggerKey = o.value("triggerKey").toString();
         r.enabled = o.value("enabled").toBool(true);
         r.caseSensitive = o.value("caseSensitive").toBool(false);
+        r.regularExpression = o.value("regularExpression").toBool(false);
+        r.passFirstCaptureAsParameter = o.value("passFirstCaptureAsParameter").toBool(false);
         next.textCommands.append(r);
     }
     for (const auto& v : obj.value("extendedHotkeys").toArray()) {
@@ -150,6 +208,14 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
 void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
 {
     config_ = config;
+    resetTextBuffer();
+    textPatterns_.clear();
+    textPatterns_.reserve(config_.textCommands.size());
+    for (const auto& rule : config_.textCommands) {
+        textPatterns_.append(rule.regularExpression ? textPattern(rule) : QRegularExpression());
+        if (rule.regularExpression && textPatterns_.last().isValid())
+            textPatterns_.last().optimize();
+    }
     rebuildFileWatchers();
 }
 
@@ -290,36 +356,89 @@ bool AutomationTriggerEngine::processMatches(const QString& filter, const QStrin
 void AutomationTriggerEngine::resetTextBuffer()
 {
     textBuffer_.clear();
+    textBufferProcess_.clear();
 }
 
-bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProcess, TextCommandMatch& outMatch)
+bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProcess,
+                                           TextCommandMatch& outMatch, bool dispatchAction)
 {
+    const QString process = normalizedProcess(activeProcess);
+    if (textBufferProcess_ != process || ch.isNull()) {
+        resetTextBuffer();
+        textBufferProcess_ = process;
+    }
+    if (ch.isNull()) return false;
     if (ch == QLatin1Char('\b')) {
-        if (!textBuffer_.isEmpty())
-            textBuffer_.chop(1);
+        if (!textBuffer_.isEmpty()) textBuffer_.chop(1);
         return false;
     }
-    if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n') || ch == QLatin1Char('\t')) {
+
+    QString trigger;
+    if (ch == QLatin1Char('\t')) trigger = QStringLiteral("Tab");
+    if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n')) trigger = QStringLiteral("Enter");
+    if (ch == QLatin1Char(' ')) trigger = QStringLiteral("Space");
+
+    const auto matchesRule = [&](bool delimited) {
+        for (qsizetype i = 0; i < config_.textCommands.size(); ++i) {
+            const auto& rule = config_.textCommands.at(i);
+            if (!rule.enabled || rule.keyword.isEmpty()
+                || (rule.actionId.isEmpty() && rule.replacementText.isEmpty())) continue;
+            if (delimited ? rule.triggerKey.compare(trigger, Qt::CaseInsensitive) != 0
+                          : !rule.triggerKey.isEmpty()) continue;
+            if (!rule.processFilter.trimmed().isEmpty()) {
+                const auto allowed = rule.processFilter.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+                if (process.isEmpty() || std::none_of(allowed.cbegin(), allowed.cend(),
+                    [&](const QString& name) { return normalizedProcess(name) == process; })) continue;
+            }
+
+            QString matched;
+            QStringList captures;
+            if (rule.regularExpression) {
+                const auto& pattern = textPatterns_.at(i);
+                if (!pattern.isValid()) continue;
+                const auto result = pattern.match(textBuffer_);
+                if (!result.hasMatch() || result.capturedLength() == 0) continue;
+                captures = result.capturedTexts();
+                matched = captures.constFirst();
+            } else {
+                if (!textBuffer_.endsWith(rule.keyword, rule.caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive))
+                    continue;
+                matched = textBuffer_.right(rule.keyword.size());
+            }
+
+            QString parameters = rule.parameters;
+            if (parameters == QStringLiteral("*NULL*")) parameters.clear();
+            else if (rule.regularExpression && rule.passFirstCaptureAsParameter && captures.size() > 1)
+                parameters = captures.at(1);
+            else if (parameters.isEmpty()) parameters = matched;
+            else if (rule.regularExpression) parameters = expandCaptures(parameters, captures, true);
+
+            // The hook eats a matched delimiter before it reaches the editor.
+            outMatch = {rule, static_cast<int>(matched.size()), matched,
+                rule.regularExpression ? expandCaptures(rule.replacementText, captures, false) : rule.replacementText,
+                parameters};
+            textBuffer_.clear();
+            if (dispatchAction) dispatchTextCommand(outMatch);
+            return true;
+        }
+        return false;
+    };
+
+    if (!trigger.isEmpty() && matchesRule(true)) return true;
+    if (trigger == QStringLiteral("Tab") || trigger == QStringLiteral("Enter") || !ch.isPrint()) {
         textBuffer_.clear();
         return false;
     }
     textBuffer_.append(ch);
-    if (textBuffer_.size() > 64)
-        textBuffer_.remove(0, textBuffer_.size() - 64);
+    if (textBuffer_.size() > 256) textBuffer_.remove(0, textBuffer_.size() - 256);
+    return matchesRule(false);
+}
 
-    for (const auto& rule : config_.textCommands) {
-        if (!rule.enabled || rule.keyword.isEmpty() || !processMatches(rule.processFilter, activeProcess))
-            continue;
-        const auto cs = rule.caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
-        if (textBuffer_.endsWith(rule.keyword, cs)) {
-            outMatch = {rule, static_cast<int>(rule.keyword.size())};
-            textBuffer_.clear();
-            if (!rule.actionId.isEmpty())
-                emit actionTriggered(rule.actionId, rule.parameters, QStringLiteral("textCommand:") + rule.keyword);
-            return true;
-        }
-    }
-    return false;
+void AutomationTriggerEngine::dispatchTextCommand(const TextCommandMatch& match)
+{
+    if (!match.rule.actionId.isEmpty())
+        emit actionTriggered(match.rule.actionId, match.parameters,
+                             QStringLiteral("textCommand:") + match.rule.keyword);
 }
 
 bool AutomationTriggerEngine::feedKeyTap(const QString& keyName, qint64 timestampMs,

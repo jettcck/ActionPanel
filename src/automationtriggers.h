@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QTimer>
@@ -21,8 +22,11 @@ struct TextCommandRule {
     QString replacementText;   // optional direct text expansion
     QString parameters;
     QString processFilter;     // semicolon-separated process names (empty = global)
+    QString triggerKey;        // empty = immediate, or Tab / Enter / Space
     bool enabled = true;
     bool caseSensitive = false;
+    bool regularExpression = false;
+    bool passFirstCaptureAsParameter = false;
     bool operator==(const TextCommandRule&) const = default;
 };
 
@@ -67,10 +71,14 @@ struct AutomationTriggerConfig {
 
 QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config);
 bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error);
+QString validateTextCommand(const TextCommandRule& rule);
 
 struct TextCommandMatch {
     TextCommandRule rule;
     int eraseLength = 0;
+    QString matchedText;
+    QString replacementText;
+    QString parameters;
 };
 
 class AutomationTriggerEngine : public QObject {
@@ -82,7 +90,9 @@ public:
     const AutomationTriggerConfig& config() const { return config_; }
 
     // Feed typed characters to match text commands; returns match if triggered.
-    bool feedTypedChar(QChar ch, const QString& activeProcess, TextCommandMatch& outMatch);
+    bool feedTypedChar(QChar ch, const QString& activeProcess, TextCommandMatch& outMatch,
+                       bool dispatchAction = true);
+    void dispatchTextCommand(const TextCommandMatch& match);
     void resetTextBuffer();
 
     // Feed key tap/hold events with millisecond timestamp for deterministic testing & runtime hooks.
@@ -114,6 +124,8 @@ private:
 
     AutomationTriggerConfig config_;
     QString textBuffer_;
+    QVector<QRegularExpression> textPatterns_;
+    QString textBufferProcess_;
     QString lastTapKey_;
     qint64 lastTapTimeMs_ = -1;
     QMap<QString, qint64> lastIntervalFireMs_;

@@ -2910,6 +2910,42 @@ private slots:
 
         controller.shutdown();
     }
+    void settingsTextCommandFieldsAndInvalidPattern()
+    {
+        ap::SettingsWindow settings;
+        auto* add = settings.findChild<QPushButton*>("settingsAddTextCommand");
+        auto* save = settings.findChild<QPushButton*>("settingsSaveAutomation");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(add && save && table);
+        add->click();
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().triggerKey, QStringLiteral("Tab"));
+        auto* trigger = qobject_cast<QComboBox*>(table->cellWidget(0, 5));
+        QVERIFY(trigger);
+        trigger->setCurrentIndex(trigger->findData(QStringLiteral("Space")));
+        table->item(0, 0)->setText(QStringLiteral("("));
+        table->item(0, 1)->setText(QStringLiteral("action"));
+        table->item(0, 2)->setText(QStringLiteral("  {$1}  "));
+        table->item(0, 6)->setText(QStringLiteral(" p={$1} "));
+        table->item(0, 7)->setCheckState(Qt::Checked);
+        table->item(0, 8)->setCheckState(Qt::Checked);
+        table->item(0, 9)->setCheckState(Qt::Checked);
+        int saved = 0;
+        connect(&settings, &ap::SettingsWindow::automationConfigChanged, &settings,
+            [&saved](const ap::AutomationTriggerConfig&) { ++saved; });
+        save->click();
+        QCOMPARE(saved, 0);
+        table->item(0, 0)->setText(QStringLiteral("#([a-z]+)"));
+        save->click();
+        QCOMPARE(saved, 1);
+        const auto config = settings.pendingAutomationConfig();
+        const auto& rule = config.textCommands.first();
+        QCOMPARE(rule.triggerKey, QStringLiteral("Space"));
+        QCOMPARE(rule.replacementText, QStringLiteral("  {$1}  "));
+        QCOMPARE(rule.parameters, QStringLiteral(" p={$1} "));
+        QVERIFY(rule.caseSensitive && rule.regularExpression && rule.passFirstCaptureAsParameter);
+        settings.setAutomationConfig(config);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+    }
     void settingsPreservesHiddenAutomationAndFloatingFieldsAndRefreshesSettings()
     {
         ap::SettingsWindow settings;

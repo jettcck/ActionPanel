@@ -166,6 +166,56 @@ bool restoreWindow(Window window)
 
 bool isForeground(Window window) { return window && foregroundWindow() == window; }
 
+Window focusedControl(Window window)
+{
+    const DWORD thread = GetWindowThreadProcessId(reinterpret_cast<HWND>(window), nullptr);
+    GUITHREADINFO info{};
+    info.cbSize = sizeof(info);
+    return thread && GetGUIThreadInfo(thread, &info) ? reinterpret_cast<Window>(info.hwndFocus) : 0;
+}
+
+bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, QString& error)
+{
+    if (!isExternalWindow(window) || !isForeground(window) || !focus || focus != focusedControl(window)
+        || !hotkeyModifiersReleased() || ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000)) {
+        error = QStringLiteral("目标输入框或修饰键状态已改变，文本指令已取消。");
+        return false;
+    }
+    if (eraseLength < 0 || eraseLength > 256 || text.size() > 32768) {
+        error = QStringLiteral("文本指令超出输入长度限制。");
+        return false;
+    }
+    QVector<INPUT> events;
+    events.reserve((eraseLength + text.size()) * 2);
+    const auto append = [&events](WORD key, WORD scan, DWORD flags) {
+        INPUT event{};
+        event.type = INPUT_KEYBOARD;
+        event.ki.wVk = key;
+        event.ki.wScan = scan;
+        event.ki.dwFlags = flags;
+        events.append(event);
+        event.ki.dwFlags |= KEYEVENTF_KEYUP;
+        events.append(event);
+    };
+    for (int i = 0; i < eraseLength; ++i) append(VK_BACK, 0, 0);
+    for (const auto ch : text) {
+        if (ch == QLatin1Char('\r')) continue;
+        if (ch == QLatin1Char('\n')) append(VK_RETURN, 0, 0);
+        else append(0, ch.unicode(), KEYEVENTF_UNICODE);
+    }
+    if (!events.isEmpty()) {
+        const auto expected = static_cast<UINT>(events.size());
+        const auto sent = SendInput(expected, events.data(), sizeof(INPUT));
+        if (sent != expected) {
+            if (sent % 2 != 0) SendInput(1, events.data() + sent, sizeof(INPUT));
+            error = QStringLiteral("Windows 未接受完整文本输入（%1/%2）。").arg(sent).arg(expected);
+            return false;
+        }
+    }
+    error.clear();
+    return true;
+}
+
 bool modifiersReleased()
 {
     for (const auto key : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN})
