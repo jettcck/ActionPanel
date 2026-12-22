@@ -1,3 +1,16 @@
+# v0.75.0 文本指令全局设置与发行包验证（2026-12-23）
+
+- 自动化设置页加入文本指令总开关、默认触发键和进程排除列表。扩展热键配置保持独立。新建规则继承默认键，既有即时或显式按键规则保留原行为。
+- `CoreTests::textCommandDefaultsExclusionsAndGlobalToggle` 和 `UiTests::settingsTextCommandDefaultsAndExclusionsRoundTrip` 在 Qt Windows 平台通过。覆盖配置往返、关闭、启用、排除进程、未知进程、继承、显式覆盖和即时触发。
+- `scripts/build.ps1 -Package` 构建成功，CTest **7/7 通过**，总测试时间 58.03 秒。
+- 系统 PATH 环境下部署版报告 `ActionPanel 0.75.0`。ZIP 共 37 项，大小 14,625,114 字节，压缩包内外的 EXE 哈希一致。打包工具仍有翻译路径警告。
+- 实际外部编辑器和输入法链路、与原版同 DPI 布局对照均未执行。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `ActionPanel-0.75.0-win-x64.zip` | `499c863ed26b8af6988df9a66be59bfc7e106c05f126de6297fe48275748021a` |
+| `ActionPanel.exe` | `47c7bb125c94c9f2636c7a1640338b59dd7150e1ce794b9f3e6d89539192a358` |
+
 # v0.74.0 文本指令管理与发行包验证（2026-12-23）
 
 - 文本指令增加说明、分组、搜索、结果计数、批量移组及删除。旧规则缺少说明或分组时按空值读取。

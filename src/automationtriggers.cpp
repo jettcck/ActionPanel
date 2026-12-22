@@ -88,13 +88,22 @@ QString expandCaptures(const QString& value, const QStringList& groups, bool enc
 
 } // namespace
 
+QString normalizeTextCommandTriggerKey(const QString& key)
+{
+    const auto trimmed = key.trimmed();
+    for (const auto* supported : {"Tab", "Enter", "Space"}) {
+        if (trimmed.compare(QLatin1StringView(supported), Qt::CaseInsensitive) == 0)
+            return QString::fromLatin1(supported);
+    }
+    return {};
+}
+
 QString validateTextCommand(const TextCommandRule& rule)
 {
     if (rule.keyword.isEmpty()) return QStringLiteral("请填写缩写或正则表达式。");
-    if (!rule.triggerKey.isEmpty() && rule.triggerKey.compare(QStringLiteral("Tab"), Qt::CaseInsensitive)
-        && rule.triggerKey.compare(QStringLiteral("Enter"), Qt::CaseInsensitive)
-        && rule.triggerKey.compare(QStringLiteral("Space"), Qt::CaseInsensitive))
-        return QStringLiteral("触发键须为 Tab、Enter、Space 或即时触发。");
+    if (!rule.triggerKey.isEmpty() && rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive)
+        && normalizeTextCommandTriggerKey(rule.triggerKey).isEmpty())
+        return QStringLiteral("触发键须为默认、Tab、Enter、Space 或即时触发。");
     if (rule.regularExpression) {
         const auto pattern = textPattern(rule);
         if (!pattern.isValid()) return QStringLiteral("正则表达式无效（%1）。").arg(pattern.errorString());
@@ -130,12 +139,19 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
             {"matchTarget", r.matchTarget}, {"actionId", r.actionId},
             {"parameters", r.parameters}, {"enabled", r.enabled}});
     }
-    return QJsonObject{{"textCommands", tcArr}, {"extendedHotkeys", ehArr}, {"autoTriggers", atArr}};
+    return QJsonObject{{"textCommands", tcArr}, {"extendedHotkeys", ehArr}, {"autoTriggers", atArr},
+        {"textCommandSettings", QJsonObject{{"enabled", config.textCommandsEnabled},
+            {"defaultKey", config.textCommandDefaultKey}, {"excludedProcesses", config.textCommandExcludedProcesses}}}};
 }
 
 bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error)
 {
     AutomationTriggerConfig next;
+    const auto textSettings = obj.value("textCommandSettings").toObject();
+    next.textCommandsEnabled = textSettings.value("enabled").toBool(true);
+    const auto defaultKey = normalizeTextCommandTriggerKey(textSettings.value("defaultKey").toString());
+    if (!defaultKey.isEmpty()) next.textCommandDefaultKey = defaultKey;
+    next.textCommandExcludedProcesses = textSettings.value("excludedProcesses").toString();
     for (const auto& v : obj.value("textCommands").toArray()) {
         const auto o = v.toObject();
         TextCommandRule r;
@@ -211,7 +227,14 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
 void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
 {
     config_ = config;
+    config_.textCommandDefaultKey = normalizeTextCommandTriggerKey(config_.textCommandDefaultKey);
+    if (config_.textCommandDefaultKey.isEmpty()) config_.textCommandDefaultKey = QStringLiteral("Tab");
     resetTextBuffer();
+    textCommandExcludedProcesses_.clear();
+    for (const auto& entry : config_.textCommandExcludedProcesses.split(QLatin1Char(';'))) {
+        const auto process = normalizedProcess(entry);
+        if (!process.isEmpty()) textCommandExcludedProcesses_.insert(process);
+    }
     textPatterns_.clear();
     textPatterns_.reserve(config_.textCommands.size());
     for (const auto& rule : config_.textCommands) {
@@ -366,6 +389,11 @@ bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProce
                                            TextCommandMatch& outMatch, bool dispatchAction)
 {
     const QString process = normalizedProcess(activeProcess);
+    if (!config_.textCommandsEnabled || (!textCommandExcludedProcesses_.isEmpty()
+        && (process.isEmpty() || textCommandExcludedProcesses_.contains(process)))) {
+        resetTextBuffer();
+        return false;
+    }
     if (textBufferProcess_ != process || ch.isNull()) {
         resetTextBuffer();
         textBufferProcess_ = process;
@@ -386,8 +414,9 @@ bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProce
             const auto& rule = config_.textCommands.at(i);
             if (!rule.enabled || rule.keyword.isEmpty()
                 || (rule.actionId.isEmpty() && rule.replacementText.isEmpty())) continue;
-            if (delimited ? rule.triggerKey.compare(trigger, Qt::CaseInsensitive) != 0
-                          : !rule.triggerKey.isEmpty()) continue;
+            const QString key = rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
+                ? config_.textCommandDefaultKey : rule.triggerKey;
+            if (delimited ? key.compare(trigger, Qt::CaseInsensitive) != 0 : !key.isEmpty()) continue;
             if (!rule.processFilter.trimmed().isEmpty()) {
                 const auto allowed = rule.processFilter.split(QLatin1Char(';'), Qt::SkipEmptyParts);
                 if (process.isEmpty() || std::none_of(allowed.cbegin(), allowed.cend(),
@@ -419,7 +448,7 @@ bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProce
             // The hook eats a matched delimiter before it reaches the editor.
             outMatch = {rule, static_cast<int>(matched.size()), matched,
                 rule.regularExpression ? expandCaptures(rule.replacementText, captures, false) : rule.replacementText,
-                parameters};
+                parameters, delimited};
             textBuffer_.clear();
             if (dispatchAction) dispatchTextCommand(outMatch);
             return true;

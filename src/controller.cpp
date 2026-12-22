@@ -1441,7 +1441,7 @@ void Controller::refreshAutomationKeyboard()
     const auto& config = automation_.config();
     const auto enabled = [](const auto& rule) { return rule.enabled; };
     trigger_.setGlobalKeyboardTriggersEnabled(std::any_of(config.extendedHotkeys.cbegin(), config.extendedHotkeys.cend(), enabled));
-    if (std::any_of(config.textCommands.cbegin(), config.textCommands.cend(), enabled))
+    if (config.textCommandsEnabled && std::any_of(config.textCommands.cbegin(), config.textCommands.cend(), enabled))
         trigger_.setTextCommandHandler([this](QChar ch, quintptr target, quintptr focus) {
             return handleTextCommandKey(ch, target, focus);
         });
@@ -1467,7 +1467,6 @@ bool Controller::handleTextCommandKey(QChar ch, quintptr target, quintptr focus)
     if (!automation_.feedTypedChar(ch, textCommandProcess_, match, false)) return false;
     if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return false;
     if (match.replacementText.size() > 32768) return false;
-    const bool immediate = match.rule.triggerKey.isEmpty();
     QMetaObject::invokeMethod(this, [this, target, focus, generation, match] {
         if (quitting_ || trigger_.isPaused() || generation != textCommandGeneration_) return;
         if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return;
@@ -1483,7 +1482,7 @@ bool Controller::handleTextCommandKey(QChar ch, quintptr target, quintptr focus)
     }, Qt::QueuedConnection);
     // Let the final character of an immediate match reach the target. If the
     // queued replacement is cancelled, the user's original text is preserved.
-    return !immediate;
+    return match.consumesTriggerKey;
 }
 
 void Controller::saveFloatingConfigs()

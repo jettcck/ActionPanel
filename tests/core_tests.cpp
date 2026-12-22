@@ -911,6 +911,63 @@ private slots:
         QCOMPARE(match.parameters, QStringLiteral(" ;old"));
         QCOMPARE(match.replacementText, QStringLiteral(" expanded "));
     }
+    void textCommandDefaultsExclusionsAndGlobalToggle()
+    {
+        ap::AutomationTriggerConfig config;
+        config.textCommandDefaultKey = QStringLiteral("Enter");
+        config.textCommandExcludedProcesses = QStringLiteral("  NOTEPAD.exe; WordPad ;");
+        ap::TextCommandRule rule;
+        rule.id = "default";
+        rule.keyword = "aa";
+        rule.replacementText = "expanded";
+        rule.triggerKey = "Default";
+        config.textCommands = {rule};
+        rule.id = "explicit";
+        rule.keyword = "bb";
+        rule.triggerKey = "Space";
+        config.textCommands.append(rule);
+        rule.id = "immediate";
+        rule.keyword = "cc";
+        rule.triggerKey.clear();
+        config.textCommands.append(rule);
+
+        ap::AutomationTriggerConfig loaded;
+        QString error;
+        QVERIFY(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), loaded, error));
+        QCOMPARE(loaded, config);
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(loaded);
+        ap::TextCommandMatch match;
+        const auto type = [&](const QString& text, const QString& process = "editor.exe") {
+            for (const auto ch : text)
+                if (engine.feedTypedChar(ch, process, match)) return true;
+            return false;
+        };
+        QVERIFY(!type("aa\n", "notepad"));
+        QVERIFY(!type("aa\n", {}));
+        QVERIFY(!type("aa\t"));
+        QVERIFY(type("aa\n"));
+        QCOMPARE(match.rule.id, QStringLiteral("default"));
+        QVERIFY(match.consumesTriggerKey);
+        QVERIFY(type("bb "));
+        QCOMPARE(match.rule.id, QStringLiteral("explicit"));
+        QVERIFY(match.consumesTriggerKey);
+        QVERIFY(type("cc"));
+        QVERIFY(!match.consumesTriggerKey);
+        QVERIFY(!type("a"));
+        config.textCommandsEnabled = false;
+        QVERIFY(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), loaded, error));
+        QCOMPARE(loaded, config);
+        engine.setConfig(loaded);
+        QVERIFY(!type("aa\n"));
+        QVERIFY(!type("cc"));
+        config.textCommandsEnabled = true;
+        config.textCommandDefaultKey = QStringLiteral("Tab");
+        engine.setConfig(config);
+        QVERIFY(!type("a\t"));
+        QVERIFY(type("aa\t"));
+        QVERIFY(type("bb "));
+    }
     void automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles()
     {
         QTemporaryDir folder;

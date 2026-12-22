@@ -2920,7 +2920,7 @@ private slots:
         auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
         QVERIFY(add && save && table);
         add->click();
-        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().triggerKey, QStringLiteral("Tab"));
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().triggerKey, QStringLiteral("Default"));
         auto* trigger = qobject_cast<QComboBox*>(table->cellWidget(0, 5));
         QVERIFY(trigger);
         trigger->setCurrentIndex(trigger->findData(QStringLiteral("Space")));
@@ -2945,6 +2945,26 @@ private slots:
         QCOMPARE(rule.replacementText, QStringLiteral("  {$1}  "));
         QCOMPARE(rule.parameters, QStringLiteral(" p={$1} "));
         QVERIFY(rule.caseSensitive && rule.regularExpression && rule.passFirstCaptureAsParameter);
+        settings.setAutomationConfig(config);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+    }
+    void settingsTextCommandDefaultsAndExclusionsRoundTrip()
+    {
+        ap::SettingsWindow settings;
+        auto* enable = settings.findChild<QCheckBox*>("settingsTextCommandsEnabled");
+        auto* key = settings.findChild<QComboBox*>("settingsTextCommandDefaultKey");
+        auto* excluded = settings.findChild<QLineEdit*>("settingsTextCommandExcludedProcesses");
+        auto* add = settings.findChild<QPushButton*>("settingsAddTextCommand");
+        QVERIFY(enable && key && excluded && add);
+        enable->setChecked(false);
+        key->setCurrentText(QStringLiteral("Enter"));
+        excluded->setText(QStringLiteral(" notepad.exe;code.exe "));
+        add->click();
+        const auto config = settings.pendingAutomationConfig();
+        QVERIFY(!config.textCommandsEnabled);
+        QCOMPARE(config.textCommandDefaultKey, QStringLiteral("Enter"));
+        QCOMPARE(config.textCommandExcludedProcesses, QStringLiteral("notepad.exe;code.exe"));
+        QCOMPARE(config.textCommands.constFirst().triggerKey, QStringLiteral("Default"));
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }

@@ -22,7 +22,7 @@ struct TextCommandRule {
     QString replacementText;   // optional direct text expansion
     QString parameters;
     QString processFilter;     // semicolon-separated process names (empty = global)
-    QString triggerKey;        // empty = immediate, or Tab / Enter / Space
+    QString triggerKey;        // empty = immediate, Default = global setting, or Tab / Enter / Space
     bool enabled = true;
     bool caseSensitive = false;
     bool regularExpression = false;
@@ -68,12 +68,16 @@ struct AutomationTriggerConfig {
     QVector<TextCommandRule> textCommands;
     QVector<ExtendedHotkeyRule> extendedHotkeys;
     QVector<AutoTriggerRule> autoTriggers;
+    bool textCommandsEnabled = true;
+    QString textCommandDefaultKey = QStringLiteral("Tab");
+    QString textCommandExcludedProcesses;
     bool operator==(const AutomationTriggerConfig&) const = default;
 };
 
 QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config);
 bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error);
 QString validateTextCommand(const TextCommandRule& rule);
+QString normalizeTextCommandTriggerKey(const QString& key);
 
 struct TextCommandMatch {
     TextCommandRule rule;
@@ -81,6 +85,7 @@ struct TextCommandMatch {
     QString matchedText;
     QString replacementText;
     QString parameters;
+    bool consumesTriggerKey = false;
 };
 
 class AutomationTriggerEngine : public QObject {
@@ -127,6 +132,7 @@ private:
     AutomationTriggerConfig config_;
     QString textBuffer_;
     QVector<QRegularExpression> textPatterns_;
+    QSet<QString> textCommandExcludedProcesses_;
     QString textBufferProcess_;
     QString lastTapKey_;
     qint64 lastTapTimeMs_ = -1;

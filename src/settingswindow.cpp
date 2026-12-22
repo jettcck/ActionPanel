@@ -188,6 +188,18 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     // Page 8: Automation Triggers (Text Commands, Extended Hotkeys, Auto Triggers)
     auto* autoPage=page();
     auto* autoHint=new QLabel(QStringLiteral("配置文本指令、扩展热键（双击/长按/组合序列）以及启动、周期、每日定时、窗口/剪贴板/文件事件自动触发规则。"));autoHint->setWordWrap(true);autoPage->addRow(autoHint);
+    textCommandsEnabled_ = new QCheckBox(QStringLiteral("启用文本指令"));
+    textCommandsEnabled_->setObjectName("settingsTextCommandsEnabled");
+    textCommandsEnabled_->setChecked(true);
+    autoPage->addRow(textCommandsEnabled_);
+    textCommandDefaultKey_ = new QComboBox;
+    textCommandDefaultKey_->setObjectName("settingsTextCommandDefaultKey");
+    textCommandDefaultKey_->addItems({QStringLiteral("Tab"), QStringLiteral("Enter"), QStringLiteral("Space")});
+    autoPage->addRow(QStringLiteral("默认触发键"), textCommandDefaultKey_);
+    textCommandExcludedProcesses_ = new QLineEdit;
+    textCommandExcludedProcesses_->setObjectName("settingsTextCommandExcludedProcesses");
+    textCommandExcludedProcesses_->setPlaceholderText(QStringLiteral("例：notepad.exe;code.exe"));
+    autoPage->addRow(QStringLiteral("排除进程"), textCommandExcludedProcesses_);
     textCommandsTable_=new QTableWidget(0,TextCommandColumnCount);textCommandsTable_->setObjectName("settingsTextCommands");
     textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("缩写 / 正则"),QStringLiteral("动作 ID"),
         QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
@@ -217,7 +229,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     tcFilterLayout->addWidget(textCommandCount_);
     autoPage->addRow(QStringLiteral("筛选"), tcFilters);
     autoPage->addRow(QStringLiteral("文本指令"),textCommandsTable_);
-    auto* textHint = new QLabel(QStringLiteral("新规则默认按 Tab 触发。动作参数留空时传入匹配文字，填 *NULL* 时传入空值。正则可用 {$1} 引用捕获组。"));
+    auto* textHint = new QLabel(QStringLiteral("新规则使用默认触发键。动作参数留空时传入匹配文字，填 *NULL* 时传入空值。正则可用 {$1} 引用捕获组。"));
     textHint->setWordWrap(true);
     autoPage->addRow(textHint);
     auto* tcTools=new QWidget;auto* tcLayout=new QHBoxLayout(tcTools);tcLayout->setContentsMargins(0,0,0,0);
@@ -237,7 +249,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         TextCommandRule rule;
         rule.id = newId();
         rule.keyword = QStringLiteral(";cmd");
-        rule.triggerKey = QStringLiteral("Tab");
+        rule.triggerKey = QStringLiteral("Default");
         rule.group = textCommandGroup_->currentData().toString();
         {
             const QSignalBlocker blocked(textCommandsTable_);
@@ -771,6 +783,7 @@ void SettingsWindow::appendTextCommand(const TextCommandRule& rule)
     check(FirstCapture, rule.passFirstCaptureAsParameter);
     auto* trigger = new QComboBox;
     trigger->addItem(QStringLiteral("即时"), QString());
+    trigger->addItem(QStringLiteral("默认"), QStringLiteral("Default"));
     for (const auto* key : {"Tab", "Enter", "Space"})
         trigger->addItem(QString::fromLatin1(key), QString::fromLatin1(key));
     int index = -1;
@@ -850,6 +863,10 @@ void SettingsWindow::setAutomationStatus(const QString& message)
 void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
 {
     QSignalBlocker b1(textCommandsTable_),b2(extendedHotkeysTable_),b3(autoTriggersTable_);
+    textCommandsEnabled_->setChecked(config.textCommandsEnabled);
+    const int defaultIndex = textCommandDefaultKey_->findText(config.textCommandDefaultKey);
+    textCommandDefaultKey_->setCurrentIndex(qMax(0, defaultIndex));
+    textCommandExcludedProcesses_->setText(config.textCommandExcludedProcesses);
     savedExtendedHotkeys_.clear();savedAutoTriggers_.clear();
     textCommandsTable_->setRowCount(0);
     for (const auto& tc : config.textCommands) appendTextCommand(tc);
@@ -895,6 +912,9 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
 AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
 {
     AutomationTriggerConfig cfg;
+    cfg.textCommandsEnabled = textCommandsEnabled_->isChecked();
+    cfg.textCommandDefaultKey = textCommandDefaultKey_->currentText();
+    cfg.textCommandExcludedProcesses = textCommandExcludedProcesses_->text().trimmed();
     const auto cell=[](QTableWidget* t,int r,int c){return t->item(r,c)?t->item(r,c)->text().trimmed():QString();};
     for(int r=0;r<textCommandsTable_->rowCount();++r){
         const auto item = [&](int column) { return textCommandsTable_->item(r, column); };

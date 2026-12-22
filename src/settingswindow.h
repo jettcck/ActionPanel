@@ -118,6 +118,9 @@ private:
     QLineEdit* textCommandSearch_;
     QComboBox* textCommandGroup_;
     QLabel* textCommandCount_;
+    QCheckBox* textCommandsEnabled_;
+    QComboBox* textCommandDefaultKey_;
+    QLineEdit* textCommandExcludedProcesses_;
     QMap<QString, ExtendedHotkeyRule> savedExtendedHotkeys_;
     QMap<QString, AutoTriggerRule> savedAutoTriggers_;
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
