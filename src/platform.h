@@ -37,7 +37,8 @@ struct SelectionCaptureResult {
 
     bool isEmpty() const { return text.isEmpty() && html.isEmpty() && image.isNull() && urls.isEmpty(); }
 };
-SelectionCaptureResult captureSelectedContent(Window window, const std::function<void(std::function<void()>)>& scheduleRestore);
+SelectionCaptureResult captureSelectedContent(Window window, const std::function<void(std::function<void()>)>& scheduleRestore,
+                                              int waitMilliseconds = 300, const std::function<bool()>& cancelled = {});
 QString captureSelectedText(Window window, const std::function<void(std::function<void()>)>& scheduleRestore);
 bool selectionCaptureInProgress();
 Window focusedControl(Window window);

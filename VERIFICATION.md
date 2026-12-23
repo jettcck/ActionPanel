@@ -1068,3 +1068,18 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ZIP 下载 SHA-256 为 4e143431ec2c77a23135add05514c355feddffa0f10332277d6b936a7e770c20，与本地一致。
 - 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证。
 - 本地 Quicker 当前可捕获窗口为“已经在运行，不能启动多个实例”提示。点击确认和 Enter 后窗口枚举未变化，未重新采集主面板或设置窗口。
+
+## v1.7.0 local verification
+
+- GetSelectedFiles 改为优先读取目标 Shell 选区，接口不可用时使用可配置等待时间的复制捕获，接入取消、排序、首个路径、名称列表、首个名称和数量输出。
+- Windows 专项 19 passed / 0 failed，含初始化与清理，见 artifacts/v1.7.0-selected-files-windows.txt。覆盖空选区不复制、旧剪贴板隔离、回退内容、自然排序、动态等待参数、失败停止、多输出回滚、取消及序列化。
+- 参数编辑器专项 3 passed / 0 failed，含初始化与清理，见 artifacts/v1.7.0-selected-files-ui.txt。
+- 真实资源管理器读取 3 passed / 0 failed，含初始化与清理，与 Shell.Application.SelectedItems 核对当前 1 个选中项目，并断言复制回退次数为 0，见 artifacts/v1.7.0-selected-files-live.txt。
+- 首次 Windows 专项遇到系统剪贴板占用，未修改功能代码，重跑全部通过。
+- 第三方管理器真实复制、桌面和多标签边界、设置选区操作及原版参数窗仍待补齐，见 reference/selected-files.md。
+
+- 完整 CTest 7/7 通过，总计 61.18 秒，构建、部署和打包日志为 artifacts/v1.7.0-package.log。
+- ZIP 独立解压后在仅 Windows PATH、无 QT_PLUGIN_PATH 和 QT_QPA_PLATFORM 环境启动通过，响应正常且独立配置已生成。程序及 Windows 文件版本均为 1.7.0，测试进程已结束，URI 注册项已恢复。证据为 artifacts/v1.7.0-package-smoke.json。
+- ZIP SHA-256 为 b76b24b6d74bc1b567a96ff1a96b10512842ca655eba67624845c5f6c86f1b33。
+- EXE SHA-256 为 591bb8ec3164eb985c21ffafa3937fe77f0107c08a324143b6d84bc3a55913bb。
+- Qt 部署仍有中文 SDK 路径翻译警告，独立启动验证已通过。完整功能和界面 1:1 尚未达到。

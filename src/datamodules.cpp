@@ -63,6 +63,10 @@
 #include <exdisp.h>
 #include <shldisp.h>
 #include <oleauto.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <servprov.h>
+#include <wrl/client.h>
 
 namespace ap {
 namespace {
@@ -463,6 +467,57 @@ QVector<QString> openedExplorerPaths()
     result.erase(std::unique(result.begin(),result.end()),result.end());
     return result;
 }
+bool selectedExplorerPaths(platform::Window target,QStringList& paths,QString& error)
+{
+    using Microsoft::WRL::ComPtr;
+    paths.clear();error.clear();
+    const auto hwnd=reinterpret_cast<HWND>(target);
+    if(!hwnd||!IsWindow(hwnd))return false;
+    const auto root=GetAncestor(hwnd,GA_ROOT);
+    const auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    if(FAILED(initialized)&&initialized!=RPC_E_CHANGED_MODE)return false;
+    struct Apartment { bool release;~Apartment(){if(release)CoUninitialize();} } apartment{SUCCEEDED(initialized)};
+    ComPtr<IShellWindows> windows;
+    if(FAILED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_LOCAL_SERVER,IID_PPV_ARGS(&windows))))return false;
+    ComPtr<IDispatch> selected;
+    const auto surface=platform::windowSurface(reinterpret_cast<platform::Window>(root));
+    if(surface=="desktop"){
+        VARIANT location,unused;VariantInit(&location);VariantInit(&unused);
+        V_VT(&location)=VT_I4;V_I4(&location)=CSIDL_DESKTOP;long desktop=0;
+        windows->FindWindowSW(&location,&unused,SWC_DESKTOP,&desktop,SWFO_NEEDDISPATCH,&selected);
+    }else{
+        long count=0;windows->get_Count(&count);
+        for(long index=0;index<count;++index){
+            VARIANT item;VariantInit(&item);V_VT(&item)=VT_I4;V_I4(&item)=index;
+            ComPtr<IDispatch> dispatch;
+            if(FAILED(windows->Item(item,&dispatch))||!dispatch)continue;
+            ComPtr<IWebBrowser2> browser;
+            if(FAILED(dispatch.As(&browser)))continue;
+            SHANDLE_PTR value=0;
+            if(SUCCEEDED(browser->get_HWND(&value))&&reinterpret_cast<HWND>(value)==root){selected=dispatch;break;}
+        }
+    }
+    if(!selected)return false;
+    ComPtr<IServiceProvider> provider;ComPtr<IShellBrowser> browser;ComPtr<IShellView> view;ComPtr<IFolderView2> folderView;
+    if(FAILED(selected.As(&provider))||FAILED(provider->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(&browser)))
+        ||FAILED(browser->QueryActiveShellView(&view))||FAILED(view.As(&folderView)))return false;
+    ComPtr<IShellItemArray> items;
+    const auto status=folderView->Items(SVGIO_SELECTION,IID_PPV_ARGS(&items));
+    if(status==S_FALSE)return true;
+    if(FAILED(status)){error=QStringLiteral("读取资源管理器选区失败（0x%1）。").arg(static_cast<quint32>(status),8,16,QChar('0'));return false;}
+    DWORD count=0;
+    if(!items)return true;
+    if(FAILED(items->GetCount(&count)))return false;
+    for(DWORD index=0;index<count;++index){
+        ComPtr<IShellItem> item;
+        if(FAILED(items->GetItemAt(index,&item)))continue;
+        PWSTR path=nullptr;
+        if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))&&path){
+            paths.append(QDir::fromNativeSeparators(QString::fromWCharArray(path)));CoTaskMemFree(path);
+        }
+    }
+    return true;
+}
 QString lastExplorerPath()
 {
     const auto hwnd=FindWindowW(L"CabinetWClass",nullptr);if(!hwnd)return {};
@@ -743,7 +798,17 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("speed",QStringLiteral("重放速度"),Kind::Text,"2",true),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
-    if(type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles||type==StepType::GetSelectedFiles)return {
+    if(type==StepType::GetSelectedFiles)return {
+        field("waitClipboardMs",QStringLiteral("等待剪贴板时间（毫秒）"),Kind::Text,"300"),
+        choices("sortBy",QStringLiteral("排序文件列表"),{{QStringLiteral("不排序"),"none"},{QStringLiteral("文件名升序"),"nameAsc"},
+            {QStringLiteral("文件名降序"),"nameDesc"},{QStringLiteral("完整路径升序"),"pathAsc"},{QStringLiteral("完整路径降序"),"pathDesc"}}),
+        field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
+        field("isSuccess",QStringLiteral("是否成功"),Kind::Output),
+        field("elapsedMs",QStringLiteral("耗时（毫秒）"),Kind::Output),
+        field("output",QStringLiteral("路径列表"),Kind::Output),field("firstPath",QStringLiteral("首个路径"),Kind::Output),
+        field("names",QStringLiteral("文件(夹)名列表"),Kind::Output),field("firstName",QStringLiteral("单个文件(夹)名"),Kind::Output),
+        field("count",QStringLiteral("文件个数"),Kind::Output)};
+    if(type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles)return {
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),
         field("elapsedMs",QStringLiteral("耗时（毫秒）"),Kind::Output),
@@ -907,6 +972,10 @@ QString validateDataModule(const Step& step)
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles||step.type==StepType::GetSelectedFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
             return QStringLiteral("失败后停止选项需要 true 或 false。");
+    }
+    if(step.type==StepType::GetSelectedFiles){
+        if(!QStringList{"none","nameAsc","nameDesc","pathAsc","pathDesc"}.contains(step.parameters.value("sortBy","none")))
+            return QStringLiteral("文件列表排序方式无效。");
     }
     if(step.type==StepType::WriteClipboard&&!QStringList{"auto","html","text","image","clear","clearHistory","custom","csv","rtf"}.contains(step.parameters.value("type","auto")))
         return QStringLiteral("剪贴板类型无效。");
@@ -1270,7 +1339,46 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         if(!op.raw("isSuccess").isEmpty()&&!next.assign(op.raw("isSuccess"),success,error))return false;
         context=std::move(next);return true;
     }
-    if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles||kind==StepType::GetSelectedFiles){
+    if(kind==StepType::GetSelectedFiles){
+        const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
+        bool validWait=false;const auto waitValue=op.value("waitClipboardMs").toDouble(&validWait);
+        if(!op.ok)return false;
+        if(!validWait||!std::isfinite(waitValue)||std::floor(waitValue)!=waitValue||waitValue<0||waitValue>60000)
+            return op.fail(QStringLiteral("等待剪贴板时间需要 0–60000 的整数。"));
+        const int wait=static_cast<int>(waitValue);
+        const auto sort=op.raw("sortBy");const bool stop=op.flag("stopIfFail");if(!op.ok)return false;
+        if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
+        const auto target=services.targetWindow?services.targetWindow:platform::foregroundWindow();
+        QElapsedTimer timer;timer.start();QStringList paths;QString nativeError;
+        const bool available=services.selectedFiles?services.selectedFiles(target,paths,nativeError):selectedExplorerPaths(target,paths,nativeError);
+        if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
+        if(!available){
+            platform::SelectionCaptureResult capture;
+            if(services.copySelectedFiles)capture=services.copySelectedFiles(target,static_cast<int>(wait),services.cancelled);
+            else if(platform::restoreWindow(target))capture=platform::captureSelectedContent(target,{},static_cast<int>(wait),services.cancelled);
+            paths.clear();
+            for(const auto& url:capture.urls)if(url.isLocalFile())paths.append(QDir::fromNativeSeparators(url.toLocalFile()));
+        }
+        if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
+        paths.erase(std::remove_if(paths.begin(),paths.end(),[](const QString& path){return path.isEmpty();}),paths.end());
+        if(sort!="none"){
+            QCollator collator;collator.setCaseSensitivity(Qt::CaseInsensitive);collator.setNumericMode(true);
+            const bool namesOnly=sort.startsWith("name"),descending=sort.endsWith("Desc");
+            std::stable_sort(paths.begin(),paths.end(),[&](const QString& a,const QString& b){
+                const int compared=collator.compare(namesOnly?QFileInfo(a).fileName():a,namesOnly?QFileInfo(b).fileName():b);
+                return descending?compared>0:compared<0;
+            });
+        }
+        const bool success=!paths.isEmpty();
+        if(!success&&stop)return op.fail(nativeError.isEmpty()?QStringLiteral("没有获取到选中的文件或文件夹。"):nativeError);
+        QVariantList values,names;for(const auto& path:paths){values.append(path);names.append(QFileInfo(path).fileName());}
+        auto next=context;
+        const auto assign=[&](const QString& key,const QVariant& value){const auto name=op.raw(key);return name.isEmpty()||next.assign(name,value,error);};
+        if(!assign("isSuccess",success)||!assign("elapsedMs",timer.elapsed())||!assign("count",paths.size()))return false;
+        if(success&&(!assign("output",values)||!assign("firstPath",paths.first())||!assign("names",names)||!assign("firstName",names.first())))return false;
+        context=std::move(next);error.clear();return true;
+    }
+    if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
         QElapsedTimer timer;timer.start();
         const auto* mime=QApplication::clipboard()->mimeData();
@@ -1288,8 +1396,6 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 const auto path=url.isLocalFile()?url.toLocalFile():url.toString();
                 if(!path.isEmpty())paths.append(path);
             }
-            if(kind==StepType::GetSelectedFiles && paths.isEmpty())
-                error=QStringLiteral("当前剪贴板没有文件列表。请先在资源管理器复制选中的文件(夹)。");
             success=!paths.isEmpty();output=paths;
         }
         const auto elapsed=timer.elapsed();const bool stop=op.flag("stopIfFail");if(!op.ok)return false;

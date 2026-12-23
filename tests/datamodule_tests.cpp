@@ -411,12 +411,101 @@ private slots:
         QVERIFY2(ap::executeDataModule(files,context,error),qPrintable(error));
         const auto paths=context.values().value("files").toList();QCOMPARE(paths.size(),2);QCOMPARE(paths[0].toString(),first);QCOMPARE(paths[1].toString(),second);
         auto selected=module(ap::StepType::GetSelectedFiles,{{"output","files"},{"isSuccess","success"},{"elapsedMs","elapsed"},{"stopIfFail","true"}});
-        QVERIFY2(ap::executeDataModule(selected,context,error),qPrintable(error));
+        ap::ModuleServices selectionServices;
+        selectionServices.selectedFiles=[&](ap::platform::Window,QStringList& paths,QString&){paths={first,second};return true;};
+        QVERIFY2(ap::executeDataModule(selected,context,error,selectionServices),qPrintable(error));
         QCOMPARE(context.values().value("files").toList().size(),2);
 
         QApplication::clipboard()->clear();files.parameters["stopIfFail"]="false";
         QVERIFY2(ap::executeDataModule(files,context,error),qPrintable(error));
         QVERIFY(!context.values().value("success").toBool());
+    }
+    void selectedFilesUsesShellBeforeCopyAndCommitsAllOutputs_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"native","empty","copy","copyEmpty","nameAsc","nameDesc","pathAsc","pathDesc","badOutput","badStatus","badCount","preCancel","nativeCancel","copyCancel","badWait","badSort"})
+            QTest::newRow(mode)<<QString(mode);
+    }
+    void selectedFilesUsesShellBeforeCopyAndCommitsAllOutputs()
+    {
+        QFETCH(QString,mode);
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        const auto first=directory.filePath(QStringLiteral("文件10.txt")),second=directory.filePath(QStringLiteral("文件2.txt"));
+        QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"paths",ap::VariableType::List,"keep",{}},{"path",ap::VariableType::Text,"keep",{}},
+            {"names",ap::VariableType::List,"keep",{}},{"name",ap::VariableType::Text,"keep",{}},
+            {"ok",ap::VariableType::Boolean,"true",{}},{"count",ap::VariableType::Integer,"42",{}},
+            {"elapsed",ap::VariableType::Integer,"0",{}},{"bad",ap::VariableType::List,"keep",{}}},error));
+        const auto before=context.values();
+        auto step=module(ap::StepType::GetSelectedFiles,{{"output","paths"},{"firstPath","path"},{"names","names"},{"firstName","name"},
+            {"count","count"},{"isSuccess","ok"},{"elapsedMs","elapsed"},{"waitClipboardMs","$=125 + 125"},{"stopIfFail","false"}});
+        if(mode=="nameAsc"||mode=="nameDesc"||mode=="pathAsc"||mode=="pathDesc")step.parameters["sortBy"]=mode;
+        if(mode=="badOutput")step.parameters["firstName"]="missing";
+        if(mode=="badStatus")step.parameters["isSuccess"]="bad";
+        if(mode=="badCount")step.parameters["count"]="bad";
+        if(mode=="badWait")step.parameters["waitClipboardMs"]="60001";
+        if(mode=="badSort")step.parameters["sortBy"]="invalid";
+        const bool copy=mode=="copy"||mode=="copyEmpty"||mode=="copyCancel";
+        bool cancelled=mode=="preCancel";int reads=0,copies=0;
+        ap::ModuleServices services;services.targetWindow=12345;
+        services.cancelled=[&]{return cancelled;};
+        services.selectedFiles=[&](ap::platform::Window target,QStringList& paths,QString&){
+            ++reads;if(target!=12345)return false;
+            paths={first,second};
+            if(mode=="nativeCancel")cancelled=true;
+            if(mode=="empty")paths.clear();
+            return !copy;
+        };
+        services.copySelectedFiles=[&](ap::platform::Window target,int wait,const std::function<bool()>& cancel){
+            ++copies;ap::platform::SelectionCaptureResult result;
+            if(target!=12345||wait!=250||!cancel||cancel())return result;
+            if(mode=="copyCancel")cancelled=true;
+            if(mode!="copyEmpty")result.urls={QUrl::fromLocalFile(first),QUrl("https://example.invalid/stale"),QUrl::fromLocalFile(second)};
+            return result;
+        };
+        auto* stale=new QMimeData;stale->setText("stale clipboard");stale->setUrls({QUrl::fromLocalFile(directory.filePath("stale.txt"))});
+        QApplication::clipboard()->setMimeData(stale);
+        const bool failed=mode.startsWith("bad")||mode.endsWith("Cancel");
+        const bool result=ap::executeDataModule(step,context,error,services);
+        QCOMPARE(result,!failed);
+        const bool early=mode=="preCancel"||mode=="badWait"||mode=="badSort";
+        QCOMPARE(reads,early?0:1);QCOMPARE(copies,copy?1:0);
+        QCOMPARE(QApplication::clipboard()->text(),QString("stale clipboard"));
+        QCOMPARE(QApplication::clipboard()->mimeData()->urls().first().toLocalFile(),directory.filePath("stale.txt"));
+        if(failed){QVERIFY(!error.isEmpty());QCOMPARE(context.values(),before);}
+        else if(mode=="empty"||mode=="copyEmpty"){
+            QCOMPARE(context.values().value("paths"),before.value("paths"));QCOMPARE(context.values().value("path"),before.value("path"));
+            QCOMPARE(context.values().value("names"),before.value("names"));QCOMPARE(context.values().value("name"),before.value("name"));
+            QVERIFY(!context.values().value("ok").toBool());QCOMPARE(context.values().value("count").toInt(),0);
+            step.parameters["stopIfFail"]="true";const auto saved=context.values();
+            QVERIFY(!ap::executeDataModule(step,context,error,services));QCOMPARE(context.values(),saved);
+        }else{
+            const bool ascending=mode=="nameAsc"||mode=="pathAsc";
+            const auto expected=ascending?QVariantList{second,first}:QVariantList{first,second};
+            QCOMPARE(context.values().value("paths").toList(),expected);
+            QCOMPARE(context.values().value("path").toString(),expected.first().toString());
+            QCOMPARE(context.values().value("names").toList(),QVariantList({QFileInfo(expected[0].toString()).fileName(),QFileInfo(expected[1].toString()).fileName()}));
+            QCOMPARE(context.values().value("name").toString(),QFileInfo(expected[0].toString()).fileName());
+            QCOMPARE(context.values().value("count").toInt(),2);QVERIFY(context.values().value("ok").toBool());
+        }
+        auto doc=ap::starterDocument();doc.actions[0].steps={step};ap::Document loaded;
+        QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QCOMPARE(loaded.actions[0].steps[0].parameters,step.parameters);
+    }
+    void selectedFilesReadsLiveExplorerWithoutClipboardFallback()
+    {
+        if(qEnvironmentVariableIsEmpty("ACTIONPANEL_TEST_SELECTION_HWND"))QSKIP("Live Explorer selection handle not configured");
+        bool valid=false;const auto target=qEnvironmentVariable("ACTIONPANEL_TEST_SELECTION_HWND").toULongLong(&valid);
+        QVERIFY(valid);QFile expectedFile(qEnvironmentVariable("ACTIONPANEL_TEST_SELECTION_JSON"));QVERIFY(expectedFile.open(QIODevice::ReadOnly));
+        const auto expected=QJsonDocument::fromJson(expectedFile.readAll()).array();QVariantList paths;
+        for(const auto& value:expected)paths.append(QDir::fromNativeSeparators(value.toString()));
+        QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"paths",ap::VariableType::List,{},{}},{"count",ap::VariableType::Integer,"0",{}},{"ok",ap::VariableType::Boolean,"false",{}}},error));
+        auto step=module(ap::StepType::GetSelectedFiles,{{"output","paths"},{"count","count"},{"isSuccess","ok"},{"stopIfFail","false"}});
+        ap::ModuleServices services;services.targetWindow=target;int fallbacks=0;
+        services.copySelectedFiles=[&](ap::platform::Window,int,const std::function<bool()>&){++fallbacks;return ap::platform::SelectionCaptureResult{};};
+        QVERIFY2(ap::executeDataModule(step,context,error,services),qPrintable(error));QCOMPARE(fallbacks,0);
+        QCOMPARE(context.values().value("paths").toList(),paths);QCOMPARE(context.values().value("count").toInt(),paths.size());
+        QCOMPARE(context.values().value("ok").toBool(),!paths.isEmpty());
     }
     void filePickerModulesExposeParametersAndValidateOutput()
     {

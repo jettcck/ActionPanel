@@ -2809,6 +2809,39 @@ private slots:
         designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedClip);
         QCOMPARE(designer.document().actions[0].steps[3].parameters.value("timeoutMs"),QStringLiteral("1500"));
     }
+    void selectedFilesParameterDialogPersistsAllOutputsAndSortOptions()
+    {
+        auto doc=ap::starterDocument();ap::Step step;step.type=ap::StepType::GetSelectedFiles;
+        doc.actions[0].steps={step};
+        doc.actions[0].variables={{"paths",ap::VariableType::List,{},{}},{"path",ap::VariableType::Text,{},{}},
+            {"names",ap::VariableType::List,{},{}},{"name",ap::VariableType::Text,{},{}},
+            {"count",ap::VariableType::Integer,"0",{}},{"ok",ap::VariableType::Boolean,"false",{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);tree->setCurrentItem(tree->topLevelItem(0));
+        bool edited=false;
+        QTimer::singleShot(0,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            auto* wait=dialog->findChild<QLineEdit*>("parameter_waitClipboardMs");
+            auto* sort=dialog->findChild<QComboBox*>("parameter_sortBy");
+            if(!wait||!sort){dialog->reject();return;}
+            QCOMPARE(wait->text(),QString("300"));QCOMPARE(sort->currentData().toString(),QString("none"));
+            wait->setText("750");sort->setCurrentIndex(sort->findData("nameDesc"));
+            const QMap<QString,QString> outputs{{"output","paths"},{"firstPath","path"},{"names","names"},{"firstName","name"},{"count","count"},{"isSuccess","ok"}};
+            for(auto it=outputs.cbegin();it!=outputs.cend();++it){
+                auto* output=dialog->findChild<QComboBox*>("parameter_"+it.key());
+                if(!output){dialog->reject();return;}
+                output->setCurrentIndex(output->findData(it.value()));
+            }
+            edited=true;dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(edited);
+        const auto saved=designer.document();const auto parameters=saved.actions[0].steps[0].parameters;
+        QCOMPARE(parameters.value("waitClipboardMs"),QString("750"));QCOMPARE(parameters.value("sortBy"),QString("nameDesc"));
+        QCOMPARE(parameters.value("firstPath"),QString("path"));QCOMPARE(parameters.value("names"),QString("names"));
+        QCOMPARE(parameters.value("firstName"),QString("name"));QCOMPARE(parameters.value("count"),QString("count"));
+        ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(saved),loaded,error));
+        QCOMPARE(loaded.actions[0].steps[0].parameters,parameters);
+    }
     void filePickerModuleDialogsPersistOptionsAndSeparateFolderFields()
     {
         auto doc=ap::starterDocument();

@@ -485,11 +485,12 @@ bool sendKeys(Window window,const QString& text,QString& error)
     error.clear();return true;
 }
 
-SelectionCaptureResult captureSelectedContent(Window window, const std::function<void(std::function<void()>)>& scheduleRestore)
+SelectionCaptureResult captureSelectedContent(Window window, const std::function<void(std::function<void()>)>& scheduleRestore,
+                                             int waitMilliseconds, const std::function<bool()>& cancelled)
 {
     SelectionCaptureResult result;
     auto* clipboard = QApplication::clipboard();
-    if (!clipboard || capturingSelection || !isExternalWindow(window) || !isForeground(window)) return result;
+    if (!clipboard || capturingSelection || !isExternalWindow(window) || !isForeground(window) || (cancelled && cancelled())) return result;
     const QScopedValueRollback<bool> captureGuard(capturingSelection, true);
     const std::shared_ptr<QMimeData> previous(cloneClipboardContent(clipboard->mimeData()));
     const QString probeFormat = QStringLiteral("application/x-actionpanel-selection-probe");
@@ -505,13 +506,13 @@ SelectionCaptureResult captureSelectedContent(Window window, const std::function
     }
     QElapsedTimer captureWait;
     captureWait.start();
-    while (GetClipboardSequenceNumber() == sentinelSequence && captureWait.elapsed() < 300) {
+    while (GetClipboardSequenceNumber() == sentinelSequence && captureWait.elapsed() < std::clamp(waitMilliseconds,0,60000) && !(cancelled && cancelled())) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
     }
     const DWORD capturedSequence = GetClipboardSequenceNumber();
     if (const auto* captured = clipboard->mimeData(); captured
         && capturedSequence != sentinelSequence && !captured->hasFormat(probeFormat)
-        && isForeground(window)) {
+        && isForeground(window) && !(cancelled && cancelled())) {
         result.text = captured->text();
         if (captured->hasHtml()) result.html = captured->html();
         if (captured->hasImage()) {
