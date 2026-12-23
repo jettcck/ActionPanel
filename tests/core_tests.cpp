@@ -1055,6 +1055,61 @@ private slots:
         QCOMPARE(match.eraseLength, rule.keyword.size());
         QVERIFY(match.consumesTriggerKey);
     }
+    void textCommandQuickOperationsMatchAndRoundTrip()
+    {
+        using Type = ap::QuickActionType;
+        const QVector<ap::QuickAction> actions{
+            {Type::InputText, "  {0:yyyy-MM-dd}  ", {}},
+            {Type::PasteText, "line 1\n{cliptext}", {}},
+            {Type::PasteHtml, "<b>example</b>", {}},
+            {Type::InputScript, "input:ok\ndelay:5\nhotkey:End", {}},
+            {Type::Operation, "quicker_show_search", "preset"},
+            {Type::RunOrOpen, "https://example.org", {}}
+        };
+        QCOMPARE(ap::textCommandOperationTypes().size(), actions.size());
+        ap::AutomationTriggerConfig config;
+        for (const auto& operation : actions) {
+            ap::TextCommandRule rule;
+            rule.id = rule.keyword = ap::quickActionTypeKey(operation.type);
+            rule.triggerKey = "Default";
+            rule.operation = operation;
+            QVERIFY2(ap::validateTextCommand(rule).isEmpty(), qPrintable(ap::validateTextCommand(rule)));
+            config.textCommands.append(rule);
+            rule.shortcut = "Ctrl+B";
+            QVERIFY(!ap::validateTextCommand(rule).isEmpty());
+        }
+        auto invalid = config.textCommands.first();
+        invalid.operation = {Type::InputScript, "keydown:Shift", {}};
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        invalid.operation = {Type::Operation, "unknown", {}};
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        invalid.operation = {Type::InheritGlobal, {}, {}};
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto file = directory.filePath("operations.aptext.json");
+        QString error;
+        QVERIFY2(ap::saveTextCommandPackage(file, config.textCommands, error), qPrintable(error));
+        QVector<ap::TextCommandRule> rules;
+        QVERIFY2(ap::loadTextCommandPackage(file, rules, error), qPrintable(error));
+        QCOMPARE(rules, config.textCommands);
+        auto malformed = ap::serializeAutomationConfig(config)["textCommands"].toArray().first().toObject();
+        malformed["operation"] = "pasteText";
+        QVERIFY(!ap::deserializeAutomationConfig({{"textCommands", QJsonArray{malformed}}}, config, error));
+        QCOMPARE(config.textCommands, rules);
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(config);
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+        for (const auto& rule : rules) {
+            ap::TextCommandMatch match;
+            for (const auto ch : rule.keyword) QVERIFY(!engine.feedTypedChar(ch, "editor.exe", match));
+            QVERIFY(engine.feedTypedChar('\t', "editor.exe", match));
+            QCOMPARE(match.rule.operation, rule.operation);
+            QCOMPARE(match.eraseLength, rule.keyword.size());
+            QVERIFY(match.consumesTriggerKey);
+        }
+        QCOMPARE(triggered.size(), 0);
+    }
     void textCommandImeOptionPreservesBackspaceAndSelectsEscape()
     {
         using ap::platform::TextErase;

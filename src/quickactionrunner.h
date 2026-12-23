@@ -17,6 +17,8 @@ public:
     ~QuickActionRunner() override;
     bool busy() const { return busy_; }
     bool start(const QuickAction& action, platform::Window target, QString& error);
+    bool startTextCommand(const QuickAction& action, platform::Window target, platform::Window focus,
+                          int eraseLength, bool imeBackspace, QString& error);
     void cancel();
     bool finishApplicationOperation(quint64 requestId, bool success, const QString& message);
 signals:
@@ -24,6 +26,9 @@ signals:
     void applicationOperationRequested(const ap::QuickAction& action, quint64 requestId);
     void hintRequested(const QString& message);
 private:
+    bool begin(const QuickAction& action, platform::Window target, platform::Window focus,
+               int eraseLength, bool imeBackspace, QString& error);
+    bool targetUnchanged() const;
     void execute();
     void captureSelection();
     void captureClipboardChange();
@@ -32,8 +37,10 @@ private:
     InputSequence input_;
     QuickAction action_;
     platform::Window target_ = 0;
+    platform::Window requiredFocus_ = 0;
     bool busy_ = false;
     bool capturing_ = false;
+    bool textExpanded_ = false;
     bool waitingForApplicationOperation_ = false;
     quint64 generation_ = 0;
     QString clipboardText_;

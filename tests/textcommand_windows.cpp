@@ -1,7 +1,9 @@
 // Run explicitly on an interactive Windows desktop. Only the child process owns the edit controls.
 #include "automationtriggers.h"
 #include "platform.h"
-#include <QCoreApplication>
+#include "quickactionrunner.h"
+#include <QApplication>
+#include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QThread>
@@ -64,6 +66,7 @@ bool waitUntil(Test test, int timeout = 2000)
     elapsed.start();
     while (!test()) {
         if (elapsed.elapsed() > timeout) return false;
+        QCoreApplication::processEvents();
         QThread::msleep(15);
     }
     return true;
@@ -119,10 +122,34 @@ bool checkEditor(QProcess& editor, HWND window, HWND first, HWND second)
     if (!send(0, {}, "End", {}) || !send(1, QStringLiteral("测"), {}, {}) ||
         !waitUntil([&] { return editText(first) == QStringLiteral("中字测"); })) return failure(__LINE__);
     std::puts("PASS shortcut, backspace and literal replacement");
+    ap::QuickActionRunner runner;
+    bool completed = false, success = false;
+    QObject::connect(&runner, &ap::QuickActionRunner::finished, [&](bool ok, const QString& message) {
+        success = ok;
+        completed = true;
+        error = message;
+    });
+    using Type = ap::QuickActionType;
+    auto start = [&](Type type, const QString& content, int erase) {
+        completed = false;
+        return runner.startTextCommand({type, content, {}}, target, focus, erase, true, error);
+    };
+    QTemporaryDir temp;
+    if (!temp.isValid() || start(Type::InputText, "FILE:" + temp.filePath("missing.txt"), 1)
+        || editText(first) != QStringLiteral("中字测")) return failure(__LINE__);
+    if (!start(Type::InputText, QStringLiteral("试{0:yyyy}"), 1)
+        || !waitUntil([&] { return completed; }) || !success
+        || !waitUntil([&] { return editText(first) == QStringLiteral("中字试") + QDate::currentDate().toString("yyyy"); }))
+        return failure(__LINE__);
+    std::puts("PASS missing file preserves abbreviation and dynamic text replaces it");
+    if (!start(Type::InputScript, QStringLiteral("input:好\ndelay:400\ninput:错"), 4)
+        || !waitUntil([&] { return editText(first) == QStringLiteral("中字试好"); })) return failure(__LINE__);
     PostMessageW(window, WM_APP, 0, 0);
+    if (!waitUntil([&] { return completed; }) || success) return failure(__LINE__);
+    std::puts("PASS delayed sequence cancelled on control change");
     if (!waitUntil([&] { return ap::platform::focusedControl(target) == quintptr(second); })) return failure(__LINE__);
     if (send(1, "x", {}, {}) || error.isEmpty() || editText(second) != "other"
-        || editText(first) != QStringLiteral("中字测")) return failure(__LINE__);
+        || editText(first) != QStringLiteral("中字试好")) return failure(__LINE__);
     std::puts("PASS stale focus rejected, both controls preserved");
     return true;
 }
@@ -130,7 +157,7 @@ bool checkEditor(QProcess& editor, HWND window, HWND first, HWND second)
 
 int main(int argc, char** argv)
 {
-    QCoreApplication app(argc, argv);
+    QApplication app(argc, argv);
     if (app.arguments().contains("--editor")) return runEditor();
     QProcess editor;
     editor.start(app.applicationFilePath(), {"--editor"});

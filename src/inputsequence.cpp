@@ -280,10 +280,20 @@ InputSequence::InputSequence(QObject* parent):QObject(parent)
 }
 InputSequence::~InputSequence(){timer_.stop();releaseHeldInputs();}
 
-bool InputSequence::start(QVector<InputCommand> commands,platform::Window target,QString& error)
+bool InputSequence::start(QVector<InputCommand> commands, platform::Window target, QString& error,
+                          platform::Window requiredFocus)
 {
     if(busy_){error=QStringLiteral("已有输入序列正在运行。");return false;}
-    if(!platform::restoreWindow(target)){error=QStringLiteral("未找到可恢复的目标窗口。");return false;}
+    if (requiredFocus) {
+        if (!platform::isForeground(target) || platform::focusedControl(target) != requiredFocus) {
+            error = QStringLiteral("目标输入框已变化，输入已停止。");
+            return false;
+        }
+    } else if (!platform::restoreWindow(target)) {
+        error = QStringLiteral("未找到可恢复的目标窗口。");
+        return false;
+    }
+    requiredFocus_ = requiredFocus;
     commands_=std::move(commands);index_=0;target_=target;busy_=true;preparing_=true;readyWait_.restart();timer_.start(80);error.clear();return true;
 }
 void InputSequence::cancel(){if(busy_)finish(false,QStringLiteral("输入已取消。"));}
@@ -301,7 +311,10 @@ void InputSequence::finish(bool success,const QString& message)
 void InputSequence::next()
 {
     if(!busy_)return;
-    if(!platform::isForeground(target_)){finish(false,QStringLiteral("目标窗口焦点已变化，输入已停止。"));return;}
+    if (!platform::isForeground(target_) || (requiredFocus_ && platform::focusedControl(target_) != requiredFocus_)) {
+        finish(false, QStringLiteral("目标窗口焦点已变化，输入已停止。"));
+        return;
+    }
     if(preparing_){
         if(!platform::modifiersReleased()){
             if(readyWait_.elapsed()>2000){finish(false,QStringLiteral("等待修饰键松开超时。"));return;}

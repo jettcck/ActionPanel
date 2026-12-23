@@ -42,7 +42,7 @@ namespace ap {
 namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
-                         CaseSensitive, Regex, FirstCapture, Description, Group, Shortcut, InputScript, ImeBackspace,
+                         CaseSensitive, Regex, FirstCapture, Description, Group, Shortcut, InputScript, QuickOperation, ImeBackspace,
                          TextCommandColumnCount };
 
 constexpr auto captureKeyItem = "__capture_key__";
@@ -291,11 +291,13 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
         QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组"),
         QStringLiteral("说明"),QStringLiteral("分组"),QStringLiteral("发送快捷键"),
-        QStringLiteral("键入内容（按键 B）"),QStringLiteral("输入法开启时退格")});
+        QStringLiteral("键入内容（按键 B）"),QStringLiteral("快速操作"),QStringLiteral("输入法开启时退格")});
     textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
     auto* textHeader = textCommandsTable_->horizontalHeader();
     textHeader->moveSection(textHeader->visualIndex(Description), 1);
     textHeader->moveSection(textHeader->visualIndex(Group), 2);
+    textHeader->moveSection(textHeader->visualIndex(QuickOperation), 3);
+    textHeader->resizeSection(QuickOperation, 190);
     textCommandsTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     textCommandsTable_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     auto* tcFilters = new QWidget;
@@ -897,6 +899,17 @@ void SettingsWindow::populateTextCommandRow(int row, const TextCommandRule& rule
     put(Group, rule.group);
     put(Shortcut, rule.shortcut);
     put(InputScript, rule.inputScript);
+    const auto& op = rule.operation;
+    auto* summary = new QTableWidgetItem;
+    summary->setFlags(summary->flags() & ~Qt::ItemIsEditable);
+    summary->setData(Qt::UserRole, QVariant::fromValue(op));
+    if (op.type != QuickActionType::None) {
+        const auto label = quickActionTypeLabel(op.type);
+        summary->setText(label.section(QStringLiteral("（"), 0, 0) + QStringLiteral(" · ")
+                         + quickActionLabel(op, {}));
+        summary->setToolTip(label + "\n" + op.content + "\n" + op.parameters);
+    } else summary->setToolTip(QStringLiteral("双击编辑操作类型"));
+    table->setItem(row, QuickOperation, summary);
     check(Enabled, rule.enabled);
     check(CaseSensitive, rule.caseSensitive);
     check(Regex, rule.regularExpression);
@@ -935,6 +948,7 @@ TextCommandRule SettingsWindow::textCommandAt(int row) const
     rule.imeBackspace = checked(ImeBackspace);
     rule.shortcut = item(Shortcut)->text().trimmed();
     rule.inputScript = item(InputScript)->text();
+    rule.operation = item(QuickOperation)->data(Qt::UserRole).value<QuickAction>();
     rule.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(row, TriggerKey))->currentData().toString();
     return rule;
 }
@@ -946,7 +960,7 @@ void SettingsWindow::editTextCommand(int row)
     QDialog dialog(this);
     dialog.setObjectName("settingsEditTextCommand");
     dialog.setWindowTitle(QStringLiteral("编辑文本指令"));
-    dialog.resize(560, 530);
+    dialog.resize(550, 510);
     auto* form = new QFormLayout(&dialog);
     const auto line = [&](const QString& label, const QString& value, const char* name) {
         auto* field = new QLineEdit(value);
@@ -979,6 +993,16 @@ void SettingsWindow::editTextCommand(int row)
     enableTextCommandKeyCapture(*trigger, QStringLiteral("Default"));
     selectTextCommandKey(*trigger, rule.triggerKey);
     form->addRow(QStringLiteral("触发键"), trigger);
+    auto* type = new QComboBox;
+    type->setObjectName("textCommandEditType");
+    type->addItem(QStringLiteral("- 无 -"), "none");
+    type->addItem(quickActionTypeLabel(QuickActionType::Keystroke), "keystroke");
+    type->addItem(quickActionTypeLabel(QuickActionType::SendKeys), "sendKeys");
+    for (const auto kind : textCommandOperationTypes()) type->addItem(quickActionTypeLabel(kind), quickActionTypeKey(kind));
+    type->addItem(QStringLiteral("运行 ActionPanel 动作"), "action");
+    type->addItem(QStringLiteral("替换文本（支持正则捕获组）"), "replacement");
+    type->addItem(QStringLiteral("替换文本并运行动作"), "combined");
+    form->addRow(QStringLiteral("操作类型"), type);
     auto* action = line(QStringLiteral("动作 ID"), rule.actionId, "textCommandEditAction");
     auto* params = line(QStringLiteral("动作参数"), rule.parameters, "textCommandEditParameters");
     auto* replacement = new QPlainTextEdit(rule.replacementText);
@@ -992,6 +1016,46 @@ void SettingsWindow::editTextCommand(int row)
     inputScript->setPlaceholderText(QStringLiteral("例如：^b，或 {HOME}+{END}"));
     inputScript->setMaximumHeight(74);
     form->addRow(QStringLiteral("键入内容（模拟按键 B）"), inputScript);
+    auto* operation = new QComboBox;
+    operation->setObjectName("textCommandEditOperation");
+    for (const auto& entry : quickOperations()) operation->addItem(entry.second, entry.first);
+    form->addRow(QStringLiteral("常用功能"), operation);
+    auto* opParams = line(QStringLiteral("功能参数"), rule.operation.parameters, "textCommandEditOperationParams");
+    auto* content = new QPlainTextEdit;
+    content->setObjectName("textCommandEditContent");
+    content->setMaximumHeight(110);
+    form->addRow(QStringLiteral("内容"), content);
+    QString selected = quickActionTypeKey(rule.operation.type);
+    if (rule.operation.type == QuickActionType::Operation)
+        operation->setCurrentIndex(operation->findData(rule.operation.content));
+    else content->setPlainText(rule.operation.content);
+    if (!rule.actionId.isEmpty()) selected = rule.replacementText.isEmpty() ? "action" : "combined";
+    else if (!rule.replacementText.isEmpty()) selected = "replacement";
+    else if (!rule.shortcut.isEmpty()) selected = "keystroke";
+    else if (!rule.inputScript.isEmpty()) selected = "sendKeys";
+    type->setCurrentIndex(type->findData(selected));
+    const auto refreshOperation = [=] {
+        const auto key = type->currentData().toString();
+        const auto op = operation->currentData().toString();
+        form->setRowVisible(action, key == "action" || key == "combined");
+        form->setRowVisible(params, key == "action" || key == "combined");
+        form->setRowVisible(replacement, key == "replacement" || key == "combined");
+        form->setRowVisible(shortcut, key == "keystroke");
+        form->setRowVisible(inputScript, key == "sendKeys");
+        form->setRowVisible(operation, key == "operation");
+        form->setRowVisible(opParams, key == "operation" && quickOperationSupportsParameters(op));
+        opParams->setPlaceholderText(op == "quicker_show_search" ? QStringLiteral("预置搜索词") : QStringLiteral("场景标识"));
+        const bool showContent = key == "inputText" || key == "pasteText" || key == "pasteHtml"
+            || key == "inputScript" || key == "runOrOpen";
+        form->setRowVisible(content, showContent);
+        if (key == "inputScript") content->setPlaceholderText(QStringLiteral("input:示例\ndelay:100\nhotkey:End"));
+        else if (key == "runOrOpen") content->setPlaceholderText(QStringLiteral("程序、文件、文件夹或网址"));
+        else if (key == "pasteHtml") content->setPlaceholderText(QStringLiteral("<strong>示例</strong>"));
+        else content->setPlaceholderText(QStringLiteral("可使用 FILE:文件路径、{cliptext}、{0:yyyy-MM-dd}"));
+    };
+    connect(type, &QComboBox::currentIndexChanged, &dialog, refreshOperation);
+    connect(operation, &QComboBox::currentIndexChanged, &dialog, refreshOperation);
+    refreshOperation();
     auto* status = new QLabel;
     status->setObjectName("textCommandEditStatus");
     status->setWordWrap(true);
@@ -1010,11 +1074,29 @@ void SettingsWindow::editTextCommand(int row)
         rule.group = group->text().trimmed();
         rule.processFilter = process->text().trimmed();
         rule.triggerKey = trigger->currentData().toString();
-        rule.actionId = action->text().trimmed();
-        rule.parameters = params->text();
-        rule.replacementText = replacement->toPlainText();
-        rule.shortcut = shortcut->text().trimmed();
-        rule.inputScript = inputScript->toPlainText();
+        const auto key = type->currentData().toString();
+        const bool run = key == "action" || key == "combined";
+        rule.actionId = run ? action->text().trimmed() : QString();
+        rule.parameters = run || key == selected ? params->text() : QString();
+        rule.replacementText = key == "replacement" || key == "combined" ? replacement->toPlainText() : QString();
+        rule.shortcut = key == "keystroke" ? shortcut->text().trimmed() : QString();
+        rule.inputScript = key == "sendKeys" ? inputScript->toPlainText() : QString();
+        rule.operation = {};
+        for (const auto kind : textCommandOperationTypes()) {
+            if (key != quickActionTypeKey(kind)) continue;
+            rule.operation.type = kind;
+            if (kind == QuickActionType::Operation) {
+                rule.operation.content = operation->currentData().toString();
+                if (quickOperationSupportsParameters(rule.operation.content))
+                    rule.operation.parameters = opParams->text();
+            } else rule.operation.content = content->toPlainText();
+        }
+        if ((run && rule.actionId.isEmpty()) || (key == "keystroke" && rule.shortcut.isEmpty())
+            || (key == "sendKeys" && rule.inputScript.isEmpty())
+            || ((key == "replacement" || key == "combined") && rule.replacementText.isEmpty())) {
+            status->setText(QStringLiteral("请填写所选操作的内容。"));
+            return;
+        }
         const auto error = validateTextCommand(rule);
         if (!error.isEmpty()) { status->setText(error); return; }
         dialog.accept();
@@ -1088,9 +1170,13 @@ void SettingsWindow::filterTextCommands()
             return item ? item->text() : QString();
         };
         bool matches = query.isEmpty();
-        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters, Shortcut, InputScript}) {
+        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters, Shortcut, InputScript, QuickOperation}) {
             if (matches) break;
             matches = field(column).contains(query, Qt::CaseInsensitive);
+            if (!matches && column == QuickOperation) {
+                if (auto* item = textCommandsTable_->item(row, QuickOperation))
+                    matches = item->toolTip().contains(query, Qt::CaseInsensitive);
+            }
         }
         const bool shown = matches && (groupIndex <= 0 || field(Group).trimmed() == group);
         textCommandsTable_->setRowHidden(row, !shown);
@@ -1166,12 +1252,17 @@ void SettingsWindow::importTextCommandSelection()
         const bool missing = !rule.actionId.isEmpty() && !actionTitles_.contains(rule.actionId);
         QString label = rule.keyword;
         if (!rule.description.isEmpty()) label += QStringLiteral(" · ") + rule.description;
+        if (rule.operation.type != QuickActionType::None)
+            label += QStringLiteral(" · ") + quickActionTypeLabel(rule.operation.type) + QStringLiteral(" · ")
+                + quickActionLabel(rule.operation, {});
         if (conflict) label += QStringLiteral("（与本地规则冲突）");
         if (missing) {
             label += QStringLiteral("（动作不存在，将停用）");
             rule.enabled = false;
         }
         auto* item = new QListWidgetItem(label, list);
+        if (rule.operation.type != QuickActionType::None)
+            item->setToolTip(rule.operation.content + "\n" + rule.operation.parameters);
         item->setFlags(conflict ? item->flags() & ~Qt::ItemIsEnabled : item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(conflict ? Qt::Unchecked : Qt::Checked);
     }

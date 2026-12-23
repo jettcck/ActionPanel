@@ -1,5 +1,6 @@
 #pragma once
 
+#include "quickaction.h"
 #include <QDateTime>
 #include <QFileSystemWatcher>
 #include <QHash>
@@ -32,6 +33,7 @@ struct TextCommandRule {
     bool imeBackspace = true;   // false = Esc while the target IME is open
     QString shortcut;          // optional shortcut instead of text or an action
     QString inputScript;       // optional simulated keystroke-B input
+    QuickAction operation;    // Additional quick actions, legacy fields retain their original behavior.
     bool operator==(const TextCommandRule&) const = default;
 };
 
@@ -79,6 +81,7 @@ struct AutomationTriggerConfig {
 
 QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config);
 bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig& config, QString& error);
+const QVector<QuickActionType>& textCommandOperationTypes();
 QString validateTextCommand(const TextCommandRule& rule);
 QString normalizeTextCommandTriggerKey(const QString& key);
 QString textCommandVirtualKeyName(unsigned int virtualKey);

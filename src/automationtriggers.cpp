@@ -131,9 +131,27 @@ QString normalizeTextCommandTriggerKey(const QString& key)
     return names.value(trimmed.toUpper());
 }
 
+const QVector<QuickActionType>& textCommandOperationTypes()
+{
+    static const QVector<QuickActionType> types{
+        QuickActionType::InputText, QuickActionType::PasteText, QuickActionType::PasteHtml,
+        QuickActionType::InputScript, QuickActionType::Operation, QuickActionType::RunOrOpen};
+    return types;
+}
+
 QString validateTextCommand(const TextCommandRule& rule)
 {
     if (rule.keyword.isEmpty()) return QStringLiteral("请填写缩写或正则表达式。");
+    if (rule.operation.type != QuickActionType::None) {
+        if (!textCommandOperationTypes().contains(rule.operation.type))
+            return QStringLiteral("该快速操作不适用于文本指令。");
+        if (!rule.actionId.isEmpty() || !rule.replacementText.isEmpty()
+            || !rule.shortcut.isEmpty() || !rule.inputScript.isEmpty())
+            return QStringLiteral("快速操作不能与其他文本指令操作混填。");
+        if (rule.operation.content.isEmpty()) return QStringLiteral("请填写操作内容。");
+        const auto error = validateQuickAction(rule.operation, {});
+        if (!error.isEmpty()) return error;
+    }
     if ((!rule.shortcut.isEmpty() || !rule.inputScript.isEmpty()) &&
         (!rule.actionId.isEmpty() || !rule.replacementText.isEmpty() ||
          (!rule.shortcut.isEmpty() && !rule.inputScript.isEmpty())))
@@ -165,7 +183,7 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
 {
     QJsonArray tcArr, ehArr, atArr;
     for (const auto& r : config.textCommands) {
-        tcArr.append(QJsonObject{
+        QJsonObject entry{
             {"id", r.id}, {"keyword", r.keyword}, {"actionId", r.actionId},
             {"replacementText", r.replacementText}, {"parameters", r.parameters},
             {"processFilter", r.processFilter}, {"triggerKey", r.triggerKey},
@@ -173,7 +191,10 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
             {"regularExpression", r.regularExpression},
             {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter},
             {"description", r.description}, {"group", r.group}, {"imeBackspace", r.imeBackspace},
-            {"shortcut", r.shortcut}, {"inputScript", r.inputScript}});
+            {"shortcut", r.shortcut}, {"inputScript", r.inputScript}};
+        if (r.operation.type != QuickActionType::None)
+            entry.insert("operation", serializeQuickAction(r.operation));
+        tcArr.append(entry);
     }
     for (const auto& r : config.extendedHotkeys) {
         ehArr.append(QJsonObject{
@@ -231,7 +252,14 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
             return false;
         }
         r.inputScript = o.value("inputScript").toString();
-        if (!r.shortcut.isEmpty() || !r.inputScript.isEmpty()) {
+        if (o.contains("operation")) {
+            if (!deserializeQuickAction(o.value("operation"), {}, r.operation, error)) return false;
+            if (!textCommandOperationTypes().contains(r.operation.type)) {
+                error = QStringLiteral("文本指令快速操作类型无效。");
+                return false;
+            }
+        }
+        if (!r.shortcut.isEmpty() || !r.inputScript.isEmpty() || r.operation.type != QuickActionType::None) {
             error = validateTextCommand(r);
             if (!error.isEmpty()) return false;
         }
@@ -583,7 +611,8 @@ bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigge
             const auto& rule = config_.textCommands.at(i);
             if (!rule.enabled || rule.keyword.isEmpty()
                 || (rule.actionId.isEmpty() && rule.replacementText.isEmpty()
-                    && rule.shortcut.isEmpty() && rule.inputScript.isEmpty())) continue;
+                    && rule.shortcut.isEmpty() && rule.inputScript.isEmpty()
+                    && rule.operation.type == QuickActionType::None)) continue;
             const QString key = rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
                 ? config_.textCommandDefaultKey : rule.triggerKey;
             if (delimited ? key.compare(trigger, Qt::CaseInsensitive) != 0 : !key.isEmpty()) continue;

@@ -3182,6 +3182,74 @@ private slots:
         QCOMPARE(settings.pendingAutomationConfig().textCommands, QVector<ap::TextCommandRule>{changed.textCommands[0]});
         QCOMPARE(saves.size(), 0);
     }
+    void settingsTextCommandOperationPickerPreservesRulesAndDrafts()
+    {
+        ap::SettingsWindow settings;
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id = "test-operation";
+        rule.keyword = "address";
+        rule.shortcut = "Ctrl+B";
+        config.textCommands = {rule};
+        settings.setAutomationConfig(config);
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        auto* search = settings.findChild<QLineEdit*>("settingsTextCommandSearch");
+        auto* save = settings.findChild<QPushButton*>("settingsSaveAutomation");
+        QVERIFY(table && search && save);
+        QSignalSpy saves(&settings, &ap::SettingsWindow::automationConfigChanged);
+        auto edit = [&](const QString& initial, const QString& typeKey, const QString& value, bool accept) {
+            bool ran = false;
+            QTimer::singleShot(0, &settings, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* type = dialog->findChild<QComboBox*>("textCommandEditType");
+                auto* op = dialog->findChild<QComboBox*>("textCommandEditOperation");
+                auto* params = dialog->findChild<QLineEdit*>("textCommandEditOperationParams");
+                auto* content = dialog->findChild<QPlainTextEdit*>("textCommandEditContent");
+                auto* shortcut = dialog->findChild<QLineEdit*>("textCommandEditShortcut");
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                if (!type || !op || !params || !content || !shortcut || !buttons
+                    || type->currentData() != initial || type->findData(typeKey) < 0) {
+                    dialog->reject();
+                    return;
+                }
+                type->setCurrentIndex(type->findData(typeKey));
+                if (typeKey == "operation") {
+                    op->setCurrentIndex(op->findData("quicker_show_search"));
+                    params->setText(value);
+                    ran = op->isVisible() && params->isVisible() && !content->isVisible();
+                } else {
+                    content->setPlainText(value);
+                    ran = content->isVisible() && !op->isVisible() && !shortcut->isVisible();
+                }
+                buttons->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                if (dialog->isVisible()) { ran = false; dialog->reject(); }
+            });
+            QVERIFY(QMetaObject::invokeMethod(table, "cellDoubleClicked", Q_ARG(int, 0), Q_ARG(int, 0)));
+            QVERIFY(ran);
+        };
+        edit("keystroke", "pasteText", "test", false);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+        edit("keystroke", "pasteHtml", "<strong>line</strong>\nnext", true);
+        const auto html = settings.pendingAutomationConfig().textCommands.first();
+        QVERIFY(html.shortcut.isEmpty());
+        QCOMPARE(html.operation.type, ap::QuickActionType::PasteHtml);
+        QCOMPARE(html.operation.content, QStringLiteral("<strong>line</strong>\nnext"));
+        search->setText("next");
+        QVERIFY(!table->isRowHidden(0));
+        search->clear();
+        edit("pasteHtml", "operation", "preset", true);
+        const auto draft = settings.pendingAutomationConfig();
+        const auto& op = draft.textCommands.first().operation;
+        QCOMPARE(op.type, ap::QuickActionType::Operation);
+        QCOMPARE(op.content, QStringLiteral("quicker_show_search"));
+        QCOMPARE(op.parameters, QStringLiteral("preset"));
+        QCOMPARE(saves.size(), 0);
+        save->click();
+        QCOMPARE(saves.size(), 1);
+        settings.setAutomationConfig(draft);
+        QCOMPARE(settings.pendingAutomationConfig(), draft);
+    }
     void settingsTextCommandFiltersAndMovesSelectedGroups()
     {
         ap::AutomationTriggerConfig config;

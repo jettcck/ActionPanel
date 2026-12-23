@@ -1466,11 +1466,21 @@ bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr tar
     TextCommandMatch match;
     if (!automation_.feedTextCommandKey(ch, key, textCommandProcess_, match, false)) return false;
     if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return false;
+    if (match.rule.operation.type != QuickActionType::None && busy()) return false;
     if (match.replacementText.size() > 32768) return false;
     QMetaObject::invokeMethod(this, [this, target, focus, generation, match] {
         if (quitting_ || trigger_.isPaused() || generation != textCommandGeneration_) return;
         if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return;
         QString error;
+        if (match.rule.operation.type != QuickActionType::None) {
+            if (busy()) return;
+            target_ = target;
+            if (quickRunner_.startTextCommand(match.rule.operation, target, focus, match.eraseLength,
+                                              match.rule.imeBackspace, error))
+                setBusy(true);
+            else status(error);
+            return;
+        }
         if (!platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText,
                                         match.rule.imeBackspace, match.rule.shortcut,
                                         match.rule.inputScript, error)) {

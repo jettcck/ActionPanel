@@ -30,7 +30,8 @@ public:
     explicit InputSequence(QObject* parent = nullptr);
     ~InputSequence() override;
     bool busy() const { return busy_; }
-    bool start(QVector<InputCommand> commands, platform::Window target, QString& error);
+    bool start(QVector<InputCommand> commands, platform::Window target, QString& error,
+               platform::Window requiredFocus = 0);
     void cancel();
 signals:
     void finished(bool success, const QString& message);
@@ -42,6 +43,7 @@ private:
     QVector<InputCommand> commands_;
     qsizetype index_ = 0;
     platform::Window target_ = 0;
+    platform::Window requiredFocus_ = 0;
     QTimer timer_;
     QElapsedTimer readyWait_;
     QSet<int> heldKeys_;

@@ -1,4 +1,5 @@
 #include "quickactionrunner.h"
+#include "automationtriggers.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -340,11 +341,37 @@ QuickActionRunner::~QuickActionRunner()
 
 bool QuickActionRunner::start(const QuickAction& action,platform::Window target,QString& error)
 {
+    return begin(action, target, 0, 0, true, error);
+}
+
+bool QuickActionRunner::startTextCommand(const QuickAction& action, platform::Window target,
+                                          platform::Window focus, int eraseLength, bool imeBackspace,
+                                          QString& error)
+{
+    if (!focus || !textCommandOperationTypes().contains(action.type) || action.content.isEmpty()) {
+        error = QStringLiteral("文本指令缺少焦点或有效操作。");
+        return false;
+    }
+    return begin(action, target, focus, eraseLength, imeBackspace, error);
+}
+
+bool QuickActionRunner::targetUnchanged() const
+{
+    return !requiredFocus_ || (platform::isForeground(target_)
+        && platform::focusedControl(target_) == requiredFocus_);
+}
+
+bool QuickActionRunner::begin(const QuickAction& action, platform::Window target, platform::Window focus,
+                              int eraseLength, bool imeBackspace, QString& error)
+{
     if(busy_){error=QStringLiteral("已有快速操作正在运行。");return false;}
     if(action.type==QuickActionType::Action){error=QStringLiteral("动作链接需要通过动作执行器运行。");return false;}
     error=validateQuickAction(action,{});
     if(!error.isEmpty())return false;
+    requiredFocus_ = focus;
+    textExpanded_ = false;
     action_=action;target_=target;selection_.clear();capturedContent_=false;clipboardText_=QApplication::clipboard()->text();
+    if (!targetUnchanged()) { error = QStringLiteral("目标输入框已改变。"); return false; }
     const bool textAction=action.type==QuickActionType::SendKeys||action.type==QuickActionType::InputScript
         ||action.type==QuickActionType::InputText||action.type==QuickActionType::PasteText||action.type==QuickActionType::PasteHtml;
     if(textAction&&!readQuickText(action.content,action_.content,error))return false;
@@ -352,6 +379,24 @@ bool QuickActionRunner::start(const QuickAction& action,platform::Window target,
         ||(action.type==QuickActionType::Operation&&(action.content=="run_selected_text"||action.content=="search_selected_text"
         ||action.content=="operation_copy_or_paste"||action.content=="operation_copy_or_paste_no_hint"
         ||action.content=="operation_copy_and_show_contextmenu"));
+    if (focus) {
+        // Resolve failures before removing an abbreviation from the user's editor.
+        if (textAction && !selectionRequired) {
+            QString expanded;
+            if (!expandQuickText(action_.content, clipboardText_, {}, QDateTime::currentDateTime(), expanded, error))
+                return false;
+            if (expanded.isEmpty()) { error = QStringLiteral("展开后的操作内容为空。"); return false; }
+            if (action.type == QuickActionType::InputScript) {
+                QVector<InputCommand> commands;
+                if (!compileInputScript(expanded, commands, error)) return false;
+                if (commands.isEmpty()) { error = QStringLiteral("请填写有效的输入步骤。"); return false; }
+            }
+            action_.content = expanded;
+            textExpanded_ = true;
+        }
+        if (!platform::replaceTypedText(target, focus, eraseLength, {}, imeBackspace, {}, {}, error))
+            return false;
+    }
     busy_=true;
     const auto generation=++generation_;
     if(selectionRequired){
@@ -360,7 +405,7 @@ bool QuickActionRunner::start(const QuickAction& action,platform::Window target,
             for(const auto& format:current->formats())savedClipboard_->setData(format,current->data(format));
         clipboardSequence_=GetClipboardSequenceNumber();capturedSequence_=0;capturing_=true;
         QVector<InputCommand> copy;
-        if(!compileKeystroke("Ctrl+C",copy,error)||!input_.start(copy,target_,error)){
+        if(!compileKeystroke("Ctrl+C",copy,error)||!input_.start(copy,target_,error,requiredFocus_)){
             busy_=false;capturing_=false;savedClipboard_.reset();return false;
         }
     }else QTimer::singleShot(0,this,[this,generation]{if(busy_&&generation_==generation)execute();});
@@ -379,7 +424,7 @@ void QuickActionRunner::captureSelection()
 {
     if(!busy_||!capturing_)return;
     captureClipboardChange();
-    if(!platform::isForeground(target_)){restoreClipboard();finish(false,QStringLiteral("获取选中内容时目标窗口焦点已变化。"));return;}
+    if(!platform::isForeground(target_) || !targetUnchanged()){restoreClipboard();finish(false,QStringLiteral("获取选中内容时目标窗口焦点已变化。"));return;}
     if(!capturedSequence_&&selectionWait_.elapsed()<300){selectionTimer_.start(15);return;}
     capturing_=false;
     const bool keepCopy=action_.type==QuickActionType::Operation
@@ -431,8 +476,9 @@ void QuickActionRunner::finish(bool success,const QString& message)
 void QuickActionRunner::execute()
 {
     if(!busy_)return;
+    if (!targetUnchanged()) { finish(false, QStringLiteral("目标输入框已改变，操作已取消。")); return; }
     auto action=action_;QString error;
-    if(action.type!=QuickActionType::Operation&&action.type!=QuickActionType::RunOrOpen
+    if(!textExpanded_ && action.type!=QuickActionType::Operation&&action.type!=QuickActionType::RunOrOpen
        &&!expandQuickText(action.content,clipboardText_,selection_,QDateTime::currentDateTime(),action.content,error)){
         finish(false,error);return;
     }
@@ -495,6 +541,6 @@ void QuickActionRunner::execute()
         break;
     }
     }
-    if(!error.isEmpty()||!input_.start(commands,target_,error)){finish(false,error);return;}
+    if(!error.isEmpty()||!input_.start(commands,target_,error,requiredFocus_)){finish(false,error);return;}
 }
 }
