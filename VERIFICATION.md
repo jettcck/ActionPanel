@@ -1151,3 +1151,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ZIP SHA-256 为 95624a98bc22def0f2ae63cf4c0e466d450e19345b4e82171dfe32e0067b6de9。
 - EXE SHA-256 为 5a1fb823b936a777cddacb64b4e3e7e130ce89d70444ece0a2b81c0fb0624611。
 - Computer Use 重新枚举仍无 Quicker 窗口，显式路径启动报 Windows failed to launch app (ShellExecuteW returned 2)，再次枚举仍为空。文件存在且有运行进程。未完成原版复制窗口像素、默认主机、快捷键/状态/重复引用及依赖复制语义验收，详见 reference/action-page-copy.md。完整 1:1 继续进行。
+
+## v1.10.0 remote release verification
+
+- 发布提交 2054ff3，标签 v1.10.0 已推送，Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.10.0。
+- 远端 ZIP 大小 14,802,950 字节，下载 SHA-256 为 95624a98bc22def0f2ae63cf4c0e466d450e19345b4e82171dfe32e0067b6de9，与本地一致。
+- SHA256SUMS.txt 大小 181 字节，下载 SHA-256 为 26c1d442d4b9cc68b9fc68da71e10b1d047e7df4fdbd1e6f84b8878e48ec0bb8，与本地一致。两个附件均已下载核验，见 artifacts/v1.10.0-remote-verification.json。
+- 发行说明披露复制策略的原版未验证项及此前选区复制的偶发输入问题，完整目标 active。
