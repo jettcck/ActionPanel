@@ -27,6 +27,7 @@
 #include <QPlainTextEdit>
 #include <QPixmap>
 #include <QProgressDialog>
+#include <QProcess>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -713,6 +714,23 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&selectionAssist_, &SelectionAssistPopup::openTargetRequested, this, [this](const QString& t) {
         QString err;
         if (!platform::openTarget(t, err)) status(err);
+    });
+    connect(&selectionAssist_, &SelectionAssistPopup::revealRequested, this, [this](const QString& t) {
+        QString path = t.trimmed();
+        const QUrl url(path, QUrl::StrictMode);
+        if (url.scheme().compare(QStringLiteral("file"), Qt::CaseInsensitive) == 0)
+            path = url.toLocalFile();
+        const QFileInfo info(path);
+        if (!info.exists()) {
+            status(QStringLiteral("文件不存在，无法定位：%1").arg(path));
+            return;
+        }
+        const auto nativePath = QDir::toNativeSeparators(info.absoluteFilePath());
+        const QStringList arguments = info.isDir()
+            ? QStringList{nativePath}
+            : QStringList{QStringLiteral("/select,%1").arg(nativePath)};
+        if (!QProcess::startDetached(QStringLiteral("explorer.exe"), arguments))
+            status(QStringLiteral("无法打开文件所在位置。"));
     });
     connect(&selectionAssist_, &SelectionAssistPopup::runPanelRequested, this, &Controller::showPalette);
     const auto clipboard = QApplication::clipboard();

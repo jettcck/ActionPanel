@@ -1,8 +1,9 @@
-# v0.89.0 左键选区辅助捕获及发行包验证（2026-12-23）
+# v0.90.0 左键选区内容识别及发行包验证（2026-12-23）
 
-- `scripts/build.ps1 -Package` 通过，最终 CTest **7/7 通过**，耗时 **60.87 秒**。真实桌面选区与不同应用剪贴板行为尚未实测。
-- 部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.89.0`。发行 ZIP 共 **37** 个文件，大小 **14,686,978** 字节，SHA-256 为 `8ab03869f7700216e26dcc78d1c6b01a29ed59e9ee80b740fb053d47bff79f46`。`ActionPanel.exe` SHA-256 为 `0525453d593336c914b6228f1d9f65ce50daaf2600cff7fd6bc2cd93933aee10`。
-- `windeployqt` 报告翻译路径警告，应用启动及版本查询正常。GitHub Release 发布状态待核对。
+- `SelectionContentKind` 将选区识别为 URL、邮箱、文件路径或普通文本。浮动菜单按类型显示复制、打开、定位、邮件、搜索、翻译和面板入口，文件路径的定位通过 `explorer.exe /select`，邮箱通过 `mailto:` 打开。
+- `CoreTests::selectionAssistClassifiesContentAndActions` 覆盖四类输入和动作集合。`UiTests::selectionAssistPopupShowsContextActions` 覆盖四类窗口状态。串行执行 `scripts/build.ps1 -Package` 后完整 CTest **7/7 通过**，总测试时间 **60.40 秒**。
+- 部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.90.0`。发行 ZIP 共 **37** 个文件，大小 **14,695,668** 字节，SHA-256 为 `2a70f2ef0accfbfb0fb2894e4bb91afd7c627bb7940008bbf811ba5b07a2096a`。`ActionPanel.exe` SHA-256 为 `dca560e4fe3fcffdbd04d83b6aa3cebdac56ce2461b94e2c8a3ab4da6a111fbd`。
+- `windeployqt` 报告既有翻译路径警告，部署版启动及版本查询正常。真实桌面选区、文件定位、邮件客户端、输入法及原版同 DPI 菜单仍待实测，GitHub Release 发布状态待核对。
 
 # v0.88.0 Windows 系统事件自动触发及发行包验证（2026-12-23）
 

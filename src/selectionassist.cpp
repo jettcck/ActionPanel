@@ -14,6 +14,75 @@
 #include <QUrlQuery>
 
 namespace ap {
+namespace {
+
+bool isHttpUrl(const QString& text)
+{
+    if (text.contains(QRegularExpression(QStringLiteral("\\s")))) return false;
+    const QUrl url(text, QUrl::StrictMode);
+    return url.isValid() && !url.host().isEmpty()
+        && (url.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0
+            || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0
+            || url.scheme().compare(QStringLiteral("ftp"), Qt::CaseInsensitive) == 0);
+}
+
+bool isEmailAddress(const QString& text)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern.match(text).hasMatch();
+}
+
+bool looksLikeFilePath(const QString& text)
+{
+    if (text.contains(QRegularExpression(QStringLiteral("[\\r\\n]")))) return false;
+    const QUrl url(text, QUrl::StrictMode);
+    if (url.scheme().compare(QStringLiteral("file"), Qt::CaseInsensitive) == 0)
+        return !url.path().isEmpty();
+    return QRegularExpression(QStringLiteral(R"(^[A-Za-z]:[\\/]|^\\\\|^/)")).match(text).hasMatch();
+}
+
+} // namespace
+
+SelectionContentKind classifySelectionContent(const QString& text)
+{
+    const auto value = text.trimmed();
+    if (isHttpUrl(value)) return SelectionContentKind::Url;
+    if (isEmailAddress(value)) return SelectionContentKind::Email;
+    if (looksLikeFilePath(value)) return SelectionContentKind::FilePath;
+    return SelectionContentKind::Text;
+}
+
+QString selectionContentKindKey(SelectionContentKind kind)
+{
+    switch (kind) {
+    case SelectionContentKind::Url: return QStringLiteral("url");
+    case SelectionContentKind::Email: return QStringLiteral("email");
+    case SelectionContentKind::FilePath: return QStringLiteral("file");
+    case SelectionContentKind::Text: return QStringLiteral("text");
+    }
+    return QStringLiteral("text");
+}
+
+QStringList selectionAssistActionIds(SelectionContentKind kind)
+{
+    switch (kind) {
+    case SelectionContentKind::Url:
+        return {QStringLiteral("selCopy"), QStringLiteral("selOpen"), QStringLiteral("selSearch"),
+                QStringLiteral("selTranslate"), QStringLiteral("selPanel")};
+    case SelectionContentKind::Email:
+        return {QStringLiteral("selCopy"), QStringLiteral("selEmail"), QStringLiteral("selSearch"),
+                QStringLiteral("selPanel")};
+    case SelectionContentKind::FilePath:
+        return {QStringLiteral("selCopy"), QStringLiteral("selOpen"), QStringLiteral("selReveal"),
+                QStringLiteral("selPanel")};
+    case SelectionContentKind::Text:
+        return {QStringLiteral("selCopy"), QStringLiteral("selSearch"), QStringLiteral("selTranslate"),
+                QStringLiteral("selPanel")};
+    }
+    return {QStringLiteral("selCopy"), QStringLiteral("selPanel")};
+}
 
 SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus)
@@ -38,6 +107,7 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
         auto* btn = new QPushButton(label, container);
         btn->setObjectName(obj);
         btn->setFocusPolicy(Qt::NoFocus);
+        buttons_.insert(obj, btn);
         connect(btn, &QPushButton::clicked, this, [this, slot] {
             const QString t = text_;
             hide();
@@ -71,6 +141,13 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
     addBtn(QStringLiteral("selOpen"), QStringLiteral("⚡ 打开"), [this](const QString& t) {
         emit openTargetRequested(t);
     });
+    addBtn(QStringLiteral("selReveal"), QStringLiteral("📁 定位"), [this](const QString& t) {
+        emit revealRequested(t);
+    });
+    addBtn(QStringLiteral("selEmail"), QStringLiteral("✉ 邮件"), [this](const QString& t) {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("mailto:") + t));
+        emit emailRequested(t);
+    });
     addBtn(QStringLiteral("selPanel"), QStringLiteral("✦ 面板"), [this](const QString&) {
         emit runPanelRequested();
     });
@@ -86,6 +163,11 @@ void SelectionAssistPopup::showForSelection(const QString& text, const QPoint& g
         hide();
         return;
     }
+    kind_ = classifySelectionContent(text_);
+    const auto visible = selectionAssistActionIds(kind_);
+    for (auto it = buttons_.cbegin(); it != buttons_.cend(); ++it)
+        it.value()->setVisible(visible.contains(it.key()));
+    setProperty("selectionKind", selectionContentKindKey(kind_));
     adjustSize();
     QPoint pos = globalPos + QPoint(12, -height() - 10);
     if (auto* screen = QGuiApplication::screenAt(globalPos)) {

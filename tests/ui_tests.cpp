@@ -19,6 +19,7 @@
 #include "actionclipboard.h"
 #include "floatingwindow.h"
 #include "guidecontent.h"
+#include "selectionassist.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QFontComboBox>
@@ -162,6 +163,30 @@ class UiTests : public QObject {
         return invoked&&!timedOut;
     }
 private slots:
+    void selectionAssistPopupShowsContextActions()
+    {
+        ap::SelectionAssistPopup popup;
+        const auto check = [&](const QString& value, const QString& kind, const QStringList& visible,
+                               const QStringList& hidden) {
+            popup.showForSelection(value, QPoint(120, 120));
+            QCoreApplication::processEvents();
+            QCOMPARE(popup.property("selectionKind").toString(), kind);
+            for (const auto& id : visible)
+                QVERIFY2(popup.findChild<QPushButton*>(id)->isVisible(), qPrintable(id));
+            for (const auto& id : hidden)
+                QVERIFY2(!popup.findChild<QPushButton*>(id)->isVisible(), qPrintable(id));
+            popup.hide();
+        };
+        check(QStringLiteral("plain text"), QStringLiteral("text"),
+              {"selCopy", "selSearch", "selTranslate", "selPanel"}, {"selOpen", "selReveal", "selEmail"});
+        check(QStringLiteral("https://example.com"), QStringLiteral("url"),
+              {"selCopy", "selOpen", "selSearch", "selTranslate", "selPanel"}, {"selReveal", "selEmail"});
+        check(QStringLiteral("person@example.com"), QStringLiteral("email"),
+              {"selCopy", "selEmail", "selSearch", "selPanel"}, {"selOpen", "selTranslate", "selReveal"});
+        check(QStringLiteral("C:/Work/report.txt"), QStringLiteral("file"),
+              {"selCopy", "selOpen", "selReveal", "selPanel"}, {"selSearch", "selTranslate", "selEmail"});
+    }
+
     void circleQuickOperationsReachControllerAndShareExecutionCancellation()
     {
         QTemporaryDir directory;QVERIFY(directory.isValid());

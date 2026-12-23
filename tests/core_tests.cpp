@@ -18,6 +18,7 @@
 #include "supersearch.h"
 #include "uiamodules.h"
 #include "uipicker.h"
+#include "selectionassist.h"
 #include <QImage>
 #include <QMimeData>
 #include <QTcpServer>
@@ -42,6 +43,19 @@
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void selectionAssistClassifiesContentAndActions()
+    {
+        QCOMPARE(ap::classifySelectionContent(QStringLiteral("https://example.com/a?q=1")), ap::SelectionContentKind::Url);
+        QCOMPARE(ap::classifySelectionContent(QStringLiteral("person@example.com")), ap::SelectionContentKind::Email);
+        QCOMPARE(ap::classifySelectionContent(QStringLiteral("C:/Work/report.txt")), ap::SelectionContentKind::FilePath);
+        QCOMPARE(ap::classifySelectionContent(QStringLiteral("普通文本")), ap::SelectionContentKind::Text);
+        QCOMPARE(ap::selectionContentKindKey(ap::SelectionContentKind::Url), QStringLiteral("url"));
+        QCOMPARE(ap::selectionAssistActionIds(ap::SelectionContentKind::Email),
+                 QStringList({QStringLiteral("selCopy"), QStringLiteral("selEmail"), QStringLiteral("selSearch"), QStringLiteral("selPanel")}));
+        QVERIFY(!ap::selectionAssistActionIds(ap::SelectionContentKind::Text).contains(QStringLiteral("selOpen")));
+        QVERIFY(ap::selectionAssistActionIds(ap::SelectionContentKind::FilePath).contains(QStringLiteral("selReveal")));
+    }
+
     void quickCaptureSettingsRoundTripAndValidation()
     {
         auto document=ap::starterDocument();
