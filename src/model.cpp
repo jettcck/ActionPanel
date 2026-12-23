@@ -480,6 +480,14 @@ const Page* findPage(const Document& doc, const QString& id)
     for (const auto& page : doc.pages) if (page.id == id) return &page;
     return nullptr;
 }
+QStringList availablePageIds(const Document& doc,const Profile& profile,const QString& hostName)
+{
+    QStringList result;
+    const auto currentHost=hostName.trimmed();
+    for(const auto& id:profile.pageIds)if(const auto* page=findPage(doc,id))
+        if(page->hostName.trimmed().isEmpty()||(!currentHost.isEmpty()&&page->hostName.compare(currentHost,Qt::CaseInsensitive)==0))result.append(id);
+    return result;
+}
 Profile* findProfile(Document& doc, const QString& id)
 {
     for (auto& profile : doc.profiles) if (profile.id == id) return &profile;
@@ -490,10 +498,11 @@ const Profile* findProfile(const Document& doc, const QString& id)
     for (const auto& profile : doc.profiles) if (profile.id == id) return &profile;
     return nullptr;
 }
-QString profileForContext(const Document& doc, const QString& process, const QString& surface, const QString& browserUrl)
+QString profileForContext(const Document& doc,const QString& process,const QString& surface,const QString& browserUrl,const QString& hostName)
 {
+    const auto usable=[&hostName,&doc](const Profile& profile){return !availablePageIds(doc,profile,hostName).isEmpty();};
     if ((surface == "desktop" || surface == "taskbar")) {
-        if (const auto* profile = findProfile(doc, surface); profile && !profile->pageIds.isEmpty()) return surface;
+        if (const auto* profile = findProfile(doc, surface); profile && usable(*profile)) return surface;
         return QStringLiteral("generic");
     }
     auto name = QFileInfo(process).fileName();
@@ -503,7 +512,7 @@ QString profileForContext(const Document& doc, const QString& process, const QSt
     if (!urlTrimmed.isEmpty()) {
         for (const auto& profile : doc.profiles) {
             if (profile.id == "global" || profile.id == "generic" || profile.id == "desktop" || profile.id == "taskbar"
-                || profile.pageIds.isEmpty() || profile.urlPattern.trimmed().isEmpty())
+                || !usable(profile) || profile.urlPattern.trimmed().isEmpty())
                 continue;
             bool procOk = profile.processes.trimmed().isEmpty();
             if (!procOk && !name.isEmpty()) {
@@ -524,7 +533,7 @@ QString profileForContext(const Document& doc, const QString& process, const QSt
     // 2. Fall back to process-only profiles (skipping URL-restricted ones)
     if (!name.isEmpty()) for (const auto& profile : doc.profiles) {
         if (profile.id == "global" || profile.id == "generic" || profile.id == "desktop" || profile.id == "taskbar"
-            || profile.pageIds.isEmpty() || !profile.urlPattern.trimmed().isEmpty()) continue;
+            || !usable(profile) || !profile.urlPattern.trimmed().isEmpty()) continue;
         for (auto alias : profile.processes.split(';', Qt::SkipEmptyParts)) {
             alias = alias.trimmed();
             if (alias.endsWith(".exe", Qt::CaseInsensitive)) alias.chop(4);
@@ -660,7 +669,9 @@ QJsonObject serialize(const Document& document)
     for (const auto& page : document.pages) {
         QJsonArray cells;
         for (const auto& id : page.actionIds) cells.append(id);
-        pages.append(QJsonObject{{"id", page.id}, {"title", page.title}, {"slots", cells}});
+        QJsonObject value{{"id",page.id},{"title",page.title},{"slots",cells}};
+        if(!page.hostName.isEmpty())value.insert(QStringLiteral("hostName"),page.hostName);
+        pages.append(value);
     }
     for (const auto& profile : document.profiles) {
         QJsonObject po{{"id", profile.id}, {"title", profile.title}, {"processes", profile.processes},
@@ -796,9 +807,11 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         for (const auto& entry : json.value("pages").toArray()) {
             const auto obj = entry.toObject();
             if (!obj.value("id").isString() || obj.value("id").toString().isEmpty() || pageIds.contains(obj.value("id").toString())
-                || !obj.value("title").isString() || !obj.value("slots").isArray() || obj.value("slots").toArray().size() != (version<4?GlobalSlots:PageSlots))
+                || !obj.value("title").isString() || !obj.value("slots").isArray() || obj.value("slots").toArray().size() != (version<4?GlobalSlots:PageSlots)
+                || (obj.contains("hostName")&&(!obj.value("hostName").isString()||obj.value("hostName").toString().size()>255)))
                 return fail(QStringLiteral("动作页格式无效或 ID 重复；旧版需 12 个槽位，v4 需 16 个槽位。"));
             Page page{obj.value("id").toString(), obj.value("title").toString()};
+            page.hostName=obj.value("hostName").toString().trimmed();
             pageIds.insert(page.id);
             const auto cells = obj.value("slots").toArray();
             for (int i = 0; i < cells.size(); ++i) {

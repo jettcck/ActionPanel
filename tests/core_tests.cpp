@@ -532,6 +532,24 @@ private slots:
         ap::findProfile(doc,"desktop")->pageIds.append(page.id);QCOMPARE(ap::profileForContext(doc,"chrome","desktop"),QString("desktop"));
         ap::findProfile(doc,"browsers")->pageIds.clear();QCOMPARE(ap::profileForContext(doc,"chrome"),QString("generic"));
     }
+    void pageHostBindingsFilterPagesAndContextProfiles()
+    {
+        auto doc=ap::starterDocument();
+        ap::Page home{ap::newId(),QStringLiteral("Home only")};home.hostName=QStringLiteral("HOME-PC");
+        ap::Page shared{ap::newId(),QStringLiteral("Every host")};doc.pages.append(home);doc.pages.append(shared);
+        doc.profiles.append({QStringLiteral("notepad"),QStringLiteral("Notepad"),QStringLiteral("notepad"),{home.id,shared.id},false});
+        QCOMPARE(ap::availablePageIds(doc,*ap::findProfile(doc,QStringLiteral("notepad")),QStringLiteral("home-pc")),QStringList({home.id,shared.id}));
+        QCOMPARE(ap::availablePageIds(doc,*ap::findProfile(doc,QStringLiteral("notepad")),QStringLiteral("work-pc")),QStringList({shared.id}));
+        QCOMPARE(ap::availablePageIds(doc,*ap::findProfile(doc,QStringLiteral("notepad")),QString()),QStringList({shared.id}));
+        QCOMPARE(ap::profileForContext(doc,QStringLiteral("notepad.exe"),{}, {},QStringLiteral("work-pc")),QStringLiteral("notepad"));
+        ap::findProfile(doc,QStringLiteral("notepad"))->pageIds.removeAll(shared.id);
+        QCOMPARE(ap::profileForContext(doc,QStringLiteral("notepad.exe"),{}, {},QStringLiteral("work-pc")),QStringLiteral("generic"));
+        QCOMPARE(ap::profileForContext(doc,QStringLiteral("notepad.exe")),QStringLiteral("generic"));
+        ap::Page invalid=home;invalid.id=ap::newId();doc.pages.append(invalid);
+        auto json=ap::serialize(doc);auto pages=json.value("pages").toArray();auto object=pages.last().toObject();object["hostName"]=42;pages[pages.size()-1]=object;json["pages"]=pages;
+        ap::Document restored;QString error;QVERIFY(!ap::deserialize(json,restored,error));
+        object["hostName"]=QString(256,QLatin1Char('x'));pages[pages.size()-1]=object;json["pages"]=pages;QVERIFY(!ap::deserialize(json,restored,error));
+    }
     void migrationKeepsOriginalFileBackup_data()
     {
         QTest::addColumn<int>("version");QTest::newRow("v1")<<1;QTest::newRow("v2")<<2;QTest::newRow("v3")<<3;

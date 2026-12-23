@@ -47,6 +47,7 @@ private:
     QPushButton* attachGenericPage_;
     QLineEdit* urlPattern_;
     QLineEdit* pageTitle_;
+    QLineEdit* pageHost_;
     QCheckBox* returnToFirst_;
     QGridLayout* cells_;
     bool loading_ = false;

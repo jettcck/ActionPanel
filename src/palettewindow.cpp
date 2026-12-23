@@ -28,6 +28,7 @@
 #include <QShowEvent>
 #include <QPushButton>
 #include <QScreen>
+#include <QSysInfo>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QTimer>
@@ -198,6 +199,7 @@ QPushButton* tool(const QString& text, const QString& tip, const char* name, QHB
 
 PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::FramelessWindowHint)
 {
+    hostName_=QSysInfo::machineHostName();
     setObjectName("palette"); setWindowTitle(QStringLiteral("ActionPanel"));
     setAttribute(Qt::WA_TranslucentBackground);
     setFixedSize(308, 620);
@@ -304,9 +306,22 @@ void PaletteWindow::setDocument(const Document& doc)
 {
     document_=doc; initializeLayout(document_);
     applyAppearance();
-    if(!temporaryPage_.isEmpty() && !findPage(document_,temporaryPage_))temporaryPage_.clear();
+    if(!temporaryPage_.isEmpty()){
+        const auto* page=findPage(document_,temporaryPage_);
+        if(!page||(!page->hostName.trimmed().isEmpty()&&page->hostName.compare(hostName_,Qt::CaseInsensitive)!=0))temporaryPage_.clear();
+    }
     if(!findProfile(document_,contextId_)) contextId_="generic";
-    if(!locked_) contextId_=profileForContext(document_,process_,surface_);
+    if(!locked_) contextId_=profileForContext(document_,process_,surface_,{},hostName_);
+    rebuild();
+}
+void PaletteWindow::setHostName(const QString& hostName)
+{
+    hostName_=hostName.trimmed();
+    if(!temporaryPage_.isEmpty()){
+        const auto* page=findPage(document_,temporaryPage_);
+        if(!page||(!page->hostName.trimmed().isEmpty()&&page->hostName.compare(hostName_,Qt::CaseInsensitive)!=0))temporaryPage_.clear();
+    }
+    if(!locked_)contextId_=profileForContext(document_,process_,surface_,{},hostName_);
     rebuild();
 }
 void PaletteWindow::setAdornments(const QMap<QString,ActionAdornment>& adornments)
@@ -367,7 +382,7 @@ void PaletteWindow::setContext(const QString& process,const QString& surface,con
 {
     process_=process; surface_=surface; browserUrl_=browserUrl;
     if(!temporaryPage_.isEmpty())return;
-    if(!locked_) selectContext(profileForContext(document_,process,surface,browserUrl));
+    if(!locked_) selectContext(profileForContext(document_,process,surface,browserUrl,hostName_));
 }
 void PaletteWindow::selectContext(const QString& id,bool firstPage)
 {
@@ -378,7 +393,9 @@ void PaletteWindow::selectContext(const QString& id,bool firstPage)
 }
 bool PaletteWindow::loadPage(const QString& id,QString& error)
 {
-    if(!findPage(document_,id)){error=QStringLiteral("动作页不存在：%1").arg(id);return false;}
+    const auto* page=findPage(document_,id);
+    if(!page){error=QStringLiteral("动作页不存在：%1").arg(id);return false;}
+    if(page->hostName.trimmed().size()>0&&page->hostName.compare(hostName_,Qt::CaseInsensitive)!=0){error=QStringLiteral("动作页仅适用于主机：%1").arg(page->hostName);return false;}
     temporaryPage_=id;present();error.clear();return true;
 }
 void PaletteWindow::buildRegion(bool global)
@@ -387,7 +404,7 @@ void PaletteWindow::buildRegion(bool global)
     clearLayout(grid); clearLayout(dots);
     const auto id=global ? QStringLiteral("global") : contextId_;
     const auto* profile=findProfile(document_,id); if(!profile) return;
-    const auto ids=(!global && !temporaryPage_.isEmpty()) ? QStringList{temporaryPage_} : profile->pageIds;
+    const auto ids=(!global && !temporaryPage_.isEmpty()) ? QStringList{temporaryPage_} : availablePageIds(document_,*profile,hostName_);
     const int count=static_cast<int>(ids.size());
     auto& index=pageIndex_[id]; index=std::clamp(index,0,std::max(0,count-1));
     const auto* page=count ? findPage(document_,ids[index]) : nullptr;
@@ -435,7 +452,8 @@ void PaletteWindow::rebuild()
 {
     buildRegion(true); buildRegion(false);
     if(const auto* profile=findProfile(document_,contextId_)){
-        const auto* activePage=profile->pageIds.isEmpty()?nullptr:findPage(document_,profile->pageIds[pageIndex_[contextId_]]);
+        const auto available=availablePageIds(document_,*profile,hostName_);
+        const auto* activePage=available.isEmpty()?nullptr:findPage(document_,available[pageIndex_[contextId_]]);
         auto title=activePage?activePage->title:QString();
         if(const auto* page=findPage(document_,temporaryPage_))title=page->title+QStringLiteral(" · 临时");
         contextTitle_->setText(title);
@@ -474,8 +492,10 @@ void PaletteWindow::turnPage(bool global,int delta)
 {
     if(!global && !temporaryPage_.isEmpty()){temporaryPage_.clear();rebuild();return;}
     const auto id=global ? QStringLiteral("global") : contextId_; const auto* profile=findProfile(document_,id);
-    if(!profile || profile->pageIds.size()<2) return;
-    const int count=static_cast<int>(profile->pageIds.size()); pageIndex_[id]=(pageIndex_[id]+delta+count)%count; rebuild();
+    if(!profile)return;
+    const auto ids=availablePageIds(document_,*profile,hostName_);
+    if(ids.size()<2)return;
+    const int count=static_cast<int>(ids.size()); pageIndex_[id]=(pageIndex_[id]+delta+count)%count; rebuild();
 }
 void PaletteWindow::actionMenu(QMenu& menu,const QString& id)
 {

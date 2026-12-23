@@ -32,6 +32,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include <QTextStream>
 #include <QTemporaryFile>
 #include <QMimeData>
@@ -84,7 +85,7 @@ bool hotkeyConfigurationChanged(const Document& a,const Document& b)
 QString profileForIdentifier(const Document& document,const QString& identifier)
 {
     if(const auto* profile=findProfile(document,identifier);profile&&profile->id!="global")return profile->id;
-    const auto matched=profileForContext(document,identifier);
+    const auto matched=profileForContext(document,identifier,{}, {},QSysInfo::machineHostName());
     if(matched!="generic")return matched;
     for(const auto& profile:document.profiles)
         if(profile.id!="global"&&profile.title.compare(identifier,Qt::CaseInsensitive)==0)return profile.id;

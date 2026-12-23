@@ -101,6 +101,7 @@ struct Page {
     QString id;
     QString title;
     QVector<QString> actionIds = QVector<QString>(PageSlots);
+    QString hostName;
     bool operator==(const Page&) const = default;
 };
 
@@ -313,9 +314,10 @@ QMap<QString, ActionHotkeyTarget> actionHotkeyTargets(const Document& document);
 const Action* findAction(const Document& document, const QString& id);
 Page* findPage(Document& document, const QString& id);
 const Page* findPage(const Document& document, const QString& id);
+QStringList availablePageIds(const Document& document, const Profile& profile, const QString& hostName);
 Profile* findProfile(Document& document, const QString& id);
 const Profile* findProfile(const Document& document, const QString& id);
-QString profileForContext(const Document& document, const QString& process, const QString& surface = {}, const QString& browserUrl = {});
+QString profileForContext(const Document& document, const QString& process, const QString& surface = {}, const QString& browserUrl = {}, const QString& hostName = {});
 void initializeLayout(Document& document);
 void placeInGlobal(Document& document, const QString& actionId);
 void removePlacements(Document& document, const QString& actionId);

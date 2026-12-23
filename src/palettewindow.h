@@ -21,6 +21,7 @@ public:
     explicit PaletteWindow(QWidget* parent = nullptr);
     ~PaletteWindow() override;
     void setDocument(const Document& document);
+    void setHostName(const QString& hostName);
     void setContext(const QString& process, const QString& surface = {}, const QString& browserUrl = {});
     QString contextProfile() const { return contextId_; }
     bool pinned() const { return pinned_; }
@@ -100,6 +101,7 @@ private:
     QString contextId_ = QStringLiteral("generic");
     QString temporaryPage_;
     QString process_;
+    QString hostName_;
     QString surface_;
     QString browserUrl_;
     QString clipboardScope_ = newId();

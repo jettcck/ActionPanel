@@ -15,7 +15,7 @@
 | 全部动作搜索 | 已测（名称/说明/拼音/步骤目标排序） | `src/pinyinsearch.*` + `palettewindow.cpp`；`CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`、`UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 完整参数全文检索与原版多音字完整词库待按需扩展 |
 | 空槽菜单、新建、编辑、动作复制/剪切/粘贴、位置移除 | 部分 | 八类基础动作快捷创建；面板/场景管理共用系统剪贴板与 Ctrl+C/X/V，完整快照副本、剪切移动、覆盖取消、配置保存和状态隔离已测，见 `reference/action-clipboard.md` | 原版复制命名、热键/状态、占用目标及跨会话策略待实测；跨进程实际剪贴板互通未执行 |
 | 面板/场景管理槽位拖动 | 部分，投放事件与控制器已测 | 普通交换/Ctrl创建独立副本，跨全局/上下文/管理窗口、Ctrl切换、链接页、保存恢复及状态隔离，见 `reference/action-slot-drag.md` | 原版占用目标时的策略、跨进程拖动、拖动翻页与真实桌面组合拖动待核验；管理窗口完整布局未齐 |
-| 场景与动作管理 | 部分 | `src/profilemanager.*`；v0.95.0 为自定义场景增加基于 UIA 的前台窗口进程拾取按钮；v0.96.0 增加附加通用场景动作页，仅列出通用页、去除已附加项并保持在场景自有页之后，支持后续排序但阻止跨越自有页/附加页边界；两版均复用现有场景匹配和 JSON 持久化，见 `UiTests::profileProcessPickerAddsNormalizedProcessesAndPreservesManualEntries` 与 `UiTests::managerAttachesOnlyUnattachedGenericPagesAfterOwnedPages` | 实际桌面拾取及完整管理器布局未与原版逐项对齐；主机绑定、辅助触发管理未齐 |
+| 场景与动作管理 | 部分 | `src/profilemanager.*`；v0.95.0 为自定义场景增加基于 UIA 的前台窗口进程拾取按钮；v0.96.0 增加附加通用场景动作页，仅列出通用页、去除已附加项并保持在场景自有页之后，支持后续排序但阻止跨越自有页/附加页边界；v0.97.0 为动作页增加可选适用主机名、当前主机填入和编辑控件，过滤不匹配的分页，并在跨主机时拒绝临时页加载；旧 JSON 不含字段时行为保持通用，见 `CoreTests::pageHostBindingsFilterPagesAndContextProfiles`、`UiTests::profileManagerEditsAndPersistsPageHostBinding` 与 `UiTests::paletteDisplaysOnlyPagesAllowedOnCurrentHost` | 实际桌面拾取及完整管理器布局未与原版逐项对齐；辅助触发管理未齐 |
 | 页复制、链接、移动、排序、返回首页 | 部分 | 共享 page ID 实现链接；管理窗口有操作 | 复制动作定义选项、部分移动、拖到场景待完善 |
 | JSON 版本 1/2/3→4 迁移 | 已测 | 原始字节备份；旧 12 槽补齐至 16 槽，动作/位置保留；v4 第 16 槽往返；全局自动放置保持 12 槽 | 大规模历史配置与页跨区链接后四槽显示策略待对照 |
 | Ctrl+Shift+Space 全局呼出 | 旧版端到端已测，新版待复测 | RegisterHotKey；冲突回退和空 result 回归 | 新版实际快捷键操作待测 |

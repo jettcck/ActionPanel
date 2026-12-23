@@ -62,6 +62,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QScrollArea>
+#include <QSysInfo>
 #include <QTemporaryDir>
 #include <QStatusBar>
 #include <QTextBrowser>
@@ -2300,6 +2301,30 @@ private slots:
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(manager.document()),restored,error),qPrintable(error));
         QCOMPARE(ap::findProfile(restored,custom.id)->pageIds,QStringList({ownedSecond.id,owned.id,shared.id}));
         manager.selectProfile(QStringLiteral("generic"));QVERIFY(!attach->isEnabled());
+    }
+    void profileManagerEditsAndPersistsPageHostBinding()
+    {
+        auto doc=ap::starterDocument();const auto pageId=ap::findProfile(doc,QStringLiteral("generic"))->pageIds.first();
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(QStringLiteral("generic"));
+        auto* host=manager.findChild<QLineEdit*>("pageHost");auto* current=manager.findChild<QPushButton*>("currentPageHost");QVERIFY(host&&current);
+        current->click();QCOMPARE(ap::findPage(manager.document(),pageId)->hostName,QSysInfo::machineHostName());
+        host->setFocus();host->selectAll();QTest::keyClicks(host,"work-pc");
+        QCOMPARE(ap::findPage(manager.document(),pageId)->hostName,QStringLiteral("work-pc"));
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(manager.document()),restored,error),qPrintable(error));
+        QCOMPARE(ap::findPage(restored,pageId)->hostName,QStringLiteral("work-pc"));
+    }
+    void paletteDisplaysOnlyPagesAllowedOnCurrentHost()
+    {
+        auto doc=ap::starterDocument();ap::Page home{ap::newId(),QStringLiteral("Home")};home.hostName=QStringLiteral("HOME-PC");
+        ap::Page shared{ap::newId(),QStringLiteral("Shared")};doc.pages.append(home);doc.pages.append(shared);
+        doc.profiles.append({QStringLiteral("notes"),QStringLiteral("Notes"),QStringLiteral("notepad"),{home.id,shared.id},false});
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.setContext(QStringLiteral("notepad.exe"));palette.setHostName(QStringLiteral("work-pc"));palette.show();
+        auto activePage=[&]{for(auto* tile:palette.findChildren<QPushButton*>())if(tile->property("region")==QStringLiteral("context")&&tile->property("slot")==0&&tile->isVisibleTo(&palette))return tile->property("pageId").toString();return QString();};
+        QCOMPARE(activePage(),shared.id);int visibleDots=0;for(auto* dot:palette.findChildren<QPushButton*>("pageDot"))if(dot->isVisibleTo(&palette))++visibleDots;QCOMPARE(visibleDots,0);
+        palette.setHostName(QStringLiteral("home-pc"));QCoreApplication::processEvents();QCOMPARE(palette.contextProfile(),QStringLiteral("notes"));visibleDots=0;for(auto* dot:palette.findChildren<QPushButton*>("pageDot"))if(dot->isVisibleTo(&palette))++visibleDots;QCOMPARE(visibleDots,2);
+        QString error;palette.setHostName(QStringLiteral("work-pc"));QVERIFY(!palette.loadPage(home.id,error));QVERIFY(error.contains(QStringLiteral("HOME-PC")));
+        palette.setHostName(QStringLiteral("home-pc"));QVERIFY(palette.loadPage(home.id,error));palette.setHostName(QStringLiteral("work-pc"));QVERIFY(!palette.findChild<QPushButton*>("contextTitle")->text().contains(QStringLiteral("临时")));
+        palette.setContext(QStringLiteral("unmapped.exe"));QCOMPARE(palette.contextProfile(),QStringLiteral("generic"));
     }
     void compactPanelRendersAllSlots()
     {

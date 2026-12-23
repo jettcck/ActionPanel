@@ -1,3 +1,11 @@
+# v0.97.0 动作页主机绑定及发行包验证
+
+- 动作页新增可选主机名，匹配时不区分大小写；空字段适用于所有主机。配置序列化保留新字段，旧版未带字段的 JSON 仍可载入；错误类型或超过 255 字符的字段拒绝载入。场景匹配仅考虑当前主机可用页，面板分页过滤不适用页面，临时页加载受主机校验，切换到其他主机时关闭不再适用的临时页。管理器支持手动输入主机名和一键填入本机名。
+- `scripts/build.ps1 -Package` 的 Windows x64 Release 编译成功，完整 CTest **7/7 通过**，总计 **61.79 秒**。主机绑定专项核心 **3/3** 和 UI **4/4** 通过，含初始化与清理。
+- 发行 ZIP 共 **37** 个文件，大小 **14,737,407** 字节，SHA-256 为 `3b55b00c93ff58a2a614cc5280d449de48e18713002c3364309e1937ea0046c1`；EXE SHA-256 为 `8a17dc53cccb9998327a28ea8192624abe4beba296c388c1d8ef02fc5f16860e`。PE 文件和产品版本均为 `0.97.0`。
+- ZIP 独立解压后 `--version` 输出 `ActionPanel 0.97.0`，包内 EXE 哈希与部署目录一致。清空 Qt 插件变量、仅保留 Windows 系统 PATH 后独立启动 3 秒，进程存活并创建临时配置。证据见 `artifacts/v0.97.0-version-out.txt`、`artifacts/v0.97.0-package-smoke-app.log`、`artifacts/v0.97.0-host-binding-core.txt`、`artifacts/v0.97.0-host-binding-ui.txt` 和 `dist/SHA256SUMS.txt`。
+- `windeployqt` 输出翻译目录路径警告；部署包版本查询和独立启动均通过。GitHub Release 附件核对待发布后补录。
+
 # v0.96.0 附加通用动作页及发行包验证
 
 - 场景管理新增“附加通用页”按钮，只列出通用场景中尚未附加的动作页。附加引用写入场景现有 `pageIds`，排在专属页之后；专属页和附加页各自在所属区段内排序，不能越过分界。`UiTests::managerAttachesOnlyUnattachedGenericPagesAfterOwnedPages` 覆盖入口状态、选择对话框、重复附加与非法来源拒绝、页序边界和 JSON 往返。
