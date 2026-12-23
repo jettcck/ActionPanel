@@ -210,13 +210,13 @@ QString configGuideHtml(const QString& dataFolderPath)
 
 <div class="card">
   <a name="workflow"></a>
-<h2>⚡ 3. 动作编辑与 74 类组合工作流</h2>
-<p>双击动作或点击「组合动作…」进入三栏工作流设计器，支持 <b>74 类内置模块</b>：</p>
+<h2>⚡ 3. 动作编辑与 75 类组合工作流</h2>
+<p>双击动作或点击「组合动作…」进入三栏工作流设计器，支持 <b>75 类内置模块</b>：</p>
   <table>
     <tr><th>模块分类</th><th>常用能力</th></tr>
     <tr><td><b>基础与流程控制</b></td><td>赋值、如果/否则、每个/重复循环、步骤组、子程序调用、返回/停止、等待</td></tr>
     <tr><td><b>文本、日期与工具</b></td><td>正则提取替换、JSON/列表/词典处理、临时路径（支持退出自动清理）、随机数、人民币大写转换、颜色转换</td></tr>
-    <tr><td><b>文件、窗口与系统</b></td><td>文件目录增删改/回收站/目录变更监视、窗口置顶/透明度/消息发送、系统信息/注册表/主音量、等待剪贴板变化</td></tr>
+    <tr><td><b>文件、窗口与系统</b></td><td>文件目录增删改/回收站/目录变更监视、Zip 压缩打包与解压、窗口置顶/透明度/消息发送、系统信息/注册表/主音量、等待剪贴板变化</td></tr>
     <tr><td><b>网络、视觉与识别</b></td><td>HTTP 请求、断点续传下载与上传、WebSocket（支持自动重试）、SMTP 发邮件、离线二维码生成/识别、Windows OCR、多尺度屏幕找图/找色/找字</td></tr>
     <tr><td><b>脚本与宿主自动化</b></td><td>PowerShell / Python / Node.js / WSH / CMD / C#（内置编译缓存）、Chrome/Edge 浏览器 CDP 控制、CSV 与 Office COM 自动化</td></tr>
   </table>

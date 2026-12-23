@@ -30,6 +30,10 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QUuid>
 #include <QScreen>
 #include <QStringDecoder>
 #include <QStringEncoder>
@@ -56,6 +60,52 @@
 namespace ap {
 namespace {
 using Kind=ModuleFieldKind;
+
+QString zipToolPath()
+{
+    const auto configured=qEnvironmentVariable("ACTIONPANEL_7Z").trimmed();
+    if(!configured.isEmpty()&&QFileInfo::exists(configured))return configured;
+    const auto found=QStandardPaths::findExecutable(QStringLiteral("7z.exe"));
+    if(!found.isEmpty())return found;
+    const auto programFiles=qEnvironmentVariable("ProgramW6432").isEmpty()?qEnvironmentVariable("ProgramFiles"):qEnvironmentVariable("ProgramW6432");
+    const auto candidate=QDir(programFiles).filePath(QStringLiteral("7-Zip/7z.exe"));
+    return QFileInfo::exists(candidate)?candidate:QString();
+}
+
+bool runZipProcess(const QString& program,const QStringList& arguments,const std::function<bool()>& cancelled,QString& output)
+{
+    if(cancelled&&cancelled()){output=QStringLiteral("操作已取消。");return false;}
+    QProcess process;process.setProgram(program);process.setArguments(arguments);process.setProcessChannelMode(QProcess::MergedChannels);
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args){args->flags|=CREATE_NO_WINDOW;});
+    process.start();
+    if(!process.waitForStarted(3000)){output=process.errorString();return false;}
+    while(!process.waitForFinished(50)){
+        if(cancelled&&cancelled()){process.kill();process.waitForFinished(1000);output=QStringLiteral("操作已取消。");return false;}
+    }
+    output=QString::fromLocal8Bit(process.readAll());
+    return process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0;
+}
+
+bool setZipComment(const QString& path,const QByteArray& comment,QString& error)
+{
+    if(comment.size()>65535){error=QStringLiteral("Zip 备注超过 65535 字节。");return false;}
+    QFile file(path);
+    if(!file.open(QIODevice::ReadWrite)){error=file.errorString();return false;}
+    QByteArray bytes=file.readAll();
+    const QByteArray signature("PK\x05\x06",4);
+    const qsizetype position=bytes.lastIndexOf(signature);
+    if(position<0||position+22>bytes.size()){error=QStringLiteral("Zip 文件缺少结束记录。");return false;}
+    const quint16 oldLength=static_cast<quint16>(static_cast<quint8>(bytes[position+20])
+        |(static_cast<quint16>(static_cast<quint8>(bytes[position+21]))<<8));
+    if(position+22+oldLength>bytes.size()){error=QStringLiteral("Zip 结束记录无效。");return false;}
+    QByteArray output=bytes.left(position+22);
+    output[position+20]=static_cast<char>(comment.size()&0xff);
+    output[position+21]=static_cast<char>((comment.size()>>8)&0xff);
+    output.append(comment);
+    if(!file.resize(output.size())||!file.seek(0)||file.write(output)!=output.size()){error=file.errorString();return false;}
+    return file.flush();
+}
+
 QImage captureDesktopRect(const QRect& rect)
 {
     if(rect.width()<=0||rect.height()<=0)return {};
@@ -537,7 +587,8 @@ bool isDataModule(StepType type)
     case StepType::CheckProcessExists: case StepType::GetActiveProcessInfo: case StepType::GetExplorerPath:
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
     case StepType::GetClipboardFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
-    case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:return true;
+    case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:
+    case StepType::ZipArchive:return true;
     default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
     }
 }
@@ -551,6 +602,17 @@ QVector<ModuleField> dataModuleFields(StepType type)
     if(isUiAutomationModule(type))return uiAutomationModuleFields(type);
     const auto input=field("input",QStringLiteral("输入"),Kind::Multiline);
     const auto result=field("result",QStringLiteral("结果"),Kind::Output);
+    if(type==StepType::ZipArchive)return {
+        choices("operation",QStringLiteral("操作"),{{QStringLiteral("创建 Zip 文件"),"create"},{QStringLiteral("解压缩 Zip 文件"),"extract"}}),
+        field("source",QStringLiteral("源路径（每行一个文件或目录）"),Kind::Multiline),
+        field("zipPath",QStringLiteral("Zip 文件路径")),field("targetPath",QStringLiteral("目标路径")),
+        field("includeFolder",QStringLiteral("单个目录时包含目录本身"),Kind::Boolean,"false"),
+        field("password",QStringLiteral("密码")),field("comment",QStringLiteral("备注"),Kind::Multiline),
+        field("level",QStringLiteral("压缩级别"),Kind::Text,"5"),field("overwrite",QStringLiteral("自动覆盖文件"),Kind::Boolean,"true"),
+        field("ignoreOverwriteFailure",QStringLiteral("覆盖失败时忽略"),Kind::Boolean,"false"),
+        field("showProgress",QStringLiteral("显示进度条"),Kind::Boolean,"false"),
+        field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
+        field("isSuccess",QStringLiteral("是否成功"),Kind::Output),field("result",QStringLiteral("结果路径"),Kind::Output)};
     if(type==StepType::WriteClipboard)return {
         choices("type",QStringLiteral("剪贴板类型"),{{QStringLiteral("自动识别"),"auto"},{QStringLiteral("文本"),"text"},{QStringLiteral("HTML"),"html"},
             {QStringLiteral("图片"),"image"},{QStringLiteral("CSV"),"csv"},{QStringLiteral("RTF"),"rtf"},{QStringLiteral("自定义格式"),"custom"},
@@ -753,6 +815,24 @@ QString validateDataModule(const Step& step)
         QVector<InputRecordEvent> ignored;QString parseError;
         if(!decodeInputRecord(step.parameters.value("data"),ignored,parseError))return parseError;
     }
+    if(step.type==StepType::ZipArchive){
+        const auto operation=step.parameters.value("operation","create");
+        if(!QStringList{"create","extract"}.contains(operation))return QStringLiteral("Zip 操作无效。");
+        for(const auto& key:{QStringLiteral("includeFolder"),QStringLiteral("overwrite"),QStringLiteral("ignoreOverwriteFailure"),QStringLiteral("showProgress"),QStringLiteral("stopIfFail")})
+            if(!QStringList{"true","false"}.contains(step.parameters.value(key,key=="overwrite"?QStringLiteral("true"):key=="stopIfFail"?QStringLiteral("true"):QStringLiteral("false"))))return QStringLiteral("Zip 选项无效：%1").arg(key);
+        bool levelOk=false;const int level=step.parameters.value("level","5").toInt(&levelOk);
+        if(!levelOk||level<0||level>9)return QStringLiteral("压缩级别应为 0–9。");
+        if(step.parameters.value("password").size()>256||step.parameters.value("comment").size()>65536)return QStringLiteral("Zip 密码或备注过长。");
+        if(operation=="create"){
+            const auto lines=step.parameters.value("source").split(QRegularExpression(QStringLiteral("[\\r\\n]+")),Qt::SkipEmptyParts);
+            if(lines.isEmpty())return QStringLiteral("请填写至少一个源路径。");
+            for(const auto& raw:lines)if(!QFileInfo::exists(raw.trimmed()))return QStringLiteral("源路径不存在：%1").arg(raw.trimmed());
+        }else{
+            const auto zip=step.parameters.value("zipPath").trimmed();
+            if(zip.isEmpty()||!QFileInfo(zip).isFile())return QStringLiteral("请填写存在的 Zip 文件路径。");
+            if(step.parameters.value("targetPath").trimmed().isEmpty())return QStringLiteral("请填写解压目标路径。");
+        }
+    }
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
             return QStringLiteral("失败后停止选项需要 true 或 false。");
@@ -953,6 +1033,67 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     if(isHostModule(step.type))return executeHostModule(step,context,error,services);
     if(isUiAutomationModule(step.type))return executeUiAutomationModule(step,context,error,services);
     error.clear();Operation op(step,context,error);QVariant result;const auto kind=step.type;
+    if(kind==StepType::ZipArchive){
+        const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
+        const auto operation=op.raw("operation");const auto tool=zipToolPath();
+        if(tool.isEmpty())return op.fail(QStringLiteral("未找到 7z.exe，无法执行 Zip 压缩打包。"));
+        QStringList args;QString zipPath=op.text("zipPath").trimmed();QString targetPath=op.text("targetPath").trimmed();
+        const auto password=op.text("password");const auto comment=op.text("comment");
+        const bool stopIfFail=op.flag("stopIfFail");if(!op.ok)return false;
+        const auto finishFailure=[&](const QString& message,const QString& outputPath=QString()){
+            if(stopIfFail)return op.fail(message);
+            auto next=context;
+            const auto successTarget=op.raw("isSuccess");
+            if(!successTarget.isEmpty()&&!next.assign(successTarget,false,error))return false;
+            const auto resultTarget=op.raw("result");
+            if(!resultTarget.isEmpty()&&!outputPath.isEmpty()&&!next.assign(resultTarget,outputPath,error))return false;
+            context=std::move(next);error.clear();return true;
+        };
+        if(operation=="create"){
+            const auto sourceLines=op.text("source").split(QRegularExpression(QStringLiteral("[\\r\\n]+")),Qt::SkipEmptyParts);
+            if(zipPath.isEmpty()||zipPath==QStringLiteral(".")){
+                const auto first=QFileInfo(sourceLines.first().trimmed());
+                const auto base=zipPath==QStringLiteral(".")?first.absolutePath():QDir::tempPath();
+                const auto stem=first.completeBaseName().isEmpty()?QStringLiteral("archive"):first.completeBaseName();
+                zipPath=QDir(base).filePath(stem+QStringLiteral(".zip"));
+            }
+            if(QFileInfo(zipPath).isDir())return finishFailure(QStringLiteral("Zip 文件路径不能是目录。"),zipPath);
+            if(!QDir().mkpath(QFileInfo(zipPath).absolutePath()))return finishFailure(QStringLiteral("无法创建 Zip 文件所在目录。"),zipPath);
+            args={QStringLiteral("a"),QStringLiteral("-tzip"),QStringLiteral("-mx%1").arg(op.raw("level"))};
+            if(!password.isEmpty())args.append(QStringLiteral("-p%1").arg(password));
+            args.append(QDir::toNativeSeparators(zipPath));
+            const bool includeFolder=op.flag("includeFolder");
+            for(const auto& raw:sourceLines){const auto source=QDir::toNativeSeparators(raw.trimmed());
+                if(sourceLines.size()==1&&QFileInfo(source).isDir()&&!includeFolder)args.append(QDir(source).filePath(QStringLiteral("*")));
+                else args.append(source);
+            }
+        }else{
+            const auto rawTarget=targetPath;
+            if(rawTarget==QStringLiteral("."))targetPath=QFileInfo(zipPath).absolutePath();
+            else if(rawTarget==QStringLiteral("*"))targetPath=QDir(QFileInfo(zipPath).absolutePath()).filePath(QFileInfo(zipPath).completeBaseName());
+            if(!QDir().mkpath(targetPath))return finishFailure(QStringLiteral("无法创建解压目标目录：%1").arg(targetPath),targetPath);
+            const bool overwrite=op.raw("overwrite")==QStringLiteral("true");
+            const bool ignoreOverwriteFailure=op.raw("ignoreOverwriteFailure")==QStringLiteral("true");
+            args={QStringLiteral("x"),QDir::toNativeSeparators(zipPath),QStringLiteral("-o%1").arg(QDir::toNativeSeparators(targetPath)),
+                overwrite&&!ignoreOverwriteFailure?QStringLiteral("-aoa"):QStringLiteral("-aos")};
+            if(!password.isEmpty())args.append(QStringLiteral("-p%1").arg(password));
+        }
+        if(op.raw("showProgress")!=QStringLiteral("true")){args.append(QStringLiteral("-bso0"));args.append(QStringLiteral("-bsp0"));}
+        QString processOutput;bool ok=runZipProcess(tool,args,services.cancelled,processOutput);
+        if(ok&&operation=="create"&&!comment.isEmpty()){
+            QString commentError;
+            if(!setZipComment(zipPath,comment.toUtf8(),commentError)){ok=false;processOutput=commentError;}
+        }
+        if(!ok){
+            const auto message=processOutput.trimmed().isEmpty()?QStringLiteral("Zip 操作失败。"):QStringLiteral("Zip 操作失败：%1").arg(processOutput.trimmed().left(700));
+            return finishFailure(message,operation=="create"?zipPath:targetPath);
+        }
+        auto next=context;const auto successTarget=op.raw("isSuccess");
+        if(!successTarget.isEmpty()&&!next.assign(successTarget,true,error))return false;
+        const auto resultTarget=op.raw("result");const auto outputPath=operation=="create"?zipPath:targetPath;
+        if(!resultTarget.isEmpty()&&!next.assign(resultTarget,outputPath,error))return false;
+        context=std::move(next);return true;
+    }
     if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
         QElapsedTimer timer;timer.start();

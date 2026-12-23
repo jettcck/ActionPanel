@@ -31,6 +31,7 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QCryptographicHash>
+#include <QFileInfo>
 #include <QtEndian>
 #include <windows.h>
 #include <shlobj.h>
@@ -2382,6 +2383,61 @@ private slots:
 
         QCOMPARE(context.values().value("ok").toBool(), true);
         QCOMPARE(context.values().value("res").toString(), QStringLiteral("retried-ok"));
+    }
+    void zipArchiveCreatesExtractsAndReportsFailures()
+    {
+        const QString sevenZip = QStringLiteral("C:/Program Files/7-Zip/7z.exe");
+        if(!QFileInfo::exists(sevenZip))QSKIP("7-Zip is required for the Zip archive module test.");
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const QString sourceDir=QDir(temp.path()).filePath(QStringLiteral("source"));
+        const QString nestedDir=QDir(sourceDir).filePath(QStringLiteral("nested"));
+        QVERIFY(QDir().mkpath(nestedDir));
+        const QString sourceFile=QDir(sourceDir).filePath(QStringLiteral("hello.txt"));
+        QFile source(sourceFile);QVERIFY(source.open(QIODevice::WriteOnly));source.write("hello zip\n");source.close();
+        const QString nestedFile=QDir(nestedDir).filePath(QStringLiteral("world.txt"));
+        QFile nested(nestedFile);QVERIFY(nested.open(QIODevice::WriteOnly));nested.write("nested zip\n");nested.close();
+        const QString archive=QDir(temp.path()).filePath(QStringLiteral("sample.zip"));
+        const QString extracted=QDir(temp.path()).filePath(QStringLiteral("extracted"));
+
+        ap::ExecutionContext context;QString error;
+        QVERIFY(context.initialize({{"archive",ap::VariableType::Text,{},{}},{"output",ap::VariableType::Text,{},{}} ,
+            {"ok",ap::VariableType::Boolean,"false",{} }},error));
+        auto create=module(ap::StepType::ZipArchive,{{"operation","create"},{"source",sourceDir},{"zipPath",archive},
+            {"includeFolder","false"},{"comment","ActionPanel Zip test"},{"result","archive"},{"isSuccess","ok"}});
+        QVERIFY2(ap::validateDataModule(create).isEmpty(),qPrintable(ap::validateDataModule(create)));
+        QVERIFY2(ap::executeDataModule(create,context,error),qPrintable(error));
+        QVERIFY(QFileInfo(archive).isFile());QVERIFY(context.values().value("ok").toBool());
+        QCOMPARE(QDir::fromNativeSeparators(context.values().value("archive").toString()),QDir::fromNativeSeparators(archive));
+
+        auto extract=module(ap::StepType::ZipArchive,{{"operation","extract"},{"zipPath",archive},{"targetPath",extracted},
+            {"overwrite","true"},{"result","output"},{"isSuccess","ok"}});
+        QVERIFY2(ap::executeDataModule(extract,context,error),qPrintable(error));
+        QCOMPARE(context.values().value("output").toString(),extracted);
+        QFile extractedFile(QDir(extracted).filePath(QStringLiteral("hello.txt")));
+        QVERIFY(extractedFile.open(QIODevice::ReadOnly));QCOMPARE(extractedFile.readAll(),QByteArray("hello zip\n"));
+        extractedFile.close();
+        QVERIFY(QFileInfo(QDir(extracted).filePath(QStringLiteral("nested/world.txt"))).isFile());
+
+        // Existing files are preserved when overwrite is disabled.
+        QVERIFY(extractedFile.open(QIODevice::WriteOnly|QIODevice::Truncate));extractedFile.write("preserved\n");extractedFile.close();
+        extract.parameters["overwrite"]="false";
+        QVERIFY2(ap::executeDataModule(extract,context,error),qPrintable(error));
+        QVERIFY(extractedFile.open(QIODevice::ReadOnly));QCOMPARE(extractedFile.readAll(),QByteArray("preserved\n"));
+
+        // A wrong password is reported through outputs when the step is configured to continue.
+        const QString protectedArchive=QDir(temp.path()).filePath(QStringLiteral("protected.zip"));
+        create.parameters["zipPath"]=protectedArchive;create.parameters["password"]="secret";
+        QVERIFY2(ap::executeDataModule(create,context,error),qPrintable(error));
+        auto wrong=module(ap::StepType::ZipArchive,{{"operation","extract"},{"zipPath",protectedArchive},
+            {"targetPath",QDir(temp.path()).filePath(QStringLiteral("wrong"))},{"password","bad"},{"stopIfFail","false"},
+            {"result","output"},{"isSuccess","ok"}});
+        QVERIFY2(ap::executeDataModule(wrong,context,error),qPrintable(error));
+        QCOMPARE(context.values().value("ok").toBool(),false);
+
+        auto cancelled=create;ap::ModuleServices services;services.cancelled=[](){return true;};
+        cancelled.parameters["zipPath"]=QDir(temp.path()).filePath(QStringLiteral("cancelled.zip"));
+        QVERIFY(!ap::executeDataModule(cancelled,context,error,services));
+        QVERIFY(!error.isEmpty());
     }
 };
 QTEST_MAIN(DataModuleTests)

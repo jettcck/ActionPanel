@@ -930,3 +930,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 ## 0.1.0 历史验证
 
 首版曾通过核心 18 项和界面 6 项。实际桌面验证过全局热键呼出、启动记事本、将日报模板粘贴到专用空白测试文档、再次启动唤起已有实例。此记录只证明首版行为，不替代 0.2.0 对相同交互的端到端复测。
+# v0.99.0 Zip 压缩打包及发行包验证
+
+- 新增 `StepType::ZipArchive`，支持创建/解压 Zip、目录展开、密码、备注、压缩级别、覆盖策略、失败继续、结果输出和取消。参数编辑器按创建/解压模式动态显示字段，行为证据为 `DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures`。
+- `scripts/build.ps1 -Package` 完成 Windows x64 Release 构建、部署和打包，完整 CTest **7/7 通过**，总测试时间 **58.40 秒**。部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.99.0`，证据见 `artifacts/v0.99.0-version-out.txt`。
+- `dist/ActionPanel-0.99.0-win-x64.zip` SHA-256 为 `1de22bf0a4a2c43f08c6a7d8a0d7f8ad312dc08e60da550a805fef27f5e4ffec`，部署版 EXE SHA-256 为 `36fca849df2efe3eb1f73b8172982663f0d47436f75cc1b06a6253ea9f7ae395`，清单见 `dist/SHA256SUMS.txt`。
+- `windeployqt` 仍输出中文 SDK 路径翻译警告，Qt 部署、版本查询和测试均通过。完整 1:1 对齐目标仍在推进。
+

@@ -362,6 +362,13 @@ public:
                     visible("iconSize",method=="GenerateIco");visible("iconFilePath",method=="GenerateIco");
                     visible("result",method!="GenerateIco");
                 }
+                if(type==StepType::ZipArchive){
+                    const bool create=method=="create";
+                    visible("source",create);visible("zipPath",true);visible("targetPath",!create);
+                    visible("includeFolder",create);visible("password",true);visible("comment",create);visible("level",create);
+                    visible("overwrite",!create);visible("ignoreOverwriteFailure",!create);visible("showProgress",true);
+                    visible("stopIfFail",true);visible("isSuccess",true);visible("result",true);
+                }
                 if(type==StepType::StateStorage){
                     const bool read=method.startsWith("read"),write=method.startsWith("write");visible("key",read||write);visible("default",read);visible("prompt",read);
                     visible("title",read&&qobject_cast<QCheckBox*>(fields.value("prompt"))->isChecked());
