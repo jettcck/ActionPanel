@@ -2809,6 +2809,44 @@ private slots:
         designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedClip);
         QCOMPARE(designer.document().actions[0].steps[3].parameters.value("timeoutMs"),QStringLiteral("1500"));
     }
+    void filePickerModuleDialogsPersistOptionsAndSeparateFolderFields()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step file;file.type=ap::StepType::SelectFile;file.parameters={{"output","picked"}};
+        ap::Step folder;folder.type=ap::StepType::SelectFolder;folder.parameters={{"output","picked"}};
+        doc.actions[0].steps={file,folder};
+        doc.actions[0].variables={{"picked",ap::VariableType::Text,{},{}},{"files",ap::VariableType::List,{},{}},{"ok",ap::VariableType::Boolean,"false",{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);
+        bool edited=false;
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTimer::singleShot(0,[&]{
+            auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
+            auto* filter=dialog->findChild<QLineEdit*>("parameter_filter");
+            auto* multiple=dialog->findChild<QCheckBox*>("parameter_multiple");
+            auto* output=dialog->findChild<QComboBox*>("parameter_output");
+            auto* status=dialog->findChild<QComboBox*>("parameter_isSuccess");
+            if(!filter||!multiple||!output||!status){qobject_cast<QDialog*>(dialog)->reject();return;}
+            filter->setText("Text files (*.txt)");multiple->setChecked(true);
+            output->setCurrentIndex(output->findData("files"));status->setCurrentIndex(status->findData("ok"));
+            edited=true;dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(edited);
+        auto saved=designer.document();const auto params=saved.actions[0].steps[0].parameters;
+        QCOMPARE(params.value("filter"),QString("Text files (*.txt)"));QCOMPARE(params.value("multiple"),QString("true"));
+        QCOMPARE(params.value("output"),QString("files"));QCOMPARE(params.value("isSuccess"),QString("ok"));
+        bool seenFolder=false;tree->setCurrentItem(tree->topLevelItem(1));
+        QTimer::singleShot(0,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            seenFolder=!dialog->findChild<QWidget*>("parameter_filter")&&!dialog->findChild<QWidget*>("parameter_multiple")
+                &&dialog->findChild<QWidget*>("parameter_initialPath")&&dialog->findChild<QWidget*>("parameter_output");
+            dialog->reject();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seenFolder);
+        QVERIFY(designer.document()==saved);
+        ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(saved),loaded,error));
+        QCOMPARE(loaded.actions[0].steps[0].parameters,params);
+    }
     void networkModuleDialogsToggleConditionalFieldsAndPersist()
     {
         auto doc=ap::starterDocument();

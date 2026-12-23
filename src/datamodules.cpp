@@ -42,6 +42,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QTimeZone>
+#include <QTimer>
 #include <QVariantMap>
 #include <algorithm>
 #include <array>
@@ -618,11 +619,16 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
         field("selectFile",QStringLiteral("选中文件而非打开文件夹"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
-    if(type==StepType::SelectFile||type==StepType::SelectFolder)return {
-        field("title",QStringLiteral("对话框标题")), field("initialPath",QStringLiteral("初始路径")),
-        field("filter",QStringLiteral("文件类型筛选（如 *.png *.jpg）")),
-        field("output",QStringLiteral("选择结果"),Kind::Output),
-        field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
+    if(type==StepType::SelectFile||type==StepType::SelectFolder){
+        QVector<ModuleField> fields{field("title",QStringLiteral("对话框标题")),field("initialPath",QStringLiteral("初始路径"))};
+        if(type==StepType::SelectFile){
+            fields.append(field("filter",QStringLiteral("文件类型筛选（如 *.png *.jpg）")));
+            fields.append(field("multiple",QStringLiteral("允许选择多个文件"),Kind::Boolean,"false"));
+        }
+        fields.append(field("output",QStringLiteral("选择结果（单选为文本，多选为列表）"),Kind::Output));
+        fields.append(field("isSuccess",QStringLiteral("是否成功"),Kind::Output));
+        return fields;
+    }
     if(type==StepType::WriteClipboard)return {
         choices("type",QStringLiteral("剪贴板类型"),{{QStringLiteral("自动识别"),"auto"},{QStringLiteral("文本"),"text"},{QStringLiteral("HTML"),"html"},
             {QStringLiteral("图片"),"image"},{QStringLiteral("CSV"),"csv"},{QStringLiteral("RTF"),"rtf"},{QStringLiteral("自定义格式"),"custom"},
@@ -850,6 +856,8 @@ QString validateDataModule(const Step& step)
     }
     if(step.type==StepType::SelectFile||step.type==StepType::SelectFolder){
         if(step.parameters.value("output").trimmed().isEmpty())return QStringLiteral("请选择输出变量。");
+        if(!QStringList{"true","false"}.contains(step.parameters.value("multiple","false")))return QStringLiteral("多选选项无效。");
+        if(step.type==StepType::SelectFolder&&step.parameters.value("multiple","false")=="true")return QStringLiteral("文件夹选择不支持多选。");
     }
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles||step.type==StepType::GetSelectedFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
@@ -1122,13 +1130,33 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         return op.output("isSuccess",true);
     }
     if(kind==StepType::SelectFile||kind==StepType::SelectFolder){
+        const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
         const auto title=op.text("title"); const auto initial=op.text("initialPath"); const auto filter=op.text("filter");
-        QString selected;
-        if(kind==StepType::SelectFile) selected=QFileDialog::getOpenFileName(nullptr,title,initial,filter);
-        else selected=QFileDialog::getExistingDirectory(nullptr,title,initial);
-        if(selected.isEmpty()){ op.output("isSuccess",false); return true; }
-        if(!op.output("output",selected)||!op.output("isSuccess",true))return false;
-        return true;
+        const bool multiple=kind==StepType::SelectFile&&op.flag("multiple");if(!op.ok)return false;
+        if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
+        QFileDialog picker(nullptr,title,initial);
+        picker.setAcceptMode(QFileDialog::AcceptOpen);
+        picker.setFileMode(kind==StepType::SelectFolder?QFileDialog::Directory:multiple?QFileDialog::ExistingFiles:QFileDialog::ExistingFile);
+        if(kind==StepType::SelectFolder)picker.setOption(QFileDialog::ShowDirsOnly,true);
+        else if(!filter.isEmpty())picker.setNameFilter(filter);
+        bool cancelled=false;QTimer cancellationTimer;
+        if(services.cancelled){
+            QObject::connect(&cancellationTimer,&QTimer::timeout,&picker,[&]{
+                if(services.cancelled()){cancelled=true;picker.reject();}
+            });
+            cancellationTimer.start(50);
+        }
+        const bool accepted=picker.exec()==QDialog::Accepted;
+        if(cancelled||(services.cancelled&&services.cancelled()))return op.fail(QStringLiteral("操作已取消。"));
+        const auto selected=picker.selectedFiles();const bool success=accepted&&!selected.isEmpty()&&!selected.first().isEmpty();
+        auto next=context;
+        if(success){
+            QVariant picked=selected.first();
+            if(multiple){QVariantList paths;for(const auto& path:selected)paths.append(path);picked=paths;}
+            if(!next.assign(op.raw("output"),picked,error))return false;
+        }
+        if(!op.raw("isSuccess").isEmpty()&&!next.assign(op.raw("isSuccess"),success,error))return false;
+        context=std::move(next);return true;
     }
     if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles||kind==StepType::GetSelectedFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);

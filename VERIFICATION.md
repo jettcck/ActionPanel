@@ -1006,3 +1006,18 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Downloaded ZIP SHA-256: d3dc05e13c43c3c608fbb067df071a73920d9f8cf57bcc8a0e35845fe7b580a6
 - Expected ZIP SHA-256: d3dc05e13c43c3c608fbb067df071a73920d9f8cf57bcc8a0e35845fe7b580a6
 - Assets verified: ActionPanel-1.3.0-win-x64.zip and SHA256SUMS.txt
+
+## v1.4.0 local verification
+
+- 文件多选输出为 QVariantList，可赋给列表变量。单选和文件夹输出为文本。
+- Release 构建完成，原有局部变量遮蔽警告已消除，日志为 artifacts/v1.4.0-build.log。
+- 文件选择专项 13 passed / 0 failed，参数编辑器专项 3 passed / 0 failed，均包括初始化与清理。日志为 artifacts/v1.4.0-pickers.txt 与 artifacts/v1.4.0-picker-ui.txt。
+- 专项执行真实 QFileDialog 的 Qt 控件路径，覆盖单选、多选、目录、取消、类型筛选、未定义输出、输出类型错误、成功输出错误回滚、动作取消、配置往返。Windows 原生外壳对话框人工操作未执行。
+- offscreen 平台有字体目录及 propagateSizeHints 警告，不作为外观验收。完整 1:1 尚未达到，公开手册差异记录在 reference/file-pickers.md。
+
+- 完整 CTest 7/7 通过，总计 59.49 秒，日志为 artifacts/v1.4.0-package.log。
+- Windows 平台专项同样通过，数据模块 13 项、参数窗口 3 项。
+- 从干净部署目录打包并独立解压，在仅 Windows PATH、无 QT_PLUGIN_PATH 环境启动，Responding 为 true，独立配置文件已生成，进程已结束。版本查询和 Windows 文件版本均为 1.4.0，见 artifacts/v1.4.0-package-smoke.json。
+- ZIP SHA-256 为 b0a2abb26f1f76612d47d57c489145a0aa362a81ec811f3b61bf05a72a8611ba。
+- EXE SHA-256 为 5a118ec3d13ff553dbb86f15438f2b67b021e36e62af8818864f278817d508ca。
+- windeployqt 仍输出中文 SDK 路径的翻译警告，Qt 运行库部署与独立启动通过。

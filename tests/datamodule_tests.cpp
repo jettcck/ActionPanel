@@ -32,6 +32,8 @@
 #include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QFileInfo>
+#include <QFileDialog>
+#include <QLineEdit>
 #include <QtEndian>
 #include <windows.h>
 #include <shlobj.h>
@@ -421,8 +423,103 @@ private slots:
         QCOMPARE(ap::stepTypeLabel(ap::StepType::SelectFolder),QStringLiteral("选择文件夹"));
         const auto fields=ap::dataModuleFields(ap::StepType::SelectFile);
         QVERIFY(std::any_of(fields.cbegin(),fields.cend(),[](const ap::ModuleField& f){ return f.key==QStringLiteral("filter"); }));
+        QVERIFY(std::any_of(fields.cbegin(),fields.cend(),[](const ap::ModuleField& f){ return f.key==QStringLiteral("multiple"); }));
+        file.parameters["multiple"]="yes";QVERIFY(!ap::validateDataModule(file).isEmpty());
+        file.parameters["multiple"]="true";QVERIFY(ap::validateDataModule(file).isEmpty());
+        file.type=ap::StepType::SelectFolder;QVERIFY(!ap::validateDataModule(file).isEmpty());
+        const auto folderFields=ap::dataModuleFields(file.type);
+        QVERIFY(std::none_of(folderFields.cbegin(),folderFields.cend(),[](const ap::ModuleField& f){return f.key=="multiple"||f.key=="filter";}));
+        file.parameters["multiple"]="false";
         file.parameters.remove("output");
         QVERIFY(!ap::validateDataModule(file).isEmpty());
+    }
+    void filePickerSelectionAndOutputsAreAtomic_data()
+    {
+        QTest::addColumn<bool>("folder");QTest::addColumn<bool>("multiple");QTest::addColumn<bool>("accept");
+        QTest::addColumn<QString>("output");QTest::addColumn<QString>("status");QTest::addColumn<bool>("expected");
+        QTest::newRow("single")<<false<<false<<true<<QString("picked")<<QString("ok")<<true;
+        QTest::newRow("multiple-list")<<false<<true<<true<<QString("files")<<QString("ok")<<true;
+        QTest::newRow("folder")<<true<<false<<true<<QString("picked")<<QString("ok")<<true;
+        QTest::newRow("cancel-keeps-result")<<false<<true<<false<<QString("files")<<QString("ok")<<true;
+        QTest::newRow("cancel-without-status")<<true<<false<<false<<QString("picked")<<QString()<<true;
+        QTest::newRow("cancel-invalid-status")<<false<<false<<false<<QString("picked")<<QString("bad")<<false;
+        QTest::newRow("invalid-status-keeps-result")<<false<<true<<true<<QString("files")<<QString("bad")<<false;
+        QTest::newRow("undefined-output")<<false<<false<<true<<QString("missing")<<QString("ok")<<false;
+        QTest::newRow("wrong-output-type")<<false<<true<<true<<QString("number")<<QString("ok")<<false;
+    }
+    void filePickerSelectionAndOutputsAreAtomic()
+    {
+        QFETCH(bool,folder);QFETCH(bool,multiple);QFETCH(bool,accept);
+        QFETCH(QString,output);QFETCH(QString,status);QFETCH(bool,expected);
+        struct DialogModeGuard {
+            bool previous=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);}
+            ~DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,previous);}
+        } dialogMode;
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        const auto first=directory.filePath(QStringLiteral("文件 one.txt")),second=directory.filePath("two.txt");
+        for(const auto& path:{first,second}){QFile file(path);QVERIFY(file.open(QIODevice::WriteOnly));file.write("test");}
+        QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"picked",ap::VariableType::Text,"keep",{}},{"files",ap::VariableType::List,"keep",{}},
+            {"ok",ap::VariableType::Boolean,"true",{}},{"bad",ap::VariableType::List,{},{}},
+            {"number",ap::VariableType::Integer,"42",{}},{"caption",ap::VariableType::Text,"Picker test",{}}},error));
+        const auto before=context.values();
+        auto step=module(folder?ap::StepType::SelectFolder:ap::StepType::SelectFile,
+            {{"title","{caption}"},{"initialPath",directory.path()},{"multiple",multiple?"true":"false"},
+             {"filter","Text files (*.txt)"},{"output",output},{"isSuccess",status}});
+        bool seen=false,configured=false,timedOut=false;
+        QTimer fallback;fallback.setSingleShot(true);
+        connect(&fallback,&QTimer::timeout,[&]{timedOut=true;if(auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))dialog->reject();});
+        fallback.start(3000);
+        QTimer::singleShot(0,[&]{
+            auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            seen=true;configured=dialog->windowTitle()=="Picker test"&&dialog->fileMode()==(folder?QFileDialog::Directory:multiple?QFileDialog::ExistingFiles:QFileDialog::ExistingFile);
+            if(!folder)configured=configured&&dialog->nameFilters().contains("Text files (*.txt)");
+            if(!accept){dialog->reject();return;}
+            if(multiple){
+                auto* edit=dialog->findChild<QLineEdit*>("fileNameEdit");
+                if(!edit){configured=false;dialog->reject();return;}
+                edit->setText(QStringLiteral("\"%1\" \"%2\"").arg(QFileInfo(first).fileName(),QFileInfo(second).fileName()));
+            }else dialog->selectFile(folder?directory.path():first);
+            QMetaObject::invokeMethod(dialog,"accept",Qt::DirectConnection);
+        });
+        const bool executed=ap::executeDataModule(step,context,error);fallback.stop();
+        QVERIFY(seen);QVERIFY(configured);QVERIFY(!timedOut);QCOMPARE(executed,expected);
+        if(!expected){QVERIFY(!error.isEmpty());QCOMPARE(context.values(),before);return;}
+        QVERIFY(error.isEmpty());
+        if(!accept){
+            auto preserved=before;if(!status.isEmpty())preserved[status]=false;
+            QCOMPARE(context.values(),preserved);return;
+        }
+        QVERIFY(context.values().value("ok").toBool());
+        if(multiple){
+            const auto actual=context.values().value(output);QCOMPARE(actual.metaType().id(),QMetaType::QVariantList);
+            const auto paths=actual.toList();QCOMPARE(paths.size(),2);
+            QVERIFY(paths.contains(first));QVERIFY(paths.contains(second));
+        }else QCOMPARE(QDir::cleanPath(context.values().value(output).toString()),QDir::cleanPath(folder?directory.path():first));
+    }
+    void filePickerRejectsInvalidInputsAndRespondsToCancellation()
+    {
+        QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"picked",ap::VariableType::Text,"keep",{}},{"ok",ap::VariableType::Boolean,"true",{}}},error));
+        const auto before=context.values();
+        auto step=module(ap::StepType::SelectFile,{{"output","picked"},{"isSuccess","ok"},{"title","{missing}"}});
+        QVERIFY(!ap::executeDataModule(step,context,error));QVERIFY(!error.isEmpty());QCOMPARE(context.values(),before);
+        step.parameters["title"]="Cancel test";step.parameters["multiple"]="invalid";
+        QVERIFY(!ap::executeDataModule(step,context,error));QCOMPARE(context.values(),before);
+        step.parameters["multiple"]="false";
+        ap::ModuleServices services;services.cancelled=[]{return true;};
+        QVERIFY(!ap::executeDataModule(step,context,error,services));QCOMPARE(context.values(),before);
+        struct DialogModeGuard {
+            bool previous=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);}
+            ~DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,previous);}
+        } dialogMode;
+        bool cancel=false,seen=false;
+        services.cancelled=[&]{return cancel;};
+        QTimer::singleShot(0,[&]{seen=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())!=nullptr;cancel=true;});
+        QVERIFY(!ap::executeDataModule(step,context,error,services));QVERIFY(seen);
+        QVERIFY(error.contains(QStringLiteral("取消")));QCOMPARE(context.values(),before);
     }
     void clipboardWriteAndFileReadModules()
     {

@@ -1,9 +1,13 @@
 param(
     [string]$QtRoot = '',
-    [switch]$Package
+    [switch]$Package,
+    [string]$PackageDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$cmakeSource = Get-Content -LiteralPath (Join-Path $projectRoot 'CMakeLists.txt') -Raw
+if ($cmakeSource -notmatch 'project\(ActionPanel VERSION (\d+\.\d+\.\d+)') { throw 'Project version not found.' }
+$version = $Matches[1]
 if ([string]::IsNullOrWhiteSpace($QtRoot)) {
     if (![string]::IsNullOrWhiteSpace($env:QT_ROOT_DIR)) {
         $QtRoot = $env:QT_ROOT_DIR
@@ -23,7 +27,7 @@ $env:QT_PLUGIN_PATH = Join-Path $QtRoot 'plugins'
 & ctest --test-dir (Join-Path $projectRoot 'build') -C Release --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
 if ($Package) {
-    $destination = Join-Path $projectRoot 'dist\ActionPanel'
+    $destination = if ([string]::IsNullOrWhiteSpace($PackageDirectory)) { Join-Path $projectRoot 'dist\ActionPanel' } else { [System.IO.Path]::GetFullPath($PackageDirectory, $projectRoot) }
     & cmake --install (Join-Path $projectRoot 'build') --config Release --prefix $destination
     if ($LASTEXITCODE -ne 0) { throw 'Install failed.' }
     & (Join-Path $QtRoot 'bin\windeployqt.exe') --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime $destination
@@ -41,12 +45,12 @@ if ($Package) {
     if (Test-Path -LiteralPath $licenseSource) { Copy-Item -LiteralPath $licenseSource -Destination $destination -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'ALIGNMENT.md') -Destination $destination -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination $destination -Recurse -Force
-    $packagePath = Join-Path $projectRoot 'dist\ActionPanel-1.0.0-win-x64.zip'
+    $packagePath = Join-Path $projectRoot "dist\ActionPanel-$version-win-x64.zip"
     Compress-Archive -Path (Join-Path $destination '*') -DestinationPath $packagePath -Force
     $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $executableHash = (Get-FileHash -LiteralPath (Join-Path $destination 'ActionPanel.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     @(
-        "$packageHash  ActionPanel-1.0.0-win-x64.zip"
+        "$packageHash  ActionPanel-$version-win-x64.zip"
         "$executableHash  ActionPanel.exe"
     ) | Set-Content -LiteralPath (Join-Path $projectRoot 'dist\SHA256SUMS.txt') -Encoding ascii
     Write-Output "Package SHA-256: $packageHash"
