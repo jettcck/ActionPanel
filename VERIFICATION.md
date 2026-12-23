@@ -1110,3 +1110,25 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ZIP 下载 SHA-256 为 b62c922cf06c21dc027bb2e376f453a58f0aeac6fde3bda93243342491ea704e，与本地一致。
 - 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证，见 artifacts/v1.8.0-remote-verification.json。
 - 本地 Quicker 当前仍为重复实例提示。Computer Use 报告目标窗口完整性级别高于 helper，限制可访问性；截图确认未获得主面板。本轮未将其计入界面对齐验收。
+
+## v1.9.0 local verification
+
+- 获取选择的文件增加现有路径文本、引号、本地文件 URL 和 7-Zip 稳定目录下的文件名解析。21 组解析测试覆盖无目录、跳转、缺失文件、混合无效文本、URL 优先和尾部/内部空字符。
+- Ctrl+C 间歇无结果已复现。通用 sendKeys 的实验改动已撤回，复制专用输入保留目标布局扫描码及 10 毫秒事件间隔。原等待时限内最多三次复制，焦点或剪贴板所有者变化时停止，读取延迟格式时要求序号稳定。
+- 重复回归另发现已声明格式短暂不可读，以及探针写入因剪贴板占用失败。捕获增加有限重读，保存原内容使用稳定快照，探针写入和恢复使用至多 300 毫秒的有限重试及每次写入前序号检查。新增原生占用测试，早期失败日志保留。
+- Windows 数据专项 70 passed / 0 failed，参数窗 4 passed / 0 failed，含初始化清理，见 artifacts/v1.9.0-selection-windows-final.txt 和 artifacts/v1.9.0-selection-ui-final.txt。
+- 独立资源管理器窗口的 11 组选择/读取规则通过，实机专项 3 passed / 0 failed，含初始化清理，见 artifacts/v1.9.0-selection-live.txt 与对应 JSON。测试窗口已关闭。
+- 7-Zip 独立目录最终 10 轮共 40 次读取通过，每轮第四次使用默认复制路径，原文本和含零字节的二进制自定义格式均恢复。见 artifacts/v1.9.0-thirdparty-final-repeat-1.txt 至 -10.txt。早期失败日志保留。
+- SelectionCaptureWindowsTest 独立子进程窗口验证首次复制被忽略后的重试、重复读取、三次上限、短时限、取消、控件失焦、外部所有者、延迟格式和延后恢复保护，见 artifacts/v1.9.0-capture-native.txt。该目标需交互桌面，普通 CTest 不运行它。最终重建后的复核另列。
+- 其他管理器、压缩包内项目、桌面特殊项目、多标签、原版像素和多 DPI 尚未完成验收。完整 1:1 继续进行。
+
+### v1.9.0 最终重建复核
+
+- 最终 Windows 专项 70 passed / 0 failed，参数窗 4 passed / 0 failed，分别见 artifacts/v1.9.0-selection-windows-release.txt 和 artifacts/v1.9.0-selection-ui-release.txt。Explorer 独立窗口 11 组规则再次通过，日志沿用 artifacts/v1.9.0-selection-live.txt。
+- 最终 7-Zip 实机连续 10 轮共 40 次读取全部通过，含每轮一次默认运行时复制路径及每次文本和二进制格式恢复，见 artifacts/v1.9.0-thirdparty-release-1.txt 至 -10.txt。
+- 最终原生单轮回归退出 0，含 10 次首次复制被忽略后的捕获、接受的发送批次上限、短超时、取消、失焦、外部所有者、延迟格式、读取占用、探针前占用、延后恢复占用和新内容保护，见 artifacts/v1.9.0-capture-release-final.txt。交互桌面目标不加入 CTest。
+- 压力测试仍观察到 SendInput 接受三次批次、目标仅收到一次，最终会耗尽重试而返回空选区，见 artifacts/v1.9.0-capture-publish-5.txt。其具体来源未确认，最终单轮通过不证明已消除。另有测试准备阶段占用及未激活失败的历史日志，均保留。
+- 完整 build.ps1 -Package 构建及 CTest 7/7 通过，共 66.06 秒。干净部署目录为 dist/ActionPanel-1.9.0-release-64850e168d23492a85bff316c6079a28，日志为 artifacts/v1.9.0-package-release.log。中文 SDK 翻译路径警告仍存在。
+- 独立 ZIP 解压并清空 Qt 环境后，版本查询为 ActionPanel 1.9.0，Windows 文件和产品版本均为 1.9.0，启动响应及独立配置创建通过，URI 注册项已恢复，见 artifacts/v1.9.0-package-smoke.json。包内 README 与 ALIGNMENT 和当前工作树哈希一致。
+- ZIP SHA-256 为 cc4819e7792a8287f60d804b4a047d1480e236f24433b22c8044adfbe5ede938。
+- EXE SHA-256 为 5c36aecbe3f05b47e237103c6a6be88615e62fad6a69547ae8837ccc439fd30e。

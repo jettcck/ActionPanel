@@ -20,6 +20,7 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QTest>
@@ -39,6 +40,7 @@
 #include <QPushButton>
 #include <QDialogButtonBox>
 #include <QtEndian>
+#include <algorithm>
 #include <windows.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -616,6 +618,100 @@ private slots:
         QVERIFY2(ap::executeDataModule(step,context,error,services),qPrintable(error));QCOMPARE(fallbacks,0);
         QCOMPARE(context.values().value("paths").toList(),paths);QCOMPARE(context.values().value("count").toInt(),paths.size());
         QCOMPARE(context.values().value("ok").toBool(),!paths.isEmpty());
+    }
+    void copiedSelectionsResolveOnlyVerifiedPaths_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"absolute","quoted","localUrl","names","directory","duplicate","mixed","noBase","badBase","relativeParent","relativeChild","driveRelative","missing","plainText","remoteUrl","urlPriority","remoteUrlsOnly","paddedText","embeddedNull","nullOnly","empty"})QTest::newRow(mode)<<QString(mode);
+    }
+    void copiedSelectionsResolveOnlyVerifiedPaths()
+    {
+        QFETCH(QString,mode);QTemporaryDir folder;QVERIFY(folder.isValid());
+        const auto first=folder.filePath(QStringLiteral("文件 alpha.txt")),second=folder.filePath("beta.txt"),directory=folder.filePath("subfolder");
+        for(const auto& path:{first,second}){QFile file(path);QVERIFY(file.open(QIODevice::WriteOnly));file.write("fixture");}
+        QVERIFY(QDir().mkpath(directory));ap::platform::SelectionCaptureResult capture;QString base;QStringList expected;
+        if(mode=="absolute"){capture.text=QDir::toNativeSeparators(first)+"\r\n"+second;expected={first,second};}
+        if(mode=="quoted"){capture.text='"'+first+'"';expected={first};}
+        if(mode=="localUrl"){capture.text=QUrl::fromLocalFile(first).toString(QUrl::FullyEncoded);expected={first};}
+        if(mode=="names"){base=folder.path();capture.text=QStringLiteral("文件 alpha.txt\nbeta.txt");expected={first,second};}
+        if(mode=="directory"){base=folder.path();capture.text="subfolder";expected={directory};}
+        if(mode=="duplicate"){capture.text=first+'\n'+first;expected={first};}
+        if(mode=="mixed"){capture.text=first+"\nnot a file";}
+        if(mode=="noBase"){capture.text="beta.txt";}
+        if(mode=="badBase"){base=second;capture.text="beta.txt";}
+        if(mode=="relativeParent"){base=folder.path();capture.text="../beta.txt";}
+        if(mode=="relativeChild"){base=folder.path();capture.text="subfolder/../beta.txt";}
+        if(mode=="driveRelative"){base=folder.path();capture.text="C:beta.txt";}
+        if(mode=="missing"){capture.text=folder.filePath("missing.txt");}
+        if(mode=="plainText"){capture.text="just some text";}
+        if(mode=="remoteUrl"){capture.text="https://example.invalid/beta.txt";}
+        if(mode=="urlPriority"){capture.urls={QUrl::fromLocalFile(second)};capture.text=first;expected={second};}
+        if(mode=="remoteUrlsOnly"){capture.urls={QUrl("https://example.invalid/file")};capture.text=first;}
+        if(mode=="paddedText"){capture.text=first+QChar(0)+QChar(0);expected={first};}
+        if(mode=="embeddedNull"){capture.text=first+QChar(0)+second;}
+        if(mode=="nullOnly"){capture.text=QString(2,QChar(0));}
+        QCOMPARE(ap::copiedSelectionPaths(capture,base),expected);
+        QString error;ap::ExecutionContext context;QVERIFY(context.initialize({{"paths",ap::VariableType::List,{},{}},{"count",ap::VariableType::Integer,"99",{}},{"ok",ap::VariableType::Boolean,"true",{}}},error));
+        ap::ModuleServices services;services.targetWindow=1;services.selectedFiles=[](ap::platform::Window,QStringList&,QString&){return false;};
+        services.copySelectedFiles=[&](ap::platform::Window,int,const std::function<bool()>&){return capture;};
+        const auto step=module(ap::StepType::GetSelectedFiles,{{"output","paths"},{"count","count"},{"isSuccess","ok"},{"stopIfFail","false"}});
+        QVERIFY2(ap::executeDataModule(step,context,error,services),qPrintable(error));
+        const auto moduleExpected=ap::copiedSelectionPaths(capture);QVariantList actualExpected;
+        for(const auto& path:moduleExpected)actualExpected.append(path);
+        QCOMPARE(context.values().value("paths").toList(),actualExpected);
+        QCOMPARE(context.values().value("count").toInt(),moduleExpected.size());QCOMPARE(context.values().value("ok").toBool(),!moduleExpected.isEmpty());
+    }
+    void selectedFilesCopiesFromLiveThirdPartyManager()
+    {
+        if(qEnvironmentVariableIsEmpty("ACTIONPANEL_TEST_COPY_SELECTION_HWND"))QSKIP("Live third-party file manager not configured");
+        bool valid=false;const auto target=qEnvironmentVariable("ACTIONPANEL_TEST_COPY_SELECTION_HWND").toULongLong(&valid);QVERIFY(valid);
+        QFile expectedFile(qEnvironmentVariable("ACTIONPANEL_TEST_COPY_SELECTION_JSON"));QVERIFY(expectedFile.open(QIODevice::ReadOnly));
+        const auto expected=QJsonDocument::fromJson(expectedFile.readAll()).array();QStringList wanted;
+        for(const auto& value:expected)wanted.append(QDir::fromNativeSeparators(value.toString()));wanted.sort();
+        QMap<QString,QByteArray> previous;
+        auto* clipboard=QApplication::clipboard();QVERIFY(clipboard);
+        if(const auto* content=clipboard->mimeData())for(const auto& format:content->formats())previous.insert(format,content->data(format));
+        const auto restore=qScopeGuard([&]{
+            auto* content=new QMimeData;
+            for(auto it=previous.cbegin();it!=previous.cend();++it)content->setData(it.key(),it.value());
+            clipboard->setMimeData(content);
+        });
+        const QMap<QString,QByteArray> sentinel{{"text/plain","ActionPanel clipboard preservation fixture"},
+            {"application/x-actionpanel-test-preserve",QByteArray::fromHex("0001ff020061")}};
+        const auto prepared=[&]{
+            const auto* content=clipboard->mimeData();if(!content)return false;
+            for(auto it=sentinel.cbegin();it!=sentinel.cend();++it)if(content->data(it.key())!=it.value())return false;
+            return true;
+        };
+        for(int attempt=0;attempt<10&&!prepared();++attempt){
+            auto* content=new QMimeData;
+            for(auto it=sentinel.cbegin();it!=sentinel.cend();++it)content->setData(it.key(),it.value());
+            clipboard->setMimeData(content);QTest::qWait(20);
+        }
+        QVERIFY(prepared());
+        QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"paths",ap::VariableType::List,{},{}},{"count",ap::VariableType::Integer,"0",{}},{"ok",ap::VariableType::Boolean,"false",{}}},error));
+        const auto step=module(ap::StepType::GetSelectedFiles,{{"output","paths"},{"count","count"},{"isSuccess","ok"},{"waitClipboardMs","1500"}});
+        ap::ModuleServices services;services.targetWindow=target;int fallbacks=0;
+        services.copySelectedFiles=[&](ap::platform::Window window,int wait,const std::function<bool()>& cancel){
+            ++fallbacks;
+            const bool restored=ap::platform::restoreWindow(window);
+            qInfo()<<"Target activation"<<restored<<"foreground"<<ap::platform::foregroundWindow()<<"target"<<window;
+            if(!restored)return ap::platform::SelectionCaptureResult{};
+            const auto copied=ap::platform::captureSelectedContent(window,{},wait,cancel);
+            qInfo()<<"Copy manager"<<ap::platform::processName(window)<<"returned"<<copied.urls.size()<<"URLs and text"<<copied.text;return copied;
+        };
+        for(int run=1;run<=4;++run){
+            QTRY_COMPARE(ap::platform::foregroundWindow(),static_cast<ap::platform::Window>(target));
+            QTRY_VERIFY(ap::platform::modifiersReleased());
+            if(run==4)services.copySelectedFiles={};
+            QVERIFY2(ap::executeDataModule(step,context,error,services),qPrintable(error));QCOMPARE(fallbacks,std::min(run,3));
+            QStringList actual;for(const auto& path:context.values().value("paths").toList())actual.append(path.toString());actual.sort();
+            QCOMPARE(actual,wanted);QCOMPARE(context.values().value("count").toInt(),wanted.size());QVERIFY(context.values().value("ok").toBool());
+            const auto* restored=clipboard->mimeData();QVERIFY(restored);
+            for(auto it=sentinel.cbegin();it!=sentinel.cend();++it)QCOMPARE(restored->data(it.key()),it.value());
+            qInfo()<<"Live third-party run"<<run<<"returned"<<actual.size()<<"paths and restored"<<sentinel.size()<<"clipboard formats";
+        }
     }
     void filePickerModulesExposeParametersAndValidateOutput()
     {

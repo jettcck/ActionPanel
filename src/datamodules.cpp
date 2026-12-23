@@ -475,13 +475,15 @@ bool selectedExplorerPaths(platform::Window target,QStringList& paths,QString& e
     const auto hwnd=reinterpret_cast<HWND>(target);
     if(!hwnd||!IsWindow(hwnd))return false;
     const auto root=GetAncestor(hwnd,GA_ROOT);
+    const auto surface=platform::windowSurface(reinterpret_cast<platform::Window>(root));
+    const auto className=windowClass(root);
+    if(surface!="desktop"&&className!="CabinetWClass"&&className!="ExploreWClass")return false;
     const auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     if(FAILED(initialized)&&initialized!=RPC_E_CHANGED_MODE)return false;
     struct Apartment { bool release;~Apartment(){if(release)CoUninitialize();} } apartment{SUCCEEDED(initialized)};
     ComPtr<IShellWindows> windows;
     if(FAILED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_LOCAL_SERVER,IID_PPV_ARGS(&windows))))return false;
     ComPtr<IDispatch> selected;
-    const auto surface=platform::windowSurface(reinterpret_cast<platform::Window>(root));
     if(surface=="desktop"){
         VARIANT location,unused;VariantInit(&location);VariantInit(&unused);
         V_VT(&location)=VT_I4;V_I4(&location)=CSIDL_DESKTOP;long desktop=0;
@@ -1377,11 +1379,18 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         const bool available=services.selectedFiles?services.selectedFiles(target,paths,nativeError):selectedExplorerPaths(target,paths,nativeError);
         if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
         if(!available){
+            const auto managerDirectory=[&]()->QString{
+                if(platform::processName(target).compare("7zFM",Qt::CaseInsensitive)!=0)return {};
+                const auto title=windowTitle(reinterpret_cast<HWND>(target));
+                const QFileInfo info(title);
+                return info.isAbsolute()&&info.isDir()?QDir::cleanPath(info.absoluteFilePath()):QString();
+            };
+            const auto directory=managerDirectory();
             platform::SelectionCaptureResult capture;
             if(services.copySelectedFiles)capture=services.copySelectedFiles(target,static_cast<int>(wait),services.cancelled);
             else if(platform::restoreWindow(target))capture=platform::captureSelectedContent(target,{},static_cast<int>(wait),services.cancelled);
-            paths.clear();
-            for(const auto& url:capture.urls)if(url.isLocalFile())paths.append(QDir::fromNativeSeparators(url.toLocalFile()));
+            const auto stableDirectory=directory==managerDirectory()?directory:QString();
+            paths=copiedSelectionPaths(capture,stableDirectory);
         }
         if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
         paths.erase(std::remove_if(paths.begin(),paths.end(),[](const QString& path){return path.isEmpty();}),paths.end());

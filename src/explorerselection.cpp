@@ -72,6 +72,38 @@ bool shellError(HRESULT status,QString& error)
     error=QStringLiteral("设置资源管理器选区失败（0x%1）。").arg(static_cast<quint32>(status),8,16,QChar('0'));return false;
 }
 }
+QStringList copiedSelectionPaths(const platform::SelectionCaptureResult& capture,const QString& directory)
+{
+    QStringList result;QSet<QString> seen;
+    const auto append=[&](const QString& path){
+        const auto normalized=QDir::cleanPath(QDir::fromNativeSeparators(path));
+        if(!normalized.isEmpty()&&!seen.contains(normalized.toCaseFolded())){seen.insert(normalized.toCaseFolded());result.append(normalized);}
+    };
+    if(!capture.urls.isEmpty()){
+        for(const auto& url:capture.urls)if(url.isLocalFile())append(url.toLocalFile());
+        return result;
+    }
+    const bool hasDirectory=!directory.isEmpty()&&QFileInfo(directory).isAbsolute()&&QFileInfo(directory).isDir();
+    auto text=capture.text;
+    while(text.endsWith(QChar(0)))text.chop(1);
+    if(text.contains(QChar(0)))return {};
+    for(auto line:text.split(QRegularExpression("[\\r\\n]+"),Qt::SkipEmptyParts)){
+        line=line.trimmed();if(line.isEmpty())continue;
+        if(line.startsWith('"')&&line.endsWith('"')&&line.size()>=2)line=line.mid(1,line.size()-2);
+        if(line.startsWith("file:",Qt::CaseInsensitive)){
+            const QUrl url(line);if(!url.isLocalFile())return {};line=url.toLocalFile();
+        }
+        line=QDir::fromNativeSeparators(line);
+        if(!QFileInfo(line).isAbsolute()){
+            // A copied bare name needs a verified manager directory. Never use our working directory.
+            if(!hasDirectory||line=="."||line==".."||line.contains('/')||line.contains(':'))return {};
+            line=QDir(directory).filePath(line);
+        }
+        const QFileInfo info(line);if(!info.exists()||(!info.isFile()&&!info.isDir()))return {};
+        append(info.absoluteFilePath());
+    }
+    return result;
+}
 bool matchExplorerSelectionRules(const QString& source,const QStringList& available,QStringList& matched,
                                 QString& error,const std::function<bool()>& cancelled)
 {

@@ -23,6 +23,8 @@
 #include <string>
 #include <QKeySequence>
 #include <QHash>
+#include <QThread>
+#include <QElapsedTimer>
 
 namespace ap::platform {
 namespace {
@@ -36,6 +38,26 @@ std::unique_ptr<QMimeData> cloneClipboardContent(const QMimeData* source)
         if (source->hasImage()) copy->setImageData(source->imageData());
     }
     return copy;
+}
+
+bool replaceSelectionClipboard(DWORD expectedSequence,const QMimeData* content,
+                               const std::function<bool()>& cancelled = {})
+{
+    auto* clipboard=QApplication::clipboard();
+    QElapsedTimer wait;wait.start();
+    do {
+        if(GetClipboardSequenceNumber()!=expectedSequence||(cancelled&&cancelled()))return false;
+        if(GetClipboardSequenceNumber()!=expectedSequence)return false;
+        if(!GetOpenClipboardWindow()){
+            clipboard->setMimeData(cloneClipboardContent(content).release());
+            if(clipboard->ownsClipboard()&&GetClipboardSequenceNumber()!=expectedSequence)return true;
+            // Failed OLE writes leave the sequence unchanged. A new writer wins.
+            if(GetClipboardSequenceNumber()!=expectedSequence)return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents,5);
+        QThread::msleep(5);
+    }while(wait.elapsed()<300);
+    return false;
 }
 }
 
@@ -492,40 +514,133 @@ SelectionCaptureResult captureSelectedContent(Window window, const std::function
     auto* clipboard = QApplication::clipboard();
     if (!clipboard || capturingSelection || !isExternalWindow(window) || !isForeground(window) || (cancelled && cancelled())) return result;
     const QScopedValueRollback<bool> captureGuard(capturingSelection, true);
-    const std::shared_ptr<QMimeData> previous(cloneClipboardContent(clipboard->mimeData()));
+    const auto copiedFocus = focusedControl(window);
+    const auto changedTarget=[&]{return !isForeground(window)||focusedControl(window)!=copiedFocus
+        ||(cancelled&&cancelled());};
+    std::shared_ptr<QMimeData> previous;
+    DWORD previousSequence=0;
+    const auto previousOwner=GetClipboardOwner();
+    QElapsedTimer snapshotWait;snapshotWait.start();
+    do {
+        if(changedTarget()||GetClipboardOwner()!=previousOwner)return result;
+        const auto sequence=GetClipboardSequenceNumber();
+        if(!GetOpenClipboardWindow()){
+            auto snapshot=cloneClipboardContent(clipboard->mimeData());
+            if(sequence==GetClipboardSequenceNumber()&&!GetOpenClipboardWindow()
+                && (!IsClipboardFormatAvailable(CF_UNICODETEXT)||snapshot->hasText())
+                && (!IsClipboardFormatAvailable(CF_HDROP)||snapshot->hasUrls())){
+                previous=std::move(snapshot);previousSequence=sequence;break;
+            }
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents,5);QThread::msleep(5);
+    }while(snapshotWait.elapsed()<300);
+    if(!previous)return result;
     const QString probeFormat = QStringLiteral("application/x-actionpanel-selection-probe");
-    auto* probe = new QMimeData;
-    probe->setData(probeFormat, QUuid::createUuid().toByteArray());
-    clipboard->setMimeData(probe);
+    QMimeData probe;
+    probe.setData(probeFormat, QUuid::createUuid().toByteArray());
+    if(!replaceSelectionClipboard(previousSequence,&probe,changedTarget))return result;
     const DWORD sentinelSequence = GetClipboardSequenceNumber();
-    QString error;
-    if (!sendKeys(window, QStringLiteral("Ctrl+C"), error)) {
+    const auto* installedProbe=clipboard->mimeData();
+    if(!installedProbe||!installedProbe->hasFormat(probeFormat))return result;
+    const bool trace=qEnvironmentVariableIsSet("ACTIONPANEL_TRACE_SELECTION");
+    if(trace)qInfo()<<"Selection probe"<<sentinelSequence<<"owner"<<reinterpret_cast<quintptr>(GetClipboardOwner())<<"open"<<reinterpret_cast<quintptr>(GetOpenClipboardWindow());
+    const auto sendCopy=[&]{
+        if(!isForeground(window)||focusedControl(window)!=copiedFocus||!modifiersReleased()
+            ||(cancelled&&cancelled()))return false;
+        const auto layout=GetKeyboardLayout(GetWindowThreadProcessId(reinterpret_cast<HWND>(window),nullptr));
+        INPUT keys[4]={shortcutKeyInput(VK_CONTROL,false),shortcutKeyInput('C',false),
+            shortcutKeyInput('C',true),shortcutKeyInput(VK_CONTROL,true)};
+        for(auto& key:keys){
+            const auto scan=MapVirtualKeyExW(key.ki.wVk,MAPVK_VK_TO_VSC,layout);
+            if(scan){key.ki.wVk=0;key.ki.wScan=static_cast<WORD>(scan);key.ki.dwFlags|=KEYEVENTF_SCANCODE;}
+        }
+        // Keep copy-specific pacing out of the general shortcut sender.
+        bool sent=true;
+        for(auto& key:keys){
+            if(!(key.ki.dwFlags&KEYEVENTF_KEYUP)
+                &&(!isForeground(window)||focusedControl(window)!=copiedFocus||(cancelled&&cancelled()))){sent=false;break;}
+            if(SendInput(1,&key,sizeof(INPUT))!=1){sent=false;break;}
+            QThread::msleep(10);
+        }
+        if(!sent)SendInput(2,keys+2,sizeof(INPUT));
+        if(trace&&sent)qInfo()<<"Selection copy sent";
+        return sent;
+    };
+    if (!sendCopy()) {
+        if(trace)qInfo()<<"Selection input failed or target changed";
         if (GetClipboardSequenceNumber() == sentinelSequence)
-            clipboard->setMimeData(cloneClipboardContent(previous.get()).release());
+            replaceSelectionClipboard(sentinelSequence,previous.get());
         return result;
     }
     QElapsedTimer captureWait;
     captureWait.start();
+    int copyAttempts=1;
     while (GetClipboardSequenceNumber() == sentinelSequence && captureWait.elapsed() < std::clamp(waitMilliseconds,0,60000) && !(cancelled && cancelled())) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
-    }
-    const DWORD capturedSequence = GetClipboardSequenceNumber();
-    if (const auto* captured = clipboard->mimeData(); captured
-        && capturedSequence != sentinelSequence && !captured->hasFormat(probeFormat)
-        && isForeground(window) && !(cancelled && cancelled())) {
-        result.text = captured->text();
-        if (captured->hasHtml()) result.html = captured->html();
-        if (captured->hasImage()) {
-            const auto imageData = captured->imageData();
-            if (imageData.canConvert<QImage>()) result.image = qvariant_cast<QImage>(imageData);
+        if(!isForeground(window)||focusedControl(window)!=copiedFocus)break;
+        // A manager may abandon Ctrl+C when a clipboard listener briefly holds
+        // OpenClipboard. Retry only while our untouched probe is still current.
+        if(copyAttempts<3&&captureWait.elapsed()>=copyAttempts*100
+            && captureWait.elapsed()<std::clamp(waitMilliseconds,0,60000)
+            && GetClipboardSequenceNumber()==sentinelSequence&&!GetOpenClipboardWindow()
+            && modifiersReleased()&&!(cancelled&&cancelled())){
+            ++copyAttempts;
+            if(trace)qInfo()<<"Selection copy retry"<<copyAttempts;
+            if(!sendCopy())break;
         }
-        if (captured->hasUrls()) result.urls = captured->urls();
+    }
+    DWORD capturedSequence = GetClipboardSequenceNumber();
+    const auto capturedOwner=GetClipboardOwner();
+    if(capturedSequence!=sentinelSequence){
+        DWORD ownerProcess=0,targetProcess=0;
+        GetWindowThreadProcessId(capturedOwner,&ownerProcess);
+        GetWindowThreadProcessId(reinterpret_cast<HWND>(window),&targetProcess);
+        // A different application copied while we waited. Leave its clipboard intact.
+        const auto* content=clipboard->mimeData();
+        const bool ownProbe=ownerProcess==GetCurrentProcessId()&&content&&content->hasFormat(probeFormat);
+        if(!ownProbe&&(!ownerProcess||ownerProcess!=targetProcess))return {};
+    }
+    if(trace)qInfo()<<"Selection wait"<<captureWait.elapsed()<<"sequence"<<capturedSequence<<"owner"<<reinterpret_cast<quintptr>(capturedOwner)<<"open"<<reinterpret_cast<quintptr>(GetOpenClipboardWindow())<<"foreground"<<isForeground(window);
+    bool stable=false;
+    for(int attempt=0;attempt<8;++attempt){
+        result={};
+        const auto beforeRead=GetClipboardSequenceNumber();
+        if(GetClipboardOwner()!=capturedOwner){if(trace)qInfo()<<"Selection owner changed before read";return {};}
+        if (const auto* captured = clipboard->mimeData(); captured
+            && beforeRead != sentinelSequence && !captured->hasFormat(probeFormat)
+            && isForeground(window) && !(cancelled && cancelled())) {
+            result.text = captured->text();
+            while(result.text.endsWith(QChar(0)))result.text.chop(1);
+            if (captured->hasHtml()) result.html = captured->html();
+            if (captured->hasImage()) {
+                const auto imageData = captured->imageData();
+                if (imageData.canConvert<QImage>()) result.image = qvariant_cast<QImage>(imageData);
+            }
+            if (captured->hasUrls()) result.urls = captured->urls();
+        }
+        capturedSequence=GetClipboardSequenceNumber();
+        if(trace)qInfo()<<"Selection read"<<attempt<<beforeRead<<capturedSequence<<"owner"<<reinterpret_cast<quintptr>(GetClipboardOwner())<<"text length"<<result.text.size();
+        if(GetClipboardOwner()!=capturedOwner){if(trace)qInfo()<<"Selection owner changed during read";return {};}
+        // A listener can briefly lock an advertised format. Qt may then return
+        // empty data without a sequence change, which is not a usable snapshot.
+        const bool unavailable=capturedSequence!=sentinelSequence
+            && (GetOpenClipboardWindow()
+                || (IsClipboardFormatAvailable(CF_UNICODETEXT)&&result.text.isEmpty())
+                || (IsClipboardFormatAvailable(CF_HDROP)&&result.urls.isEmpty())
+                || ((IsClipboardFormatAvailable(CF_DIB)||IsClipboardFormatAvailable(CF_BITMAP))&&result.image.isNull()));
+        if(beforeRead==capturedSequence&&!unavailable){stable=true;break;}
+        // Reading a delayed Windows format can itself advance the sequence.
+        // Re-read every field so only one stable clipboard snapshot is returned.
+        if(captureWait.elapsed()>=std::clamp(waitMilliseconds,0,60000))break;
+        QCoreApplication::processEvents(QEventLoop::AllEvents,5);
+        QThread::msleep(5);
     }
     if (GetClipboardSequenceNumber() != capturedSequence) return {};
+    if(!stable || !isForeground(window) || focusedControl(window)!=copiedFocus || (cancelled && cancelled()))result={};
     const auto restore = [previous, capturedSequence] {
         if (GetClipboardSequenceNumber() != capturedSequence) return;
         const QScopedValueRollback<bool> restoreGuard(capturingSelection, true);
-        QApplication::clipboard()->setMimeData(cloneClipboardContent(previous.get()).release());
+        replaceSelectionClipboard(capturedSequence,previous.get());
     };
     if (scheduleRestore) scheduleRestore(restore);
     else restore();
