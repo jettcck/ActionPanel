@@ -61,8 +61,11 @@ void QuickActionEditor::refresh()
     const bool content=type!=QuickActionType::Action&&type!=QuickActionType::Operation&&type!=QuickActionType::None
         &&type!=QuickActionType::InheritGlobal&&type!=QuickActionType::ShowPanel;
     form_->setRowVisible(content_,content);
+    if (auto* label = qobject_cast<QLabel*>(form_->labelForField(content_)))
+        label->setText(type == QuickActionType::InputRecord ? QStringLiteral("录制数据") : QStringLiteral("内容"));
     QString hint;
     if(type==QuickActionType::Keystroke)hint=QStringLiteral("Ctrl+C 或 Ctrl+K, Ctrl+D");
+    else if(type==QuickActionType::InputRecord)hint=inputRecordHint();
     else if(type==QuickActionType::SendKeys)hint=QStringLiteral("^(kc){ENTER}  ·  FILE:D:\\文本.txt");
     else if(type==QuickActionType::InputScript)hint=QStringLiteral("input:你好\ndelay:100\nhotkey:Ctrl+S");
     else if(type==QuickActionType::RunOrOpen)hint=QStringLiteral("程序、文件、文件夹或网址，可使用 %LOCALAPPDATA%");

@@ -1068,6 +1068,7 @@ private slots:
             {Type::PasteHtml, "<b>example</b>", {}},
             {Type::InputScript, "input:ok\ndelay:5\nhotkey:End", {}},
             {Type::Operation, "quicker_show_search", "preset"},
+            {Type::InputRecord, "0;KP;F1;\n10;MC;Left,,,1;", {}},
             {Type::RunOrOpen, "https://example.org", {}}
         };
         QCOMPARE(ap::textCommandOperationTypes().size(), actions.size());

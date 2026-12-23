@@ -1078,9 +1078,12 @@ void SettingsWindow::editTextCommand(int row)
         form->setRowVisible(opParams, key == "operation" && quickOperationSupportsParameters(op));
         opParams->setPlaceholderText(op == "quicker_show_search" ? QStringLiteral("预置搜索词") : QStringLiteral("场景标识"));
         const bool showContent = key == "inputText" || key == "pasteText" || key == "pasteHtml"
-            || key == "inputScript" || key == "runOrOpen";
+            || key == "inputScript" || key == "runOrOpen" || key == "inputRecord";
         form->setRowVisible(content, showContent);
-        if (key == "inputScript") content->setPlaceholderText(QStringLiteral("input:示例\ndelay:100\nhotkey:End"));
+        if (auto* label = qobject_cast<QLabel*>(form->labelForField(content)))
+            label->setText(key == "inputRecord" ? QStringLiteral("录制数据") : QStringLiteral("内容"));
+        if (key == "inputRecord") content->setPlaceholderText(inputRecordHint());
+        else if (key == "inputScript") content->setPlaceholderText(QStringLiteral("input:示例\ndelay:100\nhotkey:End"));
         else if (key == "runOrOpen") content->setPlaceholderText(QStringLiteral("程序、文件、文件夹或网址"));
         else if (key == "pasteHtml") content->setPlaceholderText(QStringLiteral("<strong>示例</strong>"));
         else content->setPlaceholderText(QStringLiteral("可使用 FILE:文件路径、{cliptext}、{0:yyyy-MM-dd}"));

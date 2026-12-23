@@ -157,6 +157,16 @@ bool checkEditor(QProcess& editor, HWND window, HWND first, HWND second)
         || !waitUntil([&] { return editText(first) == QStringLiteral("中字试") + QDate::currentDate().toString("yyyy"); }))
         return failure(__LINE__);
     std::puts("PASS missing file preserves abbreviation and dynamic text replaces it");
+    const auto beforeRecord = editText(first);
+    if (start(Type::InputRecord, "0;KD;LShiftKey;", 4) || editText(first) != beforeRecord)
+        return failure(__LINE__);
+    if (!start(Type::InputRecord, "0;KP;Home;\n10;TI;{0:yyyy};", 0)
+        || !waitUntil([&] { return completed; }) || !success
+        || !waitUntil([&] { return editText(first) == "{0:yyyy}" + beforeRecord; })) return failure(__LINE__);
+    if (!start(Type::InputRecord, "0;KP;End;", 8)
+        || !waitUntil([&] { return completed; }) || !success
+        || !waitUntil([&] { return editText(first) == beforeRecord; })) return failure(__LINE__);
+    std::puts("PASS input record preflight, literal payload, Home, End and abbreviation erase");
     if (!start(Type::InputScript, QStringLiteral("input:好\ndelay:400\ninput:错"), 4)
         || !waitUntil([&] { return editText(first) == QStringLiteral("中字试好"); })) return failure(__LINE__);
     PostMessageW(window, WM_APP, 0, 0);

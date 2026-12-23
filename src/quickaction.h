@@ -11,7 +11,7 @@ struct Document;
 
 enum class QuickActionType {
     None, Keystroke, SendKeys, InputText, InputScript, PasteText, PasteHtml,
-    RunOrOpen, Operation, Action, ShowPanel, InheritGlobal
+    RunOrOpen, Operation, Action, ShowPanel, InheritGlobal, InputRecord
 };
 
 struct QuickAction {
@@ -23,6 +23,7 @@ struct QuickAction {
 
 const QVector<QuickActionType>& quickActionTypes();
 QString quickActionTypeKey(QuickActionType type);
+QString inputRecordHint();
 QString quickActionTypeLabel(QuickActionType type);
 QVector<QPair<QString, QString>> quickOperations();
 bool quickOperationSupportsParameters(const QString& operation);

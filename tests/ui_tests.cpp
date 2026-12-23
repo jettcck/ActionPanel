@@ -3297,7 +3297,15 @@ private slots:
         search->setText("next");
         QVERIFY(!table->isRowHidden(0));
         search->clear();
-        edit("pasteHtml", "operation", "preset", true);
+        const auto record = QStringLiteral("0; KD; LControlKey;\n10; KP; A;\n0; KU; LControlKey;");
+        edit("pasteHtml", "inputRecord", record, true);
+        const auto recorded = settings.pendingAutomationConfig().textCommands.first();
+        QCOMPARE(recorded.operation.type, ap::QuickActionType::InputRecord);
+        QCOMPARE(recorded.operation.content, record);
+        search->setText(QStringLiteral("键鼠控制"));
+        QVERIFY(!table->isRowHidden(0));
+        search->clear();
+        edit("inputRecord", "operation", "preset", true);
         const auto draft = settings.pendingAutomationConfig();
         const auto& op = draft.textCommands.first().operation;
         QCOMPARE(op.type, ap::QuickActionType::Operation);

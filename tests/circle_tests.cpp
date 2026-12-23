@@ -96,6 +96,7 @@ private slots:
             {ap::QuickActionType::SendKeys,"^(kc){ENTER}"},
             {ap::QuickActionType::InputText,QStringLiteral("你好\nworld")},
             {ap::QuickActionType::InputScript,"input:test\ndelay:50\nhotkey:Ctrl+S"},
+            {ap::QuickActionType::InputRecord,"0; KD; LShiftKey;\n50; KP; D1;\n10; KU; LShiftKey;"},
             {ap::QuickActionType::PasteText,"{cliptext}:{0:yyyy}"},
             {ap::QuickActionType::PasteHtml,"<b>hello</b>"},
             {ap::QuickActionType::RunOrOpen,"%LOCALAPPDATA%"},
@@ -121,6 +122,57 @@ private slots:
         QVERIFY(!ap::validateQuickAction({ap::QuickActionType::Operation,"missing",{}},ids).isEmpty());
         QVERIFY(!ap::validateQuickAction({ap::QuickActionType::SendKeys,"^(broken",{}},ids).isEmpty());
         QVERIFY(ap::validateQuickAction({ap::QuickActionType::SendKeys,"FILE:C:/later.txt",{}},ids).isEmpty());
+    }
+    void recordedInputCompilesAndRejectsInvalidData()
+    {
+        using T = ap::InputCommandType;
+        const auto data = QStringLiteral("// 输入\n0; KD; LShiftKey;\n50; KP; D1;\n0; KU; LShiftKey;\n"
+            "2; MC; Left,150,220,1;\n0; MW; None,,,-120;\n0; MH; ,-99999,-99999,120;\n"
+            "0; MVD; None,-10,0,0;\n0; MD; XButton2,,,0;\n3; MU; XButton2,,,0;\n0; TI; {cliptext};");
+        QString error;
+        QVector<ap::InputCommand> out;
+        QVERIFY2(ap::compileInputRecord(data, out, error), qPrintable(error));
+        QCOMPARE(out.size(), 16);
+        QCOMPARE(out[0].value, int(VK_LSHIFT));
+        QCOMPARE(out[1].type, T::Delay);
+        QCOMPARE(out[1].value, 50);
+        QCOMPARE(out[2].type, T::KeyDown);
+        QCOMPARE(out[2].value, int('1'));
+        QCOMPARE(out[3].type, T::KeyUp);
+        QCOMPARE(out[4].value, int(VK_LSHIFT));
+        QCOMPARE(out[6].type, T::MouseMoveTo);
+        QCOMPARE(out[6].x, 150.);
+        QCOMPARE(out[6].y, 220.);
+        QCOMPARE(out[7].type, T::MouseDown);
+        QCOMPARE(out[8].type, T::MouseUp);
+        QCOMPARE(out[9].type, T::Wheel);
+        QCOMPARE(out[9].value, -120);
+        QCOMPARE(out[10].type, T::HorizontalWheel);
+        QCOMPARE(out[11].type, T::MouseMove);
+        QCOMPARE(out[11].x, -10.);
+        QCOMPARE(out[12].value, 4);
+        QCOMPARE(out[14].type, T::MouseUp);
+        QCOMPARE(out[15].text, QStringLiteral("{cliptext}"));
+        ap::QuickActionEditor editor(document());
+        const ap::QuickAction record{ap::QuickActionType::InputRecord, data, {}};
+        editor.setAction(record);
+        QCOMPARE(editor.action(), record);
+        auto* content = editor.findChild<QPlainTextEdit*>("quickActionContent");
+        QVERIFY(content && !content->isHidden() && content->placeholderText().contains("KP;"));
+        const auto json = QStringLiteral(R"({"version":1,"events":[{"type":"keyPress","delay":0,"code":65}]})");
+        QVERIFY(ap::compileInputRecord(json, out, error));
+        QCOMPARE(out.size(), 2);
+        for (const auto* bad : {"// ignored", "1;DL;;", "0;KP;F25;", "0;KD;Shift;", "0;KU;Shift;",
+                 "0;MD;Right,1,2,0;", "0;MU;Right,1,2,0;", "0;MC;None,1,2,0;", "0;XX;test;",
+                 R"({"events":[{"type":"unknown","delay":0}]})",
+                 R"({"events":[{"type":"keyPress","delay":0,"code":4294967361}]})",
+                 R"({"events":[{"type":"mouseClick","delay":0,"x":"x","y":0,"code":1}]})"}) {
+            QVERIFY2(!ap::compileInputRecord(bad, out, error), bad);
+            QVERIFY(!error.isEmpty());
+            QCOMPARE(out.size(), 2);
+            QCOMPARE(out[0].value, 65);
+            QVERIFY(!ap::validateQuickAction({ap::QuickActionType::InputRecord, bad, {}}, {}).isEmpty());
+        }
     }
     void quickTextFilesExpandOnceAndKeepReplacementContentLiteral()
     {

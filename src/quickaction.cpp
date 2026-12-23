@@ -13,7 +13,7 @@ const QVector<QuickActionType>& quickActionTypes()
     static const QVector<QuickActionType> types{
         QuickActionType::None, QuickActionType::Keystroke, QuickActionType::SendKeys,
         QuickActionType::InputText, QuickActionType::InputScript, QuickActionType::PasteText,
-        QuickActionType::PasteHtml, QuickActionType::RunOrOpen, QuickActionType::Operation,
+        QuickActionType::PasteHtml, QuickActionType::RunOrOpen, QuickActionType::InputRecord, QuickActionType::Operation,
         QuickActionType::Action, QuickActionType::ShowPanel, QuickActionType::InheritGlobal};
     return types;
 }
@@ -29,12 +29,18 @@ QString quickActionTypeKey(QuickActionType type)
     case QuickActionType::PasteText: return "pasteText";
     case QuickActionType::PasteHtml: return "pasteHtml";
     case QuickActionType::RunOrOpen: return "runOrOpen";
+    case QuickActionType::InputRecord: return "inputRecord";
     case QuickActionType::Operation: return "operation";
     case QuickActionType::Action: return "action";
     case QuickActionType::ShowPanel: return "showPanel";
     case QuickActionType::InheritGlobal: return "inheritGlobal";
     }
     return {};
+}
+
+QString inputRecordHint()
+{
+    return QStringLiteral("粘贴键鼠录制数据，每行一条操作。例如\n0; KD; Control;\n30; KP; A;\n30; KU; Control;");
 }
 
 QString quickActionTypeLabel(QuickActionType type)
@@ -48,6 +54,7 @@ QString quickActionTypeLabel(QuickActionType type)
     case QuickActionType::PasteText: return QStringLiteral("粘贴纯文本");
     case QuickActionType::PasteHtml: return QStringLiteral("粘贴 HTML 内容");
     case QuickActionType::RunOrOpen: return QStringLiteral("打开或运行（文件、目录、命令、网址等）");
+    case QuickActionType::InputRecord: return QStringLiteral("键鼠控制");
     case QuickActionType::Operation: return QStringLiteral("常用功能（快速操作）");
     case QuickActionType::Action: return QStringLiteral("运行 ActionPanel 动作");
     case QuickActionType::ShowPanel: return QStringLiteral("显示面板窗口");
@@ -135,6 +142,7 @@ QString validateQuickAction(const QuickAction& action, const QSet<QString>& acti
     QVector<InputCommand> commands;
     QString error;
     if (action.type == QuickActionType::Keystroke) compileKeystroke(action.content,commands,error);
+    if (action.type == QuickActionType::InputRecord) compileInputRecord(action.content, commands, error);
     // FILE and dynamic placeholders are expanded immediately before execution.
     const bool dynamic = action.content.startsWith("FILE:",Qt::CaseInsensitive)
         || action.content.contains("{cliptext}") || action.content.contains("{selection}") || action.content.contains("{0:");

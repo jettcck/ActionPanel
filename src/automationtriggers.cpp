@@ -135,7 +135,8 @@ const QVector<QuickActionType>& textCommandOperationTypes()
 {
     static const QVector<QuickActionType> types{
         QuickActionType::InputText, QuickActionType::PasteText, QuickActionType::PasteHtml,
-        QuickActionType::InputScript, QuickActionType::Operation, QuickActionType::RunOrOpen};
+        QuickActionType::InputScript, QuickActionType::Operation, QuickActionType::RunOrOpen,
+        QuickActionType::InputRecord};
     return types;
 }
 

@@ -369,7 +369,8 @@ bool QuickActionRunner::begin(const QuickAction& action, platform::Window target
     error=validateQuickAction(action,{});
     if(!error.isEmpty())return false;
     requiredFocus_ = focus;
-    textExpanded_ = false;
+    // Recording data (especially JSON and TI payloads) must stay literal.
+    textExpanded_ = action.type == QuickActionType::InputRecord;
     action_=action;target_=target;selection_.clear();capturedContent_=false;clipboardText_=QApplication::clipboard()->text();
     if (!targetUnchanged()) { error = QStringLiteral("目标输入框已改变。"); return false; }
     const bool textAction=action.type==QuickActionType::SendKeys||action.type==QuickActionType::InputScript
@@ -492,6 +493,7 @@ void QuickActionRunner::execute()
     }
     case QuickActionType::Keystroke:compileKeystroke(action.content,commands,error);break;
     case QuickActionType::SendKeys:compileSendKeys(action.content,commands,error);break;
+    case QuickActionType::InputRecord:compileInputRecord(action.content, commands, error);break;
     case QuickActionType::InputScript:compileInputScript(action.content,commands,error);break;
     case QuickActionType::InputText:commands.append({InputCommandType::Text,action.content});break;
     case QuickActionType::PasteText:commands.append({InputCommandType::PasteText,action.content});break;

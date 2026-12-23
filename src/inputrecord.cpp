@@ -247,22 +247,34 @@ bool parseQuickerRecordLine(const QString& line, InputRecordEvent& event, QStrin
                 {QStringLiteral("ESCAPE"), VK_ESCAPE}, {QStringLiteral("SPACE"), VK_SPACE}, {QStringLiteral("LEFT"), VK_LEFT},
                 {QStringLiteral("UP"), VK_UP}, {QStringLiteral("RIGHT"), VK_RIGHT}, {QStringLiteral("DOWN"), VK_DOWN},
                 {QStringLiteral("DELETE"), VK_DELETE}, {QStringLiteral("HOME"), VK_HOME}, {QStringLiteral("END"), VK_END},
-                {QStringLiteral("PAGEUP"), VK_PRIOR}, {QStringLiteral("PAGEDOWN"), VK_NEXT}};
+                {QStringLiteral("PAGEUP"), VK_PRIOR}, {QStringLiteral("PAGEDOWN"), VK_NEXT},
+                {"SHIFTKEY",VK_SHIFT}, {"LSHIFTKEY",VK_LSHIFT}, {"RSHIFTKEY",VK_RSHIFT},
+                {"CONTROLKEY",VK_CONTROL}, {"LCONTROLKEY",VK_LCONTROL}, {"RCONTROLKEY",VK_RCONTROL},
+                {"MENU",VK_MENU}, {"LMENU",VK_LMENU}, {"RMENU",VK_RMENU}, {"LWIN",VK_LWIN}, {"RWIN",VK_RWIN},
+                {"APPS",VK_APPS}, {"CAPITAL",VK_CAPITAL}, {"CAPSLOCK",VK_CAPITAL}, {"INSERT",VK_INSERT},
+                {"NEXT",VK_NEXT}, {"PRIOR",VK_PRIOR}, {"PRINTSCREEN",VK_SNAPSHOT}, {"SNAPSHOT",VK_SNAPSHOT},
+                {"NUMLOCK",VK_NUMLOCK}, {"SCROLL",VK_SCROLL}, {"PAUSE",VK_PAUSE}, {"ADD",VK_ADD},
+                {"SUBTRACT",VK_SUBTRACT}, {"MULTIPLY",VK_MULTIPLY}, {"DIVIDE",VK_DIVIDE}, {"DECIMAL",VK_DECIMAL},
+                {"OEMCOMMA",VK_OEM_COMMA}, {"OEMPERIOD",VK_OEM_PERIOD}, {"OEMPLUS",VK_OEM_PLUS},
+                {"OEMMINUS",VK_OEM_MINUS}, {"OEMSEMICOLON",VK_OEM_1}, {"OEMQUESTION",VK_OEM_2},
+                {"OEMTILDE",VK_OEM_3}, {"OEMOPENBRACKETS",VK_OEM_4}, {"OEMPIPE",VK_OEM_5},
+                {"OEMCLOSEBRACKETS",VK_OEM_6}, {"OEMQUOTES",VK_OEM_7}};
             const auto normalized = normalizeRecordKey(data);
             if (keys.contains(normalized)) event.code = keys.value(normalized);
-            else if (normalized.size() == 2 && normalized[0] == QChar('F') && normalized[1].isDigit()) {
-                const int functionNumber = normalized[1].digitValue();
-                if (functionNumber >= 1 && functionNumber <= 9) event.code = VK_F1 + functionNumber - 1;
-                else ok = false;
-            } else if (normalized.size() == 3 && normalized[0] == QChar('F') && normalized[1].isDigit() && normalized[2].isDigit()) {
-                const int functionNumber = normalized.mid(1).toInt();
-                if (functionNumber >= 10 && functionNumber <= 24) event.code = VK_F1 + functionNumber - 1;
-                else ok = false;
-            } else if (normalized.size() == 1) event.code = normalized[0].unicode();
-            else {
-                error = QStringLiteral("无法解析 Quicker 键盘数据：%1").arg(data);
-                return false;
+            else if (normalized.size() == 1 && normalized[0] >= 'A' && normalized[0] <= 'Z')
+                event.code = normalized[0].unicode();
+            else if (normalized.size() == 2 && normalized[0] == 'D' && normalized[1].isDigit())
+                event.code = '0' + normalized[1].digitValue();
+            else if (normalized.size() == 7 && normalized.startsWith("NUMPAD") && normalized.back().isDigit())
+                event.code = VK_NUMPAD0 + normalized.back().digitValue();
+            else if (normalized.startsWith('F')) {
+                const int number = normalized.mid(1).toInt(&ok);
+                if (ok && number >= 1 && number <= 24) event.code = VK_F1 + number - 1;
             }
+        }
+        if (event.code == 0 || event.code >= 255) {
+            error = QStringLiteral("无法解析键盘数据：%1").arg(data);
+            return false;
         }
         return true;
     }
@@ -299,8 +311,12 @@ bool parseQuickerRecordLine(const QString& line, InputRecordEvent& event, QStrin
         return false;
     }
     int delta = 0;
-    if (!parseMouseButton(mouseFields[0], event.code) || !parseInteger(mouseFields[1], event.x) || !parseInteger(mouseFields[2], event.y) ||
-        !parseInteger(mouseFields[3], delta)) {
+    const auto coordinate = [](const QString& field, int& value) {
+        if (field.trimmed().isEmpty()) { value = -99999; return true; }
+        return parseInteger(field, value);
+    };
+    if (!parseMouseButton(mouseFields[0], event.code) || !coordinate(mouseFields[1], event.x)
+        || !coordinate(mouseFields[2], event.y) || !parseInteger(mouseFields[3], delta)) {
         error = QStringLiteral("Quicker 鼠标事件数据无效：%1").arg(data);
         return false;
     }
@@ -404,10 +420,22 @@ bool decodeInputRecord(const QString& text, QVector<InputRecordEvent>& events, Q
             InputRecordEvent event;
             event.type = object.value("type").toString();
             event.delayMs = object.value("delay").toInt(-1);
-            event.x = object.value("x").toInt();
-            event.y = object.value("y").toInt();
-            event.code = static_cast<quint32>(object.value("code").toInteger());
-            event.data = static_cast<quint32>(object.value("data").toInteger());
+            const auto code = object.value("code").toInteger(-1);
+            const auto data = object.value("data").toInteger(std::numeric_limits<qint64>::min());
+            auto validPosition = [&](const QString& field) {
+                return !object.contains(field) || object.value(field) == QJsonValue(object.value(field).toInt());
+            };
+            if (!validPosition("x") || !validPosition("y")
+                || (object.contains("code") && (code < 0 || code >= 255))
+                || (object.contains("data") && (data < std::numeric_limits<qint32>::min()
+                                                || data > std::numeric_limits<quint32>::max()))) {
+                error = QStringLiteral("录制事件的坐标、键码或滚轮增量无效。");
+                return false;
+            }
+            event.x = object.value("x").toInt(-99999);
+            event.y = object.value("y").toInt(-99999);
+            if (object.contains("code")) event.code = static_cast<quint32>(code);
+            if (object.contains("data")) event.data = static_cast<quint32>(data);
             event.flags = static_cast<quint32>(object.value("flags").toInteger());
             event.text = object.value("text").toString();
             if (event.delayMs < 0 || event.delayMs > 600000 || event.type.isEmpty()) {
@@ -426,7 +454,10 @@ bool decodeInputRecord(const QString& text, QVector<InputRecordEvent>& events, Q
             const auto line = rawLine.trimmed();
             if (line.isEmpty() || line.startsWith(QStringLiteral("//"))) continue;
             InputRecordEvent event;
-            if (!parseQuickerRecordLine(line, event, error)) return false;
+            if (!parseQuickerRecordLine(line, event, error)) {
+                error = QStringLiteral("录制数据第 %1 条：%2").arg(parsed.size() + 1).arg(error);
+                return false;
+            }
             parsed.append(event);
         }
     }
@@ -507,10 +538,12 @@ bool replayInputSequence(const QString& text, double speed, const std::function<
             return false;
         }
         auto copy = event;
+        if ((copy.type == "move" || copy.type == "moveDelta") && (copy.x == -99999 || copy.y == -99999))
+            continue;
         if (copy.type == QStringLiteral("move") || copy.type == QStringLiteral("mouseDown") || copy.type == QStringLiteral("mouseUp") ||
             copy.type == QStringLiteral("mouseClick") || copy.type == QStringLiteral("wheel") || copy.type == QStringLiteral("hWheel")) {
-            copy.x = qBound(0, static_cast<int>(std::llround((copy.x - virtualLeft) * 65535.0 / qMax(1, virtualWidth - 1))), 65535);
-            copy.y = qBound(0, static_cast<int>(std::llround((copy.y - virtualTop) * 65535.0 / qMax(1, virtualHeight - 1))), 65535);
+            copy.x = qBound(0, static_cast<int>(std::llround((double(copy.x) - virtualLeft) * 65535.0 / qMax(1, virtualWidth - 1))), 65535);
+            copy.y = qBound(0, static_cast<int>(std::llround((double(copy.y) - virtualTop) * 65535.0 / qMax(1, virtualHeight - 1))), 65535);
         }
         if (!sendInputEvent(copy, error)) return false;
     }

@@ -21,6 +21,7 @@ struct InputCommand {
     bool percentY = false;
 };
 bool compileSendKeys(const QString& source, QVector<InputCommand>& commands, QString& error);
+bool compileInputRecord(const QString& source, QVector<InputCommand>& commands, QString& error);
 bool compileInputScript(const QString& source, QVector<InputCommand>& commands, QString& error);
 bool compileKeystroke(const QString& source, QVector<InputCommand>& commands, QString& error);
 

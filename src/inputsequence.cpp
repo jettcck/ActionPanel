@@ -1,4 +1,5 @@
 #include "inputsequence.h"
+#include "inputrecord.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QFileInfo>
@@ -191,6 +192,71 @@ bool compileKeystroke(const QString& source,QVector<InputCommand>& commands,QStr
         for(auto it=chord.crbegin();it!=chord.crend();++it)appendKey(result,*it,true);
     }
     commands=result;return true;
+}
+
+bool compileInputRecord(const QString& source, QVector<InputCommand>& commands, QString& error)
+{
+    QVector<InputRecordEvent> events;
+    if (!decodeInputRecord(source, events, error)) return false;
+    QVector<InputCommand> result;
+    QSet<int> keys, buttons;
+    static const QVector<int> buttonCodes{VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    bool hasInput = false;
+    for (qsizetype i = 0; i < events.size(); ++i) {
+        const auto& event = events[i];
+        const auto fail = [&](const QString& reason) {
+            error = QStringLiteral("录制数据第 %1 条：%2").arg(i + 1).arg(reason);
+            return false;
+        };
+        if (event.delayMs) result.append({InputCommandType::Delay, {}, event.delayMs});
+        const auto& kind = event.type;
+        if (kind == "delay" || kind == "windowChange") continue;
+        if (kind == "textInput") {
+            if (event.text.isEmpty()) return fail(QStringLiteral("输入文本为空。"));
+            result.append({InputCommandType::Text, event.text});
+        } else if (kind == "keyDown" || kind == "keyUp" || kind == "keyPress") {
+            if (!event.code || event.code >= 255) return fail(QStringLiteral("无效的虚拟键码。"));
+            const int key = int(event.code);
+            if (kind != "keyDown" && keys.contains(key) != (kind == "keyUp"))
+                return fail(QStringLiteral("按键按下与抬起不匹配。"));
+            // A held key can generate repeated key-down messages.
+            if (kind != "keyUp") { appendKey(result, key, false); keys.insert(key); }
+            if (kind != "keyDown") { appendKey(result, key, true); keys.remove(key); }
+        } else {
+            const bool button = kind == "mouseDown" || kind == "mouseUp" || kind == "mouseClick";
+            const bool wheel = kind == "wheel" || kind == "hWheel";
+            if (!button && !wheel && kind != "move" && kind != "moveDelta")
+                return fail(QStringLiteral("不支持的事件类型 %1。").arg(kind));
+            if (event.x != -99999 && event.y != -99999) {
+                if (std::abs(qint64(event.x)) > 1000000 || std::abs(qint64(event.y)) > 1000000)
+                    return fail(QStringLiteral("鼠标坐标无效。"));
+                result.append({kind == "moveDelta" ? InputCommandType::MouseMove : InputCommandType::MouseMoveTo,
+                               {}, 0, double(event.x), double(event.y)});
+            } else if (!button && !wheel) continue;
+            if (button) {
+                const int id = int(buttonCodes.indexOf(int(event.code)));
+                if (id < 0 || buttons.contains(id) != (kind == "mouseUp"))
+                    return fail(QStringLiteral("鼠标键无效或按下与抬起不匹配。"));
+                if (kind != "mouseUp") { result.append({InputCommandType::MouseDown, {}, id}); buttons.insert(id); }
+                if (kind != "mouseDown") { result.append({InputCommandType::MouseUp, {}, id}); buttons.remove(id); }
+            } else if (wheel) {
+                if (!event.data) return fail(QStringLiteral("滚轮增量不能为零。"));
+                result.append({kind == "wheel" ? InputCommandType::Wheel : InputCommandType::HorizontalWheel,
+                               {}, qint32(event.data)});
+            }
+        }
+        hasInput = true;
+        if (result.size() > MaximumCommands) return fail(QStringLiteral("输入步骤数量过多。"));
+    }
+    if (!hasInput) { error = QStringLiteral("录制数据中没有键鼠操作。"); return false; }
+    if (!keys.isEmpty() || !buttons.isEmpty()) {
+        error = QStringLiteral("录制数据中有未抬起的键盘键或鼠标键。");
+        return false;
+    }
+    if (result.size() > MaximumCommands) { error = QStringLiteral("输入步骤数量过多。"); return false; }
+    commands = std::move(result);
+    error.clear();
+    return true;
 }
 
 bool compileInputScript(const QString& source,QVector<InputCommand>& commands,QString& error)
