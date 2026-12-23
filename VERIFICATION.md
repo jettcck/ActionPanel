@@ -1061,3 +1061,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ZIP SHA-256 为 4e143431ec2c77a23135add05514c355feddffa0f10332277d6b936a7e770c20。
 - EXE SHA-256 为 00b37370fdbdca003a8f9ace5edbb3b83506ce2832ae866b567798d2260d2109。
 - Qt 部署仍有中文 SDK 路径翻译警告，未影响独立启动。取消按钮已显式改为中文，真实 Shell 专项在最终构建再次通过。
+
+## v1.6.0 remote release verification
+
+- Release URL https://github.com/jettcck/ActionPanel/releases/tag/v1.6.0
+- 远端 ZIP 下载 SHA-256 为 4e143431ec2c77a23135add05514c355feddffa0f10332277d6b936a7e770c20，与本地一致。
+- 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证。
+- 本地 Quicker 当前可捕获窗口为“已经在运行，不能启动多个实例”提示。点击确认和 Enter 后窗口枚举未变化，未重新采集主面板或设置窗口。
