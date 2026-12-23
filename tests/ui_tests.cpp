@@ -29,6 +29,9 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QElapsedTimer>
 #include <QTest>
 #include <QCheckBox>
 #include <QDir>
@@ -3385,6 +3388,127 @@ private slots:
         QCOMPARE(after.size(), 1);
         QCOMPARE(after.constFirst().id, QStringLiteral("rule-c"));
         QCOMPARE(groups->currentIndex(), 0);
+    }
+    void settingsTextCommandShareAndDownload()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString base = QStringLiteral("http://127.0.0.1:%1/packs").arg(server.serverPort());
+        const QString title = QStringLiteral("问候 1");
+        const QString link = base + "/" + QString::fromLatin1(QUrl::toPercentEncoding(title)) + ".aptext.json";
+        QByteArray stored;
+        QList<QByteArray> requests;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (auto* socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [&, socket, data = QByteArray()]() mutable {
+                    data += socket->readAll();
+                    const auto split = data.indexOf("\r\n\r\n");
+                    if (split < 0) return;
+                    const auto header = data.left(split).toLower();
+                    int length = 0;
+                    for (auto field : header.split('\n')) {
+                        if (field.startsWith("content-length:")) length = field.mid(15).trimmed().toInt();
+                    }
+                    if (data.size() < split + 4 + length) return;
+                    requests.append(header);
+                    QByteArray status = "200 OK", body;
+                    if (header.startsWith("put ")) {
+                        if (!stored.isEmpty() && header.contains("if-none-match: *")) status = "412 Precondition Failed";
+                        else { stored = data.mid(split + 4, length); status = "201 Created"; }
+                    } else if (header.startsWith("get /bad ")) body = "{}";
+                    else if (header.startsWith("get /big ")) body = QByteArray(ap::textCommandPackageMaxBytes + 1, 'x');
+                    else if (header.startsWith("get /wait ")) return;
+                    else body = stored;
+                    socket->write("HTTP/1.1 " + status + "\r\nContent-Length: " + QByteArray::number(body.size())
+                                  + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        ap::SettingsWindow settings;
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id = "source";
+        rule.keyword = ";hello";
+        rule.replacementText = QStringLiteral("你好");
+        auto hidden = rule;
+        hidden.id = "hidden";
+        hidden.keyword = ";private";
+        hidden.replacementText = "not-for-upload";
+        config.textCommands = {rule, hidden};
+        settings.setAutomationConfig(config);
+        auto* share = settings.findChild<QPushButton*>("settingsShareTextCommands");
+        auto* download = settings.findChild<QPushButton*>("settingsDownloadTextCommands");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        auto* search = settings.findChild<QLineEdit*>("settingsTextCommandSearch");
+        QVERIFY(share && download && table && search);
+        table->selectAll();
+        search->setText(rule.keyword);
+        QSignalSpy saves(&settings, &ap::SettingsWindow::automationConfigChanged);
+        auto run = [&](bool upload, const QString& url, bool update, const QString& expected, bool accept) {
+            QTimer timer;
+            QElapsedTimer timeout;
+            timeout.start();
+            bool started = false, seen = false;
+            connect(&timer, &QTimer::timeout, &settings, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                if (timeout.elapsed() > 5000) { dialog->reject(); return; }
+                if (dialog->objectName() == "settingsTextCommandImportPreview") {
+                    auto* detail = dialog->findChild<QPlainTextEdit*>("textCommandDownloadDetails");
+                    auto* list = dialog->findChild<QListWidget*>("settingsTextCommandImportRules");
+                    seen = detail && list && list->count() == 1 && detail->toPlainText().contains(rule.keyword);
+                    if (accept) dialog->accept(); else dialog->reject();
+                    return;
+                }
+                auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+                auto* address = dialog->findChild<QLineEdit*>("textCommandTransferUrl");
+                if (!started) {
+                    started = true;
+                    address->setText(url);
+                    if (upload) {
+                        dialog->findChild<QLineEdit*>("textCommandTransferTitle")->setText(title);
+                        dialog->findChild<QCheckBox*>("textCommandTransferOverwrite")->setChecked(update);
+                        const auto preview = dialog->findChild<QPlainTextEdit*>("textCommandTransferPreview")->toPlainText();
+                        if (preview.contains("not-for-upload") || !preview.contains(rule.keyword)) { dialog->reject(); return; }
+                    }
+                    ok->click();
+                    return;
+                }
+                if (url.endsWith("/wait")) { seen = !ok->isEnabled(); dialog->reject(); return; }
+                const auto status = dialog->findChild<QLabel*>("textCommandTransferStatus")->text();
+                if (ok->isEnabled() && !expected.isEmpty()) {
+                    seen = status.contains(expected) && (ok->text() != QStringLiteral("复制链接") || address->text() == link);
+                    if (!seen) qWarning() << status << address->text();
+                    dialog->reject();
+                }
+            });
+            timer.start(10);
+            (upload ? share : download)->click();
+            return started && seen;
+        };
+        QVERIFY(run(true, base, false, QStringLiteral("分享成功"), false));
+        QVERIFY(!stored.isEmpty() && !stored.contains("not-for-upload"));
+        QVERIFY(requests.first().contains("if-none-match: *"));
+        QVERIFY(requests.first().startsWith("put " + QUrl(link).path(QUrl::FullyEncoded).toLatin1().toLower() + " "));
+        QVERIFY(run(true, base, false, QStringLiteral("已存在"), false));
+        QVERIFY(run(true, base, true, QStringLiteral("分享成功"), false));
+        QVERIFY(requests.last().contains("if-match: *"));
+        settings.setAutomationConfig({});
+        const auto root = base.left(base.lastIndexOf('/'));
+        QVERIFY(run(false, "file:///temp/invalid", false, "HTTPS", false));
+        QVERIFY(run(false, root + "/bad", false, QStringLiteral("格式"), false));
+        QVERIFY(run(false, root + "/big", false, "2 MiB", false));
+        QVERIFY(run(false, root + "/wait", false, {}, false));
+        QVERIFY(run(false, link, false, {}, false));
+        QVERIFY(settings.pendingAutomationConfig().textCommands.isEmpty());
+        QVERIFY(run(false, link, false, {}, true));
+        const auto imported = settings.pendingAutomationConfig().textCommands;
+        QCOMPARE(imported.size(), 1);
+        QCOMPARE(imported.first().keyword, rule.keyword);
+        QCOMPARE(imported.first().replacementText, rule.replacementText);
+        QVERIFY(imported.first().id != rule.id);
+        QCOMPARE(saves.size(), 0);
     }
     void settingsTextCommandPackagesChooseRulesAndPreserveDraft()
     {

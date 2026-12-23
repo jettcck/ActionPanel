@@ -1,3 +1,14 @@
+# v0.85.0 文本指令直链分享与发行包验证（2026-12-23）
+
+- 文本指令设置页支持分享选中的可见规则。上传使用标题生成 `.aptext.json` 直链，首次创建发送 `If-None-Match: *`，更新发送 `If-Match: *`，上传成功后可复制链接。
+- 支持从 HTTPS 直链下载配置包，下载内容经过 2 MiB 限制和现有规则包格式校验，在预览中逐条查看 JSON、跳过冲突并选择导入。取消下载或预览不会修改当前草稿。
+- `UiTests::settingsTextCommandShareAndDownload` 通过本机回环 HTTP 服务验证首次上传、同名拒绝、覆盖更新、非法链接、坏格式、超大响应、取消和选择导入。专项结果为 **3 passed / 0 failed**。完整 UI 重跑为 **14 passed / 0 failed**，核心测试为 **10 passed / 0 failed**。
+- `scripts/build.ps1 -Package` 完成 Windows x64 Release 构建、CTest **7/7 通过**、Qt 部署和压缩包生成。部署目录启动冒烟已完成。
+- 分发包 `dist/ActionPanel-0.85.0-win-x64.zip` 大小 14,677,388 字节，SHA-256 为 `f846a75c5b6b69ad5c9e9f17b56ae9dba3849f2f18bf34c5d95dbf31d1e55813`。`ActionPanel.exe` SHA-256 为 `dbb31ed90151bc3304c931be5a01660c7ac179df4dcfc62682d4a2dd7e7f8f45`，文件版本和产品版本均为 `0.85.0`。
+- 本轮在线传输只覆盖自有 HTTPS 直链和本机回环服务，不包含托管账户、网页详情页、重定向或公网服务实测。输入法、跨屏鼠标和原版同 DPI 对照仍待验证。
+
+证据文件：`artifacts/v0.85.0-build.log`、`artifacts/v0.85.0-ActionPanelTests-windows.txt`、`artifacts/v0.85.0-ActionPanelUiTests-windows-retry.txt`、`artifacts/v0.85.0-share-only.txt`、`artifacts/v0.85.0-app.log`。
+
 # v0.84.0 文本指令、轮盘和手势的键鼠控制与发行包验证（2026-12-23）
 
 - 在文本指令、轮盘或手势中选择“键鼠控制”，粘贴分号格式的录制数据或本地录制 JSON。支持按键、点击、移动、滚轮及延迟，空坐标或 `-99999` 保持鼠标位置。

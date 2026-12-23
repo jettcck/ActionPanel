@@ -33,6 +33,7 @@
 #include <QTextBrowser>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QJsonDocument>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
 #include <QCompleter>
@@ -342,6 +343,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* importTc = new QPushButton(QStringLiteral("导入规则包…"));
     importTc->setObjectName("settingsImportTextCommands");
     tcFileLayout->addWidget(importTc);
+    auto* shareTc = new QPushButton(QStringLiteral("分享…"));
+    shareTc->setObjectName("settingsShareTextCommands");
+    tcFileLayout->addWidget(shareTc);
+    auto* downloadTc = new QPushButton(QStringLiteral("从链接下载…"));
+    downloadTc->setObjectName("settingsDownloadTextCommands");
+    tcFileLayout->addWidget(downloadTc);
+    connect(shareTc, &QPushButton::clicked, this, [this] { transferTextCommands(true); });
+    connect(downloadTc, &QPushButton::clicked, this, [this] { transferTextCommands(false); });
     tcFileLayout->addStretch();
     autoPage->addRow(tcFiles);
     connect(exportTc, &QPushButton::clicked, this, &SettingsWindow::exportTextCommandSelection);
@@ -389,12 +398,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         auto* edit = menu.addAction(QStringLiteral("编辑…"));
         edit->setEnabled(rows.size() == 1);
         auto* move = menu.addAction(QStringLiteral("移动到分组…"));
+        auto* share = menu.addAction(QStringLiteral("分享…"));
         auto* exportRules = menu.addAction(QStringLiteral("导出选中规则…"));
         menu.addSeparator();
         auto* remove = menu.addAction(QStringLiteral("删除"));
         const auto* chosen = menu.exec(textCommandsTable_->viewport()->mapToGlobal(pos));
         if (chosen == edit) editTextCommand(rows.constFirst());
         else if (chosen == move) moveSelectedTextCommands();
+        else if (chosen == share) transferTextCommands(true);
         else if (chosen == exportRules) exportTextCommandSelection();
         else if (chosen == remove) removeSelectedTextCommands();
     });
@@ -1235,17 +1246,22 @@ QList<int> SettingsWindow::selectedTextCommandRows() const
     return result;
 }
 
-void SettingsWindow::exportTextCommandSelection()
+QVector<TextCommandRule> SettingsWindow::selectedTextCommands() const
 {
     auto rows = selectedTextCommandRows();
-    if (rows.isEmpty()) {
+    std::sort(rows.begin(), rows.end());
+    QVector<TextCommandRule> rules;
+    for (const int row : rows) rules.append(textCommandAt(row));
+    return rules;
+}
+
+void SettingsWindow::exportTextCommandSelection()
+{
+    const auto rules = selectedTextCommands();
+    if (rules.isEmpty()) {
         setAutomationStatus(QStringLiteral("请选择要导出的文本指令。"));
         return;
     }
-    std::sort(rows.begin(), rows.end());
-    const auto config = pendingAutomationConfig();
-    QVector<TextCommandRule> rules;
-    for (const int row : rows) rules.append(config.textCommands.at(row));
     QFileDialog picker(this, QStringLiteral("导出文本指令"), dataFolderPath_,
                        QStringLiteral("文本指令包 (*.aptext.json)"));
     picker.setAcceptMode(QFileDialog::AcceptSave);
@@ -1271,6 +1287,11 @@ void SettingsWindow::importTextCommandSelection()
         setAutomationStatus(QStringLiteral("导入文本指令失败：%1").arg(error));
         return;
     }
+    previewTextCommands(std::move(rules));
+}
+
+void SettingsWindow::previewTextCommands(QVector<TextCommandRule> rules, const QString& source)
+{
     const auto config = pendingAutomationConfig();
     const auto conflictsWith = [&config](const TextCommandRule& rule, const QVector<TextCommandRule>& existing) {
         return std::any_of(existing.cbegin(), existing.cend(), [&](const TextCommandRule& other) {
@@ -1282,6 +1303,12 @@ void SettingsWindow::importTextCommandSelection()
     preview.setWindowTitle(QStringLiteral("选择要导入的文本指令"));
     preview.resize(540, 330);
     auto* layout = new QVBoxLayout(&preview);
+    if (!source.isEmpty()) {
+        auto* origin = new QLabel(QStringLiteral("下载来源  %1").arg(source));
+        origin->setTextFormat(Qt::PlainText);
+        origin->setWordWrap(true);
+        layout->addWidget(origin);
+    }
     auto* hint = new QLabel(QStringLiteral("冲突规则会跳过。引用本机不存在的动作时，规则会以停用状态导入。"));
     hint->setWordWrap(true);
     layout->addWidget(hint);
@@ -1308,6 +1335,23 @@ void SettingsWindow::importTextCommandSelection()
         item->setCheckState(conflict ? Qt::Unchecked : Qt::Checked);
     }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    if (!source.isEmpty()) {
+        auto* detail = new QPlainTextEdit;
+        detail->setObjectName("textCommandDownloadDetails");
+        detail->setReadOnly(true);
+        detail->setPlaceholderText(QStringLiteral("选择规则以核对完整内容"));
+        detail->setMaximumHeight(150);
+        layout->addWidget(detail);
+        connect(list, &QListWidget::currentRowChanged, &preview, [detail, &rules](int row) {
+            if (row < 0 || row >= rules.size()) { detail->clear(); return; }
+            AutomationTriggerConfig entry;
+            entry.textCommands = {rules.at(row)};
+            const auto item = serializeAutomationConfig(entry)["textCommands"].toArray().first().toObject();
+            detail->setPlainText(QString::fromUtf8(QJsonDocument(item).toJson()));
+        });
+        list->setCurrentRow(0);
+        preview.resize(580, 480);
+    }
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("导入选中规则"));
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &preview, &QDialog::accept);

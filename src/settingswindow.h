@@ -84,6 +84,9 @@ private:
     void filterTextCommands();
     QList<int> selectedTextCommandRows() const;
     void exportTextCommandSelection();
+    QVector<TextCommandRule> selectedTextCommands() const;
+    void transferTextCommands(bool upload);
+    void previewTextCommands(QVector<TextCommandRule> rules, const QString& source = {});
     void importTextCommandSelection();
     PanelSettings pending() const;
     PanelSettings saved_;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 0.84.0 LANGUAGES CXX)
+project(ActionPanel VERSION 0.85.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,7 +74,7 @@ qt_add_executable(ActionPanel WIN32
     src/controller.cpp src/controller.h
     src/editorwindow.cpp src/editorwindow.h
     src/workflowwindow.cpp src/workflowwindow.h
-    src/settingswindow.cpp src/settingswindow.h
+    src/settingswindow.cpp src/settingswindow.h src/textcommandtransfer.cpp
     src/palettewindow.cpp src/palettewindow.h
     src/profilemanager.cpp src/profilemanager.h
     src/theme.cpp src/theme.h
@@ -126,7 +126,7 @@ if(BUILD_TESTING)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
     qt_add_executable(ActionPanelUiTests tests/ui_tests.cpp
         src/controller.cpp src/controller.h
-        src/settingswindow.cpp src/settingswindow.h
+        src/settingswindow.cpp src/settingswindow.h src/textcommandtransfer.cpp
         src/workflowwindow.cpp src/workflowwindow.h
         src/profilemanager.cpp src/profilemanager.h
         src/editorwindow.cpp src/editorwindow.h

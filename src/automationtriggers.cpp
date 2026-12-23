@@ -17,7 +17,6 @@
 namespace ap {
 namespace {
 
-constexpr qint64 textCommandPackageMaxBytes = 2 * 1024 * 1024;
 constexpr qsizetype textCommandPackageMaxRules = 500;
 constexpr auto textCommandPackageFormat = "actionpanel.text-commands";
 
@@ -309,7 +308,7 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
     return true;
 }
 
-bool saveTextCommandPackage(const QString& path, const QVector<TextCommandRule>& rules, QString& error)
+bool encodeTextCommandPackage(const QVector<TextCommandRule>& rules, QByteArray& output, QString& error)
 {
     if (rules.isEmpty() || rules.size() > textCommandPackageMaxRules) {
         error = QStringLiteral("文本指令包须包含 1 至 %1 条规则。").arg(textCommandPackageMaxRules);
@@ -329,6 +328,15 @@ bool saveTextCommandPackage(const QString& path, const QVector<TextCommandRule>&
         error = QStringLiteral("文本指令包超过 2 MiB。");
         return false;
     }
+    output = data;
+    error.clear();
+    return true;
+}
+
+bool saveTextCommandPackage(const QString& path, const QVector<TextCommandRule>& rules, QString& error)
+{
+    QByteArray data;
+    if (!encodeTextCommandPackage(rules, data, error)) return false;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
         error = file.errorString();
@@ -344,6 +352,11 @@ bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules
     if (!file.open(QIODevice::ReadOnly)) { error = file.errorString(); return false; }
     const auto bytes = file.read(textCommandPackageMaxBytes + 1);
     if (file.error() != QFileDevice::NoError) { error = file.errorString(); return false; }
+    return decodeTextCommandPackage(bytes, rules, error);
+}
+
+bool decodeTextCommandPackage(const QByteArray& bytes, QVector<TextCommandRule>& rules, QString& error)
+{
     if (bytes.size() > textCommandPackageMaxBytes) {
         error = QStringLiteral("文本指令包超过 2 MiB。");
         return false;
