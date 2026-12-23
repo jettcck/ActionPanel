@@ -702,10 +702,12 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&trigger_, &PanelTrigger::selectionGestureFinished, this, [this](const QPoint& pos, quintptr target) {
         if (quitting_ || busy()) return;
-        const QString currentClip = QApplication::clipboard()->text().trimmed();
-        if (!currentClip.isEmpty() && currentClip.size() <= 4096) {
+        const QString selected = platform::captureSelectedText(target, [this](std::function<void()> restore) {
+            QTimer::singleShot(1500, this, std::move(restore));
+        });
+        if (!selected.isEmpty()) {
             target_ = target;
-            selectionAssist_.showForSelection(currentClip, pos);
+            selectionAssist_.showForSelection(selected, pos);
         }
     });
     connect(&selectionAssist_, &SelectionAssistPopup::openTargetRequested, this, [this](const QString& t) {
@@ -713,8 +715,11 @@ Controller::Controller(QString configPath, QObject* parent)
         if (!platform::openTarget(t, err)) status(err);
     });
     connect(&selectionAssist_, &SelectionAssistPopup::runPanelRequested, this, &Controller::showPalette);
-    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+    const auto clipboard = QApplication::clipboard();
+    connect(clipboard, &QClipboard::dataChanged, this, [this, clipboard] {
         if (quitting_) return;
+        if (platform::selectionCaptureInProgress()) return;
+        if (clipboard->text() == QStringLiteral("ActionPanel selection capture")) return;
         const QString proc = platform::processName(platform::foregroundWindow());
         if (clipboardHistory_.recordFromMime(QApplication::clipboard()->mimeData(), proc)) {
             if (clipboardHistoryWindow_ && clipboardHistoryWindow_->isVisible())

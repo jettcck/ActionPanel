@@ -1,3 +1,9 @@
+# v0.89.0 左键选区辅助捕获及发行包验证（2026-12-23）
+
+- `scripts/build.ps1 -Package` 通过，最终 CTest **7/7 通过**，耗时 **60.87 秒**。真实桌面选区与不同应用剪贴板行为尚未实测。
+- 部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.89.0`。发行 ZIP 共 **37** 个文件，大小 **14,686,978** 字节，SHA-256 为 `8ab03869f7700216e26dcc78d1c6b01a29ed59e9ee80b740fb053d47bff79f46`。`ActionPanel.exe` SHA-256 为 `0525453d593336c914b6228f1d9f65ce50daaf2600cff7fd6bc2cd93933aee10`。
+- `windeployqt` 报告翻译路径警告，应用启动及版本查询正常。GitHub Release 发布状态待核对。
+
 # v0.88.0 Windows 系统事件自动触发及发行包验证（2026-12-23）
 
 - 自动化触发新增 `sessionSwitch`、`sessionLock`、`sessionUnlock`、`sessionLogon`、`sessionLogoff`、`sessionRemoteConnect`、`sessionRemoteDisconnect`、`sessionConsoleConnect`、`sessionConsoleDisconnect`、`powerResume`、`powerSuspend`、`sessionEnding`、`displaySettingsChanged` 和 `userPreferenceChanged`。Qt 原生事件过滤器处理 Windows 消息，WTS 会话通知绑定到主面板窗口，事件名称和详细信息支持大小写不敏感的匹配目标筛选。

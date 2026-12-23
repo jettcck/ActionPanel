@@ -2,7 +2,7 @@
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.88.0，已实现 74 种工作流步骤类型，仍未达到完整功能与界面 1:1。自动化触发已补齐独立进程启动与退出、非回环网络接口连接与断开，以及 Windows 会话、电源、显示设置和用户偏好事件。进程名匹配和网络状态均以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建/修改/删除/重建、目录目标及其子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v0.89.0，已实现 74 种工作流步骤类型。v0.89.0 为左键选区辅助增加真实选中文本捕获，并在未发生后续剪贴板更改时恢复原剪贴板内容，仍未达到完整功能与界面 1:1。自动化触发已补齐独立进程启动与退出、非回环网络接口连接与断开，以及 Windows 会话、电源、显示设置和用户偏好事件。进程名匹配和网络状态均以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建/修改/删除/重建、目录目标及其子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 
@@ -67,6 +67,7 @@
 - [x] v0.86.0 自动事件触发支持进程启动和进程退出，设置页、JSON 往返、调度器和确定性核心测试已接入。
 - [x] v0.87.0 自动事件触发支持非回环网络连接和断开，设置页、JSON 往返、调度器和确定性核心测试已接入。
 - [x] v0.88.0 自动事件触发支持 Windows 会话切换、锁定、解锁、登录、注销、远程或控制台连接变化、电源恢复或睡眠、会话结束、显示设置变化和用户偏好变化，设置页、JSON 往返、原生消息入口和确定性核心测试已接入。
+- [x] v0.89.0 左键选区辅助通过 Ctrl+C 捕获外部窗口选中文本，延迟恢复原剪贴板并保留捕获期间用户新复制的内容。
 - [ ] 补齐托管分享目录、用户身份、历史标题和图文详情页。继续验证实机动作传参、物理键盘触发、输入法及同 DPI 界面。
 - [ ] 补齐剩余系统事件触发，并进行真实锁屏、解锁、睡眠恢复、显示器变化和用户偏好变化验证。已有启动、周期、每日定时、窗口、剪贴板、文件变化、进程启动、进程退出、网络连接和网络断开，以及本轮 Windows 系统事件的设定和确定性测试。
 - [ ] 补齐外部启动协议、URI 命令、动作库标识、返回值、同步等待、调试入口、兼容命令和完整错误码。
@@ -130,7 +131,7 @@
 ### 6. 辅助界面和触发方式
 
 - [x] 悬浮动作按钮、悬浮页、文本悬浮窗、触发浮标、窗口绑定、场景绑定、拖动、置顶、透明度、动画和持久化。（已通过 `FloatingWindow` 实现动作按钮/文本便签/触发浮标、拖动/置顶/透明度/进程过滤与持久化并验证）
-- [ ] 左键辅助、高级鼠标、内容上下文菜单，覆盖文本、图片、文件、窗口、浏览器和选区上下文。
+- [ ] 左键辅助、高级鼠标、内容上下文菜单，覆盖图片、文件、窗口、浏览器和更多选区上下文。v0.89.0 已补充基本文本选区捕获。
 - [ ] 轮盘菜单完成真实物理输入、多 DPI、阈值、引导键、长按、自定义场景、高级鼠标和完整快速操作。
 - [ ] 鼠标手势完成真实物理输入、多 DPI、规则优先级、引导键组合、提示、轨迹显示和原版编辑布局。
 - [ ] 快速操作补齐全部操作项、参数页、剪贴板类型菜单、显示器亮度实机调用和原版输入行为。

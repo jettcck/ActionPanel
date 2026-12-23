@@ -8,6 +8,7 @@
 #include <QtGlobal>
 #include <QVector>
 #include <optional>
+#include <functional>
 
 namespace ap::platform {
 
@@ -25,6 +26,8 @@ bool rightShiftPressed();
 bool paste(Window window, QString& error);
 bool parseKeys(const QString& text, QVector<QVector<quint16>>& chords, QString& error);
 bool sendKeys(Window window, const QString& text, QString& error);
+QString captureSelectedText(Window window, const std::function<void(std::function<void()>)>& scheduleRestore);
+bool selectionCaptureInProgress();
 Window focusedControl(Window window);
 enum class TextErase { Backspace, Escape, Cancel };
 TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen);

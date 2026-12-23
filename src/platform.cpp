@@ -9,15 +9,23 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QCoreApplication>
+#include <QApplication>
+#include <QClipboard>
+#include <QMimeData>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QUrl>
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <QKeySequence>
 #include <QHash>
 
 namespace ap::platform {
+namespace {
+bool capturingSelection = false;
+}
 
 bool registerUriProtocol(QString& error)
 {
@@ -465,6 +473,41 @@ bool sendKeys(Window window,const QString& text,QString& error)
     error.clear();return true;
 }
 
+QString captureSelectedText(Window window, const std::function<void(std::function<void()>)>& scheduleRestore)
+{
+    auto* clipboard = QApplication::clipboard();
+    if (!clipboard || !isExternalWindow(window) || !isForeground(window)) return {};
+    capturingSelection = true;
+    const auto finishCapture = qScopeGuard([] { capturingSelection = false; });
+    auto previous = std::make_unique<QMimeData>();
+    if (const auto* current = clipboard->mimeData())
+        for (const auto& format : current->formats()) previous->setData(format, current->data(format));
+    const QString sentinel = QStringLiteral("ActionPanel selection capture");
+    clipboard->setText(QStringLiteral("ActionPanel selection capture"));
+    QString error;
+    if (!sendKeys(window, QStringLiteral("Ctrl+C"), error)) {
+        clipboard->setMimeData(previous.release());
+        return {};
+    }
+    QElapsedTimer captureWait;
+    captureWait.start();
+    while (clipboard->text() == sentinel && captureWait.elapsed() < 300) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
+    }
+    const QString captured = clipboard->text();
+    const QString selected = captured == sentinel ? QString() : captured.trimmed();
+    const DWORD capturedSequence = GetClipboardSequenceNumber();
+    auto* restore = previous ? previous.release() : nullptr;
+    scheduleRestore([restore, capturedSequence] {
+        if (GetClipboardSequenceNumber() != capturedSequence) {
+            delete restore;
+            return;
+        }
+        QApplication::clipboard()->setMimeData(restore);
+    });
+    return selected.size() <= 4096 ? selected : QString();
+}
+bool selectionCaptureInProgress() { return capturingSelection; }
 QPoint clampWindowToScreen(const QPoint& desiredTopLeft, const QSize& windowSize, const QRect& screenAvailable)
 {
     if (!screenAvailable.isValid() || screenAvailable.isEmpty())
