@@ -1,3 +1,8 @@
+# v1.0.0 在资源管理器中定位文件及发行包验证
+
+- 新增 StepType::SelectFileInExplorer，支持文件或文件夹路径、选中文件和打开目录，调用 explorer.exe 并输出 isSuccess。DataModuleTests::selectFileInExplorerValidatesPathsAndLaunchesExplorer 已通过。
+- 当前版本元数据为 1.0.0，完整打包和哈希将在本轮构建后记录。
+
 # v0.98.0 全局动作页主机兜底及发行包验证
 
 - 全局场景至少保留一个未绑定主机的默认页。管理器禁用该页的主机编辑、移动和删除入口，手动删除与移动也拒绝移除最后兜底页。配置载入遇到无兜底页时清除全局首个页的绑定，空页列表则补建空白页。手动场景选择和场景锁定菜单过滤没有本机可用页的场景。证据见 `CoreTests::globalSceneAlwaysKeepsAnUnboundFallbackPage`、`UiTests::profileManagerProtectsTheLastUnboundGlobalPage` 和 `artifacts/v0.98.0-global-ui.txt`。
@@ -936,4 +941,5 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - `scripts/build.ps1 -Package` 完成 Windows x64 Release 构建、部署和打包，完整 CTest **7/7 通过**，总测试时间 **58.40 秒**。部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.99.0`，证据见 `artifacts/v0.99.0-version-out.txt`。
 - `dist/ActionPanel-0.99.0-win-x64.zip` SHA-256 为 `1de22bf0a4a2c43f08c6a7d8a0d7f8ad312dc08e60da550a805fef27f5e4ffec`，部署版 EXE SHA-256 为 `36fca849df2efe3eb1f73b8172982663f0d47436f75cc1b06a6253ea9f7ae395`，清单见 `dist/SHA256SUMS.txt`。
 - `windeployqt` 仍输出中文 SDK 路径翻译警告，Qt 部署、版本查询和测试均通过。完整 1:1 对齐目标仍在推进。
+
 

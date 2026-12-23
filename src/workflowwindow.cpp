@@ -369,6 +369,9 @@ public:
                     visible("overwrite",!create);visible("ignoreOverwriteFailure",!create);visible("showProgress",true);
                     visible("stopIfFail",true);visible("isSuccess",true);visible("result",true);
                 }
+                if(type==StepType::SelectFileInExplorer){
+                    visible("path",true);visible("selectFile",true);visible("isSuccess",true);
+                }
                 if(type==StepType::StateStorage){
                     const bool read=method.startsWith("read"),write=method.startsWith("write");visible("key",read||write);visible("default",read);visible("prompt",read);
                     visible("title",read&&qobject_cast<QCheckBox*>(fields.value("prompt"))->isChecked());

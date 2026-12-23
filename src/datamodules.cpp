@@ -588,7 +588,7 @@ bool isDataModule(StepType type)
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
     case StepType::GetClipboardFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
     case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:
-    case StepType::ZipArchive:return true;
+    case StepType::ZipArchive: case StepType::SelectFileInExplorer:return true;
     default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
     }
 }
@@ -613,6 +613,10 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("showProgress",QStringLiteral("显示进度条"),Kind::Boolean,"false"),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),field("result",QStringLiteral("结果路径"),Kind::Output)};
+    if(type==StepType::SelectFileInExplorer)return {
+        field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
+        field("selectFile",QStringLiteral("选中文件而非打开文件夹"),Kind::Boolean,"true"),
+        field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
     if(type==StepType::WriteClipboard)return {
         choices("type",QStringLiteral("剪贴板类型"),{{QStringLiteral("自动识别"),"auto"},{QStringLiteral("文本"),"text"},{QStringLiteral("HTML"),"html"},
             {QStringLiteral("图片"),"image"},{QStringLiteral("CSV"),"csv"},{QStringLiteral("RTF"),"rtf"},{QStringLiteral("自定义格式"),"custom"},
@@ -832,6 +836,11 @@ QString validateDataModule(const Step& step)
             if(zip.isEmpty()||!QFileInfo(zip).isFile())return QStringLiteral("请填写存在的 Zip 文件路径。");
             if(step.parameters.value("targetPath").trimmed().isEmpty())return QStringLiteral("请填写解压目标路径。");
         }
+    }
+    if(step.type==StepType::SelectFileInExplorer){
+        if(!QStringList{"true","false"}.contains(step.parameters.value("selectFile","true")))return QStringLiteral("选中文件选项无效。");
+        const auto path=step.parameters.value("path").trimmed();
+        if(path.isEmpty()||!QFileInfo::exists(path))return QStringLiteral("文件或文件夹不存在：%1").arg(path);
     }
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
@@ -1093,6 +1102,15 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         const auto resultTarget=op.raw("result");const auto outputPath=operation=="create"?zipPath:targetPath;
         if(!resultTarget.isEmpty()&&!next.assign(resultTarget,outputPath,error))return false;
         context=std::move(next);return true;
+    }
+    if(kind==StepType::SelectFileInExplorer){
+        const auto path=op.text("path");if(!op.ok)return false;
+        const bool selectFile=op.flag("selectFile");if(!op.ok)return false;
+        QStringList args;if(selectFile&&QFileInfo(path).isFile())args.append(QStringLiteral("/select,%1").arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath())));
+        else args.append(QDir::toNativeSeparators(QFileInfo(path).isDir()?QFileInfo(path).absoluteFilePath():QFileInfo(path).absolutePath()));
+        QProcess process;process.setProgram(QStringLiteral("explorer.exe"));process.setArguments(args);
+        if(!process.startDetached()){if(!op.output("isSuccess",false))return false;return op.fail(process.errorString());}
+        return op.output("isSuccess",true);
     }
     if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);

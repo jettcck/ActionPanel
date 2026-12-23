@@ -1,6 +1,8 @@
 # ActionPanel · Quicker 对齐方案
 
-v0.99.0 新增 Zip 压缩打包模块，支持创建和解压 Zip、目录内容展开、密码、备注、压缩级别、覆盖策略、取消检查、失败继续和结果输出。7-Zip 通过 `ACTIONPANEL_7Z`、PATH 或系统安装目录定位。`DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` 已覆盖创建、嵌套目录解压、禁止覆盖、密码错误继续和执行前取消。
+v1.0.0 新增“在资源管理器中定位文件”模块，支持文件选择定位和目录打开，使用 explorer.exe /select 参数并输出成功状态。测试覆盖有效路径启动与无效路径校验。
+
+v1.0.0 新增 Zip 压缩打包模块，支持创建和解压 Zip、目录内容展开、密码、备注、压缩级别、覆盖策略、取消检查、失败继续和结果输出。7-Zip 通过 `ACTIONPANEL_7Z`、PATH 或系统安装目录定位。`DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` 已覆盖创建、嵌套目录解压、禁止覆盖、密码错误继续和执行前取消。
 
 v0.98.0 让全局场景至少保留一个不绑定主机的默认动作页，管理器禁止绑定、移走或删除最后的可用兜底页，配置载入时恢复缺失的全局兜底页；手动场景选择与锁定菜单只允许进入当前主机有可用动作页的场景。
 
@@ -8,7 +10,7 @@ v0.97.0 为动作页增加可选适用主机绑定，场景匹配、面板分页
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.99.0，已实现 75 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v1.0.0，已实现 76 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 
@@ -173,3 +175,5 @@ v0.97.0 为动作页增加可选适用主机绑定，场景匹配、面板分页
 6. 完成悬浮界面、扩展热键、文本指令、自动运行、定时和事件触发。
 7. 完成备份恢复、动作包、同步、更新维护和部署。
 8. 对主面板、设置、管理器、编辑器和所有已实现模块逐项做同 DPI 实机对照，最后才进行全量验收。
+
+

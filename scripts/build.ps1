@@ -41,15 +41,16 @@ if ($Package) {
     if (Test-Path -LiteralPath $licenseSource) { Copy-Item -LiteralPath $licenseSource -Destination $destination -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'ALIGNMENT.md') -Destination $destination -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination $destination -Recurse -Force
-    $packagePath = Join-Path $projectRoot 'dist\ActionPanel-0.99.0-win-x64.zip'
+    $packagePath = Join-Path $projectRoot 'dist\ActionPanel-1.0.0-win-x64.zip'
     Compress-Archive -Path (Join-Path $destination '*') -DestinationPath $packagePath -Force
     $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $executableHash = (Get-FileHash -LiteralPath (Join-Path $destination 'ActionPanel.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     @(
-        "$packageHash  ActionPanel-0.99.0-win-x64.zip"
+        "$packageHash  ActionPanel-1.0.0-win-x64.zip"
         "$executableHash  ActionPanel.exe"
     ) | Set-Content -LiteralPath (Join-Path $projectRoot 'dist\SHA256SUMS.txt') -Encoding ascii
     Write-Output "Package SHA-256: $packageHash"
     Write-Output "Executable SHA-256: $executableHash"
     Write-Output "Package: $destination"
 }
+

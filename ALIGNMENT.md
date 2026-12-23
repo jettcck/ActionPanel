@@ -1,6 +1,8 @@
 # Quicker 功能与界面对照
 
-v0.99.0 新增“Zip 压缩打包”工作流模块。创建模式支持多行源文件或目录、单目录是否保留目录名、密码、备注、0–9 压缩级别和进度选项。解压模式支持目标路径、密码、自动覆盖和覆盖失败忽略。模块按 `stopIfFail` 原子提交 `isSuccess` 与结果路径，执行前及运行中响应取消。7-Zip 由环境变量、PATH 或系统安装目录发现，模块行为由 `DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` 覆盖。完整 1:1 目标仍在进行。
+v1.0.0 新增“在资源管理器中定位文件”模块，支持文件或目录路径、选中文件模式和成功输出，见 DataModuleTests 专项测试。
+
+v1.0.0 新增“Zip 压缩打包”工作流模块。创建模式支持多行源文件或目录、单目录是否保留目录名、密码、备注、0–9 压缩级别和进度选项。解压模式支持目标路径、密码、自动覆盖和覆盖失败忽略。模块按 `stopIfFail` 原子提交 `isSuccess` 与结果路径，执行前及运行中响应取消。7-Zip 由环境变量、PATH 或系统安装目录发现，模块行为由 `DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` 覆盖。完整 1:1 目标仍在进行。
 
 目标参照为本地 Quicker 1.45.5.0。当前 ActionPanel 为部分实现，尚未达到 1:1。公开手册用来提取行为，具体尺寸、配色、菜单层级和版本差异仍需本地界面复核。本地置顶主面板已作为遮挡窗口捕获，证据 `artifacts/quicker-pinned-reference.png`；设置和编辑器尚未采集，主面板也尚未逐项对照完成。
 
@@ -40,7 +42,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 网络与服务模块（HTTP/文件传输/WebSocket/SMTP） | 已测（本地回环协议） | `src/networkmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；4 类模块（HTTP 请求多方法/查询/头/Cookie/JSON/重试/取消、文件下载/Range 206 断点续传/SHA256 校验/原始流与 Multipart 上传、RFC 6455 WebSocket 握手/连接重试/自动 Pong/消息收发、SMTP AUTH PLAIN/LOGIN + RFC 2047/MIME 多附件），均通过本地 `QTcpServer` 回环和动态参数窗测试，详见 `reference/feature-matrix.md` | 公网 HTTPS/STARTTLS/代理实测、WebSocket 持久化长连接事件订阅及文件传输实时进度条待补 |
 | 视觉与识别模块（二维码/OCR/找色找图找字） | 已测（当前参数范围） | `src/visionmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；3 类模块（独立 ISO/IEC 18004 V1–V10 二维码生成/解码与 GF(256) Reed-Solomon 纠错、Windows 原生 WinRT `OcrEngine` 多语言识别与词/行坐标、屏幕与图片单色/多点找色/多尺度模板找图/OCR 找字），详见 `reference/feature-matrix.md` | V11–V40 大容量二维码、透视倾斜强畸变二维码及原版参数窗像素对齐待补 |
 | Zip 压缩打包 | 已测（本地 7-Zip） | `StepType::ZipArchive`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；创建/解压、目录展开、密码、备注、级别、覆盖、失败继续和取消，见 `DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` | 依赖系统 7-Zip；原版精确参数名、进度外观和更多压缩格式仍待本地对照 |
-| 界面/图片/剪贴板/文件/系统/计算/网络其余模块 | 部分未实现 | 当前总计 75 类步骤；完整目录见下文索引及 `reference/feature-matrix.md` | 其余扩展模块的参数、行为、错误分支与编辑 UI |
+| 界面/图片/剪贴板/文件/系统/计算/网络其余模块 | 部分未实现 | 当前总计 76 类步骤；完整目录见下文索引及 `reference/feature-matrix.md` | 其余扩展模块的参数、行为、错误分支与编辑 UI |
 | C#/JavaScript/Python 代码、依赖管理 | 已测（本地多引擎与 C# 编译缓存） | `src/hostmodules.*`（`ScriptExecute`）支持 PowerShell/Python/Node.js/WSH(JScript/VBScript)/CMD 及 .NET C#（`csc.exe` SHA256 编译缓存、程序集 `/r:` 引用、JSON 变量双向映射、超时强杀与取消），实机运行全部通过 | NuGet 自动包下载与原版内置 Roslyn 编辑器待补 |
 | Office/Excel/Adobe/AutoCAD/Rhino/浏览器控制 | 已测（CDP 与 COM/CSV 框架） | `src/hostmodules.*`（`BrowserControl` 基于 Chrome/Edge DevTools Protocol 支持标签页/跳转/JS/Cookie/截图；`OfficeAutomation` 支持 RFC 4180 CSV/TSV 单元格读写与通用 Win32 COM `IDispatch` 宿主调用），本地 CDP 与真实 COM 调用已测 | 宿主专用封装（如 Excel 图表/透视表专用向导、Adobe/Rhino 专用命令集）待按需扩展 |
 | 轮盘菜单 | 部分 | `circlemodel.*` / `circlewindow.*` / `circleeditor.*`；内圈8、外圈8/16、全局扩展8，场景覆盖/启停、按住移动hook、松开/重复/按键/滚轮执行、参数/菜单/调试、管理拖动与设置保存回滚已测；Windows原生测试和截图见 `reference/circle-implementation.md` | 真实物理输入、多DPI和原版像素/阈值/键名待核验；完整快速操作、高级鼠标/引导键/长按触发自定义场景未齐 |
@@ -65,3 +67,5 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 2. 继续补齐基础动作的参数、键盘录制/文本串、脚本编码、图标，整理完整设置窗口；逐项运行真实结果。
 3. 扩展已有组合动作设计器：补齐变量与表达式语义、子程序管理、完整模块参数和调试；按开发索引逐项扩展模块。
 4. 辅助触发、数据/服务继续纳入总目标，最后进行逐功能和逐窗口审计。
+
+

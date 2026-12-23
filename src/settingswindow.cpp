@@ -169,7 +169,7 @@ const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
     {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
-    {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 75 类组合工作流引擎"},
+    {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 76 类组合工作流引擎"},
     {"动作快捷键",0,"settings-actionhotkeyssettingpage","为每个动作绑定最多 64 组全局快捷键与进程范围"},
     {"轮盘菜单",0,"settings-circlemenusettingpage","按住触发键滑动呼出内圈 / 外圈快捷轮盘"},
     {"鼠标手势",0,"gestures","自定义鼠标轨迹与按软件进程继承的手势规则"},
@@ -1870,3 +1870,4 @@ void SettingsWindow::showGuidePage()
     if(guideBrowser_)guideBrowser_->scrollToAnchor(QStringLiteral("quickstart"));
 }
 }
+

@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.99.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.0.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -32,7 +32,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-0.99.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.0.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -70,7 +70,7 @@
 
 ---
 
-## ⚡ 75 类组合工作流模块
+## ⚡ 76 类组合工作流模块
 
 三栏可视化组合动作设计器（模块工具箱 / 嵌套步骤树 / 类型变量与子程序），支持 `{变量}` 插值、`$=` 表达式、`$$` 原文、持久状态变量（2 秒延迟合并缓存）、单步调试与 HTML 调试过程报告：
 
@@ -121,7 +121,7 @@
 .\scripts\build.ps1 -QtRoot "C:\Qt\6.8.3\msvc2022_64" -Package
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-0.99.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.0.0-win-x64.zip`。
 
 ---
 
@@ -143,7 +143,7 @@ ActionPanel/
 │   ├── floatingwindow.*         # 桌面悬浮按钮 / 文本便签 / 触发浮标
 │   ├── automationtriggers.*     # 文本指令、扩展热键与自动触发调度引擎
 │   ├── maintenance.*            # 校验备份、动作回收站、.apkg.json 动作包与开机自启
-│   ├── *modules.*               # 75 类工作流模块（数据/工具/系统/网络/视觉/宿主脚本）
+│   ├── *modules.*               # 76 类工作流模块（数据/工具/系统/网络/视觉/宿主脚本）
 │   └── pinyinsearch.* / ...     # 拼音检索、状态缓存、热键、低级钩子、外部命令
 ├── tests/                       # 7 套自动化单元测试与 UI 端到端测试
 ├── assets/ & examples/          # Font Awesome 图标资源与示例工作流
@@ -159,3 +159,4 @@ ActionPanel/
 - [PLAN.md](./PLAN.md) — 分阶段实施路线与完成清单
 - [VERIFICATION.md](./VERIFICATION.md) — 各版本编译、原生 Windows 11 测试与清环境实机验证记录
 - [THIRD_PARTY.md](./THIRD_PARTY.md) — 第三方库与开源许可证声明
+

@@ -210,8 +210,8 @@ QString configGuideHtml(const QString& dataFolderPath)
 
 <div class="card">
   <a name="workflow"></a>
-<h2>⚡ 3. 动作编辑与 75 类组合工作流</h2>
-<p>双击动作或点击「组合动作…」进入三栏工作流设计器，支持 <b>75 类内置模块</b>：</p>
+<h2>⚡ 3. 动作编辑与 76 类组合工作流</h2>
+<p>双击动作或点击「组合动作…」进入三栏工作流设计器，支持 <b>76 类内置模块</b>：</p>
   <table>
     <tr><th>模块分类</th><th>常用能力</th></tr>
     <tr><td><b>基础与流程控制</b></td><td>赋值、如果/否则、每个/重复循环、步骤组、子程序调用、返回/停止、等待</td></tr>
@@ -298,3 +298,4 @@ ActionPanel.exe --config "D:\my\config.json" --run-action 动作ID或名称 -c</
 }
 
 } // namespace ap
+

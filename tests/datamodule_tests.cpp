@@ -2439,6 +2439,20 @@ private slots:
         QVERIFY(!ap::executeDataModule(cancelled,context,error,services));
         QVERIFY(!error.isEmpty());
     }
+    void selectFileInExplorerValidatesPathsAndLaunchesExplorer()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const QString file=temp.filePath(QStringLiteral("selected.txt"));
+        QFile output(file);QVERIFY(output.open(QIODevice::WriteOnly));output.write("select");output.close();
+        ap::ExecutionContext context;QString error;
+        QVERIFY(context.initialize({{"ok",ap::VariableType::Boolean,"false",{}}},error));
+        auto step=module(ap::StepType::SelectFileInExplorer,{{"path",file},{"selectFile","true"},{"isSuccess","ok"}});
+        QVERIFY(ap::validateDataModule(step).isEmpty());
+        QVERIFY2(ap::executeDataModule(step,context,error),qPrintable(error));
+        QVERIFY(context.values().value("ok").toBool());
+        auto invalid=step;invalid.parameters["path"]=temp.filePath(QStringLiteral("missing.txt"));
+        QVERIFY(!ap::validateDataModule(invalid).isEmpty());
+    }
 };
 QTEST_MAIN(DataModuleTests)
 #include "datamodule_tests.moc"
