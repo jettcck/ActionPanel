@@ -1,3 +1,10 @@
+# v0.96.0 附加通用动作页及发行包验证
+
+- 场景管理新增“附加通用页”按钮，只列出通用场景中尚未附加的动作页。附加引用写入场景现有 `pageIds`，排在专属页之后；专属页和附加页各自在所属区段内排序，不能越过分界。`UiTests::managerAttachesOnlyUnattachedGenericPagesAfterOwnedPages` 覆盖入口状态、选择对话框、重复附加与非法来源拒绝、页序边界和 JSON 往返。
+- Windows x64 Release 构建成功，完整 CTest **7/7 通过**，总计 **58.86 秒**。场景 UI 套件单独运行也通过。发行 ZIP 共 **40** 个文件，大小 **14,734,110** 字节，SHA-256 为 `532ff68dd48817372f4f8888491a1da6b751389f1f6b0e3c0b0fe3f919480e91`；EXE SHA-256 为 `2c650511f5ec454f9d324fe5bdd2736bd4f8eb594a6afb9f50e33616f2558272`。PE 文件与产品版本均为 `0.96.0`。
+- ZIP 解压后的 EXE 输出 `ActionPanel 0.96.0`，并与部署目录 EXE 哈希一致。清空 Qt 插件环境变量、仅保留 Windows 系统 PATH 后以隐藏模式独立启动 3 秒，进程存活且创建临时配置成功。`windeployqt` 仍打印翻译目录路径警告；该警告未阻止部署版启动或版本查询。
+- 证据为 `artifacts/v0.96.0-clean-version.txt`、`artifacts/v0.96.0-package-smoke-app.log` 和 `dist/SHA256SUMS.txt`。本机桌面上的 Quicker 管理窗口与动作页渲染逐项对照未执行。
+
 # v0.95.0 场景进程拾取及发行包验证
 
 - 场景管理器的自定义场景增加“拾取窗口进程”按钮，复用 UIA 拾取器。读取被选中控件所属进程，规范化 EXE 名称、保留已有输入、忽略大小写及 `.exe` 重复项；内置场景禁用该入口。`UiTests::profileProcessPickerAddsNormalizedProcessesAndPreservesManualEntries` 覆盖归一化、合并、去重、保存/重载和内置场景限制，连同初始化与清理共 4/4 通过。该回归通过公开添加方法验证写入路径，实际物理鼠标拾取尚未执行。

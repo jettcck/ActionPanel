@@ -2273,6 +2273,34 @@ private slots:
         manager.selectProfile("generic");list->setCurrentRow(1);
         QVERIFY(ap::findPage(manager.document(),globalPage)->actionIds[0].isEmpty());
     }
+    void managerAttachesOnlyUnattachedGenericPagesAfterOwnedPages()
+    {
+        auto doc=ap::starterDocument();
+        auto* generic=ap::findProfile(doc,QStringLiteral("generic"));QVERIFY(generic);
+        ap::Page shared{ap::newId(),QStringLiteral("共享工具")};doc.pages.append(shared);generic->pageIds.append(shared.id);
+        ap::Page owned{ap::newId(),QStringLiteral("专用工具")};doc.pages.append(owned);
+        ap::Page ownedSecond{ap::newId(),QStringLiteral("第二个专用工具")};doc.pages.append(ownedSecond);
+        ap::Profile custom{QStringLiteral("custom-tools"),QStringLiteral("自定义场景"),QString(),{owned.id,ownedSecond.id},false};doc.profiles.append(custom);
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(custom.id);manager.show();
+        auto* attach=manager.findChild<QPushButton*>("attachGenericPage");QVERIFY(attach);QVERIFY(attach->isEnabled());
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        QTimer::singleShot(0,&manager,[&]{
+            auto* dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            dialog->setTextValue(QStringLiteral("共享工具 · ")+shared.id.left(8));dialog->accept();
+        });
+        attach->click();QCOMPARE(changed.size(),1);
+        auto* pages=manager.findChild<QListWidget*>("pagesList");QVERIFY(pages);QCOMPARE(pages->count(),3);
+        QCOMPARE(ap::findProfile(manager.document(),custom.id)->pageIds,QStringList({owned.id,ownedSecond.id,shared.id}));
+        pages->setCurrentRow(2);manager.findChild<QPushButton*>("pageUp")->click();
+        QCOMPARE(ap::findProfile(manager.document(),custom.id)->pageIds,QStringList({owned.id,ownedSecond.id,shared.id}));
+        pages->setCurrentRow(0);manager.findChild<QPushButton*>("pageDown")->click();
+        QCOMPARE(ap::findProfile(manager.document(),custom.id)->pageIds,QStringList({ownedSecond.id,owned.id,shared.id}));
+        QVERIFY(!manager.attachGenericPage(shared.id));
+        QVERIFY(!manager.attachGenericPage(ap::findProfile(manager.document(),"global")->pageIds.first()));
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(manager.document()),restored,error),qPrintable(error));
+        QCOMPARE(ap::findProfile(restored,custom.id)->pageIds,QStringList({ownedSecond.id,owned.id,shared.id}));
+        manager.selectProfile(QStringLiteral("generic"));QVERIFY(!attach->isEnabled());
+    }
     void compactPanelRendersAllSlots()
     {
         auto doc=ap::starterDocument();const auto contextId=ap::findProfile(doc,"generic")->pageIds.first();ap::findPage(doc,contextId)->actionIds[15]=doc.actions[1].id;

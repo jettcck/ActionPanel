@@ -26,6 +26,15 @@ namespace ap {
 namespace {
 bool builtin(const QString& id){return id=="global" || id=="generic" || id=="desktop" || id=="taskbar";}
 QPushButton* button(const QString& text,const char* name,QBoxLayout* layout){auto* b=new QPushButton(text);b->setObjectName(name);layout->addWidget(b);return b;}
+bool attachedGenericPage(const Document& document,const Profile& profile,const QString& pageId)
+{
+    const auto* generic=findProfile(document,QStringLiteral("generic"));
+    return generic&&profile.id!=generic->id&&generic->pageIds.contains(pageId);
+}
+int ownedPageCount(const Document& document,const Profile& profile)
+{
+    int count=0;for(const auto& id:profile.pageIds)if(!attachedGenericPage(document,profile,id))++count;return count;
+}
 }
 ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
 {
@@ -53,6 +62,21 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(button(QStringLiteral("添加动作页"),"addPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(0);});
     connect(button(QStringLiteral("复制页"),"copyPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(1);});
     connect(button(QStringLiteral("链接已有页"),"linkPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(2);});
+    attachGenericPage_=button(QStringLiteral("附加通用页"),"attachGenericPage",pageButtons);
+    connect(attachGenericPage_,&QPushButton::clicked,this,[this]{
+        const auto* profile=findProfile(document_,profileId());
+        const auto* generic=findProfile(document_,QStringLiteral("generic"));
+        if(!profile||!generic||profile->id==generic->id)return;
+        QStringList labels,pageIds;
+        for(const auto& id:generic->pageIds){
+            if(profile->pageIds.contains(id))continue;
+            const auto* page=findPage(document_,id);if(!page)continue;
+            labels.append(page->title+QStringLiteral(" · ")+id.left(8));pageIds.append(id);
+        }
+        if(pageIds.isEmpty())return;
+        bool ok=false;const auto selected=QInputDialog::getItem(this,QStringLiteral("附加通用动作页"),QStringLiteral("选择通用场景中的动作页"),labels,0,false,&ok);
+        if(ok)attachGenericPage(pageIds.value(labels.indexOf(selected)));
+    });
     connect(button(QStringLiteral("↑"),"pageUp",pageButtons),&QPushButton::clicked,this,[this]{movePage(-1);});
     connect(button(QStringLiteral("↓"),"pageDown",pageButtons),&QPushButton::clicked,this,[this]{movePage(1);});
     connect(button(QStringLiteral("移除页"),"removePage",pageButtons),&QPushButton::clicked,this,&ProfileManager::deletePage);
@@ -92,8 +116,11 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(returnToFirst_,&QCheckBox::toggled,this,[this](bool on){if(!loading_)if(auto* p=findProfile(document_,profileId())){p->returnToFirst=on;commit();}});
     connect(pageTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* page=findPage(document_,pageId())){page->title=text;if(pages_->currentItem())pages_->currentItem()->setText(text);commit();}});
     connect(pages_->model(),&QAbstractItemModel::rowsMoved,this,[this]{
-        if(loading_)return;auto* profile=findProfile(document_,profileId());if(!profile)return;profile->pageIds.clear();
-        for(int i=0;i<pages_->count();++i)profile->pageIds.append(pages_->item(i)->data(Qt::UserRole).toString());commit();
+        if(loading_)return;auto* profile=findProfile(document_,profileId());if(!profile)return;
+        QStringList owned,attached;
+        for(int i=0;i<pages_->count();++i){const auto id=pages_->item(i)->data(Qt::UserRole).toString();
+            (attachedGenericPage(document_,*profile,id)?attached:owned).append(id);}
+        profile->pageIds=owned+attached;const auto selected=pageId();refreshPages(selected);commit();
     });
 }
 QString ProfileManager::profileId() const{return profiles_->currentItem()?profiles_->currentItem()->data(Qt::UserRole).toString():QString();}
@@ -116,6 +143,16 @@ bool ProfileManager::addProcessName(const QString& processName)
     commit();
     return true;
 }
+bool ProfileManager::attachGenericPage(const QString& id)
+{
+    auto* profile=findProfile(document_,profileId());
+    const auto* generic=findProfile(document_,QStringLiteral("generic"));
+    if(!profile||!generic||profile->id==generic->id||!generic->pageIds.contains(id)||profile->pageIds.contains(id))return false;
+    profile->pageIds.append(id);
+    refreshPages(id);
+    commit();
+    return true;
+}
 void ProfileManager::refreshProfiles(const QString& selected)
 {
     loading_=true;profiles_->clear();int row=0;
@@ -128,7 +165,16 @@ void ProfileManager::refreshPages(const QString& selected)
     if(const auto* profile=findProfile(document_,profileId()))for(const auto& id:profile->pageIds)if(const auto* page=findPage(document_,id)){
         auto* item=new QListWidgetItem(page->title,pages_);item->setData(Qt::UserRole,id);item->setToolTip(id);if(id==selected)row=pages_->count()-1;
     }
-    pages_->setCurrentRow(pages_->count()?row:-1);loading_=false;refreshSlots();
+    pages_->setCurrentRow(pages_->count()?row:-1);loading_=false;refreshSlots();updateGenericPageAction();
+}
+void ProfileManager::updateGenericPageAction()
+{
+    const auto* profile=findProfile(document_,profileId());
+    const auto* generic=findProfile(document_,QStringLiteral("generic"));
+    bool available=false;
+    if(profile&&generic&&profile->id!=generic->id)
+        for(const auto& id:generic->pageIds)if(!profile->pageIds.contains(id)){available=true;break;}
+    attachGenericPage_->setEnabled(available);
 }
 void ProfileManager::refreshSlots()
 {
@@ -200,7 +246,8 @@ void ProfileManager::addPage(int mode)
         if(ids.isEmpty())return;bool ok=false;const auto selected=QInputDialog::getItem(this,QStringLiteral("链接已有动作页"),QStringLiteral("来源页（修改将在所有场景生效）"),labels,0,false,&ok);if(!ok)return;
         page.id=ids[labels.indexOf(selected)];
     }else document_.pages.append(page);
-    profile->pageIds.append(page.id);refreshPages(page.id);commit();
+    const int insertAt=mode==2&&attachedGenericPage(document_,*profile,page.id)?profile->pageIds.size():ownedPageCount(document_,*profile);
+    profile->pageIds.insert(insertAt,page.id);refreshPages(page.id);commit();
 }
 void ProfileManager::deletePage()
 {
@@ -210,6 +257,8 @@ void ProfileManager::deletePage()
 void ProfileManager::movePage(int delta)
 {
     auto* profile=findProfile(document_,profileId());const int row=pages_->currentRow(),next=row+delta;if(!profile||row<0||next<0||next>=profile->pageIds.size())return;
+    const int ownedCount=ownedPageCount(document_,*profile);const bool attached=attachedGenericPage(document_,*profile,pageId());
+    if((attached&&next<ownedCount)||(!attached&&next>=ownedCount))return;
     const auto id=pageId();profile->pageIds.move(row,next);refreshPages(id);commit();
 }
 void ProfileManager::commit(){emit documentEdited(document_);}

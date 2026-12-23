@@ -15,6 +15,7 @@ public:
     const Document& document() const { return document_; }
     void selectProfile(const QString& id);
     bool addProcessName(const QString& processName);
+    bool attachGenericPage(const QString& pageId);
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
 signals:
     void documentEdited(const ap::Document& document);
@@ -30,6 +31,7 @@ private:
     void refreshProfiles(const QString& selected = {});
     void refreshPages(const QString& selected = {});
     void refreshSlots();
+    void updateGenericPageAction();
     void addProfile();
     void deleteProfile();
     void addPage(int mode);
@@ -42,6 +44,7 @@ private:
     QLineEdit* profileTitle_;
     QLineEdit* processes_;
     QPushButton* pickProcess_;
+    QPushButton* attachGenericPage_;
     QLineEdit* urlPattern_;
     QLineEdit* pageTitle_;
     QCheckBox* returnToFirst_;
