@@ -1,3 +1,13 @@
+# v0.88.0 Windows 系统事件自动触发及发行包验证（2026-12-23）
+
+- 自动化触发新增 `sessionSwitch`、`sessionLock`、`sessionUnlock`、`sessionLogon`、`sessionLogoff`、`sessionRemoteConnect`、`sessionRemoteDisconnect`、`sessionConsoleConnect`、`sessionConsoleDisconnect`、`powerResume`、`powerSuspend`、`sessionEnding`、`displaySettingsChanged` 和 `userPreferenceChanged`。Qt 原生事件过滤器处理 Windows 消息，WTS 会话通知绑定到主面板窗口，事件名称和详细信息支持大小写不敏感的匹配目标筛选。
+- 设置页类型列、稳定 JSON 键、保存读取、Controller 窗口句柄绑定和内置指南均已接入。`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents` 覆盖会话通配匹配、锁定、电源恢复、显示设置变化、详细信息筛选和序列化，`UiTests::settingsRoundTripsWindowsSystemAutomationTriggers` 覆盖设置页往返。
+- `cmake --build build --config Release --parallel` 通过，`ctest --test-dir build -C Release --output-on-failure` 完整 **7/7 通过**，总测试时间 **64.27 秒**。`scripts/build.ps1 -Package` 重新完成 Windows x64 Release 构建、Qt 部署和压缩包生成，部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.88.0`。
+- 分发包 `dist/ActionPanel-0.88.0-win-x64.zip` 共 **37** 个文件，大小 **14,188,678 字节**，SHA-256 为 `a0f2ad02b3944cf0ce7d9f300ca270be9c131dbf452b90dc0e0ebdf9560ee9ec`。`ActionPanel.exe` SHA-256 为 `f0c9b3c0a7c93303494b03dec5324eb497bcd635957d141ccf5da3174202b33`。
+- 当前验证覆盖确定性消息分发和设置页往返，真实锁屏、解锁、睡眠恢复、显示器变化、用户偏好变化以及远程会话仍待在实际桌面操作中逐项核对。windeployqt 继续输出既有翻译路径警告 `Translations will not be available`，不影响本次部署版版本查询、CTest 和 SHA-256 清单。
+
+证据文件：`dist/SHA256SUMS.txt`。
+
 # v0.87.0 网络连接与断开自动触发及发行包验证（2026-12-23）
 
 - 自动化触发新增 `networkConnected` 和 `networkDisconnected`。调度器每秒检查非回环、已启用且有 IP 地址的网络接口，首次采样只建立在线状态基线，状态变化才触发动作。支持 `online`/`connected`/`up` 与 `offline`/`disconnected`/`down` 匹配目标。

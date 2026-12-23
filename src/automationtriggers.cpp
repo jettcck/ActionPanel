@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <tlhelp32.h>
+#include <Wtsapi32.h>
 
 #include "automationtriggers.h"
 #include "inputsequence.h"
@@ -7,6 +8,7 @@
 #include "platform.h"
 
 #include <QDir>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -54,6 +56,20 @@ QString autoKindKey(AutoTriggerKind k)
     case AutoTriggerKind::ProcessExited: return QStringLiteral("processExited");
     case AutoTriggerKind::NetworkConnected: return QStringLiteral("networkConnected");
     case AutoTriggerKind::NetworkDisconnected: return QStringLiteral("networkDisconnected");
+    case AutoTriggerKind::SessionSwitch: return QStringLiteral("sessionSwitch");
+    case AutoTriggerKind::SessionLock: return QStringLiteral("sessionLock");
+    case AutoTriggerKind::SessionUnlock: return QStringLiteral("sessionUnlock");
+    case AutoTriggerKind::SessionLogon: return QStringLiteral("sessionLogon");
+    case AutoTriggerKind::SessionLogoff: return QStringLiteral("sessionLogoff");
+    case AutoTriggerKind::SessionRemoteConnect: return QStringLiteral("sessionRemoteConnect");
+    case AutoTriggerKind::SessionRemoteDisconnect: return QStringLiteral("sessionRemoteDisconnect");
+    case AutoTriggerKind::SessionConsoleConnect: return QStringLiteral("sessionConsoleConnect");
+    case AutoTriggerKind::SessionConsoleDisconnect: return QStringLiteral("sessionConsoleDisconnect");
+    case AutoTriggerKind::PowerResume: return QStringLiteral("powerResume");
+    case AutoTriggerKind::PowerSuspend: return QStringLiteral("powerSuspend");
+    case AutoTriggerKind::SessionEnding: return QStringLiteral("sessionEnding");
+    case AutoTriggerKind::DisplaySettingsChanged: return QStringLiteral("displaySettingsChanged");
+    case AutoTriggerKind::UserPreferenceChanged: return QStringLiteral("userPreferenceChanged");
     }
     return QStringLiteral("interval");
 }
@@ -70,6 +86,20 @@ bool autoKindFromKey(const QString& s, AutoTriggerKind& out)
     if (s == "processExited") { out = AutoTriggerKind::ProcessExited; return true; }
     if (s == "networkConnected") { out = AutoTriggerKind::NetworkConnected; return true; }
     if (s == "networkDisconnected") { out = AutoTriggerKind::NetworkDisconnected; return true; }
+    if (s == "sessionSwitch") { out = AutoTriggerKind::SessionSwitch; return true; }
+    if (s == "sessionLock") { out = AutoTriggerKind::SessionLock; return true; }
+    if (s == "sessionUnlock") { out = AutoTriggerKind::SessionUnlock; return true; }
+    if (s == "sessionLogon") { out = AutoTriggerKind::SessionLogon; return true; }
+    if (s == "sessionLogoff") { out = AutoTriggerKind::SessionLogoff; return true; }
+    if (s == "sessionRemoteConnect") { out = AutoTriggerKind::SessionRemoteConnect; return true; }
+    if (s == "sessionRemoteDisconnect") { out = AutoTriggerKind::SessionRemoteDisconnect; return true; }
+    if (s == "sessionConsoleConnect") { out = AutoTriggerKind::SessionConsoleConnect; return true; }
+    if (s == "sessionConsoleDisconnect") { out = AutoTriggerKind::SessionConsoleDisconnect; return true; }
+    if (s == "powerResume") { out = AutoTriggerKind::PowerResume; return true; }
+    if (s == "powerSuspend") { out = AutoTriggerKind::PowerSuspend; return true; }
+    if (s == "sessionEnding") { out = AutoTriggerKind::SessionEnding; return true; }
+    if (s == "displaySettingsChanged") { out = AutoTriggerKind::DisplaySettingsChanged; return true; }
+    if (s == "userPreferenceChanged") { out = AutoTriggerKind::UserPreferenceChanged; return true; }
     return false;
 }
 
@@ -471,6 +501,7 @@ bool textCommandConflicts(const TextCommandRule& a, const TextCommandRule& b, co
 
 AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(parent)
 {
+    QCoreApplication::instance()->installNativeEventFilter(this);
     schedulerTimer_.setInterval(1000);
     connect(&schedulerTimer_, &QTimer::timeout, this, [this] {
         const auto processes = runningProcessNames();
@@ -487,6 +518,25 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
     connect(&fileWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& path) {
         handleWatchedDirectoryChanged(path);
     });
+}
+
+AutomationTriggerEngine::~AutomationTriggerEngine()
+{
+    if (nativeEventWindow_)
+        WTSUnRegisterSessionNotification(reinterpret_cast<HWND>(nativeEventWindow_));
+    if (QCoreApplication::instance())
+        QCoreApplication::instance()->removeNativeEventFilter(this);
+}
+
+void AutomationTriggerEngine::attachNativeEventWindow(quintptr windowId)
+{
+    const auto hwnd = reinterpret_cast<HWND>(windowId);
+    if (!hwnd || hwnd == reinterpret_cast<HWND>(nativeEventWindow_))
+        return;
+    if (nativeEventWindow_)
+        WTSUnRegisterSessionNotification(reinterpret_cast<HWND>(nativeEventWindow_));
+    nativeEventWindow_ = windowId;
+    WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 }
 
 void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
@@ -931,6 +981,85 @@ QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateNetworkState(bool conn
         emit actionTriggered(rule.actionId, rule.parameters, reason);
     }
     return fired;
+}
+
+QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateSystemEvent(const QString& eventName,
+                                                                       const QString& detail)
+{
+    AutoTriggerKind specificKind;
+    if (!autoKindFromKey(eventName, specificKind))
+        return {};
+
+    QVector<AutoTriggerRule> fired;
+    const auto normalizedDetail = detail.trimmed();
+    for (const auto& rule : config_.autoTriggers) {
+        if (!rule.enabled || rule.actionId.isEmpty())
+            continue;
+        const bool isSessionEvent = eventName.startsWith(QStringLiteral("session"));
+        const bool kindMatches = rule.kind == specificKind
+            || (isSessionEvent && rule.kind == AutoTriggerKind::SessionSwitch);
+        if (!kindMatches)
+            continue;
+        const auto target = rule.matchTarget.trimmed();
+        const auto searchableDetail = eventName + QLatin1Char(' ') + normalizedDetail;
+        if (!target.isEmpty() && !searchableDetail.contains(target, Qt::CaseInsensitive))
+            continue;
+        fired.append(rule);
+        const auto reason = eventName + (normalizedDetail.isEmpty()
+            ? QString() : QStringLiteral(":") + normalizedDetail);
+        emit actionTriggered(rule.actionId, rule.parameters, reason);
+    }
+    return fired;
+}
+
+bool AutomationTriggerEngine::nativeEventFilter(const QByteArray&, void* message, qintptr*)
+{
+    const auto* msg = static_cast<MSG*>(message);
+    if (!msg)
+        return false;
+
+    switch (msg->message) {
+    case WM_WTSSESSION_CHANGE: {
+        QString eventName;
+        switch (msg->wParam) {
+        case WTS_CONSOLE_CONNECT: eventName = QStringLiteral("sessionConsoleConnect"); break;
+        case WTS_CONSOLE_DISCONNECT: eventName = QStringLiteral("sessionConsoleDisconnect"); break;
+        case WTS_REMOTE_CONNECT: eventName = QStringLiteral("sessionRemoteConnect"); break;
+        case WTS_REMOTE_DISCONNECT: eventName = QStringLiteral("sessionRemoteDisconnect"); break;
+        case WTS_SESSION_LOGON: eventName = QStringLiteral("sessionLogon"); break;
+        case WTS_SESSION_LOGOFF: eventName = QStringLiteral("sessionLogoff"); break;
+        case WTS_SESSION_LOCK: eventName = QStringLiteral("sessionLock"); break;
+        case WTS_SESSION_UNLOCK: eventName = QStringLiteral("sessionUnlock"); break;
+        default: break;
+        }
+        if (!eventName.isEmpty())
+            evaluateSystemEvent(eventName, QString::number(static_cast<qulonglong>(msg->lParam)));
+        break;
+    }
+    case WM_POWERBROADCAST:
+        if (msg->wParam == PBT_APMRESUMEAUTOMATIC || msg->wParam == PBT_APMRESUMECRITICAL
+            || msg->wParam == PBT_APMRESUMESUSPEND)
+            evaluateSystemEvent(QStringLiteral("powerResume"));
+        else if (msg->wParam == PBT_APMSUSPEND)
+            evaluateSystemEvent(QStringLiteral("powerSuspend"));
+        break;
+    case WM_DISPLAYCHANGE:
+        evaluateSystemEvent(QStringLiteral("displaySettingsChanged"));
+        break;
+    case WM_SETTINGCHANGE: {
+        QString detail;
+        if (msg->lParam)
+            detail = QString::fromWCharArray(reinterpret_cast<LPCWSTR>(msg->lParam));
+        evaluateSystemEvent(QStringLiteral("userPreferenceChanged"), detail);
+        break;
+    }
+    case WM_QUERYENDSESSION:
+        evaluateSystemEvent(QStringLiteral("sessionEnding"));
+        break;
+    default:
+        break;
+    }
+    return false;
 }
 
 QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateScheduledTick(const QDateTime& now)

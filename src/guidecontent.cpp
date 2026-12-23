@@ -244,6 +244,12 @@ QString configGuideHtml(const QString& dataFolderPath)
         <li><code>clipboardChanged</code>：剪贴板内容匹配关键字时自动触发</li>
           <li><code>processStarted</code> / <code>processExited</code>：指定进程启动或退出时触发，首次采样只建立运行进程基线</li>
           <li><code>networkConnected</code> / <code>networkDisconnected</code>：非回环网络接口从离线到在线或从在线到离线时触发，首次采样只建立基线</li>
+          <li><code>sessionLock</code> / <code>sessionUnlock</code> / <code>sessionLogon</code> / <code>sessionLogoff</code>：Windows 会话锁定、解锁、登录或注销时触发</li>
+          <li><code>sessionRemoteConnect</code> / <code>sessionRemoteDisconnect</code> / <code>sessionConsoleConnect</code> / <code>sessionConsoleDisconnect</code>：远程桌面或控制台会话连接状态变化时触发</li>
+          <li><code>sessionSwitch</code>：匹配所有会话切换事件，可用匹配目标筛选事件名称</li>
+          <li><code>powerResume</code> / <code>powerSuspend</code>：系统从睡眠恢复或进入睡眠时触发</li>
+          <li><code>sessionEnding</code>：Windows 关机、重启或注销开始时触发</li>
+          <li><code>displaySettingsChanged</code> / <code>userPreferenceChanged</code>：显示配置或 Windows 用户偏好变化时触发，可用匹配目标筛选详细信息</li>
       </ul>
       编辑表格后点击<b>「保存并生效自动化规则」</b>立即生效。
     </li>

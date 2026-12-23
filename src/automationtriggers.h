@@ -2,6 +2,7 @@
 
 #include "quickaction.h"
 #include <QDateTime>
+#include <QAbstractNativeEventFilter>
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QJsonArray>
@@ -64,7 +65,21 @@ enum class AutoTriggerKind {
     ProcessStarted,
     ProcessExited,
     NetworkConnected,
-    NetworkDisconnected
+    NetworkDisconnected,
+    SessionSwitch,
+    SessionLock,
+    SessionUnlock,
+    SessionLogon,
+    SessionLogoff,
+    SessionRemoteConnect,
+    SessionRemoteDisconnect,
+    SessionConsoleConnect,
+    SessionConsoleDisconnect,
+    PowerResume,
+    PowerSuspend,
+    SessionEnding,
+    DisplaySettingsChanged,
+    UserPreferenceChanged
 };
 
 struct AutoTriggerRule {
@@ -112,10 +127,11 @@ struct TextCommandMatch {
     bool consumesTriggerKey = false;
 };
 
-class AutomationTriggerEngine : public QObject {
+class AutomationTriggerEngine : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
 public:
     explicit AutomationTriggerEngine(QObject* parent = nullptr);
+    ~AutomationTriggerEngine() override;
 
     void setConfig(const AutomationTriggerConfig& config);
     const AutomationTriggerConfig& config() const { return config_; }
@@ -139,12 +155,17 @@ public:
     QVector<AutoTriggerRule> evaluateFileModified(const QString& filePath);
     QVector<AutoTriggerRule> evaluateProcessSnapshot(const QStringList& processNames);
     QVector<AutoTriggerRule> evaluateNetworkState(bool connected);
+    QVector<AutoTriggerRule> evaluateSystemEvent(const QString& eventName, const QString& detail = {});
     QVector<AutoTriggerRule> evaluateScheduledTick(const QDateTime& now);
+
+    // Register a native Qt window for Windows session/power/system messages.
+    void attachNativeEventWindow(quintptr windowId);
 
     // Start/stop internal 1-second timer for Interval/DailyTime triggers and live file watcher
     void startScheduler();
     void stopScheduler();
     void rebuildFileWatchers(bool detectMissedChanges = false);
+    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
 
 signals:
     void actionTriggered(const QString& actionId, const QString& parameters, const QString& reason);
@@ -176,6 +197,7 @@ private:
     bool processSnapshotInitialized_ = false;
     bool networkConnected_ = false;
     bool networkSnapshotInitialized_ = false;
+    quintptr nativeEventWindow_ = 0;
 };
 
 } // namespace ap

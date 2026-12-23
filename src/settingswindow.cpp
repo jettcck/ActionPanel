@@ -274,7 +274,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 
     // Page 8: Automation Triggers (Text Commands, Extended Hotkeys, Auto Triggers)
     auto* autoPage=page();
-    auto* autoHint=new QLabel(QStringLiteral("配置文本指令、扩展热键（双击/长按/组合序列）以及启动、周期、每日定时、窗口/剪贴板/文件事件自动触发规则。"));autoHint->setWordWrap(true);autoPage->addRow(autoHint);
+    auto* autoHint=new QLabel(QStringLiteral("配置文本指令、扩展热键（双击/长按/组合序列）以及启动、周期、窗口、文件、进程、网络、会话、电源和系统变化事件自动触发规则。"));autoHint->setWordWrap(true);autoPage->addRow(autoHint);
     textCommandsEnabled_ = new QCheckBox(QStringLiteral("启用文本指令"));
     textCommandsEnabled_->setObjectName("settingsTextCommandsEnabled");
     textCommandsEnabled_->setChecked(true);
@@ -432,7 +432,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(delEh,&QPushButton::clicked,this,[this]{const int r=extendedHotkeysTable_->currentRow();if(r>=0)extendedHotkeysTable_->removeRow(r);});
 
     autoTriggersTable_=new QTableWidget(0,7);autoTriggersTable_->setObjectName("settingsAutoTriggers");
-    autoTriggersTable_->setHorizontalHeaderLabels({QStringLiteral("名称"),QStringLiteral("类型(startup/interval/dailyTime/windowActivated/clipboardChanged/fileModified/processStarted/processExited/networkConnected/networkDisconnected)"),QStringLiteral("周期秒"),QStringLiteral("时间HH:mm"),QStringLiteral("匹配目标"),QStringLiteral("动作ID"),QStringLiteral("启用")});
+    autoTriggersTable_->setHorizontalHeaderLabels({QStringLiteral("名称"),QStringLiteral("类型(startup/interval/dailyTime/windowActivated/clipboardChanged/fileModified/processStarted/processExited/networkConnected/networkDisconnected/sessionSwitch/sessionLock/sessionUnlock/sessionLogon/sessionLogoff/powerResume/powerSuspend/sessionEnding/displaySettingsChanged/userPreferenceChanged)"),QStringLiteral("周期秒"),QStringLiteral("时间HH:mm"),QStringLiteral("匹配目标"),QStringLiteral("动作ID"),QStringLiteral("启用")});
     autoTriggersTable_->horizontalHeader()->setStretchLastSection(true);autoTriggersTable_->setMinimumHeight(110);
     autoPage->addRow(QStringLiteral("自动与事件触发"),autoTriggersTable_);
     auto* atTools=new QWidget;auto* atLayout=new QHBoxLayout(atTools);atLayout->setContentsMargins(0,0,0,0);
@@ -443,7 +443,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(addAt,&QPushButton::clicked,this,[this]{
         const int r=autoTriggersTable_->rowCount();autoTriggersTable_->insertRow(r);
         autoTriggersTable_->setItem(r,0,new QTableWidgetItem(QStringLiteral("新触发规则")));
-        autoTriggersTable_->setItem(r,1,new QTableWidgetItem(QStringLiteral("clipboardChanged")));
+        autoTriggersTable_->setItem(r,1,new QTableWidgetItem(QStringLiteral("sessionLock")));
         autoTriggersTable_->setItem(r,2,new QTableWidgetItem(QStringLiteral("60")));
         autoTriggersTable_->setItem(r,3,new QTableWidgetItem(QStringLiteral("09:00")));
         autoTriggersTable_->setItem(r,4,new QTableWidgetItem(QString()));
@@ -1429,6 +1429,20 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
         case AutoTriggerKind::ProcessExited: kind=QStringLiteral("processExited"); break;
         case AutoTriggerKind::NetworkConnected: kind=QStringLiteral("networkConnected"); break;
         case AutoTriggerKind::NetworkDisconnected: kind=QStringLiteral("networkDisconnected"); break;
+        case AutoTriggerKind::SessionSwitch: kind=QStringLiteral("sessionSwitch"); break;
+        case AutoTriggerKind::SessionLock: kind=QStringLiteral("sessionLock"); break;
+        case AutoTriggerKind::SessionUnlock: kind=QStringLiteral("sessionUnlock"); break;
+        case AutoTriggerKind::SessionLogon: kind=QStringLiteral("sessionLogon"); break;
+        case AutoTriggerKind::SessionLogoff: kind=QStringLiteral("sessionLogoff"); break;
+        case AutoTriggerKind::SessionRemoteConnect: kind=QStringLiteral("sessionRemoteConnect"); break;
+        case AutoTriggerKind::SessionRemoteDisconnect: kind=QStringLiteral("sessionRemoteDisconnect"); break;
+        case AutoTriggerKind::SessionConsoleConnect: kind=QStringLiteral("sessionConsoleConnect"); break;
+        case AutoTriggerKind::SessionConsoleDisconnect: kind=QStringLiteral("sessionConsoleDisconnect"); break;
+        case AutoTriggerKind::PowerResume: kind=QStringLiteral("powerResume"); break;
+        case AutoTriggerKind::PowerSuspend: kind=QStringLiteral("powerSuspend"); break;
+        case AutoTriggerKind::SessionEnding: kind=QStringLiteral("sessionEnding"); break;
+        case AutoTriggerKind::DisplaySettingsChanged: kind=QStringLiteral("displaySettingsChanged"); break;
+        case AutoTriggerKind::UserPreferenceChanged: kind=QStringLiteral("userPreferenceChanged"); break;
         }
         autoTriggersTable_->setItem(r,0,new QTableWidgetItem(at.name));
         autoTriggersTable_->setItem(r,1,new QTableWidgetItem(kind));
@@ -1478,6 +1492,20 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
         else if(kind=="processExited")at.kind=AutoTriggerKind::ProcessExited;
         else if(kind=="networkConnected")at.kind=AutoTriggerKind::NetworkConnected;
         else if(kind=="networkDisconnected")at.kind=AutoTriggerKind::NetworkDisconnected;
+        else if(kind=="sessionSwitch")at.kind=AutoTriggerKind::SessionSwitch;
+        else if(kind=="sessionLock")at.kind=AutoTriggerKind::SessionLock;
+        else if(kind=="sessionUnlock")at.kind=AutoTriggerKind::SessionUnlock;
+        else if(kind=="sessionLogon")at.kind=AutoTriggerKind::SessionLogon;
+        else if(kind=="sessionLogoff")at.kind=AutoTriggerKind::SessionLogoff;
+        else if(kind=="sessionRemoteConnect")at.kind=AutoTriggerKind::SessionRemoteConnect;
+        else if(kind=="sessionRemoteDisconnect")at.kind=AutoTriggerKind::SessionRemoteDisconnect;
+        else if(kind=="sessionConsoleConnect")at.kind=AutoTriggerKind::SessionConsoleConnect;
+        else if(kind=="sessionConsoleDisconnect")at.kind=AutoTriggerKind::SessionConsoleDisconnect;
+        else if(kind=="powerResume")at.kind=AutoTriggerKind::PowerResume;
+        else if(kind=="powerSuspend")at.kind=AutoTriggerKind::PowerSuspend;
+        else if(kind=="sessionEnding")at.kind=AutoTriggerKind::SessionEnding;
+        else if(kind=="displaySettingsChanged")at.kind=AutoTriggerKind::DisplaySettingsChanged;
+        else if(kind=="userPreferenceChanged")at.kind=AutoTriggerKind::UserPreferenceChanged;
         else at.kind=AutoTriggerKind::Interval;
         at.intervalSeconds=std::clamp(cell(autoTriggersTable_,r,2).toInt(),1,86400);
         at.timeOfDay=cell(autoTriggersTable_,r,3);at.matchTarget=cell(autoTriggersTable_,r,4);at.actionId=act;

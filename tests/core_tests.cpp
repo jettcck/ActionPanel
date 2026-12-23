@@ -899,6 +899,45 @@ private slots:
         QCOMPARE(triggered.at(1).at(1).toString(), QStringLiteral("state=down"));
         QCOMPARE(triggered.at(1).at(2).toString(), QStringLiteral("networkDisconnected"));
     }
+    void automationTriggerEngineHandlesWindowsSystemEvents()
+    {
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule switchRule;
+        switchRule.id = QStringLiteral("session-switch");
+        switchRule.kind = ap::AutoTriggerKind::SessionSwitch;
+        switchRule.matchTarget = QStringLiteral("sessionLock");
+        switchRule.actionId = QStringLiteral("session-any");
+        ap::AutoTriggerRule lockRule;
+        lockRule.id = QStringLiteral("session-lock");
+        lockRule.kind = ap::AutoTriggerKind::SessionLock;
+        lockRule.actionId = QStringLiteral("lock-action");
+        ap::AutoTriggerRule resumeRule;
+        resumeRule.id = QStringLiteral("power-resume");
+        resumeRule.kind = ap::AutoTriggerKind::PowerResume;
+        resumeRule.actionId = QStringLiteral("resume-action");
+        ap::AutoTriggerRule displayRule;
+        displayRule.id = QStringLiteral("display-change");
+        displayRule.kind = ap::AutoTriggerKind::DisplaySettingsChanged;
+        displayRule.actionId = QStringLiteral("display-action");
+        config.autoTriggers = {switchRule, lockRule, resumeRule, displayRule};
+
+        ap::AutomationTriggerConfig restored;
+        QString error;
+        QVERIFY2(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), restored, error), qPrintable(error));
+        QCOMPARE(restored, config);
+
+        ap::AutomationTriggerEngine engine;
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+        engine.setConfig(restored);
+        QCOMPARE(engine.evaluateSystemEvent(QStringLiteral("sessionLock"), QStringLiteral("7")).size(), 2);
+        QCOMPARE(triggered.size(), 2);
+        QCOMPARE(triggered.at(0).at(0).toString(), QStringLiteral("session-any"));
+        QCOMPARE(triggered.at(0).at(2).toString(), QStringLiteral("sessionLock:7"));
+        QCOMPARE(triggered.at(1).at(0).toString(), QStringLiteral("lock-action"));
+        QCOMPARE(engine.evaluateSystemEvent(QStringLiteral("powerResume")).size(), 1);
+        QCOMPARE(engine.evaluateSystemEvent(QStringLiteral("displaySettingsChanged")).size(), 1);
+        QCOMPARE(engine.evaluateSystemEvent(QStringLiteral("sessionUnlock"), QStringLiteral("8")).size(), 0);
+    }
     void textCommandsMatchDelimitersCaptureParametersAndPreserveLegacyRules()
     {
         ap::AutomationTriggerConfig config;

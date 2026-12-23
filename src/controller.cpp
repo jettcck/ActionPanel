@@ -922,6 +922,7 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     superSearch_.setDocument(document_);
     applyEnhancedSettings();
     refreshAutomationKeyboard();
+    automation_.attachNativeEventWindow(static_cast<quintptr>(palette_.winId()));
     settings_.setDataFolderPath(QFileInfo(store_.filePath()).absolutePath());
     rebuildFloatingWindows();
     refreshMaintenanceViews();

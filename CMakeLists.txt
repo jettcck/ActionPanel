@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 0.87.0 LANGUAGES CXX)
+project(ActionPanel VERSION 0.88.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,7 +67,7 @@ add_library(actionpanel_core STATIC
 target_include_directories(actionpanel_core PUBLIC src)
 qt_add_resources(BADGE_RESOURCES assets/badge_icons.qrc)
 target_sources(actionpanel_core PRIVATE ${BADGE_RESOURCES})
-target_link_libraries(actionpanel_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network user32 shell32 advapi32 crypt32 dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject)
+target_link_libraries(actionpanel_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network user32 shell32 advapi32 crypt32 dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject wtsapi32)
 
 qt_add_executable(ActionPanel WIN32
     src/main.cpp

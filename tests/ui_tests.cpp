@@ -3721,6 +3721,36 @@ private slots:
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig().autoTriggers, config.autoTriggers);
     }
+    void settingsRoundTripsWindowsSystemAutomationTriggers()
+    {
+        ap::SettingsWindow settings;
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule lock;
+        lock.id = QStringLiteral("session-lock");
+        lock.name = QStringLiteral("锁定时运行");
+        lock.kind = ap::AutoTriggerKind::SessionLock;
+        lock.actionId = QStringLiteral("lock-action");
+        ap::AutoTriggerRule resume;
+        resume.id = QStringLiteral("power-resume");
+        resume.name = QStringLiteral("唤醒时运行");
+        resume.kind = ap::AutoTriggerKind::PowerResume;
+        resume.actionId = QStringLiteral("resume-action");
+        ap::AutoTriggerRule preference;
+        preference.id = QStringLiteral("preference-change");
+        preference.name = QStringLiteral("设置变化");
+        preference.kind = ap::AutoTriggerKind::UserPreferenceChanged;
+        preference.matchTarget = QStringLiteral("Environment");
+        preference.actionId = QStringLiteral("preference-action");
+        config.autoTriggers = {lock, resume, preference};
+
+        settings.setAutomationConfig(config);
+        QCOMPARE(settings.pendingAutomationConfig().autoTriggers, config.autoTriggers);
+        auto* table = settings.findChild<QTableWidget*>("settingsAutoTriggers");
+        QVERIFY(table);
+        QCOMPARE(table->item(0, 1)->text(), QStringLiteral("sessionLock"));
+        QCOMPARE(table->item(1, 1)->text(), QStringLiteral("powerResume"));
+        QCOMPARE(table->item(2, 1)->text(), QStringLiteral("userPreferenceChanged"));
+    }
 };
 
 QTEST_MAIN(UiTests)
