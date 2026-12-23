@@ -1925,6 +1925,35 @@ private slots:
         profiles->close();
         circles->close();
     }
+    void profileProcessPickerAddsNormalizedProcessesAndPreservesManualEntries()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        auto document=ap::starterDocument();
+        document.profiles.append({QStringLiteral("picked-processes"),QStringLiteral("Picked apps"),
+            QStringLiteral("notepad.exe;  Code  "),{document.pages.first().id},false});
+        ap::ActionStore store(directory.filePath(QStringLiteral("picked-processes.json")));
+        QString saveError;QVERIFY(store.save(document,saveError));
+        ap::ProfileManager manager;manager.setDocument(document);manager.selectProfile(QStringLiteral("picked-processes"));
+        bool saved=false;
+        connect(&manager,&ap::ProfileManager::documentEdited,&manager,[&](const ap::Document& next){saved=store.save(next,saveError);});
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        auto* processes=manager.findChild<QLineEdit*>("profileProcesses");
+        auto* picker=manager.findChild<QPushButton*>("pickProfileProcess");
+        QVERIFY(processes);QVERIFY(picker);QVERIFY(picker->isEnabled());
+        QVERIFY(manager.addProcessName(QStringLiteral("C:\\Tools\\Visual Studio\\devenv.EXE")));
+        QCOMPARE(processes->text(),QStringLiteral("notepad.exe;  Code  ;devenv"));
+        QCOMPARE(manager.document().profiles.last().processes,processes->text());
+        QCOMPARE(changed.count(),1);QVERIFY2(saved,qPrintable(saveError));
+        ap::Document restored;QVERIFY(store.load(restored,saveError));
+        QCOMPARE(restored.profiles.last().processes,QStringLiteral("notepad.exe;  Code  ;devenv"));
+        QVERIFY(manager.addProcessName(QStringLiteral("CODE.exe")));
+        QCOMPARE(processes->text(),QStringLiteral("notepad.exe;  Code  ;devenv"));
+        QCOMPARE(changed.count(),1);
+        QVERIFY(!manager.addProcessName(QStringLiteral(".exe")));
+        manager.selectProfile(QStringLiteral("global"));
+        QVERIFY(!picker->isEnabled());
+        QVERIFY(!manager.addProcessName(QStringLiteral("notepad.exe")));
+    }
     void circleReleaseUsesControllerRunnerAndSavedParameters()
     {
         QTemporaryDir directory;

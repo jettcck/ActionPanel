@@ -1,10 +1,10 @@
 # ActionPanel · Quicker 对齐方案
 
-v0.94.0 补齐外部启动协议的 actionpanel://、quicker:// URI 形式、设置页定位和提示消息命令，并支持百分号编码参数解析。完整功能与界面 1:1 对齐继续推进。
+v0.95.0 为自定义场景增加 UIA 前台窗口进程拾取，归一化 EXE 名称、去重并沿用已有场景匹配和持久化。v0.94.0 补齐外部启动 URI 形式、设置页定位和提示消息。完整功能与界面 1:1 对齐继续推进。
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.94.0，已实现 74 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v0.95.0，已实现 74 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 
@@ -169,7 +169,3 @@ v0.94.0 补齐外部启动协议的 actionpanel://、quicker:// URI 形式、设
 6. 完成悬浮界面、扩展热键、文本指令、自动运行、定时和事件触发。
 7. 完成备份恢复、动作包、同步、更新维护和部署。
 8. 对主面板、设置、管理器、编辑器和所有已实现模块逐项做同 DPI 实机对照，最后才进行全量验收。
-
-
-
-

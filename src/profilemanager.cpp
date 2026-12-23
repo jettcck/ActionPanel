@@ -2,6 +2,9 @@
 #include "actionicon.h"
 #include "actionslotdrag.h"
 #include "actionclipboard.h"
+#include "uipicker.h"
+#include <QFileInfo>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QToolTip>
@@ -38,7 +41,10 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     auto* right=new QVBoxLayout; root->addLayout(right,3);
     auto* form=new QFormLayout;
     profileTitle_=new QLineEdit; profileTitle_->setObjectName("profileTitle");form->addRow(QStringLiteral("场景名称"),profileTitle_);
-    processes_=new QLineEdit;processes_->setObjectName("profileProcesses");processes_->setPlaceholderText("notepad;code;devenv");form->addRow(QStringLiteral("关联进程"),processes_);
+    auto* processRow=new QWidget;auto* processLayout=new QHBoxLayout(processRow);processLayout->setContentsMargins(0,0,0,0);
+    processes_=new QLineEdit;processes_->setObjectName("profileProcesses");processes_->setPlaceholderText("notepad;code;devenv");processLayout->addWidget(processes_,1);
+    pickProcess_=button(QStringLiteral("拾取窗口进程…"),"pickProfileProcess",processLayout);
+    form->addRow(QStringLiteral("关联进程"),processRow);
     urlPattern_=new QLineEdit;urlPattern_->setObjectName("profileUrlPattern");urlPattern_->setPlaceholderText("github.com;docs.qt.io");form->addRow(QStringLiteral("浏览器 URL 匹配"),urlPattern_);
     auto* hint=new QLabel(QStringLiteral("填写程序文件名（可省略 .exe），多个程序或 URL 片段用英文分号分隔；设置 URL 匹配后将在浏览器访问对应站点时自动切换场景。")); hint->setWordWrap(true);form->addRow(hint);
     returnToFirst_=new QCheckBox(QStringLiteral("每次呼出自动返回第一页"));returnToFirst_->setObjectName("returnToFirst");form->addRow(returnToFirst_);
@@ -65,7 +71,7 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(profiles_,&QListWidget::currentRowChanged,this,[this,destination]{
         if(loading_)return;
         const auto* profile=findProfile(document_,profileId());if(!profile)return;
-        loading_=true;profileTitle_->setText(profile->title);processes_->setText(profile->processes);processes_->setEnabled(!builtin(profile->id));
+        loading_=true;profileTitle_->setText(profile->title);processes_->setText(profile->processes);processes_->setEnabled(!builtin(profile->id));pickProcess_->setEnabled(!builtin(profile->id));
         urlPattern_->setText(profile->urlPattern);urlPattern_->setEnabled(!builtin(profile->id));
         returnToFirst_->setChecked(profile->returnToFirst);destination->clear();for(const auto& p:document_.profiles)if(p.id!=profile->id)destination->addItem(p.title,p.id);
         loading_=false;refreshPages();
@@ -73,6 +79,15 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(pages_,&QListWidget::currentRowChanged,this,[this]{if(!loading_)refreshSlots();});
     connect(profileTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->title=text;if(profiles_->currentItem())profiles_->currentItem()->setText(text);commit();}});
     connect(processes_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->processes=text;commit();}});
+    connect(pickProcess_,&QPushButton::clicked,this,[this]{
+        UiElementInfo picked;
+        if(!UiPickerDialog::pickElement(picked,this))return;
+        if(picked.processName.isEmpty()){
+            QToolTip::showText(QCursor::pos(),QStringLiteral("拾取的控件没有可读取的进程名。"),this);
+            return;
+        }
+        addProcessName(picked.processName);
+    });
     connect(urlPattern_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* p=findProfile(document_,profileId())){p->urlPattern=text.trimmed();commit();}});
     connect(returnToFirst_,&QCheckBox::toggled,this,[this](bool on){if(!loading_)if(auto* p=findProfile(document_,profileId())){p->returnToFirst=on;commit();}});
     connect(pageTitle_,&QLineEdit::textEdited,this,[this](const QString& text){if(auto* page=findPage(document_,pageId())){page->title=text;if(pages_->currentItem())pages_->currentItem()->setText(text);commit();}});
@@ -85,6 +100,22 @@ QString ProfileManager::profileId() const{return profiles_->currentItem()?profil
 QString ProfileManager::pageId() const{return pages_->currentItem()?pages_->currentItem()->data(Qt::UserRole).toString():QString();}
 void ProfileManager::setDocument(const Document& doc){const auto id=profileId();const auto page=pageId();document_=doc;refreshProfiles(id);refreshPages(page);}
 void ProfileManager::selectProfile(const QString& id){for(int i=0;i<profiles_->count();++i)if(profiles_->item(i)->data(Qt::UserRole)==id){profiles_->setCurrentRow(i);return;}}
+bool ProfileManager::addProcessName(const QString& processName)
+{
+    auto* profile=findProfile(document_,profileId());
+    auto name=QFileInfo(processName.trimmed()).completeBaseName().trimmed();
+    if(name.isEmpty()||!profile||builtin(profile->id))return false;
+    auto names=profile->processes.split(QLatin1Char(';'),Qt::KeepEmptyParts);
+    for(const auto& entry:names){
+        const auto alias=QFileInfo(entry.trimmed()).completeBaseName();
+        if(alias.compare(name,Qt::CaseInsensitive)==0)return true;
+    }
+    names.append(name);
+    profile->processes=names.join(QLatin1Char(';'));
+    processes_->setText(profile->processes);
+    commit();
+    return true;
+}
 void ProfileManager::refreshProfiles(const QString& selected)
 {
     loading_=true;profiles_->clear();int row=0;

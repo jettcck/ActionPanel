@@ -1,3 +1,9 @@
+# v0.95.0 场景进程拾取及发行包验证
+
+- 场景管理器的自定义场景增加“拾取窗口进程”按钮，复用 UIA 拾取器。读取被选中控件所属进程，规范化 EXE 名称、保留已有输入、忽略大小写及 `.exe` 重复项；内置场景禁用该入口。`UiTests::profileProcessPickerAddsNormalizedProcessesAndPreservesManualEntries` 覆盖归一化、合并、去重、保存/重载和内置场景限制，连同初始化与清理共 4/4 通过。该回归通过公开添加方法验证写入路径，实际物理鼠标拾取尚未执行。
+- `scripts/build.ps1 -Package` 全量 CTest **7/7** 通过，总测试时间 **59.96 秒**。发行 ZIP 含 **37** 个文件，大小 **14,732,346** 字节，SHA-256 为 `7467eb2e18770c8885915f3f9cd787f43a069857b0ad8e3b4875074366243c7e`。`ActionPanel.exe` 大小 **4,217,344** 字节，SHA-256 为 `da1e9414cba3dd548bec1823941d2536d2d76ec8acd8060b4145e37d0e5bdadf`。PE 文件及产品版本均为 `0.95.0`。
+- ZIP 独立解压至 `artifacts/v0.95.0-clean-package-verify`，版本查询输出 `ActionPanel 0.95.0`，退出码为 0；独立启动冒烟运行并创建临时配置。EXE 版本、发行摘要及包内 README、ALIGNMENT、THIRD_PARTY 与部署目录核对一致。证据见 `artifacts/v0.95.0-final-build.log`、`artifacts/v0.95.0-process-picker-ui.txt`、`artifacts/v0.95.0-clean-version.txt`、`artifacts/v0.95.0-package-smoke-app.log` 和 `dist/SHA256SUMS.txt`。
+
 # v0.94.0 外部启动 URI 兼容及发行包验证
 
 - 外部启动命令新增 `actionpanel://`、`quicker://` 和路径式 `runaction/`、`debugaction/` 解析，支持 URI 百分号编码动作标识和参数，以及 `exesettings:`、`settings:` 设置页定位和 `showmessage:` 提示消息命令。原有前缀命令、IPC 回执和 `-c/-cN` 行为继续保留。`exesettings:` 打开场景与动作管理器。设置页跳转清理搜索词、切换分类并滚动到目标，保存失败则停留原页。

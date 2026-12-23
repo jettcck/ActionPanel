@@ -14,6 +14,7 @@ public:
     void setDocument(const Document& document);
     const Document& document() const { return document_; }
     void selectProfile(const QString& id);
+    bool addProcessName(const QString& processName);
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
 signals:
     void documentEdited(const ap::Document& document);
@@ -40,6 +41,7 @@ private:
     QListWidget* pages_;
     QLineEdit* profileTitle_;
     QLineEdit* processes_;
+    QPushButton* pickProcess_;
     QLineEdit* urlPattern_;
     QLineEdit* pageTitle_;
     QCheckBox* returnToFirst_;
