@@ -979,3 +979,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Package: dist/ActionPanel-1.2.0-win-x64.zip.
 - ZIP SHA-256: e8765c759c069e1b707389d9751b3081ac6ec1e4c1cb17b61130bb82f0f8401f.
 - EXE SHA-256: edb1a293387f3edf5b3405dfccb523584c5f7b8fc978d37c880785d372e6e41f.
+
+## v1.2.0 remote release verification
+
+- Release URL: https://github.com/jettcck/ActionPanel/releases/tag/v1.2.0
+- Downloaded ZIP SHA-256: e8765c759c069e1b707389d9751b3081ac6ec1e4c1cb17b61130bb82f0f8401f
+- Expected ZIP SHA-256: e8765c759c069e1b707389d9751b3081ac6ec1e4c1cb17b61130bb82f0f8401f
+- Assets verified: ActionPanel-1.2.0-win-x64.zip and SHA256SUMS.txt
