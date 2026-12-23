@@ -31,7 +31,7 @@ int main(int argc, char* argv[])
     QApplication application(argc, argv);
     const auto launchTarget=ap::platform::foregroundWindow();
     application.setApplicationName("ActionPanel");
-    application.setApplicationVersion("0.90.0");
+    application.setApplicationVersion("0.91.0");
     application.setQuitOnLastWindowClosed(false);
     application.setWindowIcon(ap::appIcon());
     ap::applyTheme(application);

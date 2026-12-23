@@ -703,7 +703,7 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&trigger_, &PanelTrigger::selectionGestureFinished, this, [this](const QPoint& pos, quintptr target) {
         if (quitting_ || busy()) return;
-        const QString selected = platform::captureSelectedText(target, [this](std::function<void()> restore) {
+        const auto selected = platform::captureSelectedContent(target, [this](std::function<void()> restore) {
             QTimer::singleShot(1500, this, std::move(restore));
         });
         if (!selected.isEmpty()) {
@@ -731,6 +731,30 @@ Controller::Controller(QString configPath, QObject* parent)
             : QStringList{QStringLiteral("/select,%1").arg(nativePath)};
         if (!QProcess::startDetached(QStringLiteral("explorer.exe"), arguments))
             status(QStringLiteral("无法打开文件所在位置。"));
+    });
+    connect(&selectionAssist_, &SelectionAssistPopup::openFilesRequested, this, [this](const QStringList& paths) {
+        for (const auto& path : paths) {
+            QString err;
+            if (!platform::openTarget(path, err)) {
+                status(err);
+                break;
+            }
+        }
+    });
+    connect(&selectionAssist_, &SelectionAssistPopup::revealFilesRequested, this, [this](const QStringList& paths) {
+        for (const auto& path : paths) {
+            const QFileInfo info(path);
+            if (!info.exists()) {
+                status(QStringLiteral("文件不存在，无法定位：%1").arg(path));
+                continue;
+            }
+            const auto nativePath = QDir::toNativeSeparators(info.absoluteFilePath());
+            const QStringList arguments = info.isDir()
+                ? QStringList{nativePath}
+                : QStringList{QStringLiteral("/select,%1").arg(nativePath)};
+            if (!QProcess::startDetached(QStringLiteral("explorer.exe"), arguments))
+                status(QStringLiteral("无法打开文件所在位置。"));
+        }
     });
     connect(&selectionAssist_, &SelectionAssistPopup::runPanelRequested, this, &Controller::showPalette);
     const auto clipboard = QApplication::clipboard();

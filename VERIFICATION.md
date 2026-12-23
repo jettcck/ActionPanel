@@ -1,3 +1,10 @@
+# v0.91.0 左键选区 MIME 内容捕获及发行包验证（2026-12-23）
+
+- `platform::SelectionCaptureResult` 保留选区的纯文本、HTML、图片和文件 URL 列表。`SelectionAssistPopup` 新增富文本、图片和多文件分类，支持保留格式复制、打开 Bing Visual Search 入口并将图片写入剪贴板、批量打开文件和批量定位文件，并继续按剪贴板序列号保护用户后续复制内容。
+- `CoreTests::selectionAssistClassifiesContentAndActions` 覆盖富文本、文件列表和图片分类。`UiTests::selectionAssistPopupShowsContextActions` 覆盖富文本复制的 HTML MIME、文件列表按钮和图片按钮。完整 CTest **7/7 通过**，其中 UI 测试单独复核通过。
+- `cmake --build build --config Release --parallel 1` 通过。清除 Qt 开发环境变量后，`dist/ActionPanel/ActionPanel.exe --version` 输出 `ActionPanel 0.91.0`。发行 ZIP 共 **37** 个文件，大小 **14,701,585** 字节，SHA-256 为 `1e106157951f8bf9208f733764ab0ebb93c6b2e03dcf24e186db83e7ff57f360`。`ActionPanel.exe` SHA-256 为 `24606eb66de3ece4e347178c3cd7b28b6e5e501bb753164dce717f1cdf94db2e`。
+- 真实浏览器专用上下文、图片上传流程、真实桌面选区、输入法、多 DPI 和 Quicker 同版本菜单布局仍待实测，完整 1:1 对齐目标继续进行。
+
 # v0.90.0 左键选区内容识别及发行包验证（2026-12-23）
 
 - `SelectionContentKind` 将选区识别为 URL、邮箱、文件路径或普通文本。浮动菜单按类型显示复制、打开、定位、邮件、搜索、翻译和面板入口，文件路径的定位通过 `explorer.exe /select`，邮箱通过 `mailto:` 打开。

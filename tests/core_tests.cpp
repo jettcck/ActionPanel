@@ -54,6 +54,20 @@ private slots:
                  QStringList({QStringLiteral("selCopy"), QStringLiteral("selEmail"), QStringLiteral("selSearch"), QStringLiteral("selPanel")}));
         QVERIFY(!ap::selectionAssistActionIds(ap::SelectionContentKind::Text).contains(QStringLiteral("selOpen")));
         QVERIFY(ap::selectionAssistActionIds(ap::SelectionContentKind::FilePath).contains(QStringLiteral("selReveal")));
+
+        ap::platform::SelectionCaptureResult rich;
+        rich.text = QStringLiteral("formatted text");
+        rich.html = QStringLiteral("<b>formatted text</b>");
+        QCOMPARE(ap::classifySelectionContent(rich), ap::SelectionContentKind::RichText);
+        QVERIFY(ap::selectionAssistActionIds(ap::SelectionContentKind::RichText).contains(QStringLiteral("selCopyRich")));
+        ap::platform::SelectionCaptureResult files;
+        files.urls = {QUrl::fromLocalFile(QStringLiteral("C:/Work/a.txt")), QUrl::fromLocalFile(QStringLiteral("C:/Work/b.txt"))};
+        QCOMPARE(ap::classifySelectionContent(files), ap::SelectionContentKind::FileList);
+        QVERIFY(ap::selectionAssistActionIds(ap::SelectionContentKind::FileList).contains(QStringLiteral("selOpenFiles")));
+        ap::platform::SelectionCaptureResult image;
+        image.image = QImage(4, 3, QImage::Format_ARGB32);
+        QCOMPARE(ap::classifySelectionContent(image), ap::SelectionContentKind::Image);
+        QCOMPARE(ap::selectionContentKindKey(ap::SelectionContentKind::Image), QStringLiteral("image"));
     }
 
     void quickCaptureSettingsRoundTripAndValidation()

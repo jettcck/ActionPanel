@@ -185,6 +185,33 @@ private slots:
               {"selCopy", "selEmail", "selSearch", "selPanel"}, {"selOpen", "selTranslate", "selReveal"});
         check(QStringLiteral("C:/Work/report.txt"), QStringLiteral("file"),
               {"selCopy", "selOpen", "selReveal", "selPanel"}, {"selSearch", "selTranslate", "selEmail"});
+
+        ap::platform::SelectionCaptureResult rich;
+        rich.text = QStringLiteral("formatted");
+        rich.html = QStringLiteral("<b>formatted</b>");
+        popup.showForSelection(rich, QPoint(120, 120));
+        QCoreApplication::processEvents();
+        QCOMPARE(popup.property("selectionKind").toString(), QStringLiteral("rich-text"));
+        QVERIFY(popup.findChild<QPushButton*>("selCopyRich")->isVisible());
+        QVERIFY(popup.findChild<QPushButton*>("selTranslate")->isVisible());
+        popup.findChild<QPushButton*>("selCopyRich")->click();
+        QTRY_VERIFY(QApplication::clipboard()->mimeData()->hasHtml());
+        QCOMPARE(QApplication::clipboard()->mimeData()->html(), QStringLiteral("<b>formatted</b>"));
+
+        ap::platform::SelectionCaptureResult files;
+        files.urls = {QUrl::fromLocalFile(QStringLiteral("C:/Work/a.txt")), QUrl::fromLocalFile(QStringLiteral("C:/Work/b.txt"))};
+        popup.showForSelection(files, QPoint(120, 120));
+        QCoreApplication::processEvents();
+        QCOMPARE(popup.property("selectionKind").toString(), QStringLiteral("file-list"));
+        QVERIFY(popup.findChild<QPushButton*>("selOpenFiles")->isVisible());
+        QVERIFY(popup.findChild<QPushButton*>("selRevealFiles")->isVisible());
+
+        ap::platform::SelectionCaptureResult image;
+        image.image = QImage(4, 3, QImage::Format_ARGB32);
+        popup.showForSelection(image, QPoint(120, 120));
+        QCoreApplication::processEvents();
+        QCOMPARE(popup.property("selectionKind").toString(), QStringLiteral("image"));
+        QVERIFY(popup.findChild<QPushButton*>("selImageSearch")->isVisible());
     }
 
     void circleQuickOperationsReachControllerAndShareExecutionCancellation()

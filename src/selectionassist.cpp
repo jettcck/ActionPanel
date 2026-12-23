@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QMimeData>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
@@ -54,12 +55,30 @@ SelectionContentKind classifySelectionContent(const QString& text)
     return SelectionContentKind::Text;
 }
 
+SelectionContentKind classifySelectionContent(const platform::SelectionCaptureResult& content)
+{
+    if (!content.image.isNull()) return SelectionContentKind::Image;
+    if (!content.urls.isEmpty()) {
+        bool allFiles = true;
+        for (const auto& url : content.urls) {
+            if (!url.isLocalFile()) { allFiles = false; break; }
+        }
+        if (allFiles) return content.urls.size() > 1 ? SelectionContentKind::FileList : SelectionContentKind::FilePath;
+    }
+    if (!content.html.trimmed().isEmpty() && content.html.trimmed() != content.text.trimmed())
+        return SelectionContentKind::RichText;
+    return classifySelectionContent(content.text);
+}
+
 QString selectionContentKindKey(SelectionContentKind kind)
 {
     switch (kind) {
     case SelectionContentKind::Url: return QStringLiteral("url");
     case SelectionContentKind::Email: return QStringLiteral("email");
     case SelectionContentKind::FilePath: return QStringLiteral("file");
+    case SelectionContentKind::FileList: return QStringLiteral("file-list");
+    case SelectionContentKind::RichText: return QStringLiteral("rich-text");
+    case SelectionContentKind::Image: return QStringLiteral("image");
     case SelectionContentKind::Text: return QStringLiteral("text");
     }
     return QStringLiteral("text");
@@ -77,6 +96,14 @@ QStringList selectionAssistActionIds(SelectionContentKind kind)
     case SelectionContentKind::FilePath:
         return {QStringLiteral("selCopy"), QStringLiteral("selOpen"), QStringLiteral("selReveal"),
                 QStringLiteral("selPanel")};
+    case SelectionContentKind::FileList:
+        return {QStringLiteral("selCopy"), QStringLiteral("selOpenFiles"), QStringLiteral("selRevealFiles"),
+                QStringLiteral("selPanel")};
+    case SelectionContentKind::RichText:
+        return {QStringLiteral("selCopy"), QStringLiteral("selCopyRich"), QStringLiteral("selSearch"),
+                QStringLiteral("selTranslate"), QStringLiteral("selPanel")};
+    case SelectionContentKind::Image:
+        return {QStringLiteral("selCopy"), QStringLiteral("selImageSearch"), QStringLiteral("selPanel")};
     case SelectionContentKind::Text:
         return {QStringLiteral("selCopy"), QStringLiteral("selSearch"), QStringLiteral("selTranslate"),
                 QStringLiteral("selPanel")};
@@ -117,7 +144,21 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
     };
 
     addBtn(QStringLiteral("selCopy"), QStringLiteral("📋 复制"), [this](const QString& t) {
-        QApplication::clipboard()->setText(t);
+        auto* mime = new QMimeData;
+        if (!content_.text.isEmpty()) mime->setText(content_.text);
+        if (!content_.html.isEmpty()) mime->setHtml(content_.html);
+        if (!content_.image.isNull()) mime->setImageData(content_.image);
+        if (!content_.urls.isEmpty()) mime->setUrls(content_.urls);
+        QApplication::clipboard()->setMimeData(mime);
+        emit copyRequested(t);
+    });
+    addBtn(QStringLiteral("selCopyRich"), QStringLiteral("保留格式"), [this](const QString& t) {
+        auto* mime = new QMimeData;
+        if (!content_.text.isEmpty()) mime->setText(content_.text);
+        if (!content_.html.isEmpty()) mime->setHtml(content_.html);
+        if (!content_.image.isNull()) mime->setImageData(content_.image);
+        if (!content_.urls.isEmpty()) mime->setUrls(content_.urls);
+        QApplication::clipboard()->setMimeData(mime);
         emit copyRequested(t);
     });
     addBtn(QStringLiteral("selSearch"), QStringLiteral("🔍 搜索"), [this](const QString& t) {
@@ -144,6 +185,23 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
     addBtn(QStringLiteral("selReveal"), QStringLiteral("📁 定位"), [this](const QString& t) {
         emit revealRequested(t);
     });
+    addBtn(QStringLiteral("selOpenFiles"), QStringLiteral("打开文件"), [this](const QString&) {
+        QStringList paths;
+        for (const auto& url : content_.urls) paths << url.toLocalFile();
+        emit openFilesRequested(paths);
+    });
+    addBtn(QStringLiteral("selRevealFiles"), QStringLiteral("定位文件"), [this](const QString&) {
+        QStringList paths;
+        for (const auto& url : content_.urls) paths << url.toLocalFile();
+        emit revealFilesRequested(paths);
+    });
+    addBtn(QStringLiteral("selImageSearch"), QStringLiteral("搜图"), [this](const QString& t) {
+        if (!content_.image.isNull()) {
+            QApplication::clipboard()->setImage(content_.image);
+            QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.bing.com/visualsearch")));
+        }
+        emit searchRequested(t);
+    });
     addBtn(QStringLiteral("selEmail"), QStringLiteral("✉ 邮件"), [this](const QString& t) {
         QDesktopServices::openUrl(QUrl(QStringLiteral("mailto:") + t));
         emit emailRequested(t);
@@ -158,12 +216,26 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
 
 void SelectionAssistPopup::showForSelection(const QString& text, const QPoint& globalPos)
 {
-    text_ = text.trimmed();
+    platform::SelectionCaptureResult content;
+    content.text = text;
+    showForSelection(content, globalPos);
+}
+
+void SelectionAssistPopup::showForSelection(const platform::SelectionCaptureResult& content, const QPoint& globalPos)
+{
+    content_ = content;
+    text_ = content_.text.trimmed();
+    if (text_.isEmpty() && !content_.urls.isEmpty()) {
+        QStringList values;
+        for (const auto& url : content_.urls) values << (url.isLocalFile() ? url.toLocalFile() : url.toString());
+        text_ = values.join(QLatin1Char('\n'));
+    }
+    if (text_.isEmpty() && !content_.image.isNull()) text_ = QStringLiteral("图片");
     if (text_.isEmpty()) {
         hide();
         return;
     }
-    kind_ = classifySelectionContent(text_);
+    kind_ = classifySelectionContent(content_);
     const auto visible = selectionAssistActionIds(kind_);
     for (auto it = buttons_.cbegin(); it != buttons_.cend(); ++it)
         it.value()->setVisible(visible.contains(it.key()));

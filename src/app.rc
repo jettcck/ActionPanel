@@ -13,9 +13,9 @@ BEGIN
   BLOCK "040904b0"
   BEGIN
    VALUE "FileDescription", "ActionPanel - Desktop automation\0"
-   VALUE "FileVersion", "0.90.0\0"
+   VALUE "FileVersion", "0.91.0\0"
    VALUE "ProductName", "ActionPanel\0"
-   VALUE "ProductVersion", "0.90.0\0"
+   VALUE "ProductVersion", "0.91.0\0"
    VALUE "OriginalFilename", "ActionPanel.exe\0"
   END
  END

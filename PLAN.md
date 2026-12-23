@@ -1,10 +1,10 @@
 # ActionPanel · Quicker 对齐方案
 
-v0.90.0 在左键选区辅助中加入 URL、邮箱、文件路径和普通文本识别，并按内容类型显示打开、定位、邮件、搜索和翻译入口。当前基线已推进到 v0.90.0，仍未达到完整功能与界面 1:1。
+v0.91.0 在左键选区辅助中扩展 MIME 内容捕获，支持富文本、图片和文件列表，并按内容类型显示保留格式、Bing Visual Search 入口、打开文件和定位文件入口。当前基线已推进到 v0.91.0，仍未达到完整功能与界面 1:1。
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.90.0，已实现 74 种工作流步骤类型。v0.90.0 在左键选区辅助中加入 URL、邮箱、文件路径和普通文本识别，并按内容类型显示上下文动作。v0.89.0 的真实选中文本捕获、剪贴板恢复保护，以及此前版本的进程、网络和 Windows 系统事件自动触发仍保留。进程名匹配和网络状态均以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建/修改/删除/重建、目录目标及其子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v0.91.0，已实现 74 种工作流步骤类型。v0.91.0 在左键选区辅助中捕获文本、HTML、图片和文件 URL 列表，按内容类型显示保留格式、搜图、打开文件和定位文件入口，并继续保护原剪贴板格式。v0.90.0 的 URL、邮箱、文件路径和普通文本识别，以及此前版本的进程、网络和 Windows 系统事件自动触发仍保留。进程名匹配和网络状态均以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建/修改/删除/重建、目录目标及其子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 
@@ -71,6 +71,7 @@ v0.90.0 在左键选区辅助中加入 URL、邮箱、文件路径和普通文�
 - [x] v0.88.0 自动事件触发支持 Windows 会话切换、锁定、解锁、登录、注销、远程或控制台连接变化、电源恢复或睡眠、会话结束、显示设置变化和用户偏好变化，设置页、JSON 往返、原生消息入口和确定性核心测试已接入。
 - [x] v0.89.0 左键选区辅助通过 Ctrl+C 捕获外部窗口选中文本，延迟恢复原剪贴板并保留捕获期间用户新复制的内容。
 - [x] v0.90.0 左键选区辅助识别 URL、邮箱、文件路径和普通文本，按内容类型显示上下文动作。文件路径支持打开或在资源管理器中定位，邮箱支持 mailto，URL 支持直接打开。
+- [x] v0.91.0 左键选区辅助捕获 HTML、图片和文件 URL 列表，支持保留格式复制、Bing Visual Search 入口、批量打开文件和批量定位文件，并保留原剪贴板 MIME 内容。
 - [ ] 补齐托管分享目录、用户身份、历史标题和图文详情页。继续验证实机动作传参、物理键盘触发、输入法及同 DPI 界面。
 - [ ] 补齐剩余系统事件触发，并进行真实锁屏、解锁、睡眠恢复、显示器变化和用户偏好变化验证。已有启动、周期、每日定时、窗口、剪贴板、文件变化、进程启动、进程退出、网络连接和网络断开，以及本轮 Windows 系统事件的设定和确定性测试。
 - [ ] 补齐外部启动协议、URI 命令、动作库标识、返回值、同步等待、调试入口、兼容命令和完整错误码。
