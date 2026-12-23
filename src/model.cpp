@@ -170,7 +170,7 @@ const QVector<StepType>& stepTypes()
         StepType::HttpRequest, StepType::FileTransfer, StepType::WebSocketClient, StepType::SendEmail,
         StepType::QrCode, StepType::OcrRecognize, StepType::ScreenFind,
         StepType::ScriptExecute, StepType::BrowserControl, StepType::OfficeAutomation,
-        StepType::UiAutomation, StepType::ZipArchive, StepType::SelectFileInExplorer, StepType::CustomForm};
+        StepType::UiAutomation, StepType::ZipArchive, StepType::SelectFileInExplorer, StepType::SelectFile, StepType::SelectFolder, StepType::CustomForm};
     return types;
 }
 
@@ -228,6 +228,8 @@ QString stepTypeKey(StepType type)
     case StepType::UiAutomation:return "uiAutomation";
     case StepType::ZipArchive:return "zipArchive";
     case StepType::SelectFileInExplorer:return "selectFileInExplorer";
+    case StepType::SelectFile:return "selectFile";
+    case StepType::SelectFolder:return "selectFolder";
     case StepType::CustomForm:return "customForm";
     case StepType::OpenProgram: return QStringLiteral("openProgram");
     case StepType::OpenFolder: return QStringLiteral("openFolder");
@@ -319,6 +321,8 @@ QString stepTypeLabel(StepType type)
     case StepType::UiAutomation:return QStringLiteral("界面控件自动化 (UI Automation)");
     case StepType::ZipArchive:return QStringLiteral("Zip 压缩打包");
     case StepType::SelectFileInExplorer:return QStringLiteral("在资源管理器中定位文件");
+    case StepType::SelectFile:return QStringLiteral("选择文件");
+    case StepType::SelectFolder:return QStringLiteral("选择文件夹");
     case StepType::CustomForm:return QStringLiteral("自定义交互表单");
     case StepType::OpenProgram: return QStringLiteral("启动程序");
     case StepType::OpenFolder: return QStringLiteral("打开文件夹");
@@ -358,7 +362,7 @@ QString stepTypeCategory(StepType type)
     if(type==StepType::ScreenCapture||type==StepType::GetImageInfo||type==StepType::WriteImageFile||type==StepType::ImageBase64||type==StepType::ImageProcess
         ||type==StepType::QrCode||type==StepType::OcrRecognize||type==StepType::ScreenFind)return QStringLiteral("图片与系统");
     if(type==StepType::RecordInput||type==StepType::PlayInput||type==StepType::UiAutomation)return QStringLiteral("输入与自动化");
-    if(type==StepType::ZipArchive||type==StepType::SelectFileInExplorer)return QStringLiteral("文件操作");
+    if(type==StepType::ZipArchive||type==StepType::SelectFileInExplorer||type==StepType::SelectFile||type==StepType::SelectFolder)return QStringLiteral("文件操作");
     if(type==StepType::CustomForm)return QStringLiteral("常用模块");
     if(type==StepType::CheckPathExists||type==StepType::CheckProcessExists||type==StepType::GetActiveProcessInfo||type==StepType::GetExplorerPath||type==StepType::GetWindowTitle
         ||type==StepType::WindowOperation||type==StepType::SystemInfo)

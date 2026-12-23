@@ -21,6 +21,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
@@ -588,7 +589,7 @@ bool isDataModule(StepType type)
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
     case StepType::GetClipboardFiles: case StepType::GetSelectedFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
     case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:
-    case StepType::ZipArchive: case StepType::SelectFileInExplorer:return true;
+    case StepType::ZipArchive: case StepType::SelectFileInExplorer: case StepType::SelectFile: case StepType::SelectFolder:return true;
     default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
     }
 }
@@ -616,6 +617,10 @@ QVector<ModuleField> dataModuleFields(StepType type)
     if(type==StepType::SelectFileInExplorer)return {
         field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
         field("selectFile",QStringLiteral("选中文件而非打开文件夹"),Kind::Boolean,"true"),
+        field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
+    if(type==StepType::SelectFile||type==StepType::SelectFolder)return {
+        field("title",QStringLiteral("对话框标题")), field("initialPath",QStringLiteral("初始路径")),
+        field("output",QStringLiteral("选择结果"),Kind::Output),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
     if(type==StepType::WriteClipboard)return {
         choices("type",QStringLiteral("剪贴板类型"),{{QStringLiteral("自动识别"),"auto"},{QStringLiteral("文本"),"text"},{QStringLiteral("HTML"),"html"},
@@ -841,6 +846,9 @@ QString validateDataModule(const Step& step)
         if(!QStringList{"true","false"}.contains(step.parameters.value("selectFile","true")))return QStringLiteral("选中文件选项无效。");
         const auto path=step.parameters.value("path").trimmed();
         if(path.isEmpty()||!QFileInfo::exists(path))return QStringLiteral("文件或文件夹不存在：%1").arg(path);
+    }
+    if(step.type==StepType::SelectFile||step.type==StepType::SelectFolder){
+        if(step.parameters.value("output").trimmed().isEmpty())return QStringLiteral("请选择输出变量。");
     }
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles||step.type==StepType::GetSelectedFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
@@ -1111,6 +1119,15 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         QProcess process;process.setProgram(QStringLiteral("explorer.exe"));process.setArguments(args);
         if(!process.startDetached()){if(!op.output("isSuccess",false))return false;return op.fail(process.errorString());}
         return op.output("isSuccess",true);
+    }
+    if(kind==StepType::SelectFile||kind==StepType::SelectFolder){
+        const auto title=op.text("title"); const auto initial=op.text("initialPath");
+        QString selected;
+        if(kind==StepType::SelectFile) selected=QFileDialog::getOpenFileName(nullptr,title,initial);
+        else selected=QFileDialog::getExistingDirectory(nullptr,title,initial);
+        if(selected.isEmpty()){ op.output("isSuccess",false); return true; }
+        if(!op.output("output",selected)||!op.output("isSuccess",true))return false;
+        return true;
     }
     if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles||kind==StepType::GetSelectedFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);

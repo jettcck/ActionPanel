@@ -966,3 +966,16 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Expected ZIP SHA-256: 3c168ebe7704ff33b86b4951a94842efd1e7e0898ca7c52d60a0c1843e195f50
 - Assets verified: ActionPanel-1.1.0-win-x64.zip and SHA256SUMS.txt
 
+
+## v1.2.0 local verification
+
+- Added SelectFile and SelectFolder modules with native QFileDialog output.
+
+
+## v1.2.0 local verification
+
+- Release build completed with cmake --build build --config Release -j 4.
+- CTest completed with 7/7 passed.
+- Package: dist/ActionPanel-1.2.0-win-x64.zip.
+- ZIP SHA-256: e8765c759c069e1b707389d9751b3081ac6ec1e4c1cb17b61130bb82f0f8401f.
+- EXE SHA-256: edb1a293387f3edf5b3405dfccb523584c5f7b8fc978d37c880785d372e6e41f.

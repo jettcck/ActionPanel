@@ -413,6 +413,15 @@ private slots:
         QVERIFY2(ap::executeDataModule(files,context,error),qPrintable(error));
         QVERIFY(!context.values().value("success").toBool());
     }
+    void filePickerModulesExposeParametersAndValidateOutput()
+    {
+        auto file=module(ap::StepType::SelectFile,{{"title","选择测试文件"},{"initialPath","C:/"},{"output","picked"},{"isSuccess","ok"}});
+        QVERIFY2(ap::validateDataModule(file).isEmpty(),qPrintable(ap::validateDataModule(file)));
+        QCOMPARE(ap::stepTypeKey(ap::StepType::SelectFile),QStringLiteral("selectFile"));
+        QCOMPARE(ap::stepTypeLabel(ap::StepType::SelectFolder),QStringLiteral("选择文件夹"));
+        file.parameters.remove("output");
+        QVERIFY(!ap::validateDataModule(file).isEmpty());
+    }
     void clipboardWriteAndFileReadModules()
     {
         QTemporaryDir directory;QVERIFY(directory.isValid());
