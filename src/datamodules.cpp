@@ -620,6 +620,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
     if(type==StepType::SelectFile||type==StepType::SelectFolder)return {
         field("title",QStringLiteral("对话框标题")), field("initialPath",QStringLiteral("初始路径")),
+        field("filter",QStringLiteral("文件类型筛选（如 *.png *.jpg）")),
         field("output",QStringLiteral("选择结果"),Kind::Output),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
     if(type==StepType::WriteClipboard)return {
@@ -1121,9 +1122,9 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         return op.output("isSuccess",true);
     }
     if(kind==StepType::SelectFile||kind==StepType::SelectFolder){
-        const auto title=op.text("title"); const auto initial=op.text("initialPath");
+        const auto title=op.text("title"); const auto initial=op.text("initialPath"); const auto filter=op.text("filter");
         QString selected;
-        if(kind==StepType::SelectFile) selected=QFileDialog::getOpenFileName(nullptr,title,initial);
+        if(kind==StepType::SelectFile) selected=QFileDialog::getOpenFileName(nullptr,title,initial,filter);
         else selected=QFileDialog::getExistingDirectory(nullptr,title,initial);
         if(selected.isEmpty()){ op.output("isSuccess",false); return true; }
         if(!op.output("output",selected)||!op.output("isSuccess",true))return false;

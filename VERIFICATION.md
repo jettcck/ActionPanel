@@ -986,3 +986,16 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Downloaded ZIP SHA-256: e8765c759c069e1b707389d9751b3081ac6ec1e4c1cb17b61130bb82f0f8401f
 - Expected ZIP SHA-256: e8765c759c069e1b707389d9751b3081ac6ec1e4c1cb17b61130bb82f0f8401f
 - Assets verified: ActionPanel-1.2.0-win-x64.zip and SHA256SUMS.txt
+
+## v1.3.0 local verification
+
+- SelectFile now accepts a native file type filter parameter.
+
+## v1.3.0 local verification
+
+- Release build completed with cmake --build build --config Release -j 4.
+- CTest completed with 7/7 passed.
+- SelectFile now accepts a native QFileDialog file filter parameter.
+- Package: dist/ActionPanel-1.3.0-win-x64.zip.
+- ZIP SHA-256: d3dc05e13c43c3c608fbb067df071a73920d9f8cf57bcc8a0e35845fe7b580a6.
+- EXE SHA-256: d325619c0221a12259d42e05457922e94cd2e61a401344aa76684d9b876f85b9.

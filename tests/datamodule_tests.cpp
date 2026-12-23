@@ -419,6 +419,8 @@ private slots:
         QVERIFY2(ap::validateDataModule(file).isEmpty(),qPrintable(ap::validateDataModule(file)));
         QCOMPARE(ap::stepTypeKey(ap::StepType::SelectFile),QStringLiteral("selectFile"));
         QCOMPARE(ap::stepTypeLabel(ap::StepType::SelectFolder),QStringLiteral("选择文件夹"));
+        const auto fields=ap::dataModuleFields(ap::StepType::SelectFile);
+        QVERIFY(std::any_of(fields.cbegin(),fields.cend(),[](const ap::ModuleField& f){ return f.key==QStringLiteral("filter"); }));
         file.parameters.remove("output");
         QVERIFY(!ap::validateDataModule(file).isEmpty());
     }
