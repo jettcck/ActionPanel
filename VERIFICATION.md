@@ -1,3 +1,13 @@
+# v0.94.0 外部启动 URI 兼容及发行包验证
+
+- 外部启动命令新增 `actionpanel://`、`quicker://` 和路径式 `runaction/`、`debugaction/` 解析，支持 URI 百分号编码动作标识和参数，以及 `exesettings:`、`settings:` 设置页定位和 `showmessage:` 提示消息命令。原有前缀命令、IPC 回执和 `-c/-cN` 行为继续保留。`exesettings:` 打开场景与动作管理器。设置页跳转清理搜索词、切换分类并滚动到目标，保存失败则停留原页。
+- `CoreTests::externalDebugCommandsRoundTripAndKeepLegacyRequests` 与 `UiTests::externalManagerSettingsPageAndMessageCommands`、`UiTests::settingsNavigationAppliesAppearanceAndPreservesFailures` 覆盖 URI 编码、旧式参数原样保留、exesettings 管理器、设置页定位与保存失败、含冒号纯文本消息和四类提示。核心专项 3/3 通过，UI 两项连同初始化和清理为 4/4 通过。
+
+- `scripts/build.ps1 -Package` 完成 Windows x64 Release 构建与完整 CTest，**7/7** 通过，总测试时间 **58.03 秒**。发行 ZIP 含 **39** 个文件，大小 **14,731,583** 字节，SHA-256 为 `ac9e3606800a6ea522e2b13d9f7c1933f7d0caedac24fc39d884e4b7e3ff456c`。`ActionPanel.exe` 大小 **4,215,296** 字节，SHA-256 为 `7b9b256075ac37ef862662a1dde28e4f664a3e2b411ffb6c95c3369908740da7`。PE 文件和产品版本均为 `0.94.0`。
+- ZIP 解压至 `artifacts/v0.94.0-clean-package-verify`。清除 Qt 环境后版本查询退出码为 0，输出 `ActionPanel 0.94.0`。独立启动冒烟存活通过并创建临时配置文件；包内 EXE 和 README、ALIGNMENT、THIRD_PARTY 均与部署源文件一致。
+- 官方手册没有确认 `actionpanel://`、`quicker://`、路径式运行命令，以及本地页面标识映射；这些按本项目扩展/页面别名记录。Quicker 设置页 ID 映射、`installskin:`、`previewaction:`、完整原版界面对照仍待实测。`windeployqt` 输出既有翻译目录路径警告。
+- 证据文件为 `artifacts/v0.94.0-final-build.log`、`artifacts/v0.94.0-core-uri.txt`、`artifacts/v0.94.0-ui-external-settings.txt`、`artifacts/v0.94.0-clean-version.txt`、`artifacts/v0.94.0-package-smoke-app.log` 和 `dist/SHA256SUMS.txt`。
+
 # v0.93.0 左键辅助自定义规则及发行包验证（2026-12-23）
 
 - 左键辅助设置页支持规则新增、删除、恢复默认、双击动作编辑、启用开关、保留原始按键、按下动作、长按动作、长按时间、进程覆盖和全局黑名单。规则运行时接入 `QuickActionRunner`，右键支持复制或粘贴，X1/X2 支持粘贴。

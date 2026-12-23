@@ -48,6 +48,7 @@ public:
     void setMaintenanceStatus(const QString& text);
     void setDataFolderPath(const QString& path);
     void showGuidePage();
+    bool selectPageByIdentifier(const QString& identifier, QString* error = nullptr);
     bool apply();
 signals:
     void openDataRequested();

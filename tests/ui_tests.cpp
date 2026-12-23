@@ -1984,8 +1984,56 @@ private slots:
         QCoreApplication::sendEvent(pages->viewport(),&wheel);QCOMPARE(categories->currentRow(),2);QCOMPARE(content->currentIndex(),2);
         QCoreApplication::sendEvent(categories->viewport(),&wheel);QCOMPARE(categories->currentRow(),3);QCOMPARE(content->currentIndex(),3);
         auto* search=settings.findChild<QLineEdit*>("settingsSearch");search->setText(QStringLiteral("本地"));QVERIFY(!pages->item(2)->isHidden());QCOMPARE(content->currentIndex(),2);
+        QVERIFY(settings.selectPageByIdentifier(QStringLiteral("settings-actionhotkeyssettingpage")));
+        QCOMPARE(categories->currentRow(),0);QCOMPARE(pages->currentRow(),4);QCOMPARE(content->currentIndex(),4);
+        QVERIFY(search->text().isEmpty());QVERIFY(!pages->item(4)->isHidden());
+        settings.findChild<QLineEdit*>("settingsBackground")->setText(QStringLiteral("invalid"));
+        QVERIFY(!settings.selectPageByIdentifier(QStringLiteral("settings-uisettingspage")));
+        QCOMPARE(categories->currentRow(),0);QCOMPARE(pages->currentRow(),4);QCOMPARE(content->currentIndex(),4);
+        settings.findChild<QLineEdit*>("settingsBackground")->setText(QStringLiteral("#223344"));QVERIFY(settings.apply());
         settings.findChild<QLineEdit*>("settingsHotkey")->setText("Ctrl+Alt+F10");settings.close();QVERIFY(!settings.isVisible());QCOMPARE(doc.hotkey,QString("Ctrl+Alt+F10"));
         const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/settings-"+QGuiApplication::platformName()+".png");settings.show();QVERIFY(settings.grab().save(artifact));
+    }
+    void externalManagerSettingsPageAndMessageCommands()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        const auto path=directory.filePath(QStringLiteral("external-ui.json"));
+        ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        QVERIFY(controller.executeExternal({"manager",{},{},0}).accepted);
+        QCoreApplication::processEvents();
+        QListWidget* profileList=nullptr;
+        QWidget* managerWindow=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets())
+            if(auto* list=widget->findChild<QListWidget*>(QStringLiteral("profilesList"))){profileList=list;managerWindow=widget;}
+        QVERIFY(profileList);QVERIFY(managerWindow->isVisible());managerWindow->hide();
+
+        QVERIFY(controller.executeExternal({"settings",QStringLiteral("settings-actionhotkeyssettingpage"),{},0}).accepted);
+        auto& settings=controller.settingsWindow();
+        QCOMPARE(settings.findChild<QListWidget*>("settingsCategories")->currentRow(),0);
+        QCOMPARE(settings.findChild<QListWidget*>("settingsPages")->currentRow(),4);
+        QCOMPARE(settings.findChild<QStackedWidget*>("settingsContent")->currentIndex(),4);
+        const auto missing=controller.executeExternal({"settings",QStringLiteral("missing-page"),{},0});
+        QVERIFY(!missing.accepted);QVERIFY(missing.error.contains(QStringLiteral("missing-page")));
+        auto* background=settings.findChild<QLineEdit*>("settingsBackground");
+        const auto savedBackground=background->text();background->setText(QStringLiteral("invalid"));
+        const auto rejected=controller.executeExternal({"settings",QStringLiteral("backup"),{},0});
+        QVERIFY(!rejected.accepted);QVERIFY(rejected.error.contains(QStringLiteral("颜色")));
+        QCOMPARE(settings.findChild<QStackedWidget*>("settingsContent")->currentIndex(),4);
+        background->setText(savedBackground);
+
+        QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("info"),QStringLiteral("https://example.test/a:b"),0}).accepted);
+        QMessageBox* message=nullptr;
+        for(auto* box:settings.findChildren<QMessageBox*>())
+            if(box->text()==QStringLiteral("https://example.test/a:b"))message=box;
+        QVERIFY(message);QCOMPARE(message->textFormat(),Qt::PlainText);message->close();
+        QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("success"),QStringLiteral("Saved"),0}).accepted);
+        message=nullptr;
+        for(auto* box:settings.findChildren<QMessageBox*>())
+            if(box->text()==QStringLiteral("Saved"))message=box;
+        QVERIFY(message);QVERIFY(!message->iconPixmap().isNull());message->close();
+        QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("warning"),QStringLiteral("Warning"),0}).accepted);
+        QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("error"),QStringLiteral("Error"),0}).accepted);
+        settings.close();
     }
     void editActionAndSteps()
     {

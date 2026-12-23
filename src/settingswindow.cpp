@@ -1087,6 +1087,41 @@ void SettingsWindow::selectPage(int row)
     if(loading_||row<0||row==currentPage_)return;if(!apply()){QSignalBlocker blocker(pages_);pages_->setCurrentRow(currentPage_);return;}
     currentPage_=row;content_->setCurrentIndex(row);heading_->setText(QString::fromUtf8(pageInfo[row].title));headingSub_->setText(QString::fromUtf8(pageInfo[row].subtitle));
 }
+bool SettingsWindow::selectPageByIdentifier(const QString& identifier, QString* error)
+{
+    if(error)error->clear();
+    const auto value=identifier.trimmed();
+    if(value.isEmpty())return true;
+    int targetRow=-1;
+    for(int row=0;row<static_cast<int>(std::size(pageInfo));++row)
+        if(value.compare(QString::fromUtf8(pageInfo[row].help),Qt::CaseInsensitive)==0
+            || value.compare(QString::fromUtf8(pageInfo[row].title),Qt::CaseInsensitive)==0){
+            targetRow=row;
+            break;
+        }
+    if(targetRow<0){
+        if(error)*error=QStringLiteral("未找到设置页：%1").arg(identifier);
+        return false;
+    }
+    if(!apply()){
+        if(error)*error=status_->text();
+        return false;
+    }
+    const QSignalBlocker categoryBlocker(categories_);
+    const QSignalBlocker pageBlocker(pages_);
+    const QSignalBlocker searchBlocker(search_);
+    search_->clear();
+    categories_->setCurrentRow(pageInfo[targetRow].category);
+    for(int row=0;row<static_cast<int>(std::size(pageInfo));++row)
+        pages_->item(row)->setHidden(pageInfo[row].category!=pageInfo[targetRow].category);
+    pages_->setCurrentRow(targetRow);
+    currentPage_=targetRow;
+    content_->setCurrentIndex(targetRow);
+    heading_->setText(QString::fromUtf8(pageInfo[targetRow].title));
+    headingSub_->setText(QString::fromUtf8(pageInfo[targetRow].subtitle));
+    pages_->scrollToItem(pages_->item(targetRow));
+    return true;
+}
 void SettingsWindow::closeEvent(QCloseEvent* event){if(apply())event->accept();else event->ignore();}
 void SettingsWindow::reject(){close();}
 bool SettingsWindow::eventFilter(QObject* watched,QEvent* event)

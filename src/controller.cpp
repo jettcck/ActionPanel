@@ -27,6 +27,7 @@
 #include <QPlainTextEdit>
 #include <QPixmap>
 #include <QProgressDialog>
+#include <QPainter>
 #include <QProcess>
 #include <QPushButton>
 #include <QSaveFile>
@@ -1279,7 +1280,43 @@ CommandReply Controller::executeExternal(const ExternalCommand& command)
     ExternalCommand checked;QString error;
     if(!decodeCommand(encodeCommand(command),checked,error))return {false,{},error};
     if(quitting_)return {false,{},QStringLiteral("ActionPanel 正在退出。")};
-    if(command.command!="run"){activate(command.command=="editor",command.command=="settings");return {true,{},{}};}
+    if(command.command=="showmessage"){
+        auto* box=new QMessageBox(&settings_);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowModality(Qt::NonModal);
+        box->setWindowTitle(QStringLiteral("ActionPanel"));
+        box->setText(command.parameters);
+        box->setTextFormat(Qt::PlainText);
+        if(command.selector.compare(QStringLiteral("success"),Qt::CaseInsensitive)==0)
+        {
+            QPixmap icon(48,48);icon.fill(Qt::transparent);
+            QPainter painter(&icon);painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);painter.setBrush(QColor(QStringLiteral("#2eaa62")));
+            painter.drawEllipse(QRectF(3,3,42,42));
+            painter.setPen(QPen(Qt::white,4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            painter.drawLine(QPointF(14,25),QPointF(21,32));painter.drawLine(QPointF(21,32),QPointF(35,16));
+            box->setIconPixmap(icon);
+        }
+        else if(command.selector.compare(QStringLiteral("warning"),Qt::CaseInsensitive)==0)
+            box->setIcon(QMessageBox::Warning);
+        else if(command.selector.compare(QStringLiteral("error"),Qt::CaseInsensitive)==0)
+            box->setIcon(QMessageBox::Critical);
+        else
+            box->setIcon(QMessageBox::Information);
+        box->show();box->raise();box->activateWindow();
+        return {true,{},{}};
+    }
+    if(command.command=="manager"){
+        showManager();
+        return {true,{},{}};
+    }
+    if(command.command!="run"){
+        activate(command.command=="editor",command.command=="settings");
+        if(command.command=="settings"&&!command.selector.isEmpty()
+            &&!settings_.selectPageByIdentifier(command.selector,&error))
+            return {false,{},error};
+        return {true,{},{}};
+    }
     const auto id=resolveActionSelector(document_,command.selector,error);
     if(id.isEmpty())return {false,{},error};
     const auto previousTarget=target_;

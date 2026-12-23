@@ -10,4 +10,4 @@ ActionPanel 0.20.0 独立实现 `--run-action`/`--parameters` 与 `runaction:` �
 
 0.34.0 增加 `--debug-action`、`debugaction:标识?参数` 和 `debugaction:标识 参数`，使用已有参数/选择器与完成回执；连续执行并收集 HTML 日志，不在第一步暂停，不改变会话自动调试选择。IPC 增加可选布尔 debug 字段，旧请求缺省 false，错误类型事务拒绝。`actionpanel:runaction:` / `actionpanel:debugaction:` 前缀只支持作为命令行文本解析。
 
-当前实现注册当前用户的 `actionpanel:` URI 协议，并支持 `-c`/`-cN` 控制台等待别名。`quicker:` 前缀可以由命令行解析器兼容处理，但不会覆盖本机 quicker 协议。动作库 ID 和其他原版 URI 命令仍未实现。
+当前实现注册当前用户的 `actionpanel:` URI 协议，并支持 `-c`/`-cN` 控制台等待别名。已有手册记录 `quicker:runaction:`；本项目也兼容 `actionpanel://`、`quicker://` 及路径式 `runaction/`、`debugaction/`。这几种双斜杠与路径式形式是项目扩展，官方手册未确认。百分号编码仅在双斜杠 URI 形式中、完成动作标识与参数拆分后解码，因此参数内编码的问号不会改变命令分隔。不会覆盖本机 quicker 协议。`exesettings:` 打开场景和动作管理器；`settings:` 仅接受页面显示标题或本地页面标识作为定位符。官方页面 ID 映射仍未确认。`showmessage:` 支持无类型的信息提示和 info、success、warning、error 四类消息。success 用绿色完成标记，其余分别使用信息、警告和错误图标。动作库 ID、`installskin:` 和 `previewaction:` 仍未实现。

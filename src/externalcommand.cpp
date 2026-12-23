@@ -4,17 +4,27 @@
 #include <QLocalSocket>
 #include <QPointer>
 #include <QTimer>
+#include <QUrl>
+#include <algorithm>
 #include <limits>
 
 namespace ap {
 namespace {
 bool validCommand(const ExternalCommand& command, QString& error)
 {
-    if (command.command != "run" && command.command != "palette" && command.command != "editor" && command.command != "settings")
+    if (command.command != "run" && command.command != "palette" && command.command != "editor"
+        && command.command != "settings" && command.command != "manager"
+        && command.command != "showmessage")
         error = QStringLiteral("未知实例命令。");
     else if (command.command == "run" && (command.selector.trimmed().isEmpty() || command.selector.size() > 4096))
         error = QStringLiteral("动作标识需要为 1–4096 字符。");
+    else if (command.command != "showmessage" && command.selector.size() > 4096)
+        error = QStringLiteral("外部命令标识超过 4096 字符。");
     else if (command.parameters.size() > 65536) error = QStringLiteral("动作参数超过 65536 字符。");
+    else if (command.command == "showmessage"
+        && !QStringList{QStringLiteral("info"), QStringLiteral("success"), QStringLiteral("warning"), QStringLiteral("error")}
+            .contains(command.selector, Qt::CaseInsensitive))
+        error = QStringLiteral("提示消息类型无效。");
     else if (command.debug&&command.command!="run") error=QStringLiteral("调试模式仅用于运行动作。");
     else if (command.waitMilliseconds<0||command.waitMilliseconds>3600000||
              (command.waitMilliseconds>0&&command.command!="run"))error=QStringLiteral("等待时间需要在 1–3600 秒内，且仅用于运行动作。");
@@ -34,16 +44,63 @@ QByteArray encodeReply(const CommandReply& reply)
 bool parseRunCommand(const QString& text, ExternalCommand& result, QString& error)
 {
     auto value=text;
-    if(value.startsWith("actionpanel:",Qt::CaseInsensitive))value=value.mid(12);
-    else if(value.startsWith("quicker:",Qt::CaseInsensitive))value=value.mid(8);
+    bool uriEncoded=false;
+    for (const auto& scheme : {QStringLiteral("actionpanel"), QStringLiteral("quicker")}) {
+        const auto plainPrefix=scheme+QLatin1Char(':');
+        const auto uriPrefix=scheme+QStringLiteral("://");
+        if (value.startsWith(uriPrefix,Qt::CaseInsensitive)) {
+            value=value.mid(uriPrefix.size());
+            uriEncoded=true;
+            break;
+        }
+        if (value.startsWith(plainPrefix,Qt::CaseInsensitive)) {
+            value=value.mid(plainPrefix.size());
+            break;
+        }
+    }
+    while(value.startsWith(QLatin1Char('/'))) value.remove(0,1);
+    if(value.startsWith(QStringLiteral("runaction/"),Qt::CaseInsensitive)) value.replace(0,10,QStringLiteral("runaction:"));
+    if(value.startsWith(QStringLiteral("debugaction/"),Qt::CaseInsensitive)) value.replace(0,12,QStringLiteral("debugaction:"));
     const bool debug=value.startsWith("debugaction:",Qt::CaseInsensitive);
-    if (!debug&&!value.startsWith("runaction:", Qt::CaseInsensitive)) { error = QStringLiteral("外部命令应以 runaction: 或 debugaction: 开头。"); return false; }
-    const auto body = value.mid(debug?12:10);
-    auto split = body.indexOf('?');
-    if (split < 0) split = body.indexOf(' ');
-    ExternalCommand next; next.command = "run";next.debug=debug;
-    next.selector = split < 0 ? body : body.left(split);
-    next.parameters = split < 0 ? QString() : body.mid(split + 1);
+    ExternalCommand next;
+    if (value.startsWith(QStringLiteral("exesettings:"),Qt::CaseInsensitive)) {
+        next.command = "manager";
+        next.selector = value.mid(12);
+    } else if (value.startsWith(QStringLiteral("settings:"),Qt::CaseInsensitive)) {
+        next.command = "settings";
+        next.selector = value.mid(9);
+    } else if (value.startsWith(QStringLiteral("showmessage:"),Qt::CaseInsensitive)) {
+        next.command = "showmessage";
+        const auto body = value.mid(12);
+        const auto split = body.indexOf(QLatin1Char(':'));
+        const auto type = split < 0 ? QString() : body.left(split);
+        const auto knownTypes = {QStringLiteral("info"), QStringLiteral("success"),
+            QStringLiteral("warning"), QStringLiteral("error")};
+        if (split < 0 || std::none_of(knownTypes.begin(), knownTypes.end(),
+                [&type](const QString& candidate) { return type.compare(candidate, Qt::CaseInsensitive) == 0; })) {
+            next.selector = QStringLiteral("info");
+            next.parameters = body;
+        } else {
+            next.selector = type;
+            next.parameters = body.mid(split + 1);
+        }
+    } else {
+        if (!debug&&!value.startsWith("runaction:", Qt::CaseInsensitive)) {
+            error = QStringLiteral("外部命令应以 runaction:、debugaction:、exesettings:、settings: 或 showmessage: 开头。");
+            return false;
+        }
+        const auto body = value.mid(debug?12:10);
+        auto split = body.indexOf('?');
+        if (split < 0) split = body.indexOf(' ');
+        next.command = "run";
+        next.debug=debug;
+        next.selector = split < 0 ? body : body.left(split);
+        next.parameters = split < 0 ? QString() : body.mid(split + 1);
+    }
+    if (uriEncoded) {
+        next.selector=QUrl::fromPercentEncoding(next.selector.toUtf8());
+        next.parameters=QUrl::fromPercentEncoding(next.parameters.toUtf8());
+    }
     if (!validCommand(next,error)) return false;
     result = std::move(next); return true;
 }
