@@ -1041,3 +1041,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ZIP SHA-256 为 0f8b8a2e0158dddb67654ef4c50b89399b701cb49396b13b401ae2bff242f2e8。
 - EXE SHA-256 为 4884c40ebfbcd1b7249ea09ad8d313553e49e18a8bc774889cde33b510cd09e1。
 - windeployqt 仍输出中文 SDK 路径的翻译警告，独立运行验证已通过。完整 1:1 尚未达到。
+
+## v1.5.0 remote release verification
+
+- Release URL https://github.com/jettcck/ActionPanel/releases/tag/v1.5.0
+- 远端 ZIP 下载 SHA-256 为 0f8b8a2e0158dddb67654ef4c50b89399b701cb49396b13b401ae2bff242f2e8，与本地一致。
+- 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证。
