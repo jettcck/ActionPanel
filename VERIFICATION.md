@@ -1,3 +1,13 @@
+# v0.86.0 进程启动与退出自动触发及发行包验证（2026-12-23）
+
+- 自动化触发新增 `processStarted` 和 `processExited`。调度器通过 Windows `CreateToolhelp32Snapshot` 每秒采样运行进程集合，进程名会忽略大小写和 `.exe` 后缀。首次采样只建立基线，后续新增或消失的匹配进程才触发动作。
+- 设置页类型列、JSON 键、保存读取、Controller 调度器启停和内置指南均已接入。核心测试 `CoreTests::automationTriggerEngineDetectsProcessStartAndExit` 与设置页测试 `UiTests::settingsRoundTripsProcessAutomationTriggers` 通过，两个专项命令退出码均为 0。
+- `scripts/build.ps1 -Package` 完成 Windows x64 Release 构建和 Qt 部署。完整 CTest **7/7 通过**，总测试时间 **63.69 秒**。部署版 `ActionPanel.exe --version` 输出 `ActionPanel 0.86.0`。
+- 分发包 `dist/ActionPanel-0.86.0-win-x64.zip` 大小 **14,680,341 字节**，SHA-256 为 `9e746c0f9e1600d99b56a8b326a83eb0963e9d8cdc8b2d89cc4afebb0851085a`。`ActionPanel.exe` SHA-256 为 `965c89e11ec183f8842448fa1ce985679862133c0b5c6d74a227745ea1198e04`。
+- ZIP 包含可执行文件、Qt6 运行库、平台插件、TLS 插件、MSVC 运行库、示例、README、ALIGNMENT 和许可证文件。windeployqt 仍输出既有翻译路径警告 `Translations will not be available`，部署版版本查询、CTest 和文件清单均正常。
+
+证据文件：`artifacts/v0.86.0-build.log`、`artifacts/v0.86.0-compile.log`、`dist/SHA256SUMS.txt`。
+
 # v0.85.0 文本指令直链分享与发行包验证（2026-12-23）
 
 - 文本指令设置页支持分享选中的可见规则。上传使用标题生成 `.aptext.json` 直链，首次创建发送 `If-None-Match: *`，更新发送 `If-Match: *`，上传成功后可复制链接。

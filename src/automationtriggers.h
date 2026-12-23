@@ -54,7 +54,16 @@ struct ExtendedHotkeyRule {
 };
 
 // 3. Automation Event / Schedule Trigger (自动运行/定时/事件触发)
-enum class AutoTriggerKind { Startup, Interval, DailyTime, WindowActivated, ClipboardChanged, FileModified };
+enum class AutoTriggerKind {
+    Startup,
+    Interval,
+    DailyTime,
+    WindowActivated,
+    ClipboardChanged,
+    FileModified,
+    ProcessStarted,
+    ProcessExited
+};
 
 struct AutoTriggerRule {
     QString id;
@@ -126,6 +135,7 @@ public:
     QVector<AutoTriggerRule> evaluateWindowActivated(const QString& processName, const QString& windowTitle);
     QVector<AutoTriggerRule> evaluateClipboardChanged(const QString& textContent);
     QVector<AutoTriggerRule> evaluateFileModified(const QString& filePath);
+    QVector<AutoTriggerRule> evaluateProcessSnapshot(const QStringList& processNames);
     QVector<AutoTriggerRule> evaluateScheduledTick(const QDateTime& now);
 
     // Start/stop internal 1-second timer for Interval/DailyTime triggers and live file watcher
@@ -159,6 +169,8 @@ private:
     QSet<QString> watchedDirectoryTargets_;
     QSet<QString> watchedParentDirectories_;
     QHash<QString, QString> watchedFileFingerprints_;
+    QSet<QString> runningProcesses_;
+    bool processSnapshotInitialized_ = false;
 };
 
 } // namespace ap

@@ -1,3 +1,6 @@
+#include <windows.h>
+#include <tlhelp32.h>
+
 #include "automationtriggers.h"
 #include "inputsequence.h"
 #include "circlemodel.h"
@@ -12,7 +15,6 @@
 #include <QUrl>
 #include <algorithm>
 #include <utility>
-#include <windows.h>
 
 namespace ap {
 namespace {
@@ -47,6 +49,8 @@ QString autoKindKey(AutoTriggerKind k)
     case AutoTriggerKind::WindowActivated: return QStringLiteral("windowActivated");
     case AutoTriggerKind::ClipboardChanged: return QStringLiteral("clipboardChanged");
     case AutoTriggerKind::FileModified: return QStringLiteral("fileModified");
+    case AutoTriggerKind::ProcessStarted: return QStringLiteral("processStarted");
+    case AutoTriggerKind::ProcessExited: return QStringLiteral("processExited");
     }
     return QStringLiteral("interval");
 }
@@ -59,6 +63,8 @@ bool autoKindFromKey(const QString& s, AutoTriggerKind& out)
     if (s == "windowActivated") { out = AutoTriggerKind::WindowActivated; return true; }
     if (s == "clipboardChanged") { out = AutoTriggerKind::ClipboardChanged; return true; }
     if (s == "fileModified") { out = AutoTriggerKind::FileModified; return true; }
+    if (s == "processStarted") { out = AutoTriggerKind::ProcessStarted; return true; }
+    if (s == "processExited") { out = AutoTriggerKind::ProcessExited; return true; }
     return false;
 }
 
@@ -67,6 +73,28 @@ QString normalizedProcess(QString value)
     value = value.trimmed().toCaseFolded();
     if (value.endsWith(QStringLiteral(".exe"))) value.chop(4);
     return value;
+}
+
+QSet<QString> runningProcessNames()
+{
+    QSet<QString> result;
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return result;
+    PROCESSENTRY32W entry{sizeof(entry)};
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            const auto name = normalizedProcess(QString::fromWCharArray(entry.szExeFile));
+            if (!name.isEmpty()) result.insert(name);
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return result;
+}
+
+bool processTargetMatches(const QString& target, const QString& process)
+{
+    const auto normalizedTarget = normalizedProcess(target);
+    return normalizedTarget.isEmpty() || process.contains(normalizedTarget, Qt::CaseInsensitive);
 }
 
 QRegularExpression textPattern(const TextCommandRule& rule)
@@ -425,6 +453,11 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
 {
     schedulerTimer_.setInterval(1000);
     connect(&schedulerTimer_, &QTimer::timeout, this, [this] {
+        const auto processes = runningProcessNames();
+        QStringList names;
+        names.reserve(processes.size());
+        for (const auto& process : processes) names.append(process);
+        evaluateProcessSnapshot(names);
         evaluateScheduledTick(QDateTime::currentDateTime());
     });
     connect(&fileWatcher_, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
@@ -441,6 +474,8 @@ void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
     config_.textCommandDefaultKey = normalizeTextCommandTriggerKey(config_.textCommandDefaultKey);
     if (config_.textCommandDefaultKey.isEmpty()) config_.textCommandDefaultKey = QStringLiteral("Tab");
     resetTextBuffer();
+    runningProcesses_.clear();
+    processSnapshotInitialized_ = false;
     textCommandExcludedProcesses_.clear();
     for (const auto& entry : config_.textCommandExcludedProcesses.split(QLatin1Char(';'))) {
         const auto process = normalizedProcess(entry);
@@ -814,6 +849,39 @@ QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateFileModified(const QSt
     return fired;
 }
 
+QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateProcessSnapshot(const QStringList& processNames)
+{
+    QSet<QString> current;
+    for (const auto& process : processNames) {
+        const auto normalized = normalizedProcess(process);
+        if (!normalized.isEmpty()) current.insert(normalized);
+    }
+    if (!processSnapshotInitialized_) {
+        runningProcesses_ = current;
+        processSnapshotInitialized_ = true;
+        return {};
+    }
+
+    const auto started = current - runningProcesses_;
+    const auto exited = runningProcesses_ - current;
+    runningProcesses_ = current;
+    QVector<AutoTriggerRule> fired;
+    for (const auto& rule : config_.autoTriggers) {
+        if (!rule.enabled || rule.actionId.isEmpty()) continue;
+        const bool startRule = rule.kind == AutoTriggerKind::ProcessStarted;
+        const bool exitRule = rule.kind == AutoTriggerKind::ProcessExited;
+        if (!startRule && !exitRule) continue;
+        const auto& changed = startRule ? started : exited;
+        for (const auto& process : changed) {
+            if (!processTargetMatches(rule.matchTarget, process)) continue;
+            fired.append(rule);
+            const auto reason = (startRule ? QStringLiteral("processStarted:") : QStringLiteral("processExited:")) + process;
+            emit actionTriggered(rule.actionId, rule.parameters, reason);
+        }
+    }
+    return fired;
+}
+
 QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateScheduledTick(const QDateTime& now)
 {
     QVector<AutoTriggerRule> fired;
@@ -846,6 +914,13 @@ QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateScheduledTick(const QD
 void AutomationTriggerEngine::startScheduler()
 {
     rebuildFileWatchers();
+    if (!processSnapshotInitialized_) {
+        const auto processes = runningProcessNames();
+        QStringList names;
+        names.reserve(processes.size());
+        for (const auto& process : processes) names.append(process);
+        evaluateProcessSnapshot(names);
+    }
     if (!schedulerTimer_.isActive())
         schedulerTimer_.start();
 }
@@ -857,6 +932,8 @@ void AutomationTriggerEngine::stopScheduler()
         fileWatcher_.removePaths(fileWatcher_.files());
     if (!fileWatcher_.directories().isEmpty())
         fileWatcher_.removePaths(fileWatcher_.directories());
+    runningProcesses_.clear();
+    processSnapshotInitialized_ = false;
 }
 
 } // namespace ap

@@ -823,6 +823,45 @@ private slots:
         QCOMPARE(fired10[0].id, QStringLiteral("at-int"));
         QVERIFY(triggered.size() >= 10);
     }
+    void automationTriggerEngineDetectsProcessStartAndExit()
+    {
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule started;
+        started.id = QStringLiteral("process-started");
+        started.name = QStringLiteral("Process started");
+        started.kind = ap::AutoTriggerKind::ProcessStarted;
+        started.matchTarget = QStringLiteral("DemoWorker.exe");
+        started.actionId = QStringLiteral("start-action");
+        started.parameters = QStringLiteral("event=start");
+        ap::AutoTriggerRule exited;
+        exited.id = QStringLiteral("process-exited");
+        exited.name = QStringLiteral("Process exited");
+        exited.kind = ap::AutoTriggerKind::ProcessExited;
+        exited.matchTarget = QStringLiteral("DemoWorker");
+        exited.actionId = QStringLiteral("exit-action");
+        exited.parameters = QStringLiteral("event=exit");
+        config.autoTriggers = {started, exited};
+
+        ap::AutomationTriggerConfig restored;
+        QString error;
+        QVERIFY2(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), restored, error), qPrintable(error));
+        QCOMPARE(restored, config);
+
+        ap::AutomationTriggerEngine engine;
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+        engine.setConfig(restored);
+        QCOMPARE(engine.evaluateProcessSnapshot({QStringLiteral("explorer.exe"), QStringLiteral("ActionPanel.exe")}).size(), 0);
+        QCOMPARE(engine.evaluateProcessSnapshot({QStringLiteral("explorer.exe"), QStringLiteral("ActionPanel.exe"), QStringLiteral("DemoWorker.exe")}).size(), 1);
+        QCOMPARE(triggered.size(), 1);
+        QCOMPARE(triggered.at(0).at(0).toString(), QStringLiteral("start-action"));
+        QCOMPARE(triggered.at(0).at(2).toString(), QStringLiteral("processStarted:demoworker"));
+        QCOMPARE(engine.evaluateProcessSnapshot({QStringLiteral("explorer.exe"), QStringLiteral("ActionPanel.exe")}).size(), 1);
+        QCOMPARE(triggered.size(), 2);
+        QCOMPARE(triggered.at(1).at(0).toString(), QStringLiteral("exit-action"));
+        QCOMPARE(triggered.at(1).at(1).toString(), QStringLiteral("event=exit"));
+        QCOMPARE(triggered.at(1).at(2).toString(), QStringLiteral("processExited:demoworker"));
+        QCOMPARE(engine.evaluateProcessSnapshot({QStringLiteral("explorer.exe"), QStringLiteral("ActionPanel.exe")}).size(), 0);
+    }
     void textCommandsMatchDelimitersCaptureParametersAndPreserveLegacyRules()
     {
         ap::AutomationTriggerConfig config;

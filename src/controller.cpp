@@ -593,7 +593,9 @@ Controller::Controller(QString configPath, QObject* parent)
         refreshAutomationKeyboard();
         bool needSched = false;
         for (const auto& t : cfg.autoTriggers)
-            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime || t.kind == AutoTriggerKind::FileModified)) { needSched = true; break; }
+            if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime
+                              || t.kind == AutoTriggerKind::FileModified || t.kind == AutoTriggerKind::ProcessStarted
+                              || t.kind == AutoTriggerKind::ProcessExited)) { needSched = true; break; }
         if (needSched) automation_.startScheduler(); else automation_.stopScheduler();
         settings_.setAutomationStatus(QStringLiteral("自动化触发规则已保存并生效"));
         status(QStringLiteral("自动化触发规则已更新"));

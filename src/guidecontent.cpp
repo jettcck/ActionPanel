@@ -242,6 +242,7 @@ QString configGuideHtml(const QString& dataFolderPath)
         <li><code>interval</code> / <code>dailyTime</code>：每隔 N 秒或每天指定时刻（如 <code>09:00</code>）自动运行</li>
         <li><code>windowActivated</code>：切换到指定进程窗口时触发</li>
         <li><code>clipboardChanged</code>：剪贴板内容匹配关键字时自动触发</li>
+          <li><code>processStarted</code> / <code>processExited</code>：指定进程启动或退出时触发，首次采样只建立运行进程基线</li>
       </ul>
       编辑表格后点击<b>「保存并生效自动化规则」</b>立即生效。
     </li>

@@ -3671,6 +3671,34 @@ private slots:
         QCOMPARE(settings.findChild<QLineEdit*>("settingsBackground")->text(), QStringLiteral("#123456"));
         QCOMPARE(settings.findChild<QLineEdit*>("settingsHotkey")->text(), QStringLiteral("Ctrl+Alt+P"));
     }
+    void settingsRoundTripsProcessAutomationTriggers()
+    {
+        ap::SettingsWindow settings;
+        ap::AutomationTriggerConfig config;
+
+        ap::AutoTriggerRule started;
+        started.id = QStringLiteral("process-started");
+        started.name = QStringLiteral("Worker started");
+        started.kind = ap::AutoTriggerKind::ProcessStarted;
+        started.matchTarget = QStringLiteral("Worker.exe");
+        started.actionId = QStringLiteral("start-action");
+        started.parameters = QStringLiteral("mode=start");
+        started.enabled = true;
+
+        ap::AutoTriggerRule exited;
+        exited.id = QStringLiteral("process-exited");
+        exited.name = QStringLiteral("Worker exited");
+        exited.kind = ap::AutoTriggerKind::ProcessExited;
+        exited.matchTarget = QStringLiteral("Worker");
+        exited.actionId = QStringLiteral("exit-action");
+        exited.parameters = QStringLiteral("mode=exit");
+        exited.enabled = false;
+
+        config.autoTriggers = {started, exited};
+        settings.setAutomationConfig(config);
+        const auto restored = settings.pendingAutomationConfig();
+        QCOMPARE(restored.autoTriggers, config.autoTriggers);
+    }
 };
 
 QTEST_MAIN(UiTests)
