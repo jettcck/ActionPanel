@@ -2263,7 +2263,19 @@ private slots:
         ap::findProfile(doc,"generic")->pageIds.append(globalPage);
         ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile("global");manager.show();
         auto* list=manager.findChild<QListWidget*>("pagesList");QVERIFY(list);
+        QTimer watchdog;watchdog.setSingleShot(true);
+        connect(&watchdog,&QTimer::timeout,&manager,[]{
+            if(auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();
+        });watchdog.start(2000);
+        bool copied=false;
+        QTimer::singleShot(0,&watchdog,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);
+            QCOMPARE(dialog->objectName(),QString("copyPageDialog"));
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();QVERIFY(buttons);
+            buttons->button(QDialogButtonBox::Ok)->click();copied=dialog->result()==QDialog::Accepted;
+        });
         manager.findChild<QPushButton*>("copyPage")->click();QCOMPARE(list->count(),2);
+        watchdog.stop();QVERIFY(copied);
         QCOMPARE(ap::findProfile(manager.document(),"global")->pageIds.size(),2);
         manager.findChild<QPushButton*>("pageUp")->click();QCOMPARE(list->currentRow(),0);
         manager.findChild<QPushButton*>("removePage")->click();QCOMPARE(list->count(),1);
@@ -2301,6 +2313,76 @@ private slots:
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(manager.document()),restored,error),qPrintable(error));
         QCOMPARE(ap::findProfile(restored,custom.id)->pageIds,QStringList({ownedSecond.id,owned.id,shared.id}));
         manager.selectProfile(QStringLiteral("generic"));QVERIFY(!attach->isEnabled());
+    }
+    void profileManagerCopiesPageWithSourceAndSlotSelection_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"all","partial","empty","cancel","validation","sourceChanged","global"})QTest::newRow(mode)<<QString(mode);
+    }
+    void profileManagerCopiesPageWithSourceAndSlotSelection()
+    {
+        QFETCH(QString,mode);auto doc=ap::starterDocument();
+        const auto sourceId=ap::findProfile(doc,"generic")->pageIds.first();
+        auto* sourcePage=ap::findPage(doc,sourceId);sourcePage->title="Source tools";sourcePage->hostName="work-pc";
+        sourcePage->actionIds.fill({});sourcePage->actionIds[0]=doc.actions[0].id;sourcePage->actionIds[15]=doc.actions[1].id;
+        const auto targetId=mode=="global"?QString("global"):QString("taskbar");
+        QTemporaryDir directory;ap::ActionStore store(directory.filePath("copy-page.json"));QString error;
+        QVERIFY(store.save(doc,error));bool saved=false;
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(targetId);manager.show();
+        connect(&manager,&ap::ProfileManager::documentEdited,&manager,[&](const ap::Document& next){saved=store.save(next,error);});
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        bool observed=false;
+        QTimer::singleShot(5000,&manager,[&]{if(auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();});
+        QTimer::singleShot(0,&manager,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);
+            QCOMPARE(dialog->objectName(),QString("copyPageDialog"));
+            auto* source=dialog->findChild<QComboBox*>("copyPageSource");
+            auto* list=dialog->findChild<QListWidget*>("copyPageSlots");
+            auto* title=dialog->findChild<QLineEdit*>("copyPageTitle");auto* host=dialog->findChild<QLineEdit*>("copyPageHost");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();QVERIFY(source&&list&&title&&host&&buttons);
+            source->setCurrentIndex(source->findData(sourceId));
+            QCOMPARE(title->text(),QString("Source tools 副本"));QCOMPARE(host->text(),QString("work-pc"));
+            QCOMPARE(list->count(),mode=="global"?12:16);
+            QCOMPARE(list->item(0)->checkState(),Qt::Checked);QVERIFY(!(list->item(1)->flags()&Qt::ItemIsUserCheckable));
+            if(mode=="partial"||mode=="empty"){
+                dialog->findChild<QPushButton*>("copyPageSelectNone")->click();
+                if(mode=="partial")list->item(15)->setCheckState(Qt::Checked);
+            }else{
+                dialog->findChild<QPushButton*>("copyPageSelectNone")->click();
+                dialog->findChild<QPushButton*>("copyPageSelectAll")->click();
+                QCOMPARE(list->item(0)->checkState(),Qt::Checked);
+            }
+            title->setText("Copied page");host->setText("copy-pc");
+            if(mode=="cancel"){observed=true;buttons->button(QDialogButtonBox::Cancel)->click();return;}
+            if(mode=="sourceChanged"){
+                auto next=doc;ap::findPage(next,sourceId)->title="Changed externally";manager.setDocument(next);
+                buttons->button(QDialogButtonBox::Ok)->click();
+                QVERIFY(dialog->isVisible());QVERIFY(dialog->findChild<QLabel*>("copyPageError")->isVisible());
+                observed=true;dialog->reject();return;
+            }
+            if(mode=="validation"){
+                title->clear();buttons->button(QDialogButtonBox::Ok)->click();
+                QVERIFY(dialog->isVisible());QVERIFY(dialog->findChild<QLabel*>("copyPageError")->isVisible());
+                QCOMPARE(ap::serialize(manager.document()),ap::serialize(doc));title->setText("Copied page");
+            }
+            observed=true;buttons->button(QDialogButtonBox::Ok)->click();
+        });
+        manager.findChild<QPushButton*>("copyPage")->click();QVERIFY(observed);
+        if(mode=="cancel"){QCOMPARE(changed.count(),0);QCOMPARE(ap::serialize(manager.document()),ap::serialize(doc));return;}
+        if(mode=="sourceChanged"){QCOMPARE(changed.count(),0);QCOMPARE(manager.document().pages.size(),doc.pages.size());return;}
+        QCOMPARE(changed.count(),1);QVERIFY2(saved,qPrintable(error));
+        const auto created=manager.findChild<QListWidget*>("pagesList")->currentItem()->data(Qt::UserRole).toString();
+        const auto* copy=ap::findPage(manager.document(),created);QVERIFY(copy);QVERIFY(created!=sourceId);
+        QCOMPARE(copy->title,QString("Copied page"));QCOMPARE(copy->hostName,QString("copy-pc"));
+        QVERIFY(ap::findProfile(manager.document(),targetId)->pageIds.contains(created));
+        const int expected=mode=="empty"?0:(mode=="partial"||mode=="global"?1:2);
+        QCOMPARE(manager.document().actions.size(),doc.actions.size()+expected);
+        if(mode=="empty"||mode=="partial")QVERIFY(copy->actionIds[0].isEmpty());
+        else {QVERIFY(!copy->actionIds[0].isEmpty());QVERIFY(copy->actionIds[0]!=doc.actions[0].id);}
+        if(mode=="global"||mode=="empty")QVERIFY(copy->actionIds[15].isEmpty());
+        else {QVERIFY(!copy->actionIds[15].isEmpty());QVERIFY(copy->actionIds[15]!=doc.actions[1].id);}
+        QCOMPARE(*ap::findPage(manager.document(),sourceId),*ap::findPage(doc,sourceId));
+        ap::Document restored;QVERIFY(store.load(restored,error));QCOMPARE(ap::serialize(restored),ap::serialize(manager.document()));
     }
     void profileManagerEditsAndPersistsPageHostBinding()
     {

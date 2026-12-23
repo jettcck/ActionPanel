@@ -1139,3 +1139,15 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ZIP 大小 14,795,565 字节，下载 SHA-256 为 cc4819e7792a8287f60d804b4a047d1480e236f24433b22c8044adfbe5ede938，与本地一致。
 - SHA256SUMS.txt 大小 180 字节，下载 SHA-256 为 8b64d28b922e54b4cda0d2af9081650446e9c9a63a0591688010172db31c03a1，与本地一致。两个附件均已下载核对，见 artifacts/v1.9.0-remote-verification.json。
 - Release 正文披露输入偶发未投递及其他尚未完成的对照范围，完整目标保持 active。
+
+## v1.10.0 local verification
+
+- 动作页复制支持来源页、全部或部分槽位、新页名称和主机绑定。选中动作生成新 ID，保留位置，清空快捷键，不复制运行时状态文件。重复槽位引用同一来源动作时共享一个新副本。链接页行为保持。
+- 核心专项 15 passed / 0 failed，覆盖独立修改、状态隔离、重复引用、配置往返、上限和失败原子性，见 artifacts/v1.10.0-page-copy-core.txt。
+- 界面最终专项 10 passed / 0 failed，覆盖全部、部分、空白、取消、校验、来源变化、全局位置及旧链接页回归，见 artifacts/v1.10.0-page-copy-ui-final.txt。
+- 首次完整测试 UI 超时。诊断日志定位到 managerPreservesLinkedPagesAndEditsSlots，旧测试点击复制后未确认新弹窗。已增加确认操作和两秒保护，未放宽全量测试 60 秒上限。初次日志保留为 artifacts/v1.10.0-package.log 和 artifacts/v1.10.0-ui-diagnostic.txt。
+- 最终 build.ps1 -Package 全量 CTest 7/7 通过，64.44 秒，UI 33.95 秒。日志为 artifacts/v1.10.0-package-final.log。干净部署目录为 dist/ActionPanel-1.10.0-release-f26bb77ec49747a9b9a38d85b272f15c。Qt 中文 SDK 翻译路径警告仍存在。
+- ZIP 独立解压后在仅 Windows PATH、清空 Qt 环境下版本查询与隐藏启动通过，配置文件已生成，进程响应正常。程序、文件及产品版本均为 1.10.0，测试进程已结束，URI 注册项已恢复，见 artifacts/v1.10.0-package-smoke.json。包内 README 和 ALIGNMENT 与工作区逐字节一致。
+- ZIP SHA-256 为 95624a98bc22def0f2ae63cf4c0e466d450e19345b4e82171dfe32e0067b6de9。
+- EXE SHA-256 为 5a1fb823b936a777cddacb64b4e3e7e130ce89d70444ece0a2b81c0fb0624611。
+- Computer Use 重新枚举仍无 Quicker 窗口，显式路径启动报 Windows failed to launch app (ShellExecuteW returned 2)，再次枚举仍为空。文件存在且有运行进程。未完成原版复制窗口像素、默认主机、快捷键/状态/重复引用及依赖复制语义验收，详见 reference/action-page-copy.md。完整 1:1 继续进行。

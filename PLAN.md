@@ -1,5 +1,7 @@
 # ActionPanel · Quicker 对齐方案
 
+v1.10.0 补齐来源动作页选择和部分动作复制。副本使用新动作 ID、保留槽位，可编辑名称和适用主机，附加通用页排序与全局可见槽位保持。链接页继续共享，原版复制细节和像素仍待实测，见 reference/action-page-copy.md。
+
 v1.0.0 新增“在资源管理器中定位文件”模块，支持文件选择定位和目录打开，使用 explorer.exe /select 参数并输出成功状态。测试覆盖有效路径启动与无效路径校验。
 
 v1.0.0 新增 Zip 压缩打包模块，支持创建和解压 Zip、目录内容展开、密码、备注、压缩级别、覆盖策略、取消检查、失败继续和结果输出。7-Zip 通过 `ACTIONPANEL_7Z`、PATH 或系统安装目录定位。`DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` 已覆盖创建、嵌套目录解压、禁止覆盖、密码错误继续和执行前取消。

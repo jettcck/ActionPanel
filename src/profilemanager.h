@@ -35,6 +35,7 @@ private:
     void addProfile();
     void deleteProfile();
     void addPage(int mode);
+    void copyPage();
     void deletePage();
     void movePage(int delta);
     void commit();

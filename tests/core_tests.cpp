@@ -2,6 +2,7 @@
 #include "actionstore.h"
 #include "hotkey.h"
 #include "model.h"
+#include "pageoperations.h"
 #include "platform.h"
 #include "externalcommand.h"
 #include "actiondata.h"
@@ -43,6 +44,72 @@
 class CoreTests : public QObject {
     Q_OBJECT
 private slots:
+    void pageCopyCreatesIndependentActionsAndPreservesSelectedPositions()
+    {
+        auto doc=ap::starterDocument();
+        const auto sourceId=ap::findProfile(doc,"generic")->pageIds.first();
+        auto* page=ap::findPage(doc,sourceId);page->hostName="work-pc";
+        const auto firstId=doc.actions[0].id;const auto secondId=doc.actions[1].id;
+        page->actionIds.fill({});page->actionIds[0]=firstId;page->actionIds[5]=secondId;page->actionIds[15]=firstId;
+        doc.actions[0].hotkey="Ctrl+Shift+F11";
+        doc.actions[0].variables={{"saved",ap::VariableType::Text,"initial",{},false,false,true}};
+        doc.profiles.append({"copy-target","Copy target",{}, {sourceId},false});
+        const auto original=doc;QString created,error;
+        QVERIFY2(ap::copyActionPage(doc,sourceId,"copy-target","  Copied tools  "," home-pc ",{15,0,15},created,error),qPrintable(error));
+        const auto* copy=ap::findPage(doc,created);QVERIFY(copy);QVERIFY(created!=sourceId);
+        QCOMPARE(copy->title,QString("Copied tools"));QCOMPARE(copy->hostName,QString("home-pc"));
+        QCOMPARE(doc.actions.size(),original.actions.size()+1);
+        QCOMPARE(copy->actionIds[0],copy->actionIds[15]);QVERIFY(copy->actionIds[0]!=firstId);
+        for(int i=1;i<15;++i)QVERIFY(copy->actionIds[i].isEmpty());
+        auto expected=original.actions[0];expected.id=copy->actionIds[0];expected.hotkey.clear();expected.additionalHotkeys.clear();
+        QCOMPARE(*ap::findAction(doc,copy->actionIds[0]),expected);
+        QCOMPARE(*ap::findPage(doc,sourceId),*ap::findPage(original,sourceId));
+        QCOMPARE(ap::findProfile(doc,"copy-target")->pageIds,QStringList({created,sourceId}));
+        ap::Document restored;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        QCOMPARE(ap::serialize(restored),ap::serialize(doc));
+        QTemporaryDir directory;ap::VariableStateStore state(directory.path());
+        QVERIFY(state.write(firstId,false,"saved","source value",error));
+        QString value;bool found=true;QVERIFY(state.read(expected.id,false,"saved",value,found,error));QVERIFY(!found);
+        for(auto& action:doc.actions)if(action.id==expected.id)action.steps[0].value="copy only";
+        QCOMPARE(*ap::findAction(doc,firstId),original.actions[0]);
+        QVERIFY(state.read(firstId,false,"saved",value,found,error));QVERIFY(found);QCOMPARE(value,QString("source value"));
+    }
+    void pageCopyRejectsInvalidInputsAtomically_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"missingPage","missingProfile","blankTitle","negativeSlot","largeSlot","hiddenGlobalSlot",
+                             "missingAction","pageLimit","actionLimit","longHost","largeConfig"})QTest::newRow(mode)<<QString(mode);
+    }
+    void pageCopyRejectsInvalidInputsAtomically()
+    {
+        QFETCH(QString,mode);auto doc=ap::starterDocument();
+        auto sourceId=ap::findProfile(doc,"global")->pageIds.first();QString targetId="generic",title="Copy",host;
+        ap::findPage(doc,sourceId)->actionIds[0]=doc.actions[0].id;QVector<int> positions{0};
+        if(mode=="missingPage")sourceId="missing";
+        if(mode=="missingProfile")targetId="missing";
+        if(mode=="blankTitle")title="  ";
+        if(mode=="negativeSlot")positions={-1};
+        if(mode=="largeSlot")positions={16};
+        if(mode=="hiddenGlobalSlot"){targetId="global";positions={12};}
+        if(mode=="missingAction")ap::findPage(doc,sourceId)->actionIds[0]="missing";
+        if(mode=="pageLimit")while(doc.pages.size()<1000)doc.pages.append({ap::newId(),"Extra"});
+        if(mode=="actionLimit")while(doc.actions.size()<1000){auto action=doc.actions[0];action.id=ap::newId();doc.actions.append(action);}
+        if(mode=="longHost")host=QString(256,'a');
+        if(mode=="largeConfig")doc.actions[0].description=QString(8*1024*1024,'a');
+        const auto before=ap::serialize(doc);QString created="old",error;
+        QVERIFY(!ap::copyActionPage(doc,sourceId,targetId,title,host,positions,created,error));
+        QVERIFY(created.isEmpty());QVERIFY(!error.isEmpty());QCOMPARE(ap::serialize(doc),before);
+    }
+    void pageCopyAllowsEmptyPageAndKeepsGlobalFallback()
+    {
+        auto doc=ap::starterDocument();const auto sourceId=ap::findProfile(doc,"global")->pageIds.first();QString created,error;
+        QVERIFY(ap::copyActionPage(doc,sourceId,"global","Empty","other-pc",{},created,error));
+        QCOMPARE(ap::findProfile(doc,"global")->pageIds,QStringList({sourceId,created}));
+        QCOMPARE(ap::findPage(doc,created)->actionIds,QVector<QString>(ap::PageSlots));
+        QVERIFY(ap::findPage(doc,sourceId)->hostName.isEmpty());
+        ap::Document restored;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        QCOMPARE(ap::findPage(restored,sourceId)->hostName,QString());
+    }
     void selectionAssistClassifiesContentAndActions()
     {
         QCOMPARE(ap::classifySelectionContent(QStringLiteral("https://example.com/a?q=1")), ap::SelectionContentKind::Url);

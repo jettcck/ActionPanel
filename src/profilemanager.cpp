@@ -2,6 +2,7 @@
 #include "actionicon.h"
 #include "actionslotdrag.h"
 #include "actionclipboard.h"
+#include "pageoperations.h"
 #include "uipicker.h"
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -13,6 +14,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QDialogButtonBox>
 #include <QGridLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -71,7 +73,7 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     right->addLayout(form);
     auto* pageButtons=new QHBoxLayout;
     connect(button(QStringLiteral("添加动作页"),"addPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(0);});
-    connect(button(QStringLiteral("复制页"),"copyPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(1);});
+    connect(button(QStringLiteral("复制页…"),"copyPage",pageButtons),&QPushButton::clicked,this,&ProfileManager::copyPage);
     connect(button(QStringLiteral("链接已有页"),"linkPage",pageButtons),&QPushButton::clicked,this,[this]{addPage(2);});
     attachGenericPage_=button(QStringLiteral("附加通用页"),"attachGenericPage",pageButtons);
     connect(attachGenericPage_,&QPushButton::clicked,this,[this]{
@@ -269,7 +271,6 @@ void ProfileManager::addPage(int mode)
 {
     auto* profile=findProfile(document_,profileId());if(!profile||document_.pages.size()>=1000)return;
     Page page{newId(),QStringLiteral("第 %1 页").arg(profile->pageIds.size()+1)};
-    if(mode==1){const auto* source=findPage(document_,pageId());if(!source)return;page.actionIds=source->actionIds;page.title=source->title+QStringLiteral(" 副本");}
     if(mode==2){
         QStringList labels,ids;for(const auto& p:document_.pages)if(!profile->pageIds.contains(p.id)){labels.append(p.title+" · "+p.id.left(8));ids.append(p.id);}
         if(ids.isEmpty())return;bool ok=false;const auto selected=QInputDialog::getItem(this,QStringLiteral("链接已有动作页"),QStringLiteral("来源页（修改将在所有场景生效）"),labels,0,false,&ok);if(!ok)return;
@@ -277,6 +278,73 @@ void ProfileManager::addPage(int mode)
     }else document_.pages.append(page);
     const int insertAt=mode==2&&attachedGenericPage(document_,*profile,page.id)?profile->pageIds.size():ownedPageCount(document_,*profile);
     profile->pageIds.insert(insertAt,page.id);refreshPages(page.id);commit();
+}
+void ProfileManager::copyPage()
+{
+    const auto destinationId=profileId();
+    if(!findProfile(document_,destinationId)||document_.pages.isEmpty())return;
+    const auto snapshot=document_;
+    QDialog dialog(this);dialog.setObjectName("copyPageDialog");
+    dialog.setWindowTitle(QStringLiteral("复制动作页"));dialog.resize(540,600);
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;
+    auto* source=new QComboBox;source->setObjectName("copyPageSource");
+    for(const auto& page:snapshot.pages)source->addItem(page.title+" · "+page.id.left(8),page.id);
+    auto* title=new QLineEdit;title->setObjectName("copyPageTitle");
+    auto* host=new QLineEdit;host->setObjectName("copyPageHost");host->setMaxLength(255);
+    host->setPlaceholderText(QStringLiteral("留空表示适用于任何主机"));
+    form->addRow(QStringLiteral("来源动作页"),source);form->addRow(QStringLiteral("新动作页名称"),title);
+    form->addRow(QStringLiteral("适用主机"),host);layout->addLayout(form);
+    auto* explanation=new QLabel(QStringLiteral("勾选要复制的动作，保留原槽位。副本可独立编辑，快捷键不随动作复制。"));
+    explanation->setWordWrap(true);layout->addWidget(explanation);
+    auto* list=new QListWidget;list->setObjectName("copyPageSlots");layout->addWidget(list,1);
+    auto* selection=new QHBoxLayout;
+    auto* all=button(QStringLiteral("全选"),"copyPageSelectAll",selection);
+    auto* none=button(QStringLiteral("全不选"),"copyPageSelectNone",selection);
+    selection->addStretch();layout->addLayout(selection);
+    if(destinationId=="global"){
+        auto* hint=new QLabel(QStringLiteral("全局区显示 12 个槽位，本次仅列出前 12 个位置。"));hint->setWordWrap(true);layout->addWidget(hint);
+    }
+    auto* problem=new QLabel;problem->setObjectName("copyPageError");problem->setWordWrap(true);problem->hide();layout->addWidget(problem);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("复制"));
+    layout->addWidget(buttons);
+    const auto populate=[&]{
+        list->clear();const auto* page=findPage(snapshot,source->currentData().toString());if(!page)return;
+        title->setText(page->title+QStringLiteral(" 副本"));host->setText(page->hostName);problem->hide();
+        const int count=destinationId=="global"?GlobalSlots:PageSlots;
+        for(int slot=0;slot<count;++slot){
+            const auto* action=findAction(snapshot,page->actionIds.value(slot));
+            auto* item=new QListWidgetItem(QStringLiteral("%1 · %2").arg(slot+1).arg(action?action->title:QStringLiteral("空槽位")),list);
+            item->setData(Qt::UserRole,slot);
+            if(action){item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(Qt::Checked);
+                item->setIcon(actionIcon(action->iconFile,action->icon));item->setToolTip(action->description);}
+            else item->setFlags(Qt::NoItemFlags);
+        }
+    };
+    connect(source,&QComboBox::currentIndexChanged,&dialog,populate);
+    connect(all,&QPushButton::clicked,&dialog,[&]{for(int i=0;i<list->count();++i)if(list->item(i)->flags()&Qt::ItemIsUserCheckable)list->item(i)->setCheckState(Qt::Checked);});
+    connect(none,&QPushButton::clicked,&dialog,[&]{for(int i=0;i<list->count();++i)if(list->item(i)->flags()&Qt::ItemIsUserCheckable)list->item(i)->setCheckState(Qt::Unchecked);});
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QString created;
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        const auto sourceId=source->currentData().toString();
+        const auto* shown=findPage(snapshot,sourceId);const auto* current=findPage(document_,sourceId);
+        bool changed=!shown||!current||(shown&&current&&*shown!=*current);
+        if(!changed)for(const auto& id:shown->actionIds)if(!id.isEmpty()){
+            const auto* before=findAction(snapshot,id);const auto* now=findAction(document_,id);
+            if(!before||!now||*before!=*now){changed=true;break;}
+        }
+        QString error;QVector<int> selectedSlots;
+        for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)selectedSlots.append(list->item(i)->data(Qt::UserRole).toInt());
+        if(changed)error=QStringLiteral("来源页或动作已变化，请关闭后重新打开复制窗口。");
+        else if(copyActionPage(document_,sourceId,destinationId,title->text(),host->text(),selectedSlots,created,error)){
+            dialog.accept();return;
+        }
+        problem->setText(error);problem->show();
+    });
+    const auto index=source->findData(pageId());source->setCurrentIndex(index<0?0:index);populate();
+    if(dialog.exec()!=QDialog::Accepted)return;
+    refreshPages(created);commit();
 }
 void ProfileManager::deletePage()
 {
