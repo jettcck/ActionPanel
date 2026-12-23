@@ -1132,3 +1132,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 独立 ZIP 解压并清空 Qt 环境后，版本查询为 ActionPanel 1.9.0，Windows 文件和产品版本均为 1.9.0，启动响应及独立配置创建通过，URI 注册项已恢复，见 artifacts/v1.9.0-package-smoke.json。包内 README 与 ALIGNMENT 和当前工作树哈希一致。
 - ZIP SHA-256 为 cc4819e7792a8287f60d804b4a047d1480e236f24433b22c8044adfbe5ede938。
 - EXE SHA-256 为 5c36aecbe3f05b47e237103c6a6be88615e62fad6a69547ae8837ccc439fd30e。
+
+## v1.9.0 remote release verification
+
+- 发布提交 cb1c61f，标签 v1.9.0 已推送，Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.9.0。
+- 远端 ZIP 大小 14,795,565 字节，下载 SHA-256 为 cc4819e7792a8287f60d804b4a047d1480e236f24433b22c8044adfbe5ede938，与本地一致。
+- SHA256SUMS.txt 大小 180 字节，下载 SHA-256 为 8b64d28b922e54b4cda0d2af9081650446e9c9a63a0591688010172db31c03a1，与本地一致。两个附件均已下载核对，见 artifacts/v1.9.0-remote-verification.json。
+- Release 正文披露输入偶发未投递及其他尚未完成的对照范围，完整目标保持 active。

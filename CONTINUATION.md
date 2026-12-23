@@ -1,8 +1,8 @@
 # 续接记录
 
-## 最新停点 v1.9.0 本地验收完成，待发布核验
+## 最新停点 v1.9.0 已发布并核验远端附件
 
-- 当前发布基线仍为 v1.8.0。v1.9.0 源码、文档、完整构建与独立安装包已就绪，尚待提交推送、标签及 GitHub Release。v0.80.0 无需重做。
+- v1.9.0 已提交推送、标签并发布，发布提交 cb1c61f。远端 ZIP 和校验清单均已下载，SHA-256 与本地一致，见 artifacts/v1.9.0-remote-verification.json。v0.80.0 无需重做。
 - 路径解析 21 组、Windows 专项 70 项、参数窗 4 项、Explorer 11 组规则通过。最终日志见 VERIFICATION.md 的 v1.9.0 最终重建复核。
 - 最终 7-Zip 连续 10 轮共 40 次读取通过，见 artifacts/v1.9.0-thirdparty-release-1.txt 至 -10.txt。每次原文本与二进制格式恢复。
 - 最终原生单轮通过，见 artifacts/v1.9.0-capture-release-final.txt，覆盖 10 次首轮忽略复制、发送上限、取消、失焦、所有者、延迟格式、三种占用与延后恢复。
@@ -10,8 +10,8 @@
 - 复制专用输入使用目标布局扫描码及 10ms 间隔，通用 sendKeys 保持原实现。探针写入和恢复有限重试，写入前检查序号，其他进程新内容优先保留。
 - 完整 CTest 7/7、66.06 秒，干净部署目录 dist/ActionPanel-1.9.0-release-64850e168d23492a85bff316c6079a28。最终 ZIP 与 EXE 哈希见 VERIFICATION.md。
 - 独立 ZIP 清环境版本查询和启动通过，URI 注册项恢复，见 artifacts/v1.9.0-package-smoke.json。旧 verified 包已过期，本次只发布 dist/ActionPanel-1.9.0-win-x64.zip 的 cc4819... 摘要版本。
-- artifacts/release_v19.py 已改为读取 artifacts/v1.9.0-release-notes.md，正文含已知输入丢失，尚未执行。
-- 下一步提交推送、标签、Release、两个远端附件下载哈希核验，然后继续真正的功能或界面差异。完整 1:1 目标 active，其他管理器、桌面特殊项目、多标签、原版窗口像素和多 DPI 仍未完成。
+- artifacts/release_v19.py 已执行，正文读取 artifacts/v1.9.0-release-notes.md 并含已知输入丢失。无需重复发布本轮。
+- 下一步继续真正的功能或界面差异。完整 1:1 目标 active，其他管理器、桌面特殊项目、多标签、原版窗口像素和多 DPI 仍未完成。
 
 ## 持续目标
 
