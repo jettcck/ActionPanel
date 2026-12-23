@@ -31,12 +31,10 @@ int main(int argc, char* argv[])
     QApplication application(argc, argv);
     const auto launchTarget=ap::platform::foregroundWindow();
     application.setApplicationName("ActionPanel");
-    application.setApplicationVersion("0.80.0");
+    application.setApplicationVersion("0.81.0");
     application.setQuitOnLastWindowClosed(false);
     application.setWindowIcon(ap::appIcon());
     ap::applyTheme(application);
-    QString protocolError;
-    ap::platform::registerUriProtocol(protocolError);
     auto parserArguments = QCoreApplication::arguments();
     int consoleWaitMilliseconds = 0;
     QString consoleWaitError;
@@ -75,6 +73,8 @@ int main(int argc, char* argv[])
     QCommandLineOption background("background-instance");background.setFlags(QCommandLineOption::HiddenFromHelp);parser.addOption(background);
     parser.addPositionalArgument("command",QStringLiteral("[actionpanel:]runaction:或debugaction:动作ID或唯一名称?参数"),"[command]");
     parser.process(parserArguments);
+    QString protocolError;
+    ap::platform::registerUriProtocol(protocolError);
     ap::ExternalCommand command;QString error;
     const auto positional=parser.positionalArguments();
     const bool explicitAction=parser.isSet("run-action")||parser.isSet("debug-action");

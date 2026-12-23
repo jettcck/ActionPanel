@@ -2948,6 +2948,13 @@ private slots:
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }
+    static int textCommandColumn(QTableWidget* table, const QString& name)
+    {
+        for (int index = 0; index < table->columnCount(); ++index) {
+            if (table->horizontalHeaderItem(index)->text() == name) return index;
+        }
+        return -1;
+    }
     void settingsTextCommandShortcutValidatesAndPreservesDraft()
     {
         ap::SettingsWindow settings;
@@ -2956,8 +2963,8 @@ private slots:
         auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
         QVERIFY(add && save && table);
         add->click();
-        const int column = table->columnCount() - 2;
-        QCOMPARE(table->horizontalHeaderItem(column)->text(), QStringLiteral("发送快捷键"));
+        const int column = textCommandColumn(table, QStringLiteral("发送快捷键"));
+        QVERIFY(column >= 0);
         auto* cell = table->item(0, column);
         QSignalSpy saves(&settings, &ap::SettingsWindow::automationConfigChanged);
         cell->setText("not-a-key");
@@ -2972,6 +2979,35 @@ private slots:
         QCOMPARE(saves.size(), 1);
         const auto config = settings.pendingAutomationConfig();
         QCOMPARE(config.textCommands.first().shortcut, QStringLiteral("Ctrl+B"));
+        settings.setAutomationConfig(config);
+        QCOMPARE(settings.pendingAutomationConfig(), config);
+    }
+    void settingsTextCommandKeystrokeInputValidatesAndPreservesDraft()
+    {
+        ap::SettingsWindow settings;
+        auto* add = settings.findChild<QPushButton*>("settingsAddTextCommand");
+        auto* save = settings.findChild<QPushButton*>("settingsSaveAutomation");
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        QVERIFY(add && save && table);
+        add->click();
+        const int inputColumn = textCommandColumn(table, QStringLiteral("键入内容（按键 B）"));
+        QVERIFY(inputColumn >= 0);
+        QSignalSpy saves(&settings, &ap::SettingsWindow::automationConfigChanged);
+        table->item(0, 0)->setText(QStringLiteral("heading"));
+        table->item(0, inputColumn)->setText(QStringLiteral("^{ENTER"));
+        save->click();
+        QCOMPARE(saves.size(), 0);
+        table->item(0, inputColumn)->setText(QStringLiteral("^b{ENTER}"));
+        save->click();
+        QCOMPARE(saves.size(), 1);
+        const auto config = settings.pendingAutomationConfig();
+        QCOMPARE(config.textCommands.first().inputScript, QStringLiteral("^b{ENTER}"));
+        auto* search = settings.findChild<QLineEdit*>("settingsTextCommandSearch");
+        QVERIFY(search);
+        search->setText(QStringLiteral("{LEFT}"));
+        QVERIFY(table->isRowHidden(0));
+        search->setText(QStringLiteral("{ENTER}"));
+        QVERIFY(!table->isRowHidden(0));
         settings.setAutomationConfig(config);
         QCOMPARE(settings.pendingAutomationConfig(), config);
     }

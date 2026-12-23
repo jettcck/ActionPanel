@@ -1006,6 +1006,55 @@ private slots:
         QVERIFY(match.consumesTriggerKey);
         QCOMPARE(actions.size(), 0);
     }
+    void textCommandKeystrokeInputValidatesMatchesAndRoundTrips()
+    {
+        ap::TextCommandRule rule;
+        rule.id = QStringLiteral("keystroke-input");
+        rule.keyword = QStringLiteral("heading");
+        rule.triggerKey = QStringLiteral("Tab");
+        rule.inputScript = QStringLiteral("^b{ENTER}");
+        QVERIFY(ap::validateTextCommand(rule).isEmpty());
+        auto invalid = rule;
+        invalid.inputScript = QStringLiteral("^{ENTER}");
+        QVERIFY(ap::validateTextCommand(invalid).isEmpty());
+        invalid.inputScript = QStringLiteral("{HOME}+{END}");
+        QVERIFY(ap::validateTextCommand(invalid).isEmpty());
+        invalid.inputScript = QStringLiteral("{LEFT 0}");
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        invalid.inputScript = QStringLiteral("^{ENTER");
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        invalid = rule;
+        invalid.shortcut = QStringLiteral("Ctrl+B");
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        invalid = rule;
+        invalid.actionId = QStringLiteral("action");
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QString error;
+        const auto path = directory.filePath(QStringLiteral("keystrokes.aptext.json"));
+        QVERIFY2(ap::saveTextCommandPackage(path, {rule}, error), qPrintable(error));
+        QVector<ap::TextCommandRule> restored;
+        QVERIFY2(ap::loadTextCommandPackage(path, restored, error), qPrintable(error));
+        QCOMPARE(restored, QVector<ap::TextCommandRule>{rule});
+
+        ap::AutomationTriggerConfig config;
+        config.textCommands = restored;
+        auto badRule = ap::serializeAutomationConfig(config)["textCommands"].toArray().first().toObject();
+        badRule["inputScript"] = false;
+        QVERIFY(!ap::deserializeAutomationConfig({{"textCommands", QJsonArray{badRule}}}, config, error));
+        QCOMPARE(config.textCommands, restored);
+        ap::AutomationTriggerEngine engine;
+        engine.setConfig(config);
+        ap::TextCommandMatch match;
+        for (const auto character : rule.keyword)
+            QVERIFY(!engine.feedTypedChar(character, QStringLiteral("editor.exe"), match));
+        QVERIFY(engine.feedTypedChar(QLatin1Char('\t'), QStringLiteral("editor.exe"), match));
+        QCOMPARE(match.rule.inputScript, rule.inputScript);
+        QCOMPARE(match.eraseLength, rule.keyword.size());
+        QVERIFY(match.consumesTriggerKey);
+    }
     void textCommandImeOptionPreservesBackspaceAndSelectsEscape()
     {
         using ap::platform::TextErase;

@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "inputsequence.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -183,7 +184,7 @@ INPUT shortcutKeyInput(quint16 key, bool release)
     input.ki.wVk = key;
     if (release) input.ki.dwFlags |= KEYEVENTF_KEYUP;
     if ((key >= VK_PRIOR && key <= VK_DOWN) || key == VK_INSERT || key == VK_DELETE ||
-        key == VK_APPS || key == VK_LWIN) input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        key == VK_APPS || key == VK_LWIN || key == VK_DIVIDE || key == VK_NUMLOCK || key == VK_SNAPSHOT) input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     return input;
 }
 
@@ -211,7 +212,7 @@ TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen)
 }
 
 bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, bool imeBackspace,
-                      const QString& shortcut, QString& error)
+                      const QString& shortcut, const QString& inputScript, QString& error)
 {
     const auto canSend = [&] {
         return isExternalWindow(window) && isForeground(window) && focus && focus == focusedControl(window)
@@ -227,6 +228,8 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
     }
     QVector<QVector<quint16>> chords;
     if (!shortcut.isEmpty() && !parseKeys(shortcut, chords, error)) return false;
+    QVector<InputCommand> scriptedInput;
+    if (!inputScript.isEmpty() && !compileSendKeys(inputScript, scriptedInput, error)) return false;
     const auto erase = textCommandEraseMode(imeBackspace, imeBackspace || !eraseLength
         ? std::optional<bool>(false) : focusedImeOpen(focus));
     if (erase == TextErase::Cancel) {
@@ -252,11 +255,20 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
         if (ch == QLatin1Char('\n')) append(VK_RETURN, 0, 0);
         else append(0, ch.unicode(), KEYEVENTF_UNICODE);
     }
-    const auto shortcutOffset = static_cast<UINT>(events.size());
+    const auto keySequenceOffset = static_cast<UINT>(events.size());
     for (const auto& chord : chords) {
         for (const auto key : chord) events.append(shortcutKeyInput(key, false));
         for (auto it = chord.crbegin(); it != chord.crend(); ++it)
             events.append(shortcutKeyInput(*it, true));
+    }
+    for (const auto& command : scriptedInput) {
+        if (command.type == InputCommandType::Text) {
+            for (const auto character : command.text)
+                append(0, character.unicode(), KEYEVENTF_UNICODE);
+        } else if (command.type == InputCommandType::KeyDown || command.type == InputCommandType::KeyUp) {
+            events.append(shortcutKeyInput(static_cast<quint16>(command.value),
+                command.type == InputCommandType::KeyUp));
+        }
     }
     if (!events.isEmpty()) {
         if (!canSend()) {
@@ -266,14 +278,18 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
         const auto expected = static_cast<UINT>(events.size());
         const auto sent = SendInput(expected, events.data(), sizeof(INPUT));
         if (sent != expected) {
-            if (sent < shortcutOffset && sent % 2 != 0)
+            if (sent < keySequenceOffset && sent % 2 != 0)
                 SendInput(1, events.data() + sent, sizeof(INPUT));
-            if (sent > shortcutOffset) {
+            if (sent > keySequenceOffset) {
                 QVector<INPUT> held;
-                for (UINT i = shortcutOffset; i < sent; ++i) {
+                for (UINT i = keySequenceOffset; i < sent; ++i) {
                     auto input = events.at(i);
-                    if (input.ki.dwFlags & KEYEVENTF_KEYUP) held.removeLast();
-                    else {
+                    if (input.ki.dwFlags & KEYEVENTF_KEYUP) {
+                        const auto key = input.ki.wVk;
+                        for (qsizetype j = held.size(); j > 0; --j) {
+                            if (held.at(j - 1).ki.wVk == key) { held.removeAt(j - 1); break; }
+                        }
+                    } else {
                         input.ki.dwFlags |= KEYEVENTF_KEYUP;
                         held.append(input);
                     }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 0.80.0 LANGUAGES CXX)
+project(ActionPanel VERSION 0.81.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -88,6 +88,9 @@ if(BUILD_TESTING)
     qt_add_executable(ActionPanelTests tests/core_tests.cpp)
     target_link_libraries(ActionPanelTests PRIVATE actionpanel_core Qt6::Test)
     add_test(NAME core COMMAND ActionPanelTests)
+    # Interactive smoke test, deliberately excluded from unattended CTest runs.
+    add_executable(TextCommandWindowsTest EXCLUDE_FROM_ALL tests/textcommand_windows.cpp)
+    target_link_libraries(TextCommandWindowsTest PRIVATE actionpanel_core)
     qt_add_executable(ActionPanelCircleTests tests/circle_tests.cpp)
     target_link_libraries(ActionPanelCircleTests PRIVATE actionpanel_core Qt6::Test)
     add_test(NAME circle COMMAND ActionPanelCircleTests)

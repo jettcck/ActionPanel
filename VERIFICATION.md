@@ -1,3 +1,16 @@
+# v0.81.0 文本指令键入内容（模拟按键 B）与发行包验证（2026-12-23）
+
+- 在文本指令的“键入内容（按键 B）”中可填写 `^b{ENTER}` 或 `{HOME}+{END}`。支持搜索、编辑、校验和本地规则包往返，不能与其他操作混填。
+- Windows x64 Release 构建及完整 CTest **7/7 通过**。另有 3 个 Windows 核心专项与 3 个设置页专项通过。版本查询不会再把 actionpanel 协议改到测试目录。
+- 交互测试通过。运行 `cmake --build build --config Release --target TextCommandWindowsTest` 后启动 `build\Release\TextCommandWindowsTest.exe`，若窗口未自动获得焦点，激活测试窗口。实测独立进程的 Win32 EDIT 接收按键 B、Unicode、光标移动、快捷键与退格替换，切换输入框后拒绝过期请求。
+- 测试由匹配引擎提供缩写和触发键。物理键盘、真实输入法候选及原版同 DPI 对照仍待验证。
+- 解压包共 37 项。清除 Qt 环境变量并仅保留系统 PATH，解压后的 `ActionPanel.exe --version` 输出 `ActionPanel 0.81.0`，文件版本、ZIP 与 EXE 的 SHA-256 均吻合。部署时仍有 Qt 翻译路径警告。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `ActionPanel-0.81.0-win-x64.zip` | `e5cf86166fe73a5e6663832d2227f3a57328fb644ac63f952244c60bdd50f646` |
+| `ActionPanel.exe` | `ab37e3333eafd8369b55037843d6d717d86cebd72a225752d544bf8b3ce1fcdf` |
+
 # v0.80.0 文本指令快捷键与发行包验证（2026-12-23）
 
 - 文本指令规则可配置向当前焦点发送快捷键，支持 `Ctrl+B`、`F5` 和最多连续四组按键。命中后清除缩写，再发送按键序列。快捷键与替换文本、动作 ID 互斥，失败时尝试释放已按下的按键。

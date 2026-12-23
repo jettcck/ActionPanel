@@ -1,4 +1,5 @@
 #include "automationtriggers.h"
+#include "inputsequence.h"
 #include "circlemodel.h"
 #include "platform.h"
 
@@ -133,12 +134,20 @@ QString normalizeTextCommandTriggerKey(const QString& key)
 QString validateTextCommand(const TextCommandRule& rule)
 {
     if (rule.keyword.isEmpty()) return QStringLiteral("请填写缩写或正则表达式。");
+    if ((!rule.shortcut.isEmpty() || !rule.inputScript.isEmpty()) &&
+        (!rule.actionId.isEmpty() || !rule.replacementText.isEmpty() ||
+         (!rule.shortcut.isEmpty() && !rule.inputScript.isEmpty())))
+        return QStringLiteral("发送快捷键、键入内容、替换文本和运行动作须分别配置。");
     if (!rule.shortcut.isEmpty()) {
-        if (!rule.actionId.isEmpty() || !rule.replacementText.isEmpty())
-            return QStringLiteral("发送快捷键、替换文本和运行动作须分别配置。");
         QVector<QVector<quint16>> chords;
         QString error;
         if (!platform::parseKeys(rule.shortcut, chords, error)) return error;
+    }
+    if (!rule.inputScript.isEmpty()) {
+        QVector<InputCommand> commands;
+        QString error;
+        if (!compileSendKeys(rule.inputScript, commands, error)) return error;
+        if (commands.isEmpty()) return QStringLiteral("键入内容须包含有效的按键或文本。");
     }
     if (!rule.triggerKey.isEmpty() && rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive)
         && normalizeTextCommandTriggerKey(rule.triggerKey).isEmpty())
@@ -164,7 +173,7 @@ QJsonObject serializeAutomationConfig(const AutomationTriggerConfig& config)
             {"regularExpression", r.regularExpression},
             {"passFirstCaptureAsParameter", r.passFirstCaptureAsParameter},
             {"description", r.description}, {"group", r.group}, {"imeBackspace", r.imeBackspace},
-            {"shortcut", r.shortcut}});
+            {"shortcut", r.shortcut}, {"inputScript", r.inputScript}});
     }
     for (const auto& r : config.extendedHotkeys) {
         ehArr.append(QJsonObject{
@@ -217,7 +226,12 @@ bool deserializeAutomationConfig(const QJsonObject& obj, AutomationTriggerConfig
             return false;
         }
         r.shortcut = o.value("shortcut").toString();
-        if (!r.shortcut.isEmpty()) {
+        if (o.contains("inputScript") && !o.value("inputScript").isString()) {
+            error = QStringLiteral("文本指令键入内容须为字符串。");
+            return false;
+        }
+        r.inputScript = o.value("inputScript").toString();
+        if (!r.shortcut.isEmpty() || !r.inputScript.isEmpty()) {
             error = validateTextCommand(r);
             if (!error.isEmpty()) return false;
         }
@@ -313,7 +327,7 @@ bool loadTextCommandPackage(const QString& path, QVector<TextCommandRule>& rules
         if (!entry.isObject()) { error = QStringLiteral("文本指令必须是 JSON 对象。"); return false; }
         const auto fields = entry.toObject();
         for (const auto* key : {"id", "keyword", "actionId", "replacementText", "parameters", "processFilter",
-                "triggerKey", "description", "group", "shortcut"}) {
+                "triggerKey", "description", "group", "shortcut", "inputScript"}) {
             if (fields.contains(key) && !fields.value(key).isString()) {
                 error = QStringLiteral("文本指令字段 %1 须为字符串。").arg(QString::fromLatin1(key));
                 return false;
@@ -568,7 +582,8 @@ bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigge
         for (qsizetype i = 0; i < config_.textCommands.size(); ++i) {
             const auto& rule = config_.textCommands.at(i);
             if (!rule.enabled || rule.keyword.isEmpty()
-                || (rule.actionId.isEmpty() && rule.replacementText.isEmpty() && rule.shortcut.isEmpty())) continue;
+                || (rule.actionId.isEmpty() && rule.replacementText.isEmpty()
+                    && rule.shortcut.isEmpty() && rule.inputScript.isEmpty())) continue;
             const QString key = rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
                 ? config_.textCommandDefaultKey : rule.triggerKey;
             if (delimited ? key.compare(trigger, Qt::CaseInsensitive) != 0 : !key.isEmpty()) continue;

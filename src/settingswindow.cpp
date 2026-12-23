@@ -42,7 +42,7 @@ namespace ap {
 namespace {
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
-                         CaseSensitive, Regex, FirstCapture, Description, Group, Shortcut, ImeBackspace,
+                         CaseSensitive, Regex, FirstCapture, Description, Group, Shortcut, InputScript, ImeBackspace,
                          TextCommandColumnCount };
 
 constexpr auto captureKeyItem = "__capture_key__";
@@ -290,7 +290,8 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     textCommandsTable_->setHorizontalHeaderLabels({QStringLiteral("缩写 / 正则"),QStringLiteral("动作 ID"),
         QStringLiteral("替换文本"),QStringLiteral("生效进程"),QStringLiteral("启用"),QStringLiteral("触发键"),
         QStringLiteral("动作参数"),QStringLiteral("区分大小写"),QStringLiteral("正则"),QStringLiteral("传入第 1 组"),
-        QStringLiteral("说明"),QStringLiteral("分组"),QStringLiteral("发送快捷键"),QStringLiteral("输入法开启时退格")});
+        QStringLiteral("说明"),QStringLiteral("分组"),QStringLiteral("发送快捷键"),
+        QStringLiteral("键入内容（按键 B）"),QStringLiteral("输入法开启时退格")});
     textCommandsTable_->horizontalHeader()->setStretchLastSection(true);textCommandsTable_->setMinimumHeight(110);
     auto* textHeader = textCommandsTable_->horizontalHeader();
     textHeader->moveSection(textHeader->visualIndex(Description), 1);
@@ -895,6 +896,7 @@ void SettingsWindow::populateTextCommandRow(int row, const TextCommandRule& rule
     put(Description, rule.description);
     put(Group, rule.group);
     put(Shortcut, rule.shortcut);
+    put(InputScript, rule.inputScript);
     check(Enabled, rule.enabled);
     check(CaseSensitive, rule.caseSensitive);
     check(Regex, rule.regularExpression);
@@ -932,6 +934,7 @@ TextCommandRule SettingsWindow::textCommandAt(int row) const
     rule.passFirstCaptureAsParameter = checked(FirstCapture);
     rule.imeBackspace = checked(ImeBackspace);
     rule.shortcut = item(Shortcut)->text().trimmed();
+    rule.inputScript = item(InputScript)->text();
     rule.triggerKey = qobject_cast<QComboBox*>(textCommandsTable_->cellWidget(row, TriggerKey))->currentData().toString();
     return rule;
 }
@@ -943,7 +946,7 @@ void SettingsWindow::editTextCommand(int row)
     QDialog dialog(this);
     dialog.setObjectName("settingsEditTextCommand");
     dialog.setWindowTitle(QStringLiteral("编辑文本指令"));
-    dialog.resize(520, 465);
+    dialog.resize(560, 530);
     auto* form = new QFormLayout(&dialog);
     const auto line = [&](const QString& label, const QString& value, const char* name) {
         auto* field = new QLineEdit(value);
@@ -984,6 +987,11 @@ void SettingsWindow::editTextCommand(int row)
     form->addRow(QStringLiteral("替换文本"), replacement);
     auto* shortcut = line(QStringLiteral("发送快捷键"), rule.shortcut, "textCommandEditShortcut");
     shortcut->setPlaceholderText(QStringLiteral("例如 Ctrl+B"));
+    auto* inputScript = new QPlainTextEdit(rule.inputScript);
+    inputScript->setObjectName("textCommandEditInputScript");
+    inputScript->setPlaceholderText(QStringLiteral("例如：^b，或 {HOME}+{END}"));
+    inputScript->setMaximumHeight(74);
+    form->addRow(QStringLiteral("键入内容（模拟按键 B）"), inputScript);
     auto* status = new QLabel;
     status->setObjectName("textCommandEditStatus");
     status->setWordWrap(true);
@@ -1006,6 +1014,7 @@ void SettingsWindow::editTextCommand(int row)
         rule.parameters = params->text();
         rule.replacementText = replacement->toPlainText();
         rule.shortcut = shortcut->text().trimmed();
+        rule.inputScript = inputScript->toPlainText();
         const auto error = validateTextCommand(rule);
         if (!error.isEmpty()) { status->setText(error); return; }
         dialog.accept();
@@ -1079,7 +1088,7 @@ void SettingsWindow::filterTextCommands()
             return item ? item->text() : QString();
         };
         bool matches = query.isEmpty();
-        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters, Shortcut}) {
+        for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters, Shortcut, InputScript}) {
             if (matches) break;
             matches = field(column).contains(query, Qt::CaseInsensitive);
         }

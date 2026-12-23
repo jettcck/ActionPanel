@@ -1472,7 +1472,8 @@ bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr tar
         if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return;
         QString error;
         if (!platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText,
-                                        match.rule.imeBackspace, match.rule.shortcut, error)) {
+                                        match.rule.imeBackspace, match.rule.shortcut,
+                                        match.rule.inputScript, error)) {
             status(error);
             return;
         }
