@@ -943,3 +943,18 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - `windeployqt` 仍输出中文 SDK 路径翻译警告，Qt 部署、版本查询和测试均通过。完整 1:1 对齐目标仍在推进。
 
 
+
+## v1.0.0 remote release verification
+
+- Release URL: https://github.com/jettcck/ActionPanel/releases/tag/v1.0.0
+- Downloaded ZIP SHA-256: fedd9dd3b07d0614aee6e82daa02e1b2ea2692e184135b8c3da08a9b4e134057
+- Expected ZIP SHA-256: fedd9dd3b07d0614aee6e82daa02e1b2ea2692e184135b8c3da08a9b4e134057
+- Assets verified: ActionPanel-1.0.0-win-x64.zip and SHA256SUMS.txt
+
+## v1.1.0 local verification
+
+- Release build passed with cmake --build build --config Release -j 4.
+- CTest: 7/7 passed.
+- Package: dist/ActionPanel-1.1.0-win-x64.zip.
+- ZIP SHA-256: 3c168ebe7704ff33b86b4951a94842efd1e7e0898ca7c52d60a0c1843e195f50.
+- EXE SHA-256: 464ba0281c75b8bf718833f38ca41b74576288eaffa72520cb76d66e4b8f2e94.

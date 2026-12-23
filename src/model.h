@@ -14,7 +14,7 @@
 namespace ap {
 
 enum class StepType { OpenProgram, OpenFolder, OpenUrl, CopyText, PasteText, Wait, OpenFile, SendKeys, RunScript, LoadPage,
-    Assign, If, Repeat, Each, Break, Continue, Return, Group, Comment, CallSubprogram, GetClipboard, GetClipboardText, GetClipboardImage, GetClipboardFiles,
+    Assign, If, Repeat, Each, Break, Continue, Return, Group, Comment, CallSubprogram, GetClipboard, GetClipboardText, GetClipboardImage, GetClipboardFiles, GetSelectedFiles,
     SplitText, JoinList, ReplaceText, ProcessText, ListOperation, DictionaryOperation, ReadTextFile, WriteTextFile, GetDateTime, StateStorage,
     ScreenCapture, RecordInput, PlayInput, CheckPathExists, CheckProcessExists, GetActiveProcessInfo, GetExplorerPath, GetWindowTitle,
     WriteClipboard, FileToClipboard, ReadFile, GetImageInfo, WriteImageFile, ImageBase64, ImageProcess,

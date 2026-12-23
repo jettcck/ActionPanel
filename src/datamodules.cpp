@@ -586,7 +586,7 @@ bool isDataModule(StepType type)
     case StepType::RecordInput: case StepType::PlayInput: case StepType::CheckPathExists:
     case StepType::CheckProcessExists: case StepType::GetActiveProcessInfo: case StepType::GetExplorerPath:
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
-    case StepType::GetClipboardFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
+    case StepType::GetClipboardFiles: case StepType::GetSelectedFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
     case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:
     case StepType::ZipArchive: case StepType::SelectFileInExplorer:return true;
     default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
@@ -695,7 +695,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("speed",QStringLiteral("重放速度"),Kind::Text,"2",true),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
-    if(type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles)return {
+    if(type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles||type==StepType::GetSelectedFiles)return {
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),
         field("elapsedMs",QStringLiteral("耗时（毫秒）"),Kind::Output),
@@ -842,7 +842,7 @@ QString validateDataModule(const Step& step)
         const auto path=step.parameters.value("path").trimmed();
         if(path.isEmpty()||!QFileInfo::exists(path))return QStringLiteral("文件或文件夹不存在：%1").arg(path);
     }
-    if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles){
+    if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles||step.type==StepType::GetSelectedFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
             return QStringLiteral("失败后停止选项需要 true 或 false。");
     }
@@ -1112,7 +1112,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         if(!process.startDetached()){if(!op.output("isSuccess",false))return false;return op.fail(process.errorString());}
         return op.output("isSuccess",true);
     }
-    if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles){
+    if(kind==StepType::GetClipboardText||kind==StepType::GetClipboardImage||kind==StepType::GetClipboardFiles||kind==StepType::GetSelectedFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
         QElapsedTimer timer;timer.start();
         const auto* mime=QApplication::clipboard()->mimeData();
@@ -1130,6 +1130,8 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 const auto path=url.isLocalFile()?url.toLocalFile():url.toString();
                 if(!path.isEmpty())paths.append(path);
             }
+            if(kind==StepType::GetSelectedFiles && paths.isEmpty())
+                error=QStringLiteral("当前剪贴板没有文件列表。请先在资源管理器复制选中的文件(夹)。");
             success=!paths.isEmpty();output=paths;
         }
         const auto elapsed=timer.elapsed();const bool stop=op.flag("stopIfFail");if(!op.ok)return false;

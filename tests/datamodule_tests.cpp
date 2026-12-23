@@ -405,6 +405,9 @@ private slots:
         auto files=module(ap::StepType::GetClipboardFiles,{{"output","files"},{"isSuccess","success"},{"elapsedMs","elapsed"},{"stopIfFail","true"}});
         QVERIFY2(ap::executeDataModule(files,context,error),qPrintable(error));
         const auto paths=context.values().value("files").toList();QCOMPARE(paths.size(),2);QCOMPARE(paths[0].toString(),first);QCOMPARE(paths[1].toString(),second);
+        auto selected=module(ap::StepType::GetSelectedFiles,{{"output","files"},{"isSuccess","success"},{"elapsedMs","elapsed"},{"stopIfFail","true"}});
+        QVERIFY2(ap::executeDataModule(selected,context,error),qPrintable(error));
+        QCOMPARE(context.values().value("files").toList().size(),2);
 
         QApplication::clipboard()->clear();files.parameters["stopIfFail"]="false";
         QVERIFY2(ap::executeDataModule(files,context,error),qPrintable(error));

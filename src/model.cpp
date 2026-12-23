@@ -158,7 +158,7 @@ const QVector<StepType>& stepTypes()
         StepType::OpenFile, StepType::SendKeys, StepType::RunScript, StepType::LoadPage,
         StepType::Assign, StepType::If, StepType::Repeat, StepType::Each, StepType::Break, StepType::Continue,
         StepType::Return, StepType::Group, StepType::Comment, StepType::CallSubprogram, StepType::GetClipboard,
-        StepType::GetClipboardText, StepType::GetClipboardImage, StepType::GetClipboardFiles,
+        StepType::GetClipboardText, StepType::GetClipboardImage, StepType::GetClipboardFiles, StepType::GetSelectedFiles,
         StepType::SplitText, StepType::JoinList, StepType::ReplaceText, StepType::ProcessText, StepType::ListOperation,
         StepType::DictionaryOperation, StepType::ReadTextFile, StepType::WriteTextFile,StepType::GetDateTime,StepType::StateStorage,
         StepType::ScreenCapture, StepType::RecordInput, StepType::PlayInput, StepType::CheckPathExists,
@@ -253,6 +253,7 @@ QString stepTypeKey(StepType type)
     case StepType::GetClipboardText: return QStringLiteral("getClipboardText");
     case StepType::GetClipboardImage: return QStringLiteral("getClipboardImage");
     case StepType::GetClipboardFiles: return QStringLiteral("getClipboardFiles");
+    case StepType::GetSelectedFiles: return QStringLiteral("getSelectedFiles");
     }
     return {};
 }
@@ -343,6 +344,7 @@ QString stepTypeLabel(StepType type)
     case StepType::GetClipboardText: return QStringLiteral("获取剪贴板文本");
     case StepType::GetClipboardImage: return QStringLiteral("获取剪贴板图片");
     case StepType::GetClipboardFiles: return QStringLiteral("获取剪贴板文件列表");
+    case StepType::GetSelectedFiles: return QStringLiteral("获取选中的文件(夹)");
     }
     return {};
 }
@@ -369,7 +371,7 @@ QString stepTypeCategory(StepType type)
     if(isDataModule(type))return QStringLiteral("文本与剪贴板");
     if(isContainer(type)||type==StepType::Break||type==StepType::Continue||type==StepType::Return||type==StepType::CallSubprogram)return QStringLiteral("程序流控制");
     if(type==StepType::Assign)return QStringLiteral("计算与变量");
-    if(type==StepType::CopyText||type==StepType::PasteText||type==StepType::GetClipboard||type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles||type==StepType::WriteClipboard)
+    if(type==StepType::CopyText||type==StepType::PasteText||type==StepType::GetClipboard||type==StepType::GetClipboardText||type==StepType::GetClipboardImage||type==StepType::GetClipboardFiles||type==StepType::GetSelectedFiles||type==StepType::WriteClipboard)
         return QStringLiteral("文本与剪贴板");
     return QStringLiteral("常用模块");
 }
