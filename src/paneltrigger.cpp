@@ -85,6 +85,46 @@ QChar translateVirtualKeyToChar(DWORD vk, DWORD scanCode, DWORD targetThread)
     return {};
 }
 }
+QString PanelTrigger::leftButtonAssistCommand(DWORD virtualKey)
+{
+    switch (virtualKey) {
+    case 'C': return QStringLiteral("Ctrl+C");
+    case 'X': return QStringLiteral("Ctrl+X");
+    case 'V': return QStringLiteral("Ctrl+V");
+    case 'A': return QStringLiteral("Ctrl+A");
+    case 'S': return QStringLiteral("Search");
+    case 'D': return QStringLiteral("Delete");
+    case 'R': return QStringLiteral("Run");
+    case 'B': return QStringLiteral("Ctrl+B");
+    case 'Z': return QStringLiteral("Ctrl+Z");
+    case 'I': return QStringLiteral("Ctrl+I");
+    case 'U': return QStringLiteral("Ctrl+U");
+    case VK_CAPITAL: return QStringLiteral("Enter");
+    default: return {};
+    }
+}
+
+QString PanelTrigger::leftButtonAssistMouseCommand(UINT message, DWORD mouseData)
+{
+    if (message == WM_XBUTTONDOWN && (HIWORD(mouseData) == XBUTTON1 || HIWORD(mouseData) == XBUTTON2))
+        return QStringLiteral("Ctrl+V");
+    return {};
+}
+
+void PanelTrigger::queueLeftButtonAssist(const QString& command)
+{
+    leftButtonCommandTriggered_ = true;
+    trackedKeyVk_ = 0;
+    trackedKeyClean_ = false;
+    const auto target = leftButtonTarget_;
+    const auto sequence = leftButtonSequence_;
+    QMetaObject::invokeMethod(this, [this, command, target, sequence] {
+        if (paused_ || !selectionAssistEnabled_ || sequence != leftButtonSequence_
+            || !platform::isExternalWindow(target) || !platform::isForeground(target)) return;
+        emit leftButtonAssistTriggered(command, target);
+    }, Qt::QueuedConnection);
+}
+
 PanelTrigger* PanelTrigger::instance_ = nullptr;
 PanelTrigger::PanelTrigger(QObject* parent):QObject(parent)
 {
@@ -142,7 +182,7 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     const auto quickButton=normalizeQuickCaptureTrigger(settings.quickCaptureTrigger);
     const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
     const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_||bool(textCommandHandler_);
-    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_||bool(textCommandHandler_);
+    const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_||bool(textCommandHandler_)||selectionAssistEnabled_;
     if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
     if(needsKeyboard && !keyboard_)keyboard_=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
     if(!needsMouse && mouse_){UnhookWindowsHookEx(mouse_);mouse_=nullptr;}
@@ -173,6 +213,12 @@ void PanelTrigger::setSelectionAssistEnabled(bool enabled)
 {
     if (selectionAssistEnabled_ == enabled) return;
     selectionAssistEnabled_ = enabled;
+    if (!enabled) {
+        leftDragTracking_ = false;
+        leftButtonTarget_ = 0;
+        leftButtonCommandTriggered_ = false;
+        ++leftButtonSequence_;
+    }
     refreshHookInstallation();
 }
 void PanelTrigger::setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled)
@@ -221,6 +267,12 @@ void PanelTrigger::queueCircleEvent(std::function<void()> event)
 void PanelTrigger::setPaused(bool paused)
 {
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
+    if (paused) {
+        leftDragTracking_ = false;
+        leftButtonTarget_ = 0;
+        leftButtonCommandTriggered_ = false;
+        ++leftButtonSequence_;
+    }
     if (textCommandHandler_) textCommandHandler_({}, {}, 0, 0);
     if(paused)cancelCircle(circleSequence_);
 }
@@ -257,6 +309,16 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
             self->quickCaptureCaptured_=true;self->quickCaptureButton_=quickButton;
             self->quickCaptureTarget_=platform::foregroundWindow();
             return 1;
+        }
+        if (!self->paused_ && self->selectionAssistEnabled_ && self->leftDragTracking_
+            && platform::modifiersReleased()) {
+            const auto command = leftButtonAssistMouseCommand(message, data->mouseData);
+            const auto target = self->leftButtonTarget_;
+            if (!command.isEmpty() && platform::isExternalWindow(target) && platform::isForeground(target)) {
+                self->queueLeftButtonAssist(command);
+                self->consumedMouseUps_.insert(mouseMessageKey(WM_XBUTTONUP, data->mouseData));
+                return 1;
+            }
         }
         const auto button=self->circleSettings_.mouseButton;
         const auto gestureButton=self->gestureSettings_.mouseButton;
@@ -468,19 +530,26 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         if(!self->paused_ && self->selectionAssistEnabled_) {
             if (message == WM_LBUTTONDOWN) {
                 self->leftDragTracking_ = true;
+                const auto window = GetAncestor(WindowFromPoint(data->pt), GA_ROOT);
+                self->leftButtonTarget_ = reinterpret_cast<quintptr>(window);
+                self->leftButtonCommandTriggered_ = false;
+                ++self->leftButtonSequence_;
                 self->leftDownPt_ = data->pt;
                 self->leftDownMs_ = GetTickCount64();
             } else if (message == WM_LBUTTONUP && self->leftDragTracking_) {
                 self->leftDragTracking_ = false;
+                const auto target = self->leftButtonTarget_;
+                self->leftButtonTarget_ = 0;
+                const bool commandTriggered = self->leftButtonCommandTriggered_;
+                self->leftButtonCommandTriggered_ = false;
                 const ULONGLONG now = GetTickCount64();
                 const double dragDist = std::hypot(data->pt.x - self->leftDownPt_.x, data->pt.y - self->leftDownPt_.y);
                 const bool isDoubleClick = (now - self->lastLeftUpMs_ <= 420)
                     && std::hypot(data->pt.x - self->lastLeftUpPt_.x, data->pt.y - self->lastLeftUpPt_.y) <= 8.0;
                 self->lastLeftUpMs_ = now;
                 self->lastLeftUpPt_ = data->pt;
-                if (dragDist >= 18.0 || isDoubleClick) {
-                    const auto target = platform::foregroundWindow();
-                    if (platform::isExternalWindow(target)) {
+                if (!commandTriggered && (dragDist >= 18.0 || isDoubleClick)) {
+                    if (platform::isExternalWindow(target) && platform::isForeground(target)) {
                         const QPoint pos = QCursor::pos();
                         QMetaObject::invokeMethod(self, [self, pos, target] {
                             emit self->selectionGestureFinished(pos, target);
@@ -519,6 +588,17 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
             if(!modifier&&down){
                 QStringList parts;if(GetAsyncKeyState(VK_CONTROL)&0x8000)parts<<"Ctrl";if(GetAsyncKeyState(VK_MENU)&0x8000)parts<<"Alt";if(GetAsyncKeyState(VK_SHIFT)&0x8000)parts<<"Shift";if((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)parts<<"Win";if(!name.isEmpty())parts<<name;
                 const auto input=data->vkCode==VK_ESCAPE?QString("ESCAPE"):parts.join('+');self->consumedKeys_.insert(data->vkCode);self->queueCircleEvent([self,input]{emit self->gestureInput(input);});return 1;
+            }
+        }
+        if (down && !self->paused_ && self->selectionAssistEnabled_ && self->leftDragTracking_
+            && !((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT)
+                | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000)) {
+            const auto command = leftButtonAssistCommand(data->vkCode);
+            const auto target = self->leftButtonTarget_;
+            if (!command.isEmpty() && platform::isExternalWindow(target) && platform::isForeground(target)) {
+                self->queueLeftButtonAssist(command);
+                self->consumedKeys_.insert(data->vkCode);
+                return 1;
             }
         }
         if (down && !self->paused_ && self->textCommandHandler_) {

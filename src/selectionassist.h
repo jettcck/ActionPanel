@@ -23,6 +23,7 @@ enum class SelectionContentKind {
 
 SelectionContentKind classifySelectionContent(const QString& text);
 SelectionContentKind classifySelectionContent(const platform::SelectionCaptureResult& content);
+QString selectionContentText(const platform::SelectionCaptureResult& content);
 QString selectionContentKindKey(SelectionContentKind kind);
 QStringList selectionAssistActionIds(SelectionContentKind kind);
 

@@ -68,6 +68,18 @@ private slots:
         image.image = QImage(4, 3, QImage::Format_ARGB32);
         QCOMPARE(ap::classifySelectionContent(image), ap::SelectionContentKind::Image);
         QCOMPARE(ap::selectionContentKindKey(ap::SelectionContentKind::Image), QStringLiteral("image"));
+        image.urls = files.urls;
+        QCOMPARE(ap::classifySelectionContent(image), ap::SelectionContentKind::FileList);
+        ap::platform::SelectionCaptureResult link;
+        link.urls = {QUrl(QStringLiteral("https://example.com/a?q=1"))};
+        QCOMPARE(ap::classifySelectionContent(link), ap::SelectionContentKind::Url);
+        rich.text.clear();
+        QCOMPARE(ap::classifySelectionContent(rich), ap::SelectionContentKind::RichText);
+        QCOMPARE(ap::selectionContentText(rich), QStringLiteral("formatted text"));
+        QCOMPARE(ap::selectionContentText(link), QStringLiteral("https://example.com/a?q=1"));
+        QCOMPARE(ap::selectionContentText(files), QStringLiteral("C:/Work/a.txt\nC:/Work/b.txt"));
+        image.urls.clear();
+        QCOMPARE(ap::selectionContentText(image), QString());
     }
 
     void quickCaptureSettingsRoundTripAndValidation()

@@ -11,8 +11,10 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QTextDocumentFragment>
 #include <QUrl>
 #include <QUrlQuery>
+#include <algorithm>
 
 namespace ap {
 namespace {
@@ -57,17 +59,30 @@ SelectionContentKind classifySelectionContent(const QString& text)
 
 SelectionContentKind classifySelectionContent(const platform::SelectionCaptureResult& content)
 {
-    if (!content.image.isNull()) return SelectionContentKind::Image;
     if (!content.urls.isEmpty()) {
-        bool allFiles = true;
-        for (const auto& url : content.urls) {
-            if (!url.isLocalFile()) { allFiles = false; break; }
-        }
+        const bool allFiles = std::all_of(content.urls.cbegin(), content.urls.cend(),
+            [](const QUrl& url) { return url.isLocalFile(); });
         if (allFiles) return content.urls.size() > 1 ? SelectionContentKind::FileList : SelectionContentKind::FilePath;
+        if (content.urls.size() == 1 && isHttpUrl(content.urls.first().toString()))
+            return SelectionContentKind::Url;
     }
-    if (!content.html.trimmed().isEmpty() && content.html.trimmed() != content.text.trimmed())
-        return SelectionContentKind::RichText;
+    if (!content.image.isNull()) return SelectionContentKind::Image;
+    if (!content.html.trimmed().isEmpty()) return SelectionContentKind::RichText;
     return classifySelectionContent(content.text);
+}
+
+QString selectionContentText(const platform::SelectionCaptureResult& content)
+{
+    auto text = content.text.trimmed();
+    if (text.isEmpty() && !content.html.isEmpty())
+        text = QTextDocumentFragment::fromHtml(content.html).toPlainText().trimmed();
+    if (text.isEmpty() && !content.urls.isEmpty()) {
+        QStringList values;
+        for (const auto& url : content.urls)
+            values << (url.isLocalFile() ? url.toLocalFile() : url.toString());
+        text = values.join(QLatin1Char('\n'));
+    }
+    return text;
 }
 
 QString selectionContentKindKey(SelectionContentKind kind)
@@ -146,7 +161,7 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
     addBtn(QStringLiteral("selCopy"), QStringLiteral("📋 复制"), [this](const QString& t) {
         auto* mime = new QMimeData;
         if (!content_.text.isEmpty()) mime->setText(content_.text);
-        if (!content_.html.isEmpty()) mime->setHtml(content_.html);
+        else if (!content_.html.isEmpty()) mime->setText(t);
         if (!content_.image.isNull()) mime->setImageData(content_.image);
         if (!content_.urls.isEmpty()) mime->setUrls(content_.urls);
         QApplication::clipboard()->setMimeData(mime);
@@ -154,7 +169,7 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
     });
     addBtn(QStringLiteral("selCopyRich"), QStringLiteral("保留格式"), [this](const QString& t) {
         auto* mime = new QMimeData;
-        if (!content_.text.isEmpty()) mime->setText(content_.text);
+        mime->setText(content_.text.isEmpty() ? t : content_.text);
         if (!content_.html.isEmpty()) mime->setHtml(content_.html);
         if (!content_.image.isNull()) mime->setImageData(content_.image);
         if (!content_.urls.isEmpty()) mime->setUrls(content_.urls);
@@ -180,10 +195,15 @@ SelectionAssistPopup::SelectionAssistPopup(QWidget* parent)
         emit translateRequested(t);
     });
     addBtn(QStringLiteral("selOpen"), QStringLiteral("⚡ 打开"), [this](const QString& t) {
-        emit openTargetRequested(t);
+        if (content_.urls.size() == 1) {
+            const auto& url = content_.urls.first();
+            emit openTargetRequested(url.isLocalFile() ? url.toLocalFile() : url.toString());
+        } else {
+            emit openTargetRequested(t);
+        }
     });
     addBtn(QStringLiteral("selReveal"), QStringLiteral("📁 定位"), [this](const QString& t) {
-        emit revealRequested(t);
+        emit revealRequested(content_.urls.size() == 1 ? content_.urls.first().toLocalFile() : t);
     });
     addBtn(QStringLiteral("selOpenFiles"), QStringLiteral("打开文件"), [this](const QString&) {
         QStringList paths;
@@ -224,14 +244,9 @@ void SelectionAssistPopup::showForSelection(const QString& text, const QPoint& g
 void SelectionAssistPopup::showForSelection(const platform::SelectionCaptureResult& content, const QPoint& globalPos)
 {
     content_ = content;
-    text_ = content_.text.trimmed();
-    if (text_.isEmpty() && !content_.urls.isEmpty()) {
-        QStringList values;
-        for (const auto& url : content_.urls) values << (url.isLocalFile() ? url.toLocalFile() : url.toString());
-        text_ = values.join(QLatin1Char('\n'));
-    }
+    text_ = selectionContentText(content_);
     if (text_.isEmpty() && !content_.image.isNull()) text_ = QStringLiteral("图片");
-    if (text_.isEmpty()) {
+    if (text_.isEmpty() && content_.html.isEmpty() && content_.image.isNull() && content_.urls.isEmpty()) {
         hide();
         return;
     }
@@ -239,6 +254,10 @@ void SelectionAssistPopup::showForSelection(const platform::SelectionCaptureResu
     const auto visible = selectionAssistActionIds(kind_);
     for (auto it = buttons_.cbegin(); it != buttons_.cend(); ++it)
         it.value()->setVisible(visible.contains(it.key()));
+    buttons_.value(QStringLiteral("selCopy"))->setText(kind_ == SelectionContentKind::RichText
+        ? QStringLiteral("复制纯文本") : QStringLiteral("📋 复制"));
+    buttons_.value(QStringLiteral("selSearch"))->setEnabled(!text_.isEmpty());
+    buttons_.value(QStringLiteral("selTranslate"))->setEnabled(!text_.isEmpty());
     setProperty("selectionKind", selectionContentKindKey(kind_));
     adjustSize();
     QPoint pos = globalPos + QPoint(12, -height() - 10);

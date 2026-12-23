@@ -562,7 +562,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 
     // Page 12: Enhanced Triggers, Sync, Remote Dashboard, Privacy & Vault
     auto* ecoPage=page();
-    selectionAssistEnabled_=new QCheckBox(QStringLiteral("启用划词快捷菜单（鼠标拖拽或双击选中文本后自动浮现复制/搜索/翻译菜单）"));
+    selectionAssistEnabled_=new QCheckBox(QStringLiteral("启用划词菜单和左键快捷操作（拖选后按 C/X/V/A/S/D/R/B/Z/I/U、CapsLock 或 X1/X2）"));
     selectionAssistEnabled_->setObjectName("settingsSelectionAssist");ecoPage->addRow(selectionAssistEnabled_);
     sideButtonTrigger_=new QCheckBox(QStringLiteral("启用鼠标侧键（X1 / X2）快速唤出动作面板"));
     sideButtonTrigger_->setObjectName("settingsSideButtonTrigger");ecoPage->addRow(sideButtonTrigger_);

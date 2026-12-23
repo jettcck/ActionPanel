@@ -163,6 +163,16 @@ class UiTests : public QObject {
         return invoked&&!timedOut;
     }
 private slots:
+    void selectionAssistSettingDescribesMenuAndLeftButtonShortcuts()
+    {
+        ap::SettingsWindow settings;
+        const auto* enabled = settings.findChild<QCheckBox*>(QStringLiteral("settingsSelectionAssist"));
+        QVERIFY(enabled);
+        QVERIFY(enabled->text().contains(QStringLiteral("划词菜单")));
+        QVERIFY(enabled->text().contains(QStringLiteral("左键快捷操作")));
+        QVERIFY(enabled->text().contains(QStringLiteral("X1/X2")));
+    }
+
     void selectionAssistPopupShowsContextActions()
     {
         ap::SelectionAssistPopup popup;
@@ -212,6 +222,62 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(popup.property("selectionKind").toString(), QStringLiteral("image"));
         QVERIFY(popup.findChild<QPushButton*>("selImageSearch")->isVisible());
+    }
+
+    void selectionAssistPreservesContentAndTargets()
+    {
+        ap::SelectionAssistPopup popup;
+        ap::platform::SelectionCaptureResult rich;
+        rich.html = QStringLiteral("<p><b>仅 HTML</b> &amp; 内容</p>");
+        popup.showForSelection(rich, QPoint(120, 120));
+        QVERIFY(popup.isVisible());
+        QCOMPARE(popup.currentKind(), ap::SelectionContentKind::RichText);
+        QCOMPARE(popup.currentText(), QStringLiteral("仅 HTML & 内容"));
+        popup.findChild<QPushButton*>("selCopy")->click();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("仅 HTML & 内容"));
+        QVERIFY(!QApplication::clipboard()->mimeData()->hasHtml());
+
+        popup.showForSelection(rich, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selCopyRich")->click();
+        QCOMPARE(QApplication::clipboard()->mimeData()->html(), rich.html);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("仅 HTML & 内容"));
+        rich.text = QStringLiteral("  保留前后空白\n");
+        popup.showForSelection(rich, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selCopy")->click();
+        QCOMPARE(QApplication::clipboard()->text(), rich.text);
+
+        ap::platform::SelectionCaptureResult file;
+        file.urls = {QUrl::fromLocalFile(QStringLiteral("C:/Work/含 空格.txt"))};
+        file.text = QStringLiteral("file:///C:/Work/%E5%90%AB%20%E7%A9%BA%E6%A0%BC.txt");
+        QSignalSpy opened(&popup, &ap::SelectionAssistPopup::openTargetRequested);
+        QSignalSpy revealed(&popup, &ap::SelectionAssistPopup::revealRequested);
+        popup.showForSelection(file, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selOpen")->click();
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toString(), file.urls.first().toLocalFile());
+        popup.showForSelection(file, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selReveal")->click();
+        QCOMPARE(revealed.first().first().toString(), file.urls.first().toLocalFile());
+        popup.showForSelection(file, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selCopy")->click();
+        QCOMPARE(QApplication::clipboard()->mimeData()->urls(), file.urls);
+
+        file.urls.append(QUrl::fromLocalFile(QStringLiteral("C:/Work/二.txt")));
+        QSignalSpy filesOpened(&popup, &ap::SelectionAssistPopup::openFilesRequested);
+        popup.showForSelection(file, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selOpenFiles")->click();
+        QCOMPARE(filesOpened.size(), 1);
+        QCOMPARE(filesOpened.first().first().toStringList(),
+                 QStringList({QStringLiteral("C:/Work/含 空格.txt"), QStringLiteral("C:/Work/二.txt")}));
+
+        ap::platform::SelectionCaptureResult image;
+        image.image = QImage(4, 3, QImage::Format_ARGB32);
+        image.image.fill(Qt::blue);
+        popup.showForSelection(image, QPoint(120, 120));
+        popup.findChild<QPushButton*>("selCopy")->click();
+        QCOMPARE(QApplication::clipboard()->image(), image.image);
+        popup.showForSelection(QStringLiteral("  "), QPoint(120, 120));
+        QVERIFY(!popup.isVisible());
     }
 
     void circleQuickOperationsReachControllerAndShareExecutionCancellation()

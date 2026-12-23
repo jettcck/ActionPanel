@@ -36,6 +36,7 @@ signals:
     void circleReleased(const QPoint& point, bool actionMenu, bool debug);
     void circleInput(const QString& input);
     void circleCancelled();
+    void leftButtonAssistTriggered(const QString& command, quintptr target);
     void gestureStarted(const QPoint& point, quintptr target, const QString& surface);
     void gestureStartedForProfile(const QPoint& point, quintptr target, const QString& surface, const QString& profileId);
     void gestureMoved(const QPoint& point);
@@ -50,6 +51,9 @@ private:
     friend class ::CircleTests;
     static LRESULT CALLBACK mouseProc(int code, WPARAM message, LPARAM data);
     static LRESULT CALLBACK keyboardProc(int code, WPARAM message, LPARAM data);
+    static QString leftButtonAssistCommand(DWORD virtualKey);
+    static QString leftButtonAssistMouseCommand(UINT message, DWORD mouseData);
+    void queueLeftButtonAssist(const QString& command);
     void activate(bool mouse, POINT point = {});
     void queueCircleEvent(std::function<void()> event);
     void cancelCircle(quint64 sequence);
@@ -119,6 +123,9 @@ private:
     ULONGLONG lastEdgeTriggerMs_ = 0;
     bool leftDragTracking_ = false;
     POINT leftDownPt_{};
+    quintptr leftButtonTarget_ = 0;
+    bool leftButtonCommandTriggered_ = false;
+    quint64 leftButtonSequence_ = 0;
     ULONGLONG leftDownMs_ = 0;
     ULONGLONG lastLeftUpMs_ = 0;
     POINT lastLeftUpPt_{};

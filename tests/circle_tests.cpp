@@ -5,6 +5,7 @@
 #include "actionslotdrag.h"
 #include "actionstore.h"
 #include "paneltrigger.h"
+#include "platform.h"
 #include "quickactionrunner.h"
 #include "quickactioneditor.h"
 #include <QApplication>
@@ -73,6 +74,92 @@ class CircleTests : public QObject {
         ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw);
         QCOMPARE(calls, 3);
     }
+    Q_SLOT void leftButtonAssistMapsCommandsAndIgnoresPausedInput()
+    {
+        const QHash<DWORD, QString> commands{
+            {'C', QStringLiteral("Ctrl+C")}, {'X', QStringLiteral("Ctrl+X")},
+            {'V', QStringLiteral("Ctrl+V")}, {'A', QStringLiteral("Ctrl+A")},
+            {'S', QStringLiteral("Search")}, {'D', QStringLiteral("Delete")},
+            {'R', QStringLiteral("Run")}, {'B', QStringLiteral("Ctrl+B")},
+            {'Z', QStringLiteral("Ctrl+Z")}, {'I', QStringLiteral("Ctrl+I")},
+            {'U', QStringLiteral("Ctrl+U")}, {VK_CAPITAL, QStringLiteral("Enter")}};
+        for (auto it = commands.cbegin(); it != commands.cend(); ++it)
+            QCOMPARE(ap::PanelTrigger::leftButtonAssistCommand(it.key()), it.value());
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistCommand(VK_F8), QString());
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_XBUTTONDOWN, XBUTTON1 << 16), QStringLiteral("Ctrl+V"));
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_XBUTTONDOWN, XBUTTON2 << 16), QStringLiteral("Ctrl+V"));
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_XBUTTONUP, XBUTTON1 << 16), QString());
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_RBUTTONDOWN, 0), QString());
+
+        ap::PanelTrigger trigger;
+        trigger.setSelectionAssistEnabled(true);
+        trigger.setPaused(true);
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = 'C';
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, reinterpret_cast<LPARAM>(&key)), LRESULT(0));
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, reinterpret_cast<LPARAM>(&key)), LRESULT(0));
+        QVERIFY(trigger.consumedKeys_.isEmpty());
+    }
+    Q_SLOT void leftButtonAssistRoutesOnceBeforeReleaseAndCancelsStaleCommands()
+    {
+        const auto target = ap::platform::foregroundWindow();
+        if (!ap::platform::isExternalWindow(target) || !ap::platform::modifiersReleased())
+            QSKIP("Requires an external foreground window with released modifiers.");
+        ap::PanelTrigger trigger;
+        trigger.selectionAssistEnabled_ = true;
+        trigger.leftDragTracking_ = true;
+        trigger.leftButtonTarget_ = target;
+        trigger.trackedKeyVk_ = 'A';
+        trigger.trackedKeyClean_ = true;
+        int textCalls = 0;
+        trigger.textCommandHandler_ = [&](QChar, const QString&, quintptr, quintptr) {
+            ++textCalls;
+            return false;
+        };
+        QSignalSpy commands(&trigger, &ap::PanelTrigger::leftButtonAssistTriggered);
+        QSignalSpy selections(&trigger, &ap::PanelTrigger::selectionGestureFinished);
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = 'C';
+        const auto raw = reinterpret_cast<LPARAM>(&key);
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QCOMPARE(textCalls, 0);
+        QCOMPARE(trigger.trackedKeyVk_, DWORD(0));
+        QCoreApplication::processEvents();
+        QCOMPARE(commands.size(), 1);
+        QCOMPARE(commands.first()[0].toString(), QStringLiteral("Ctrl+C"));
+        QCOMPARE(commands.first()[1].value<quintptr>(), target);
+        QVERIFY(trigger.leftDragTracking_);
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
+        QVERIFY(trigger.consumedKeys_.isEmpty());
+
+        MSLLHOOKSTRUCT mouse{};
+        mouse.pt = {100, 100};
+        ap::PanelTrigger::mouseProc(HC_ACTION, WM_LBUTTONUP, reinterpret_cast<LPARAM>(&mouse));
+        QCoreApplication::processEvents();
+        QCOMPARE(selections.size(), 0);
+        QVERIFY(!trigger.leftDragTracking_);
+
+        trigger.leftDragTracking_ = true;
+        trigger.leftButtonTarget_ = target;
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        trigger.setPaused(true);
+        trigger.setPaused(false);
+        QCoreApplication::processEvents();
+        QCOMPARE(commands.size(), 1);
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
+        QVERIFY(!trigger.leftDragTracking_);
+
+        trigger.leftDragTracking_ = true;
+        trigger.leftButtonTarget_ = target;
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        trigger.setSelectionAssistEnabled(false);
+        QCoreApplication::processEvents();
+        QCOMPARE(commands.size(), 1);
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
+        QVERIFY(trigger.consumedKeys_.isEmpty());
+    }
+
     static ap::Document document()
     {
         auto result=ap::starterDocument();

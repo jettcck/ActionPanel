@@ -1,3 +1,11 @@
+# v0.92.0 左键辅助快捷操作及发行包验证（2026-12-23）
+
+- 纯 HTML 选区由 `QTextDocumentFragment` 提取搜索和翻译文本，并正常显示菜单。纯文本复制不带 HTML MIME，保留格式复制同时写入 HTML 与纯文本。文件 URL 操作采用 URL 解码后的本地路径。剪贴板探测使用专用 MIME 标记，保存和恢复均校验序列号并屏蔽剪贴板自动触发与历史记录。
+- 左键按住时支持 C/X/V/A/S/D/R/B/Z/I/U、CapsLock 及 X1/X2。按键命令在按下后排队执行，X1/X2 对应粘贴，左键松开后不会再打开划词菜单。设置页复用划词菜单总开关，并说明可用键位。搜索和运行读取当前选区，常用编辑操作向原目标窗口发送快捷键。
+- `CoreTests::selectionAssistClassifiesContentAndActions`、`CircleTests::leftButtonAssistMapsCommandsAndIgnoresPausedInput`、`CircleTests::leftButtonAssistRoutesOnceBeforeReleaseAndCancelsStaleCommands` 和 `UiTests::selectionAssistSettingDescribesMenuAndLeftButtonShortcuts` 覆盖选区内容、默认按键映射、侧键映射、单次路由、暂停/禁用清理和设置说明。完整 CTest **7/7 通过**，总测试时间 **56.20 秒**。单独运行左键辅助两项回归测试，结果 4 passed、0 failed、0 skipped，含初始化与清理。
+- `scripts/build.ps1 -Package` 完成 Release 构建、全量测试、Windows x64 部署和 ZIP 生成。发行 ZIP 共 **37** 个文件，大小 **14,706,927** 字节，SHA-256 为 `3fc723caf5061a8c6a0428825419fbd8e135c50d6439008bec2ab9e9005fbac4`。EXE SHA-256 为 `32a7a017c525ae002bd1573b304b7455780c207cc67733b486d2bc494030dca9`。解压到新目录后，EXE、README 和 ALIGNMENT 与源文件哈希一致。清除 Qt 开发环境后运行 `ActionPanel.exe --version` 输出 `ActionPanel 0.92.0`，PE 数值版本为 `0.92.0`。
+- `windeployqt` 继续报告翻译文件路径警告。左键辅助自定义规则、长按、多进程覆盖、真实物理输入及 Quicker 原版布局对照仍待推进。
+
 # v0.91.0 左键选区 MIME 内容捕获及发行包验证（2026-12-23）
 
 - `platform::SelectionCaptureResult` 保留选区的纯文本、HTML、图片和文件 URL 列表。`SelectionAssistPopup` 新增富文本、图片和多文件分类，支持保留格式复制、打开 Bing Visual Search 入口并将图片写入剪贴板、批量打开文件和批量定位文件，并继续按剪贴板序列号保护用户后续复制内容。

@@ -574,7 +574,7 @@ Controller::Controller(QString configPath, QObject* parent)
             status(err);
     });
     connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
-        if (quitting_) return;
+        if (quitting_ || platform::selectionCaptureInProgress()) return;
         const auto& triggers = automation_.config().autoTriggers;
         bool hasClipRule = false;
         for (const auto& t : triggers)
@@ -711,6 +711,36 @@ Controller::Controller(QString configPath, QObject* parent)
             selectionAssist_.showForSelection(selected, pos);
         }
     });
+    connect(&trigger_, &PanelTrigger::leftButtonAssistTriggered, this,
+            [this](const QString& command, quintptr target) {
+        if (quitting_ || busy() || platform::selectionCaptureInProgress()
+            || !platform::isExternalWindow(target) || !platform::isForeground(target)) return;
+        if (command == QStringLiteral("Search") || command == QStringLiteral("Run")) {
+            const auto selected = platform::captureSelectedContent(target, [this](std::function<void()> restore) {
+                QTimer::singleShot(1500, this, std::move(restore));
+            });
+            const auto text = selectionContentText(selected);
+            if (text.isEmpty()) {
+                status(command == QStringLiteral("Search")
+                    ? QStringLiteral("没有捕获到可搜索的选区。")
+                    : QStringLiteral("没有捕获到可运行的选区。"));
+                return;
+            }
+            if (command == QStringLiteral("Search")) {
+                QUrl url(QStringLiteral("https://www.bing.com/search"));
+                QUrlQuery query;
+                query.addQueryItem(QStringLiteral("q"), text);
+                url.setQuery(query);
+                if (!QDesktopServices::openUrl(url)) status(QStringLiteral("无法打开搜索页面。"));
+            } else {
+                QString error;
+                if (!platform::openTarget(text, error)) status(error);
+            }
+            return;
+        }
+        QString error;
+        if (!platform::sendKeys(target, command, error)) status(error);
+    });
     connect(&selectionAssist_, &SelectionAssistPopup::openTargetRequested, this, [this](const QString& t) {
         QString err;
         if (!platform::openTarget(t, err)) status(err);
@@ -761,7 +791,6 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(clipboard, &QClipboard::dataChanged, this, [this, clipboard] {
         if (quitting_) return;
         if (platform::selectionCaptureInProgress()) return;
-        if (clipboard->text() == QStringLiteral("ActionPanel selection capture")) return;
         const QString proc = platform::processName(platform::foregroundWindow());
         if (clipboardHistory_.recordFromMime(QApplication::clipboard()->mimeData(), proc)) {
             if (clipboardHistoryWindow_ && clipboardHistoryWindow_->isVisible())
@@ -922,7 +951,7 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     menu->addAction(QStringLiteral("快速截图"), this, [this]{startQuickCapture(platform::foregroundWindow());});
     menu->addAction(QStringLiteral("📋 剪贴板历史"), this, &Controller::showClipboardHistory);
     menu->addAction(QStringLiteral("🔐 凭据加密保险箱"), this, &Controller::showCredentialVault);
-    auto* selAssistAct = menu->addAction(QStringLiteral("✨ 划词浮动菜单")); selAssistAct->setCheckable(true);
+    auto* selAssistAct = menu->addAction(QStringLiteral("✨ 划词菜单与左键辅助")); selAssistAct->setCheckable(true);
     connect(selAssistAct, &QAction::toggled, &trigger_, &PanelTrigger::setSelectionAssistEnabled);
     auto* remoteAct = menu->addAction(QStringLiteral("📱 局域网遥控仪表盘 (18688)")); remoteAct->setCheckable(true);
     connect(remoteAct, &QAction::toggled, this, [this, remoteAct](bool on) {

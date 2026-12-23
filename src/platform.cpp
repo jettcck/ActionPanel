@@ -12,6 +12,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QMimeData>
+#include <QScopedValueRollback>
+#include <QUuid>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QScreen>
@@ -25,6 +27,16 @@
 namespace ap::platform {
 namespace {
 bool capturingSelection = false;
+
+std::unique_ptr<QMimeData> cloneClipboardContent(const QMimeData* source)
+{
+    auto copy = std::make_unique<QMimeData>();
+    if (source) {
+        for (const auto& format : source->formats()) copy->setData(format, source->data(format));
+        if (source->hasImage()) copy->setImageData(source->imageData());
+    }
+    return copy;
+}
 }
 
 bool registerUriProtocol(QString& error)
@@ -477,18 +489,18 @@ SelectionCaptureResult captureSelectedContent(Window window, const std::function
 {
     SelectionCaptureResult result;
     auto* clipboard = QApplication::clipboard();
-    if (!clipboard || !isExternalWindow(window) || !isForeground(window)) return result;
-    capturingSelection = true;
-    const auto finishCapture = qScopeGuard([] { capturingSelection = false; });
-    auto previous = std::make_unique<QMimeData>();
-    if (const auto* current = clipboard->mimeData())
-        for (const auto& format : current->formats()) previous->setData(format, current->data(format));
-    const QString sentinel = QStringLiteral("ActionPanel selection capture");
-    clipboard->setText(QStringLiteral("ActionPanel selection capture"));
+    if (!clipboard || capturingSelection || !isExternalWindow(window) || !isForeground(window)) return result;
+    const QScopedValueRollback<bool> captureGuard(capturingSelection, true);
+    const std::shared_ptr<QMimeData> previous(cloneClipboardContent(clipboard->mimeData()));
+    const QString probeFormat = QStringLiteral("application/x-actionpanel-selection-probe");
+    auto* probe = new QMimeData;
+    probe->setData(probeFormat, QUuid::createUuid().toByteArray());
+    clipboard->setMimeData(probe);
     const DWORD sentinelSequence = GetClipboardSequenceNumber();
     QString error;
     if (!sendKeys(window, QStringLiteral("Ctrl+C"), error)) {
-        clipboard->setMimeData(previous.release());
+        if (GetClipboardSequenceNumber() == sentinelSequence)
+            clipboard->setMimeData(cloneClipboardContent(previous.get()).release());
         return result;
     }
     QElapsedTimer captureWait;
@@ -496,8 +508,11 @@ SelectionCaptureResult captureSelectedContent(Window window, const std::function
     while (GetClipboardSequenceNumber() == sentinelSequence && captureWait.elapsed() < 300) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 15);
     }
-    if (const auto* captured = clipboard->mimeData()) {
-        result.text = captured->text().trimmed();
+    const DWORD capturedSequence = GetClipboardSequenceNumber();
+    if (const auto* captured = clipboard->mimeData(); captured
+        && capturedSequence != sentinelSequence && !captured->hasFormat(probeFormat)
+        && isForeground(window)) {
+        result.text = captured->text();
         if (captured->hasHtml()) result.html = captured->html();
         if (captured->hasImage()) {
             const auto imageData = captured->imageData();
@@ -505,23 +520,21 @@ SelectionCaptureResult captureSelectedContent(Window window, const std::function
         }
         if (captured->hasUrls()) result.urls = captured->urls();
     }
-    if (result.text == sentinel) result.text.clear();
-    if (result.text.size() > 4096) result.text.clear();
-    const DWORD capturedSequence = GetClipboardSequenceNumber();
-    auto* restore = previous ? previous.release() : nullptr;
-    scheduleRestore([restore, capturedSequence] {
-        if (GetClipboardSequenceNumber() != capturedSequence) {
-            delete restore;
-            return;
-        }
-        QApplication::clipboard()->setMimeData(restore);
-    });
+    if (GetClipboardSequenceNumber() != capturedSequence) return {};
+    const auto restore = [previous, capturedSequence] {
+        if (GetClipboardSequenceNumber() != capturedSequence) return;
+        const QScopedValueRollback<bool> restoreGuard(capturingSelection, true);
+        QApplication::clipboard()->setMimeData(cloneClipboardContent(previous.get()).release());
+    };
+    if (scheduleRestore) scheduleRestore(restore);
+    else restore();
     return result;
 }
 
 QString captureSelectedText(Window window, const std::function<void(std::function<void()>)>& scheduleRestore)
 {
-    return captureSelectedContent(window, scheduleRestore).text;
+    const auto text = captureSelectedContent(window, scheduleRestore).text.trimmed();
+    return text.size() <= 4096 ? text : QString();
 }
 bool selectionCaptureInProgress() { return capturingSelection; }
 QPoint clampWindowToScreen(const QPoint& desiredTopLeft, const QSize& windowSize, const QRect& screenAvailable)

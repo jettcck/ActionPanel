@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.90.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v0.92.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -32,7 +32,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-0.90.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-0.92.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -61,6 +61,7 @@
 | **主面板与拼音秒搜** | 3×4 全局区 + 4×4 场景区（按当前前台软件自动切换）、独立分页、场景锁定、钉住置顶、**中文拼音首字母与相关性排序搜索**（如输入 `rbmb` 秒搜「日报模板」）、拖动交换 / `Ctrl` 拖动复制 / `Ctrl+C/X/V` 跨窗口系统剪贴板 |
 | **活力外观与毛玻璃** | 自定义按钮尺寸/圆角/间距/字体/背景图/悬停放大、Windows 11 DWM 毛玻璃背景、内置 **极光靛蓝 / 薄荷晴空 / 暗夜玻璃** 一键活力预设 |
 | **轮盘菜单 & 鼠标手势** | 内圈 8 格 / 外圈 8~16 格 / 全局扩展轮盘（按住滑动即触发）、鼠标手势轨迹归一化识别与自绘轨迹、按场景继承覆盖 |
+| **划词菜单与左键辅助** | 拖选或双击显示选区菜单；按住左键并按下 C/X/V/A/S/D/R/B/Z/I/U、CapsLock 或 X1/X2 后执行复制、剪切、粘贴、全选、搜索、删除、运行、格式编辑及回车 |
 | **文本指令分享** | 选中规则后右键“分享”，填写支持 GET 和条件 PUT 的 HTTPS 目录和配置包标题，核对内容后上传。新建使用 `If-None-Match: *`，勾选更新后使用 `If-Match: *`，服务端须支持这些条件。复制生成的 `.aptext.json` 直链，在另一台设备点“从链接下载”，核对规则并选择导入，保存后生效。每包最多 500 条、2 MiB。当前支持直连，不含托管账户、网页分享和重定向。 |
 | **快捷键与自动化触发** | 每动作最多 **64 组**独立全局快捷键。文本指令支持正则、动作传参、分组、搜索和批量移动。双击规则可选择操作类型，右键可移组、导出或删除。支持键入纯文本、粘贴纯文本或 HTML、多步骤输入、常用功能和打开或运行。在文本指令、轮盘或手势中选择“键鼠控制”，可粘贴分号分隔的录制数据或本地录制 JSON。例如每行依次填写 `0; KD; LShiftKey;`、`50; KP; D1;`、`0; KU; LShiftKey;`。发送快捷键支持直接录入按键组合，运行动作支持按名称查找。按键 B 可填写 `FILE:D:\示例.txt`，触发时读取并校验文件内容。键入纯文本可用 `{0:yyyy-MM-dd}` 输入当前日期。清除缩写后可向原输入框发送快捷键（如 `Ctrl+B`），也可用“键入内容（按键 B）”发送按键序列，例如 `{HOME}+{END}` 选中当前行。设置可单独关闭文本指令，录入无修饰的单键作为全局默认触发键或为单条规则单独设置，也可排除指定进程。规则可通过本地配置包选择性导入和导出，也可分享到自有 HTTPS 目录，并可设定输入法开启时用退格删除缩写或用 Esc 取消候选。 |
 | **桌面悬浮窗** | **设置页 9** 可视化管理悬浮动作按钮（`ActionButton`）、桌面便签（`TextNote`）、触发浮标（`TriggerOrb`），支持按进程自动显隐与拖动位置自动持久化 |
@@ -120,7 +121,7 @@
 .\scripts\build.ps1 -QtRoot "C:\Qt\6.8.3\msvc2022_64" -Package
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-0.90.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-0.92.0-win-x64.zip`。
 
 ---
 
