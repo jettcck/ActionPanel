@@ -999,3 +999,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Package: dist/ActionPanel-1.3.0-win-x64.zip.
 - ZIP SHA-256: d3dc05e13c43c3c608fbb067df071a73920d9f8cf57bcc8a0e35845fe7b580a6.
 - EXE SHA-256: d325619c0221a12259d42e05457922e94cd2e61a401344aa76684d9b876f85b9.
+
+## v1.3.0 remote release verification
+
+- Release URL: https://github.com/jettcck/ActionPanel/releases/tag/v1.3.0
+- Downloaded ZIP SHA-256: d3dc05e13c43c3c608fbb067df071a73920d9f8cf57bcc8a0e35845fe7b580a6
+- Expected ZIP SHA-256: d3dc05e13c43c3c608fbb067df071a73920d9f8cf57bcc8a0e35845fe7b580a6
+- Assets verified: ActionPanel-1.3.0-win-x64.zip and SHA256SUMS.txt
