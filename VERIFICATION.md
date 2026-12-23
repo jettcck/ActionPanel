@@ -1,3 +1,10 @@
+# v0.98.0 全局动作页主机兜底及发行包验证
+
+- 全局场景至少保留一个未绑定主机的默认页。管理器禁用该页的主机编辑、移动和删除入口，手动删除与移动也拒绝移除最后兜底页。配置载入遇到无兜底页时清除全局首个页的绑定，空页列表则补建空白页。手动场景选择和场景锁定菜单过滤没有本机可用页的场景。证据见 `CoreTests::globalSceneAlwaysKeepsAnUnboundFallbackPage`、`UiTests::profileManagerProtectsTheLastUnboundGlobalPage` 和 `artifacts/v0.98.0-global-ui.txt`。
+- `scripts/build.ps1 -Package` 的 Windows x64 Release 编译成功，完整 CTest **7/7 通过**，总计 **61.08 秒**。包内版本查询、清环境独立启动和临时配置创建均通过，证据见 `artifacts/v0.98.0-ctest.txt`、`artifacts/v0.98.0-version-out.txt` 和 `artifacts/v0.98.0-package-smoke-app.log`。
+- 发行 ZIP 共 **37** 个文件，大小 **14,739,454** 字节，SHA-256 为 `6d6ed947531dc37801290898483fdaad0f7d4248c3ebcd13c38e83055b80b443`。部署目录 EXE SHA-256 为 `7e7f84cb5e38a99bef3a2e4d0208e56164014fa5822a91c59ab3fa7e78635278`，清单见 `dist/SHA256SUMS.txt`。PE 文件和产品版本均为 `0.98.0`。
+- 本轮发布附件为 `ActionPanel-0.98.0-win-x64.zip` 和 `SHA256SUMS.txt`。远端 Release 附件下载后再次核对 ZIP 摘要和清单内容，证据见 `artifacts/v0.98.0-release-download.zip` 与 `artifacts/v0.98.0-release-download-SHA256SUMS.txt`。
+- `windeployqt` 仍在中文 SDK 路径输出翻译目录路径警告，部署包版本查询和独立启动均通过。
 # v0.97.0 动作页主机绑定及发行包验证
 
 - 动作页新增可选主机名，匹配时不区分大小写；空字段适用于所有主机。配置序列化保留新字段，旧版未带字段的 JSON 仍可载入；错误类型或超过 255 字符的字段拒绝载入。场景匹配仅考虑当前主机可用页，面板分页过滤不适用页面，临时页加载受主机校验，切换到其他主机时关闭不再适用的临时页。管理器支持手动输入主机名和一键填入本机名。

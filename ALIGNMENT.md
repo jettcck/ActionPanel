@@ -4,6 +4,8 @@
 
 状态定义：已测 = 所列范围有自动或实际验证；部分 = 有实现但功能/验证不完整；未实现 = 无等价能力；待观察 = 需要本地参照。以下“已测”只覆盖所在行描述。
 
+v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不绑定主机的全局页，并过滤当前主机没有可用页的手动场景入口。专项证据为 `CoreTests::globalSceneAlwaysKeepsAnUnboundFallbackPage` 和 `UiTests::profileManagerProtectsTheLastUnboundGlobalPage`。
+
 | 功能 | 当前状态 | 实现/证据 | 剩余差异 |
 | --- | --- | --- | --- |
 | 四列全局区 + 腰栏 + 四列上下文区 | 部分 | 本地 `PopupWindow` IL 证实 3×4＋4×4；28 槽、默认 308×620、腰栏分页/底栏；分层合成、可调间距/边框/圆角与悬停色已测；来源见 `reference/local-ui-evidence.md` | 图标库、玻璃材质/放大比例和全部尺寸尚未逐项对齐；截图像素不可直接跨 DPI 使用 |

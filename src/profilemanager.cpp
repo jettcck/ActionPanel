@@ -36,6 +36,16 @@ int ownedPageCount(const Document& document,const Profile& profile)
 {
     int count=0;for(const auto& id:profile.pageIds)if(!attachedGenericPage(document,profile,id))++count;return count;
 }
+bool protectsGlobalFallback(const Document& document,const Profile& profile,const QString& pageId)
+{
+    if(profile.id!=QStringLiteral("global"))return false;
+    const auto* page=findPage(document,pageId);
+    if(!page||!page->hostName.trimmed().isEmpty())return false;
+    int unboundCount=0;
+    for(const auto& id:profile.pageIds)if(const auto* candidate=findPage(document,id))
+        if(candidate->hostName.trimmed().isEmpty())++unboundCount;
+    return unboundCount<=1;
+}
 }
 ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
 {
@@ -80,21 +90,24 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     });
     connect(button(QStringLiteral("↑"),"pageUp",pageButtons),&QPushButton::clicked,this,[this]{movePage(-1);});
     connect(button(QStringLiteral("↓"),"pageDown",pageButtons),&QPushButton::clicked,this,[this]{movePage(1);});
-    connect(button(QStringLiteral("移除页"),"removePage",pageButtons),&QPushButton::clicked,this,&ProfileManager::deletePage);
+    removePage_=button(QStringLiteral("移除页"),"removePage",pageButtons);
+    connect(removePage_,&QPushButton::clicked,this,&ProfileManager::deletePage);
     right->addLayout(pageButtons);
     pages_=new QListWidget; pages_->setObjectName("pagesList");pages_->setMaximumHeight(150);
     pages_->setDragDropMode(QAbstractItemView::InternalMove);pages_->setDefaultDropAction(Qt::MoveAction);right->addWidget(pages_);
     auto* pageForm=new QFormLayout;pageTitle_=new QLineEdit;pageTitle_->setObjectName("pageTitle");pageForm->addRow(QStringLiteral("动作页标题"),pageTitle_);
     auto* hostRow=new QWidget;auto* hostLayout=new QHBoxLayout(hostRow);hostLayout->setContentsMargins(0,0,0,0);
     pageHost_=new QLineEdit;pageHost_->setObjectName("pageHost");pageHost_->setMaxLength(255);pageHost_->setPlaceholderText(QStringLiteral("留空表示适用于任何主机"));hostLayout->addWidget(pageHost_,1);
-    auto* currentHost=button(QStringLiteral("当前主机"),"currentPageHost",hostLayout);
-    connect(currentHost,&QPushButton::clicked,this,[this]{pageHost_->setText(QSysInfo::machineHostName());if(auto* page=findPage(document_,pageId())){page->hostName=pageHost_->text().trimmed();commit();}});
+    currentPageHost_=button(QStringLiteral("当前主机"),"currentPageHost",hostLayout);
+    connect(currentPageHost_,&QPushButton::clicked,this,[this]{if(auto* page=findPage(document_,pageId())){pageHost_->setText(QSysInfo::machineHostName());page->hostName=pageHost_->text().trimmed();commit();}});
     pageForm->addRow(QStringLiteral("适用主机"),hostRow);right->addLayout(pageForm);
     auto* move=new QHBoxLayout;auto* destination=new QComboBox;destination->setObjectName("pageDestination");move->addWidget(destination,1);
-    connect(button(QStringLiteral("移动到场景"),"movePage",move),&QPushButton::clicked,this,[this,destination]{
+    movePageButton_=button(QStringLiteral("移动到场景"),"movePage",move);
+    connect(movePageButton_,&QPushButton::clicked,this,[this,destination]{
         const auto id=pageId();const auto source=profileId();const auto targetId=destination->currentData().toString();
         if(id.isEmpty() || source==targetId) return;
         auto* target=findProfile(document_,targetId);auto* from=findProfile(document_,source);if(!target || !from) return;
+        if(protectsGlobalFallback(document_,*from,id))return;
         if(!target->pageIds.contains(id))target->pageIds.append(id);from->pageIds.removeAll(id);refreshPages();commit();
     });right->addLayout(move);
     cells_=new QGridLayout;right->addLayout(cells_);right->addStretch();
@@ -172,7 +185,10 @@ void ProfileManager::refreshPages(const QString& selected)
     if(const auto* profile=findProfile(document_,profileId()))for(const auto& id:profile->pageIds)if(const auto* page=findPage(document_,id)){
         auto* item=new QListWidgetItem(page->title,pages_);item->setData(Qt::UserRole,id);item->setToolTip(id);if(id==selected)row=pages_->count()-1;
     }
-    pages_->setCurrentRow(pages_->count()?row:-1);loading_=false;refreshSlots();updateGenericPageAction();
+    pages_->setCurrentRow(pages_->count()?row:-1);loading_=false;refreshSlots();
+    const auto* profile=findProfile(document_,profileId());const auto id=pageId();
+    const bool fallback=profile&&protectsGlobalFallback(document_,*profile,id);
+    removePage_->setEnabled(!fallback&& !id.isEmpty());movePageButton_->setEnabled(!fallback&& !id.isEmpty());updateGenericPageAction();
 }
 void ProfileManager::updateGenericPageAction()
 {
@@ -186,7 +202,13 @@ void ProfileManager::updateGenericPageAction()
 void ProfileManager::refreshSlots()
 {
     while(auto* item=cells_->takeAt(0)){if(item->widget()){item->widget()->hide();item->widget()->deleteLater();}delete item;}
-    const auto* page=findPage(document_,pageId());pageTitle_->setEnabled(page!=nullptr);pageHost_->setEnabled(page!=nullptr);pageTitle_->setText(page?page->title:QString());pageHost_->setText(page?page->hostName:QString());if(!page)return;
+    const auto* page=findPage(document_,pageId());const auto* profile=findProfile(document_,profileId());
+    const bool fallback=page&&profile&&protectsGlobalFallback(document_,*profile,page->id);
+    pageTitle_->setEnabled(page!=nullptr);pageHost_->setEnabled(page!=nullptr&&!fallback);currentPageHost_->setEnabled(page!=nullptr&&!fallback);
+    removePage_->setEnabled(page!=nullptr&&!fallback);movePageButton_->setEnabled(page!=nullptr&&!fallback);
+    if(fallback){pageHost_->setToolTip(QStringLiteral("全局场景至少保留一个不绑定主机的动作页。"));currentPageHost_->setToolTip(pageHost_->toolTip());}
+    else{pageHost_->setToolTip({});currentPageHost_->setToolTip({});}
+    pageTitle_->setText(page?page->title:QString());pageHost_->setText(page?page->hostName:QString());if(!page)return;
     const auto id=page->id;
     for(int i=0;i<(profileId()=="global"?GlobalSlots:PageSlots);++i){
         auto* cell=new QWidget;auto* box=new QVBoxLayout(cell);box->setContentsMargins(1,1,1,1);box->setSpacing(2);
@@ -259,6 +281,7 @@ void ProfileManager::addPage(int mode)
 void ProfileManager::deletePage()
 {
     auto* profile=findProfile(document_,profileId());const auto id=pageId();if(!profile||id.isEmpty())return;
+    if(protectsGlobalFallback(document_,*profile,id)){QToolTip::showText(QCursor::pos(),QStringLiteral("全局场景至少保留一个不绑定主机的动作页。"),this);return;}
     profile->pageIds.removeAll(id);refreshPages();commit();
 }
 void ProfileManager::movePage(int delta)

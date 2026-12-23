@@ -841,6 +841,15 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         }
         for (const auto* id : {"global", "generic", "desktop", "taskbar"})
             if (!profileIds.contains(QLatin1String(id))) return fail(QStringLiteral("缺少内置场景：%1").arg(QLatin1String(id)));
+        auto* global=findProfile(next,QStringLiteral("global"));
+        const bool hasUnboundGlobalPage=std::any_of(global->pageIds.cbegin(),global->pageIds.cend(),[&next](const QString& id){
+            const auto* page=findPage(next,id);return page&&page->hostName.trimmed().isEmpty();
+        });
+        if(!hasUnboundGlobalPage){
+            if(global->pageIds.isEmpty()){
+                Page fallback{newId(),QStringLiteral("第 1 页")};next.pages.append(fallback);global->pageIds.append(fallback.id);
+            }else if(auto* page=findPage(next,global->pageIds.first()))page->hostName.clear();
+        }
         const auto panel = json.value("panel").toObject();
         for (const auto* key : {"middleButton", "ctrlTap", "keyboardAtCursor"})
             if (!panel.value(QLatin1String(key)).isBool()) return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(QLatin1String(key)));

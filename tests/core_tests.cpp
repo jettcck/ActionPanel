@@ -550,6 +550,18 @@ private slots:
         ap::Document restored;QString error;QVERIFY(!ap::deserialize(json,restored,error));
         object["hostName"]=QString(256,QLatin1Char('x'));pages[pages.size()-1]=object;json["pages"]=pages;QVERIFY(!ap::deserialize(json,restored,error));
     }
+    void globalSceneAlwaysKeepsAnUnboundFallbackPage()
+    {
+        auto doc=ap::starterDocument();auto* global=ap::findProfile(doc,QStringLiteral("global"));
+        auto* onlyPage=ap::findPage(doc,global->pageIds.first());onlyPage->hostName=QStringLiteral("home-pc");
+        auto json=ap::serialize(doc);ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(json,restored,error),qPrintable(error));
+        global=ap::findProfile(restored,QStringLiteral("global"));QVERIFY(global);QCOMPARE(global->pageIds.size(),1);
+        QCOMPARE(ap::findPage(restored,global->pageIds.first())->hostName,QString());
+        global->pageIds.clear();json=ap::serialize(restored);QVERIFY2(ap::deserialize(json,restored,error),qPrintable(error));
+        global=ap::findProfile(restored,QStringLiteral("global"));QVERIFY(!global->pageIds.isEmpty());
+        QVERIFY(ap::findPage(restored,global->pageIds.first())->hostName.isEmpty());
+    }
     void migrationKeepsOriginalFileBackup_data()
     {
         QTest::addColumn<int>("version");QTest::newRow("v1")<<1;QTest::newRow("v2")<<2;QTest::newRow("v3")<<3;

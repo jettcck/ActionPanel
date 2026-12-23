@@ -1,10 +1,12 @@
 # ActionPanel · Quicker 对齐方案
 
+v0.98.0 让全局场景至少保留一个不绑定主机的默认动作页，管理器禁止绑定、移走或删除最后的可用兜底页，配置载入时恢复缺失的全局兜底页；手动场景选择与锁定菜单只允许进入当前主机有可用动作页的场景。
+
 v0.97.0 为动作页增加可选适用主机绑定，场景匹配、面板分页、手动加载页及临时页都按本机名过滤；管理器支持编辑或填入当前主机，旧配置继续兼容。v0.96.0 为场景管理增加专用“附加通用页”入口，只提供尚未附加的通用场景动作页，并保持在场景自有页之后。场景自有页可内部排序，附加页不可越过自有页边界；附加引用沿用既有 JSON 格式。v0.95.0 为自定义场景增加 UIA 前台窗口进程拾取；v0.94.0 补齐外部启动 URI 形式、设置页定位和提示消息。完整功能与界面 1:1 对齐继续推进。
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.97.0，已实现 74 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v0.98.0，已实现 74 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 

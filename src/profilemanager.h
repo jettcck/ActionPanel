@@ -45,6 +45,9 @@ private:
     QLineEdit* processes_;
     QPushButton* pickProcess_;
     QPushButton* attachGenericPage_;
+    QPushButton* removePage_;
+    QPushButton* movePageButton_;
+    QPushButton* currentPageHost_;
     QLineEdit* urlPattern_;
     QLineEdit* pageTitle_;
     QLineEdit* pageHost_;

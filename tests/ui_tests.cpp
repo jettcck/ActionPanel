@@ -2313,6 +2313,21 @@ private slots:
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(manager.document()),restored,error),qPrintable(error));
         QCOMPARE(ap::findPage(restored,pageId)->hostName,QStringLiteral("work-pc"));
     }
+    void profileManagerProtectsTheLastUnboundGlobalPage()
+    {
+        auto doc=ap::starterDocument();auto* global=ap::findProfile(doc,QStringLiteral("global"));
+        const auto fallbackId=global->pageIds.first();ap::Page work{ap::newId(),QStringLiteral("Work")};
+        work.hostName=QStringLiteral("work-pc");doc.pages.append(work);global->pageIds.append(work.id);
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(QStringLiteral("global"));
+        auto* pages=manager.findChild<QListWidget*>("pagesList");auto* host=manager.findChild<QLineEdit*>("pageHost");
+        auto* current=manager.findChild<QPushButton*>("currentPageHost");auto* remove=manager.findChild<QPushButton*>("removePage");auto* move=manager.findChild<QPushButton*>("movePage");
+        QVERIFY(pages&&host&&current&&remove&&move);QCOMPARE(pages->count(),2);pages->setCurrentRow(0);
+        QVERIFY(!host->isEnabled());QVERIFY(!current->isEnabled());QVERIFY(!remove->isEnabled());QVERIFY(!move->isEnabled());
+        pages->setCurrentRow(1);QVERIFY(host->isEnabled());QVERIFY(current->isEnabled());QVERIFY(remove->isEnabled());QVERIFY(move->isEnabled());
+        pages->setCurrentRow(0);QVERIFY(manager.document().profiles.size()>0);
+        QCOMPARE(ap::findPage(manager.document(),fallbackId)->hostName,QString());
+        remove->click();QCOMPARE(ap::findProfile(manager.document(),QStringLiteral("global"))->pageIds.size(),2);
+    }
     void paletteDisplaysOnlyPagesAllowedOnCurrentHost()
     {
         auto doc=ap::starterDocument();ap::Page home{ap::newId(),QStringLiteral("Home")};home.hostName=QStringLiteral("HOME-PC");

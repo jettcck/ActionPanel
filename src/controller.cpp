@@ -84,11 +84,13 @@ bool hotkeyConfigurationChanged(const Document& a,const Document& b)
 }
 QString profileForIdentifier(const Document& document,const QString& identifier)
 {
-    if(const auto* profile=findProfile(document,identifier);profile&&profile->id!="global")return profile->id;
-    const auto matched=profileForContext(document,identifier,{}, {},QSysInfo::machineHostName());
+    const auto hostName=QSysInfo::machineHostName();
+    if(const auto* profile=findProfile(document,identifier);profile&&profile->id!="global"
+        &&(profile->id=="desktop"||profile->id=="taskbar"||!availablePageIds(document,*profile,hostName).isEmpty()))return profile->id;
+    const auto matched=profileForContext(document,identifier,{}, {},hostName);
     if(matched!="generic")return matched;
     for(const auto& profile:document.profiles)
-        if(profile.id!="global"&&profile.title.compare(identifier,Qt::CaseInsensitive)==0)return profile.id;
+        if(profile.id!="global"&&!availablePageIds(document,profile,hostName).isEmpty()&&profile.title.compare(identifier,Qt::CaseInsensitive)==0)return profile.id;
     return {};
 }
 platform::Window windowAtPoint(QPoint point)

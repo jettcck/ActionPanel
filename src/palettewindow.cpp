@@ -274,6 +274,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         QMenu menu(this);
         for(const auto& profile:document_.profiles) if(profile.id!="global") {
             auto* a=menu.addAction(profile.title); a->setCheckable(true); a->setChecked(profile.id==contextId_);
+            a->setEnabled(!availablePageIds(document_,profile,hostName_).isEmpty());
             connect(a,&QAction::triggered,this,[this,id=profile.id] { lock_->setChecked(true); selectContext(id); });
         }
         menu.exec(lock_->mapToGlobal(point));
@@ -386,7 +387,9 @@ void PaletteWindow::setContext(const QString& process,const QString& surface,con
 }
 void PaletteWindow::selectContext(const QString& id,bool firstPage)
 {
-    if(id=="global" || !findProfile(document_,id)) return;
+    const auto* profile=findProfile(document_,id);
+    if(id=="global" || !profile
+        || (id!="desktop" && id!="taskbar" && availablePageIds(document_,*profile,hostName_).isEmpty())) return;
     temporaryPage_.clear();
     if(firstPage)pageIndex_[id]=0;
     contextId_=id; rebuild();
