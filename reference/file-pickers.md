@@ -7,22 +7,30 @@
 - [选择文件](https://getquicker.net/KC/Help/Doc/selectfile)
 - [选择文件夹](https://getquicker.net/KC/Help/Doc/selectfolder)
 
-## v1.4.0 已实现范围
+## v1.5.0 已实现范围
 
-选择文件的参数为 title、initialPath、filter、multiple、output 和 isSuccess。
-multiple 默认为 false，单选输出文本。开启后输出 QVariantList，供列表变量使用。
-filter 使用 Qt 的名称筛选语法，例如“文本文件 (*.txt);;图片 (*.png *.jpg)”。
-选择文件夹只展示标题、初始路径和输出参数。
+选择文件 operation 支持 open、openMultiple 和 save，分别为打开单个、打开多个和保存文件。
+title、initialPath、initialFileName 和 defaultExtension 支持动态文本。默认扩展名可带前导点，保存路径没有后缀时由对话框补全。
+保存只选择路径，不创建或覆盖文件，已有文件的覆盖确认使用对话框默认行为。
 
-取消对话框时保持路径输出不变，并在配置 isSuccess 时输出 false。
+filter 支持手册中的“文本文件|*.txt|图片|*.png;*.jpg”，也继续接受 Qt 的“文本文件 (*.txt);;图片 (*.png *.jpg)”格式。
+名称含模式时使用扩展名字段作为实际模式。分号分隔的扩展名列表转换为空格列表。
+output 为单个路径文本，openMultiple 时额外提供 outputList，输出 QVariantList。两个输出可分别省略。
+旧配置仅含 multiple=true 时仍向 output 写列表，编辑器将其迁移到 openMultiple 与 outputList。
+
+文件选择取消时保持路径输出不变，有 isSuccess 输出时赋 false 并继续，没有成功输出时返回失败并停止动作。
+文件夹提供 cancelStops 选项，默认 false。开启时取消返回失败，关闭时可输出 false 并继续。
 动作取消关闭对话框并返回失败。任意输出赋值失败都保留原上下文。
-动态标题、初始路径或筛选表达式解析失败时不打开对话框。
+动态参数解析失败或筛选格式错误时不打开对话框。
+文件夹当前展示标题、初始路径、取消后停止和输出参数。
 
 ## 自动验证
 
 - DataModuleTests::filePickerModulesExposeParametersAndValidateOutput
 - DataModuleTests::filePickerSelectionAndOutputsAreAtomic
 - DataModuleTests::filePickerRejectsInvalidInputsAndRespondsToCancellation
+- DataModuleTests::filePickerSaveModesFiltersAndCancelPolicies
+- DataModuleTests::filePickerCancelPolicyControlsFollowingWorkflowSteps
 - UiTests::filePickerModuleDialogsPersistOptionsAndSeparateFolderFields
 
 自动测试禁用 Windows 原生对话框，操作实际 Qt QFileDialog，包含中文与空格路径、多文件列表、取消、错误输出与回滚。
@@ -30,6 +38,6 @@ filter 使用 Qt 的名称筛选语法，例如“文本文件 (*.txt);;图片 (
 
 ## 剩余差异
 
-手册中的选择文件支持打开单个、打开多个和保存文件三种操作，另有竖线分隔的筛选器、默认扩展名和初始文件名。
-未配置成功输出时，取消选择文件应停止动作。当前取消返回正常。
-选择文件夹还有显示已打开文件夹和取消后停止两个选项。当前尚未提供。
+选择文件夹的“显示已打开文件夹”列表尚未提供。
+Windows 原生对话框的覆盖确认、系统特殊目录、网络共享和多 DPI 外观仍待实机验证。
+原版参数窗口的布局、字体、间距及错误提示文案尚未逐项对照。

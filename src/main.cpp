@@ -31,7 +31,7 @@ int main(int argc, char* argv[])
     QApplication application(argc, argv);
     const auto launchTarget=ap::platform::foregroundWindow();
     application.setApplicationName("ActionPanel");
-    application.setApplicationVersion("1.4.0");
+    application.setApplicationVersion("1.5.0");
     application.setQuitOnLastWindowClosed(false);
     application.setWindowIcon(ap::appIcon());
     ap::applyTheme(application);
@@ -159,8 +159,3 @@ int main(int argc, char* argv[])
     QObject::connect(&application, &QCoreApplication::aboutToQuit, &controller, &ap::Controller::shutdown);
     return application.exec();
 }
-
-
-
-
-

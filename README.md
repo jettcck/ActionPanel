@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.4.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.5.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -19,11 +19,11 @@
 
 ## ✨ 项目简介
 
-### v1.4.0 变更
+### v1.5.0 变更
 
-- “选择文件”增加多选，返回工作流列表变量，并保留单选文本输出和类型筛选。
-- 选择对话框支持动作取消，输出提交失败时保留原变量值，文件夹参数窗只展示适用字段。
-- 修正 Windows 版本资源与打包脚本版本来源。保存文件、默认扩展名等差异见 [文件选择对照](reference/file-pickers.md)。
+- “选择文件”支持打开单个、打开多个和保存文件，新增默认扩展名、初始文件名及竖线分隔筛选器。
+- 多选可分别输出路径与路径列表，旧版多选配置保持可执行，编辑后迁移到新参数。
+- 按手册接入文件选择取消规则及文件夹“取消后停止”选项，取消与输出失败不覆盖原路径。详见 [文件选择对照](reference/file-pickers.md)。
 
 **ActionPanel** 是一款使用 **C++20 / Qt 6 Widgets / Win32 / WinRT / COM** 从零独立编写的 Windows 本地效率启动器与自动化工作台：
 
@@ -38,7 +38,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.4.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.5.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -127,7 +127,7 @@
 .\scripts\build.ps1 -QtRoot "C:\Qt\6.8.3\msvc2022_64" -Package
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.4.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.5.0-win-x64.zip`。
 
 ---
 
@@ -165,8 +165,3 @@ ActionPanel/
 - [PLAN.md](./PLAN.md) — 分阶段实施路线与完成清单
 - [VERIFICATION.md](./VERIFICATION.md) — 各版本编译、原生 Windows 11 测试与清环境实机验证记录
 - [THIRD_PARTY.md](./THIRD_PARTY.md) — 第三方库与开源许可证声明
-
-
-
-
-

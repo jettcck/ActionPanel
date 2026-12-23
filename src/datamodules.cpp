@@ -63,6 +63,31 @@ namespace ap {
 namespace {
 using Kind=ModuleFieldKind;
 
+QString filePickerOperation(const Step& step)
+{
+    return step.parameters.value("operation",step.parameters.value("multiple","false")=="true"?QStringLiteral("openMultiple"):QStringLiteral("open"));
+}
+
+bool filePickerFilters(const QString& source,QStringList& filters,QString& error)
+{
+    filters.clear();if(source.trimmed().isEmpty())return true;
+    if(!source.contains('|')){filters=source.split(";;",Qt::SkipEmptyParts);return true;}
+    const auto parts=source.split('|');
+    if(parts.size()%2!=0){error=QStringLiteral("文件筛选器需要成对的标题和扩展名。" );return false;}
+    for(qsizetype i=0;i<parts.size();i+=2){
+        const auto label=parts[i].trimmed();const auto patterns=parts[i+1].split(QRegularExpression("[;\\s]+"),Qt::SkipEmptyParts);
+        if(label.isEmpty()||patterns.isEmpty()){error=QStringLiteral("文件筛选器标题和扩展名不能为空。" );return false;}
+        const auto joined=patterns.join(' ');
+        filters.append(label.endsWith(')')?label:QStringLiteral("%1 (%2)").arg(label,joined));
+        // Use the extension field even when the label already contains a pattern.
+        if(label.endsWith(')')){
+            const auto at=label.lastIndexOf('(');
+            filters.last()=QStringLiteral("%1 (%2)").arg(at>=0?label.left(at).trimmed():label,joined);
+        }
+    }
+    return true;
+}
+
 QString zipToolPath()
 {
     const auto configured=qEnvironmentVariable("ACTIONPANEL_7Z").trimmed();
@@ -622,10 +647,13 @@ QVector<ModuleField> dataModuleFields(StepType type)
     if(type==StepType::SelectFile||type==StepType::SelectFolder){
         QVector<ModuleField> fields{field("title",QStringLiteral("对话框标题")),field("initialPath",QStringLiteral("初始路径"))};
         if(type==StepType::SelectFile){
-            fields.append(field("filter",QStringLiteral("文件类型筛选（如 *.png *.jpg）")));
-            fields.append(field("multiple",QStringLiteral("允许选择多个文件"),Kind::Boolean,"false"));
-        }
-        fields.append(field("output",QStringLiteral("选择结果（单选为文本，多选为列表）"),Kind::Output));
+            fields.prepend(choices("operation",QStringLiteral("操作类型"),{{QStringLiteral("打开单个文件"),"open"},{QStringLiteral("打开多个文件"),"openMultiple"},{QStringLiteral("保存文件"),"save"}}));
+            fields.append(field("filter",QStringLiteral("文件类型筛选器（标题|扩展名）")));
+            fields.append(field("defaultExtension",QStringLiteral("默认扩展名（如 .txt）")));
+            fields.append(field("initialFileName",QStringLiteral("初始文件名")));
+            fields.append(field("outputList",QStringLiteral("路径列表（打开多个文件）"),Kind::Output));
+        }else fields.append(field("cancelStops",QStringLiteral("取消后停止"),Kind::Boolean,"false"));
+        fields.append(field("output",QStringLiteral("路径"),Kind::Output));
         fields.append(field("isSuccess",QStringLiteral("是否成功"),Kind::Output));
         return fields;
     }
@@ -855,9 +883,15 @@ QString validateDataModule(const Step& step)
         if(path.isEmpty()||!QFileInfo::exists(path))return QStringLiteral("文件或文件夹不存在：%1").arg(path);
     }
     if(step.type==StepType::SelectFile||step.type==StepType::SelectFolder){
-        if(step.parameters.value("output").trimmed().isEmpty())return QStringLiteral("请选择输出变量。");
         if(!QStringList{"true","false"}.contains(step.parameters.value("multiple","false")))return QStringLiteral("多选选项无效。");
         if(step.type==StepType::SelectFolder&&step.parameters.value("multiple","false")=="true")return QStringLiteral("文件夹选择不支持多选。");
+        if(step.type==StepType::SelectFile){
+            if(!QStringList{"open","openMultiple","save"}.contains(filePickerOperation(step)))return QStringLiteral("文件选择操作无效。");
+            const auto filter=step.parameters.value("filter");
+            if(!filter.startsWith("$$")&&!filter.startsWith("$=")&&!filter.startsWith('{')){
+                QStringList filters;QString filterError;if(!filePickerFilters(filter,filters,filterError))return filterError;
+            }
+        }else if(!QStringList{"true","false"}.contains(step.parameters.value("cancelStops","false")))return QStringLiteral("取消后停止选项无效。");
     }
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles||step.type==StepType::GetSelectedFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
@@ -1131,14 +1165,26 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     }
     if(kind==StepType::SelectFile||kind==StepType::SelectFolder){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
-        const auto title=op.text("title"); const auto initial=op.text("initialPath"); const auto filter=op.text("filter");
-        const bool multiple=kind==StepType::SelectFile&&op.flag("multiple");if(!op.ok)return false;
+        const bool folder=kind==StepType::SelectFolder;
+        const auto operation=folder?QStringLiteral("open"):filePickerOperation(step);
+        const bool multiple=operation=="openMultiple",save=operation=="save";
+        const auto title=op.text("title"),initial=op.text("initialPath");
+        QString filter,extension,initialFile;
+        if(!folder){filter=op.text("filter");extension=op.text("defaultExtension").trimmed();initialFile=op.text("initialFileName");}
+        const bool cancelStops=folder?op.flag("cancelStops"):op.raw("isSuccess").isEmpty();if(!op.ok)return false;
+        QStringList filters;if(!filePickerFilters(filter,filters,error))return false;
+        if(extension.startsWith('.'))extension.remove(0,1);
+        if(extension.contains(QRegularExpression("[\\\\/:*?\"<>|\\s]")))return op.fail(QStringLiteral("默认扩展名无效。"));
         if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
         QFileDialog picker(nullptr,title,initial);
-        picker.setAcceptMode(QFileDialog::AcceptOpen);
-        picker.setFileMode(kind==StepType::SelectFolder?QFileDialog::Directory:multiple?QFileDialog::ExistingFiles:QFileDialog::ExistingFile);
-        if(kind==StepType::SelectFolder)picker.setOption(QFileDialog::ShowDirsOnly,true);
-        else if(!filter.isEmpty())picker.setNameFilter(filter);
+        picker.setAcceptMode(save?QFileDialog::AcceptSave:QFileDialog::AcceptOpen);
+        picker.setFileMode(folder?QFileDialog::Directory:save?QFileDialog::AnyFile:multiple?QFileDialog::ExistingFiles:QFileDialog::ExistingFile);
+        if(folder)picker.setOption(QFileDialog::ShowDirsOnly,true);
+        else {
+            if(!filters.isEmpty())picker.setNameFilters(filters);
+            if(!extension.isEmpty())picker.setDefaultSuffix(extension);
+            if(!initialFile.isEmpty())picker.selectFile(initialFile);
+        }
         bool cancelled=false;QTimer cancellationTimer;
         if(services.cancelled){
             QObject::connect(&cancellationTimer,&QTimer::timeout,&picker,[&]{
@@ -1149,11 +1195,14 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         const bool accepted=picker.exec()==QDialog::Accepted;
         if(cancelled||(services.cancelled&&services.cancelled()))return op.fail(QStringLiteral("操作已取消。"));
         const auto selected=picker.selectedFiles();const bool success=accepted&&!selected.isEmpty()&&!selected.first().isEmpty();
+        if(!success&&cancelStops)return op.fail(QStringLiteral("用户取消选择。"));
         auto next=context;
         if(success){
-            QVariant picked=selected.first();
-            if(multiple){QVariantList paths;for(const auto& path:selected)paths.append(path);picked=paths;}
-            if(!next.assign(op.raw("output"),picked,error))return false;
+            QVariantList paths;for(const auto& path:selected)paths.append(path);
+            const bool legacyMultiple=multiple&&!step.parameters.contains("operation");
+            const QVariant picked=legacyMultiple?QVariant(paths):QVariant(selected.first());
+            if(!op.raw("output").isEmpty()&&!next.assign(op.raw("output"),picked,error))return false;
+            if(multiple&&!op.raw("outputList").isEmpty()&&!next.assign(op.raw("outputList"),paths,error))return false;
         }
         if(!op.raw("isSuccess").isEmpty()&&!next.assign(op.raw("isSuccess"),success,error))return false;
         context=std::move(next);return true;

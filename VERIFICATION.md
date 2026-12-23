@@ -1028,3 +1028,16 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ZIP 下载 SHA-256 为 b0a2abb26f1f76612d47d57c489145a0aa362a81ec811f3b61bf05a72a8611ba，与本地一致。
 - SHA256SUMS.txt 远端下载逐字节哈希与本地一致，内容为两行标准校验清单。
 - 首次 Python 上传发生 SSL EOF，改用 curl 上传完成，未重复生成发行包。
+
+## v1.5.0 local verification
+
+- 新增打开单个、打开多个、保存文件三种操作，默认扩展名、初始文件名、竖线筛选器和多选双输出，旧 multiple 配置在编辑时迁移。
+- 文件选择取消时按成功输出是否配置决定继续或停止，文件夹提供 cancelStops；保持输出失败事务与动作取消响应。
+- Windows 平台专项 25 passed / 0 failed，含初始化清理，证据 artifacts/v1.5.0-pickers-windows.txt。覆盖保存后缀补全、不写入所选路径、多选双输出、旧配置、取消与后续步骤隔离。
+- Windows 原生对话框人工操作与像素对照未执行，专项使用 Qt QFileDialog 控件。
+
+- 完整 CTest 7/7 通过，总计 61.11 秒，日志为 artifacts/v1.5.0-package.log。参数编辑器 Windows 专项 3 passed / 0 failed。
+- 从干净部署目录打包后独立解压，在仅 Windows PATH、无 QT_PLUGIN_PATH 环境下启动，Responding 为 true，独立配置已生成，进程已结束。版本查询及 Windows 文件版本均为 1.5.0，见 artifacts/v1.5.0-package-smoke.json。启动前备份的 actionpanel URI 注册项已恢复。
+- ZIP SHA-256 为 0f8b8a2e0158dddb67654ef4c50b89399b701cb49396b13b401ae2bff242f2e8。
+- EXE SHA-256 为 4884c40ebfbcd1b7249ea09ad8d313553e49e18a8bc774889cde33b510cd09e1。
+- windeployqt 仍输出中文 SDK 路径的翻译警告，独立运行验证已通过。完整 1:1 尚未达到。

@@ -312,7 +312,12 @@ public:
             auto* enabled=new QCheckBox(QStringLiteral("启用此步骤"));enabled->setChecked(source.enabled);form->addRow(enabled);
             QMap<QString,QWidget*> fields;const auto definitions=dataModuleFields(source.type);
             for(const auto& f:definitions){
-                const auto initial=source.parameters.value(f.key,f.initial);QWidget* widget=nullptr;
+                auto initial=source.parameters.value(f.key,f.initial);QWidget* widget=nullptr;
+                if(source.type==StepType::SelectFile&&!source.parameters.contains("operation")&&source.parameters.value("multiple")=="true"){
+                    if(f.key=="operation")initial="openMultiple";
+                    if(f.key=="outputList")initial=source.parameters.value("output");
+                    if(f.key=="output")initial.clear();
+                }
                 if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
                     auto* choice=new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
@@ -372,6 +377,7 @@ public:
                 if(type==StepType::SelectFileInExplorer){
                     visible("path",true);visible("selectFile",true);visible("isSuccess",true);
                 }
+                if(type==StepType::SelectFile)visible("outputList",method=="openMultiple");
                 if(type==StepType::StateStorage){
                     const bool read=method.startsWith("read"),write=method.startsWith("write");visible("key",read||write);visible("default",read);visible("prompt",read);
                     visible("title",read&&qobject_cast<QCheckBox*>(fields.value("prompt"))->isChecked());
