@@ -4,7 +4,7 @@
 - `scripts/build.ps1 -Package` 的 Windows x64 Release 编译成功，完整 CTest **7/7 通过**，总计 **61.79 秒**。主机绑定专项核心 **3/3** 和 UI **4/4** 通过，含初始化与清理。
 - 发行 ZIP 共 **37** 个文件，大小 **14,737,407** 字节，SHA-256 为 `3b55b00c93ff58a2a614cc5280d449de48e18713002c3364309e1937ea0046c1`；EXE SHA-256 为 `8a17dc53cccb9998327a28ea8192624abe4beba296c388c1d8ef02fc5f16860e`。PE 文件和产品版本均为 `0.97.0`。
 - ZIP 独立解压后 `--version` 输出 `ActionPanel 0.97.0`，包内 EXE 哈希与部署目录一致。清空 Qt 插件变量、仅保留 Windows 系统 PATH 后独立启动 3 秒，进程存活并创建临时配置。证据见 `artifacts/v0.97.0-version-out.txt`、`artifacts/v0.97.0-package-smoke-app.log`、`artifacts/v0.97.0-host-binding-core.txt`、`artifacts/v0.97.0-host-binding-ui.txt` 和 `dist/SHA256SUMS.txt`。
-- `windeployqt` 输出翻译目录路径警告；部署包版本查询和独立启动均通过。GitHub Release 附件核对待发布后补录。
+- `windeployqt` 输出翻译目录路径警告；部署包版本查询和独立启动均通过。GitHub Release 含 ZIP 与 `SHA256SUMS.txt` 两项附件；下载后的 ZIP 为 **14,737,407** 字节，SHA-256 与本地一致。远端清单中的 ZIP 和 EXE 摘要均与本地核对相符，下载证据见 `artifacts/v0.97.0-release-download.zip` 与 `artifacts/v0.97.0-release-download-SHA256SUMS.txt`。
 
 # v0.96.0 附加通用动作页及发行包验证
 
