@@ -432,7 +432,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(delEh,&QPushButton::clicked,this,[this]{const int r=extendedHotkeysTable_->currentRow();if(r>=0)extendedHotkeysTable_->removeRow(r);});
 
     autoTriggersTable_=new QTableWidget(0,7);autoTriggersTable_->setObjectName("settingsAutoTriggers");
-    autoTriggersTable_->setHorizontalHeaderLabels({QStringLiteral("名称"),QStringLiteral("类型(startup/interval/dailyTime/windowActivated/clipboardChanged/fileModified/processStarted/processExited)"),QStringLiteral("周期秒"),QStringLiteral("时间HH:mm"),QStringLiteral("匹配目标"),QStringLiteral("动作ID"),QStringLiteral("启用")});
+    autoTriggersTable_->setHorizontalHeaderLabels({QStringLiteral("名称"),QStringLiteral("类型(startup/interval/dailyTime/windowActivated/clipboardChanged/fileModified/processStarted/processExited/networkConnected/networkDisconnected)"),QStringLiteral("周期秒"),QStringLiteral("时间HH:mm"),QStringLiteral("匹配目标"),QStringLiteral("动作ID"),QStringLiteral("启用")});
     autoTriggersTable_->horizontalHeader()->setStretchLastSection(true);autoTriggersTable_->setMinimumHeight(110);
     autoPage->addRow(QStringLiteral("自动与事件触发"),autoTriggersTable_);
     auto* atTools=new QWidget;auto* atLayout=new QHBoxLayout(atTools);atLayout->setContentsMargins(0,0,0,0);
@@ -1427,6 +1427,8 @@ void SettingsWindow::setAutomationConfig(const AutomationTriggerConfig& config)
         case AutoTriggerKind::FileModified: kind=QStringLiteral("fileModified"); break;
         case AutoTriggerKind::ProcessStarted: kind=QStringLiteral("processStarted"); break;
         case AutoTriggerKind::ProcessExited: kind=QStringLiteral("processExited"); break;
+        case AutoTriggerKind::NetworkConnected: kind=QStringLiteral("networkConnected"); break;
+        case AutoTriggerKind::NetworkDisconnected: kind=QStringLiteral("networkDisconnected"); break;
         }
         autoTriggersTable_->setItem(r,0,new QTableWidgetItem(at.name));
         autoTriggersTable_->setItem(r,1,new QTableWidgetItem(kind));
@@ -1474,6 +1476,8 @@ AutomationTriggerConfig SettingsWindow::pendingAutomationConfig() const
         else if(kind=="fileModified")at.kind=AutoTriggerKind::FileModified;
         else if(kind=="processStarted")at.kind=AutoTriggerKind::ProcessStarted;
         else if(kind=="processExited")at.kind=AutoTriggerKind::ProcessExited;
+        else if(kind=="networkConnected")at.kind=AutoTriggerKind::NetworkConnected;
+        else if(kind=="networkDisconnected")at.kind=AutoTriggerKind::NetworkDisconnected;
         else at.kind=AutoTriggerKind::Interval;
         at.intervalSeconds=std::clamp(cell(autoTriggersTable_,r,2).toInt(),1,86400);
         at.timeOfDay=cell(autoTriggersTable_,r,3);at.matchTarget=cell(autoTriggersTable_,r,4);at.actionId=act;

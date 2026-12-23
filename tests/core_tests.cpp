@@ -862,6 +862,43 @@ private slots:
         QCOMPARE(triggered.at(1).at(2).toString(), QStringLiteral("processExited:demoworker"));
         QCOMPARE(engine.evaluateProcessSnapshot({QStringLiteral("explorer.exe"), QStringLiteral("ActionPanel.exe")}).size(), 0);
     }
+    void automationTriggerEngineDetectsNetworkConnectAndDisconnect()
+    {
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule connected;
+        connected.id = QStringLiteral("network-connected");
+        connected.kind = ap::AutoTriggerKind::NetworkConnected;
+        connected.actionId = QStringLiteral("network-up");
+        connected.parameters = QStringLiteral("state=up");
+        ap::AutoTriggerRule disconnected;
+        disconnected.id = QStringLiteral("network-disconnected");
+        disconnected.kind = ap::AutoTriggerKind::NetworkDisconnected;
+        disconnected.matchTarget = QStringLiteral("offline");
+        disconnected.actionId = QStringLiteral("network-down");
+        disconnected.parameters = QStringLiteral("state=down");
+        config.autoTriggers = {connected, disconnected};
+
+        ap::AutomationTriggerConfig restored;
+        QString error;
+        QVERIFY2(ap::deserializeAutomationConfig(ap::serializeAutomationConfig(config), restored, error), qPrintable(error));
+        QCOMPARE(restored, config);
+
+        ap::AutomationTriggerEngine engine;
+        QSignalSpy triggered(&engine, &ap::AutomationTriggerEngine::actionTriggered);
+        engine.setConfig(restored);
+        QCOMPARE(engine.evaluateNetworkState(false).size(), 0);
+        QCOMPARE(engine.evaluateNetworkState(false).size(), 0);
+        QCOMPARE(engine.evaluateNetworkState(true).size(), 1);
+        QCOMPARE(triggered.size(), 1);
+        QCOMPARE(triggered.at(0).at(0).toString(), QStringLiteral("network-up"));
+        QCOMPARE(triggered.at(0).at(2).toString(), QStringLiteral("networkConnected"));
+        QCOMPARE(engine.evaluateNetworkState(true).size(), 0);
+        QCOMPARE(engine.evaluateNetworkState(false).size(), 1);
+        QCOMPARE(triggered.size(), 2);
+        QCOMPARE(triggered.at(1).at(0).toString(), QStringLiteral("network-down"));
+        QCOMPARE(triggered.at(1).at(1).toString(), QStringLiteral("state=down"));
+        QCOMPARE(triggered.at(1).at(2).toString(), QStringLiteral("networkDisconnected"));
+    }
     void textCommandsMatchDelimitersCaptureParametersAndPreserveLegacyRules()
     {
         ap::AutomationTriggerConfig config;

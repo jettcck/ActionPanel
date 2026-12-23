@@ -62,7 +62,9 @@ enum class AutoTriggerKind {
     ClipboardChanged,
     FileModified,
     ProcessStarted,
-    ProcessExited
+    ProcessExited,
+    NetworkConnected,
+    NetworkDisconnected
 };
 
 struct AutoTriggerRule {
@@ -136,6 +138,7 @@ public:
     QVector<AutoTriggerRule> evaluateClipboardChanged(const QString& textContent);
     QVector<AutoTriggerRule> evaluateFileModified(const QString& filePath);
     QVector<AutoTriggerRule> evaluateProcessSnapshot(const QStringList& processNames);
+    QVector<AutoTriggerRule> evaluateNetworkState(bool connected);
     QVector<AutoTriggerRule> evaluateScheduledTick(const QDateTime& now);
 
     // Start/stop internal 1-second timer for Interval/DailyTime triggers and live file watcher
@@ -171,6 +174,8 @@ private:
     QHash<QString, QString> watchedFileFingerprints_;
     QSet<QString> runningProcesses_;
     bool processSnapshotInitialized_ = false;
+    bool networkConnected_ = false;
+    bool networkSnapshotInitialized_ = false;
 };
 
 } // namespace ap

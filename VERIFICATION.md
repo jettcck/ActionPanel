@@ -1,3 +1,13 @@
+# v0.87.0 网络连接与断开自动触发及发行包验证（2026-12-23）
+
+- 自动化触发新增 `networkConnected` 和 `networkDisconnected`。调度器每秒检查非回环、已启用且有 IP 地址的网络接口，首次采样只建立在线状态基线，状态变化才触发动作。支持 `online`/`connected`/`up` 与 `offline`/`disconnected`/`down` 匹配目标。
+- 设置页类型列、JSON 键、保存读取、Controller 调度器启停和内置指南均已接入。`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect` 与 `UiTests::settingsRoundTripsNetworkAutomationTriggers` 覆盖序列化、首次基线、连接变化、断开变化和匹配目标。
+- `scripts/build.ps1 -Package` 完成 Windows x64 Release 构建、Qt 部署和压缩包生成。完整 CTest **7/7 通过**，总测试时间 **63.38 秒**。部署版在清除 Qt 环境变量后运行 `ActionPanel.exe --version` 输出 `ActionPanel 0.87.0`。
+- 分发包 `dist/ActionPanel-0.87.0-win-x64.zip` 共 **37** 个文件，大小 **14,185,940 字节**，SHA-256 为 `6f2a2911bcb444e9e07cafa4b23e19801143ae08e19a7d2acf7b36dcc04b8b33`。`ActionPanel.exe` SHA-256 为 `843e4db3c7c0056707f29024932217c07087620856440870a2ccc9f144975d9e`。
+- ZIP 包含可执行文件、Qt6 运行库、平台插件、TLS 插件、MSVC 运行库、示例、README、ALIGNMENT 和许可证文件。windeployqt 仍输出既有翻译路径警告 `Translations will not be available`，部署版版本查询、CTest、清单和 SHA-256 清单均正常。
+
+证据文件：`artifacts/v0.87.0-build.log`、`artifacts/v0.87.0-compile.log`、`dist/SHA256SUMS.txt`。
+
 # v0.86.0 进程启动与退出自动触发及发行包验证（2026-12-23）
 
 - 自动化触发新增 `processStarted` 和 `processExited`。调度器通过 Windows `CreateToolhelp32Snapshot` 每秒采样运行进程集合，进程名会忽略大小写和 `.exe` 后缀。首次采样只建立基线，后续新增或消失的匹配进程才触发动作。

@@ -3699,6 +3699,28 @@ private slots:
         const auto restored = settings.pendingAutomationConfig();
         QCOMPARE(restored.autoTriggers, config.autoTriggers);
     }
+    void settingsRoundTripsNetworkAutomationTriggers()
+    {
+        ap::SettingsWindow settings;
+        ap::AutomationTriggerConfig config;
+        ap::AutoTriggerRule connected;
+        connected.id = QStringLiteral("network-connected");
+        connected.name = QStringLiteral("Network connected");
+        connected.kind = ap::AutoTriggerKind::NetworkConnected;
+        connected.actionId = QStringLiteral("network-up");
+        connected.enabled = true;
+        ap::AutoTriggerRule disconnected;
+        disconnected.id = QStringLiteral("network-disconnected");
+        disconnected.name = QStringLiteral("Network disconnected");
+        disconnected.kind = ap::AutoTriggerKind::NetworkDisconnected;
+        disconnected.matchTarget = QStringLiteral("offline");
+        disconnected.actionId = QStringLiteral("network-down");
+        disconnected.enabled = false;
+        config.autoTriggers = {connected, disconnected};
+
+        settings.setAutomationConfig(config);
+        QCOMPARE(settings.pendingAutomationConfig().autoTriggers, config.autoTriggers);
+    }
 };
 
 QTEST_MAIN(UiTests)

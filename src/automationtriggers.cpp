@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QNetworkInterface>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
@@ -51,6 +52,8 @@ QString autoKindKey(AutoTriggerKind k)
     case AutoTriggerKind::FileModified: return QStringLiteral("fileModified");
     case AutoTriggerKind::ProcessStarted: return QStringLiteral("processStarted");
     case AutoTriggerKind::ProcessExited: return QStringLiteral("processExited");
+    case AutoTriggerKind::NetworkConnected: return QStringLiteral("networkConnected");
+    case AutoTriggerKind::NetworkDisconnected: return QStringLiteral("networkDisconnected");
     }
     return QStringLiteral("interval");
 }
@@ -65,6 +68,8 @@ bool autoKindFromKey(const QString& s, AutoTriggerKind& out)
     if (s == "fileModified") { out = AutoTriggerKind::FileModified; return true; }
     if (s == "processStarted") { out = AutoTriggerKind::ProcessStarted; return true; }
     if (s == "processExited") { out = AutoTriggerKind::ProcessExited; return true; }
+    if (s == "networkConnected") { out = AutoTriggerKind::NetworkConnected; return true; }
+    if (s == "networkDisconnected") { out = AutoTriggerKind::NetworkDisconnected; return true; }
     return false;
 }
 
@@ -89,6 +94,21 @@ QSet<QString> runningProcessNames()
     }
     CloseHandle(snapshot);
     return result;
+}
+
+bool networkInterfaceConnected()
+{
+    for (const auto& iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!(flags & QNetworkInterface::IsUp)
+            || !(flags & QNetworkInterface::IsRunning)
+            || (flags & QNetworkInterface::IsLoopBack)) continue;
+        for (const auto& entry : iface.addressEntries()) {
+            const auto address = entry.ip();
+            if (!address.isNull() && !address.isLoopback()) return true;
+        }
+    }
+    return false;
 }
 
 bool processTargetMatches(const QString& target, const QString& process)
@@ -458,6 +478,7 @@ AutomationTriggerEngine::AutomationTriggerEngine(QObject* parent) : QObject(pare
         names.reserve(processes.size());
         for (const auto& process : processes) names.append(process);
         evaluateProcessSnapshot(names);
+        evaluateNetworkState(networkInterfaceConnected());
         evaluateScheduledTick(QDateTime::currentDateTime());
     });
     connect(&fileWatcher_, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
@@ -476,6 +497,8 @@ void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
     resetTextBuffer();
     runningProcesses_.clear();
     processSnapshotInitialized_ = false;
+    networkConnected_ = false;
+    networkSnapshotInitialized_ = false;
     textCommandExcludedProcesses_.clear();
     for (const auto& entry : config_.textCommandExcludedProcesses.split(QLatin1Char(';'))) {
         const auto process = normalizedProcess(entry);
@@ -882,6 +905,34 @@ QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateProcessSnapshot(const 
     return fired;
 }
 
+QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateNetworkState(bool connected)
+{
+    if (!networkSnapshotInitialized_) {
+        networkConnected_ = connected;
+        networkSnapshotInitialized_ = true;
+        return {};
+    }
+    if (networkConnected_ == connected) return {};
+
+    networkConnected_ = connected;
+    const auto kind = connected ? AutoTriggerKind::NetworkConnected : AutoTriggerKind::NetworkDisconnected;
+    const auto reason = connected ? QStringLiteral("networkConnected") : QStringLiteral("networkDisconnected");
+    QVector<AutoTriggerRule> fired;
+    for (const auto& rule : config_.autoTriggers) {
+        if (!rule.enabled || rule.actionId.isEmpty() || rule.kind != kind) continue;
+        const auto target = rule.matchTarget.trimmed().toCaseFolded();
+        if (!target.isEmpty()) {
+            const bool targetMatches = connected
+                ? target == QStringLiteral("online") || target == QStringLiteral("connected") || target == QStringLiteral("up")
+                : target == QStringLiteral("offline") || target == QStringLiteral("disconnected") || target == QStringLiteral("down");
+            if (!targetMatches) continue;
+        }
+        fired.append(rule);
+        emit actionTriggered(rule.actionId, rule.parameters, reason);
+    }
+    return fired;
+}
+
 QVector<AutoTriggerRule> AutomationTriggerEngine::evaluateScheduledTick(const QDateTime& now)
 {
     QVector<AutoTriggerRule> fired;
@@ -921,6 +972,8 @@ void AutomationTriggerEngine::startScheduler()
         for (const auto& process : processes) names.append(process);
         evaluateProcessSnapshot(names);
     }
+    if (!networkSnapshotInitialized_)
+        evaluateNetworkState(networkInterfaceConnected());
     if (!schedulerTimer_.isActive())
         schedulerTimer_.start();
 }
@@ -934,6 +987,8 @@ void AutomationTriggerEngine::stopScheduler()
         fileWatcher_.removePaths(fileWatcher_.directories());
     runningProcesses_.clear();
     processSnapshotInitialized_ = false;
+    networkConnected_ = false;
+    networkSnapshotInitialized_ = false;
 }
 
 } // namespace ap

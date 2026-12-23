@@ -595,7 +595,8 @@ Controller::Controller(QString configPath, QObject* parent)
         for (const auto& t : cfg.autoTriggers)
             if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime
                               || t.kind == AutoTriggerKind::FileModified || t.kind == AutoTriggerKind::ProcessStarted
-                              || t.kind == AutoTriggerKind::ProcessExited)) { needSched = true; break; }
+                              || t.kind == AutoTriggerKind::ProcessExited || t.kind == AutoTriggerKind::NetworkConnected
+                              || t.kind == AutoTriggerKind::NetworkDisconnected)) { needSched = true; break; }
         if (needSched) automation_.startScheduler(); else automation_.stopScheduler();
         settings_.setAutomationStatus(QStringLiteral("自动化触发规则已保存并生效"));
         status(QStringLiteral("自动化触发规则已更新"));

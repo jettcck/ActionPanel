@@ -2,7 +2,7 @@
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.86.0，已实现 74 种工作流步骤类型，仍未达到完整功能与界面 1:1。自动化触发已补齐独立进程启动与退出检测，按进程名匹配并以首次采样建立基线，不触发现有进程。文件变化监听覆盖缺失多层父目录、目标文件首次创建/修改/删除/重建、目录目标及其子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v0.87.0，已实现 74 种工作流步骤类型，仍未达到完整功能与界面 1:1。自动化触发已补齐独立进程启动与退出检测，以及非回环网络接口连接和断开检测。进程名匹配和网络状态均以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建/修改/删除/重建、目录目标及其子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 
@@ -65,8 +65,9 @@
 - [x] v0.84.0 接入文本指令、轮盘和手势的键鼠控制，复用录制数据和异步输入执行器。
 - [x] v0.85.0 支持将选中的文本指令分享到自有 HTTPS 目录、按标题更新、复制链接并下载预览。
 - [x] v0.86.0 自动事件触发支持进程启动和进程退出，设置页、JSON 往返、调度器和确定性核心测试已接入。
+- [x] v0.87.0 自动事件触发支持非回环网络连接和断开，设置页、JSON 往返、调度器和确定性核心测试已接入。
 - [ ] 补齐托管分享目录、用户身份、历史标题和图文详情页。继续验证实机动作传参、物理键盘触发、输入法及同 DPI 界面。
-- [ ] 补齐网络及其他系统事件触发。已有启动、周期、每日定时、窗口、剪贴板、文件变化、进程启动和进程退出的设定及测试。
+- [ ] 补齐其他系统事件触发。已有启动、周期、每日定时、窗口、剪贴板、文件变化、进程启动、进程退出、网络连接和网络断开的设定及测试。
 - [ ] 补齐外部启动协议、URI 命令、动作库标识、返回值、同步等待、调试入口、兼容命令和完整错误码。
 
 ### 3. 组合动作编辑器和运行时
