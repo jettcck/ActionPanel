@@ -508,6 +508,17 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&gesture_,&GestureWindow::quickActionRequested,this,&Controller::runQuickAction);
     connect(&circle_,&CircleWindow::runRequested,this,[this](const QString& id,const QString& parameters,bool debug){runWithParameters(id,parameters,debug,false);});
     connect(&circle_,&CircleWindow::quickActionRequested,this,&Controller::runQuickAction);
+    connect(&trigger_, &PanelTrigger::leftButtonAssistActionTriggered, this,
+            [this](const QuickAction& action, quintptr target) {
+        if (quitting_ || busy() || platform::selectionCaptureInProgress()
+            || !platform::isExternalWindow(target) || !platform::isForeground(target)) return;
+        target_ = target;
+        if (action.type == QuickActionType::Action) {
+            runWithParameters(action.content, action.parameters, false, false);
+            return;
+        }
+        runQuickAction(action);
+    });
     connect(&quickRunner_,&QuickActionRunner::applicationOperationRequested,this,
             [this](const QuickAction& action,quint64 requestId){
         QString error;
@@ -736,6 +747,11 @@ Controller::Controller(QString configPath, QObject* parent)
                 QString error;
                 if (!platform::openTarget(text, error)) status(error);
             }
+            return;
+        }
+        if (command == QStringLiteral("CopyOrPaste")) {
+            target_ = target;
+            runQuickAction({QuickActionType::Operation, QStringLiteral("operation_copy_or_paste"), {}});
             return;
         }
         QString error;
@@ -1113,8 +1129,8 @@ void Controller::showManager()
 void Controller::showSettings()
 {
     palette_.hide();
-    if(!settings_.isVisible()){settings_.setCircleSettings(document_.circle);settings_.setGestureSettings(document_.gestureSettings);settings_.setSettings(document_.panel,document_.hotkey);}
     settings_.setActions(document_.actions);refreshHotkeys();
+    if(!settings_.isVisible()){settings_.setCircleSettings(document_.circle);settings_.setGestureSettings(document_.gestureSettings);settings_.setSettings(document_.panel,document_.hotkey);}
     refreshMaintenanceViews();
     settings_.show();settings_.raise();settings_.activateWindow();
 }
@@ -1713,6 +1729,8 @@ void Controller::showSuperSearch()
 void Controller::applyEnhancedSettings()
 {
     trigger_.setSelectionAssistEnabled(document_.panel.selectionAssistEnabled);
+    trigger_.setLeftButtonAssistRules(document_.panel.leftButtonAssistRules);
+    trigger_.setLeftButtonAssistExcludedProcesses(document_.panel.leftButtonAssistExcludedProcesses);
     trigger_.setSideButtonPanelEnabled(document_.panel.sideButtonTrigger, document_.panel.sideButtonTrigger);
     trigger_.setEdgeTriggerEnabled(document_.panel.edgeHotCorner);
     clipboardHistory_.setExcludedProcesses(document_.panel.clipboardExcludedProcesses);

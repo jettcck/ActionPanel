@@ -25,6 +25,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStyledItemDelegate>
 #include <QStackedWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -39,10 +40,48 @@
 #include <QCompleter>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QMessageBox>
+#include <QUuid>
+#include "quickactioneditor.h"
 #include <algorithm>
 #include <iterator>
 namespace ap {
 namespace {
+QString quickActionToSettingsText(const QuickAction& action)
+{
+    if (action.type == QuickActionType::None) return QStringLiteral("none");
+    return quickActionTypeKey(action.type) + QLatin1Char(':') + action.content;
+}
+
+bool quickActionFromSettingsText(const QString& text, const QSet<QString>& actionIds,
+                                 QuickAction& action, QString& error)
+{
+    const auto value = text.trimmed();
+    if (value.isEmpty() || value.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0) {
+        action = {};
+        error.clear();
+        return true;
+    }
+    const auto separator = value.indexOf(QLatin1Char(':'));
+    if (separator <= 0) {
+        error = QStringLiteral("左键辅助操作需使用 类型:内容 格式。");
+        return false;
+    }
+    const auto typeText = value.left(separator);
+    const auto content = value.mid(separator + 1);
+    QuickAction next;
+    for (const auto candidate : quickActionTypes()) {
+        if (quickActionTypeKey(candidate).compare(typeText, Qt::CaseInsensitive) == 0) {
+            next = {candidate, content, {}};
+            error = validateQuickAction(next, actionIds);
+            if (error.isEmpty()) action = next;
+            return error.isEmpty();
+        }
+    }
+    error = QStringLiteral("左键辅助操作类型无效：%1").arg(typeText);
+    return false;
+}
+
 struct PageInfo { const char* title;int category;const char* help;const char* subtitle; };
 enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, TriggerKey, Parameters,
                          CaseSensitive, Regex, FirstCapture, Description, Group, Shortcut, InputScript, QuickOperation, ImeBackspace,
@@ -564,6 +603,42 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* ecoPage=page();
     selectionAssistEnabled_=new QCheckBox(QStringLiteral("启用划词菜单和左键快捷操作（拖选后按 C/X/V/A/S/D/R/B/Z/I/U、CapsLock 或 X1/X2）"));
     selectionAssistEnabled_->setObjectName("settingsSelectionAssist");ecoPage->addRow(selectionAssistEnabled_);
+    auto* assistLabel = new QLabel(QStringLiteral("左键辅助规则支持按下操作、长按操作和进程覆盖。右键可用于复制或粘贴，侧键用于粘贴。"));
+    assistLabel->setWordWrap(true); ecoPage->addRow(assistLabel);
+    leftButtonAssistTable_ = new QTableWidget(0, 7);
+    leftButtonAssistTable_->setObjectName("settingsLeftButtonAssistRules");
+    leftButtonAssistTable_->setHorizontalHeaderLabels({QStringLiteral("启用"), QStringLiteral("按键"), QStringLiteral("按下操作"), QStringLiteral("长按操作"), QStringLiteral("长按毫秒"), QStringLiteral("进程覆盖"), QStringLiteral("保留原按键")});
+    leftButtonAssistTable_->horizontalHeader()->setStretchLastSection(true);
+    leftButtonAssistTable_->setItemDelegate(new QStyledItemDelegate(leftButtonAssistTable_));
+    leftButtonAssistTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    leftButtonAssistTable_->setMinimumHeight(180); ecoPage->addRow(leftButtonAssistTable_);
+    connect(leftButtonAssistTable_, &QTableWidget::cellDoubleClicked, this,
+            [this](int row, int column) { editLeftButtonAssistAction(row, column); });
+    auto* assistButtons = new QHBoxLayout;
+    auto* addAssist = new QPushButton(QStringLiteral("添加辅助按键"));
+    auto* removeAssist = new QPushButton(QStringLiteral("删除选中"));
+    auto* resetAssist = new QPushButton(QStringLiteral("恢复默认"));
+    assistButtons->addWidget(addAssist); assistButtons->addWidget(removeAssist); assistButtons->addWidget(resetAssist); assistButtons->addStretch();
+    ecoPage->addRow(assistButtons);
+    connect(addAssist, &QPushButton::clicked, this, [this] {
+        const int row = leftButtonAssistTable_->rowCount(); leftButtonAssistTable_->insertRow(row);
+        auto* enabled = new QCheckBox; enabled->setChecked(true); leftButtonAssistTable_->setCellWidget(row, 0, enabled);
+        enabled->setProperty("leftButtonAssistRuleId", QStringLiteral("rule-") + QUuid::createUuid().toString(QUuid::WithoutBraces));
+        auto* key = new QLineEdit(QStringLiteral("C")); leftButtonAssistTable_->setCellWidget(row, 1, key);
+        auto* press = new QLineEdit(QStringLiteral("keystroke:Ctrl+C")); leftButtonAssistTable_->setCellWidget(row, 2, press);
+        press->setProperty("leftButtonAssistActionColumn", 2); press->installEventFilter(this);
+        auto* hold = new QLineEdit; leftButtonAssistTable_->setCellWidget(row, 3, hold);
+        hold->setProperty("leftButtonAssistActionColumn", 3); hold->installEventFilter(this);
+        auto* ms = new QSpinBox; ms->setRange(100, 5000); ms->setValue(700); leftButtonAssistTable_->setCellWidget(row, 4, ms);
+        auto* process = new QLineEdit; process->setPlaceholderText(QStringLiteral("留空为全局，多个进程用 ; 分隔")); leftButtonAssistTable_->setCellWidget(row, 5, process);
+        auto* preserve = new QCheckBox; leftButtonAssistTable_->setCellWidget(row, 6, preserve);
+    });
+    connect(removeAssist, &QPushButton::clicked, this, [this] { if (leftButtonAssistTable_->currentRow() >= 0) leftButtonAssistTable_->removeRow(leftButtonAssistTable_->currentRow()); });
+    connect(resetAssist, &QPushButton::clicked, this, [this] { populateLeftButtonAssistRules(defaultLeftButtonAssistRules()); });
+    leftButtonAssistExcludedProcesses_ = new QLineEdit;
+    leftButtonAssistExcludedProcesses_->setObjectName("settingsLeftButtonAssistExcludedProcesses");
+    leftButtonAssistExcludedProcesses_->setPlaceholderText(QStringLiteral("例如 Photoshop；多个进程用 ; 分隔"));
+    ecoPage->addRow(QStringLiteral("左键辅助黑名单"), leftButtonAssistExcludedProcesses_);
     sideButtonTrigger_=new QCheckBox(QStringLiteral("启用鼠标侧键（X1 / X2）快速唤出动作面板"));
     sideButtonTrigger_->setObjectName("settingsSideButtonTrigger");ecoPage->addRow(sideButtonTrigger_);
     edgeHotCorner_=new QCheckBox(QStringLiteral("启用屏幕左边缘热角触碰唤出动作面板"));
@@ -646,6 +721,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     quickCaptureAutoRunAction_->setChecked(displayPanel.quickCaptureAutoRunAction);quickCaptureAdornKey_->setText(displayPanel.quickCaptureAdornKey);
     quickCaptureAction_->setCurrentIndex(qMax(0,quickCaptureAction_->findData(displayPanel.quickCaptureActionId)));
     selectionAssistEnabled_->setChecked(displayPanel.selectionAssistEnabled);
+    populateLeftButtonAssistRules(displayPanel.leftButtonAssistRules);
+    leftButtonAssistExcludedProcesses_->setText(displayPanel.leftButtonAssistExcludedProcesses);
     sideButtonTrigger_->setChecked(displayPanel.sideButtonTrigger);
     edgeHotCorner_->setChecked(displayPanel.edgeHotCorner);
     syncFolder_->setText(displayPanel.syncFolder);
@@ -662,6 +739,121 @@ void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotke
 {
     loading_=true;populateSettings(panel,hotkey);
     categories_->setCurrentRow(0);search_->clear();pages_->setCurrentRow(0);currentPage_=0;content_->setCurrentIndex(0);heading_->setText(QString::fromUtf8(pageInfo[0].title));headingSub_->setText(QString::fromUtf8(pageInfo[0].subtitle));loading_=false;filterPages();
+}
+
+void SettingsWindow::populateLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules)
+{
+    QSignalBlocker blocker(leftButtonAssistTable_);
+    leftButtonAssistTable_->setRowCount(0);
+    for (const auto& rule : rules) {
+        const int row = leftButtonAssistTable_->rowCount();
+        leftButtonAssistTable_->insertRow(row);
+        auto* enabled = new QCheckBox;
+        enabled->setChecked(rule.enabled);
+        enabled->setProperty("leftButtonAssistRuleId", rule.id);
+        leftButtonAssistTable_->setCellWidget(row, 0, enabled);
+        auto* key = new QLineEdit(rule.key);
+        key->setToolTip(QStringLiteral("字母、数字、F1–F24、Space、CapsLock、RightButton、X1 或 X2"));
+        leftButtonAssistTable_->setCellWidget(row, 1, key);
+        auto* press = new QLineEdit(quickActionToSettingsText(rule.pressAction));
+        press->setProperty("quickActionParameters", rule.pressAction.parameters);
+        press->setProperty("leftButtonAssistActionColumn", 2);
+        press->installEventFilter(this);
+        press->setToolTip(QStringLiteral("例如 keystroke:Ctrl+C、operation:operation_copy_or_paste、action:动作ID；none 表示无操作"));
+        leftButtonAssistTable_->setCellWidget(row, 2, press);
+        auto* hold = new QLineEdit(quickActionToSettingsText(rule.longPressAction));
+        hold->setProperty("quickActionParameters", rule.longPressAction.parameters);
+        hold->setProperty("leftButtonAssistActionColumn", 3);
+        hold->installEventFilter(this);
+        leftButtonAssistTable_->setCellWidget(row, 3, hold);
+        auto* ms = new QSpinBox;
+        ms->setRange(100, 5000);
+        ms->setValue(rule.longPressMs);
+        leftButtonAssistTable_->setCellWidget(row, 4, ms);
+        auto* process = new QLineEdit(rule.processFilter);
+        process->setPlaceholderText(QStringLiteral("留空为全局，多个进程用 ; 分隔"));
+        leftButtonAssistTable_->setCellWidget(row, 5, process);
+        auto* preserve = new QCheckBox;
+        preserve->setChecked(rule.preserveOriginal);
+        leftButtonAssistTable_->setCellWidget(row, 6, preserve);
+    }
+}
+
+QVector<LeftButtonAssistRule> SettingsWindow::pendingLeftButtonAssistRules(QString* error) const
+{
+    QVector<LeftButtonAssistRule> rules;
+    if (error) error->clear();
+    QSet<QString> actionIds;
+    for (auto it = actionTitles_.cbegin(); it != actionTitles_.cend(); ++it) actionIds.insert(it.key());
+    for (int row = 0; row < leftButtonAssistTable_->rowCount(); ++row) {
+        const auto* enabled = qobject_cast<QCheckBox*>(leftButtonAssistTable_->cellWidget(row, 0));
+        const auto* key = qobject_cast<QLineEdit*>(leftButtonAssistTable_->cellWidget(row, 1));
+        const auto* press = qobject_cast<QLineEdit*>(leftButtonAssistTable_->cellWidget(row, 2));
+        const auto* hold = qobject_cast<QLineEdit*>(leftButtonAssistTable_->cellWidget(row, 3));
+        const auto* ms = qobject_cast<QSpinBox*>(leftButtonAssistTable_->cellWidget(row, 4));
+        const auto* process = qobject_cast<QLineEdit*>(leftButtonAssistTable_->cellWidget(row, 5));
+        const auto* preserve = qobject_cast<QCheckBox*>(leftButtonAssistTable_->cellWidget(row, 6));
+        if (!enabled || !key || !press || !hold || !ms || !process || !preserve) continue;
+        LeftButtonAssistRule rule;
+        rule.id = enabled->property("leftButtonAssistRuleId").toString();
+        if (rule.id.isEmpty()) rule.id = QStringLiteral("rule-") + QString::number(row);
+        rule.key = key->text().trimmed();
+        rule.longPressMs = ms->value();
+        rule.processFilter = process->text().trimmed();
+        rule.preserveOriginal = preserve->isChecked();
+        rule.enabled = enabled->isChecked();
+        QString actionError;
+        if (!quickActionFromSettingsText(press->text(), actionIds, rule.pressAction, actionError)) {
+            if (error) *error = QStringLiteral("第 %1 行按下操作无效：%2").arg(row + 1).arg(actionError);
+            return rules;
+        }
+        if (!quickActionFromSettingsText(hold->text(), actionIds, rule.longPressAction, actionError)) {
+            if (error) *error = QStringLiteral("第 %1 行长按操作无效：%2").arg(row + 1).arg(actionError);
+            return rules;
+        }
+        rule.pressAction.parameters = press->property("quickActionParameters").toString();
+        rule.longPressAction.parameters = hold->property("quickActionParameters").toString();
+        rules.append(rule);
+    }
+    return rules;
+}
+
+void SettingsWindow::editLeftButtonAssistAction(int row, int column)
+{
+    if (row < 0 || row >= leftButtonAssistTable_->rowCount() || (column != 2 && column != 3)) return;
+    auto* field = qobject_cast<QLineEdit*>(leftButtonAssistTable_->cellWidget(row, column));
+    if (!field) return;
+    QSet<QString> actionIds;
+    for (auto it = actionTitles_.cbegin(); it != actionTitles_.cend(); ++it) actionIds.insert(it.key());
+    QuickAction current;
+    QString error;
+    if (!quickActionFromSettingsText(field->text(), actionIds, current, error)) {
+        QMessageBox::warning(this, QStringLiteral("左键辅助操作"), error);
+        return;
+    }
+    current.parameters = field->property("quickActionParameters").toString();
+    Document document;
+    document.actions = leftButtonAssistActions_;
+    QDialog dialog(this);
+    dialog.setWindowTitle(column == 2 ? QStringLiteral("编辑按下操作") : QStringLiteral("编辑长按操作"));
+    dialog.resize(560, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* editor = new QuickActionEditor(document, &dialog);
+    editor->setAction(current);
+    layout->addWidget(editor);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto action = editor->action();
+    error = validateQuickAction(action, actionIds);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("左键辅助操作"), error);
+        return;
+    }
+    field->setText(quickActionToSettingsText(action));
+    field->setProperty("quickActionParameters", action.parameters);
 }
 void SettingsWindow::refreshSettings(const PanelSettings& panel,const QString& hotkey)
 {
@@ -701,6 +893,9 @@ PanelSettings SettingsWindow::pending()const
     panel.quickCaptureAutoRunAction=quickCaptureAutoRunAction_->isChecked();panel.quickCaptureAdornKey=quickCaptureAdornKey_->text().trimmed();
     panel.quickCaptureActionId=quickCaptureAction_->currentData().toString();
     panel.selectionAssistEnabled=selectionAssistEnabled_->isChecked();
+    panel.leftButtonAssistRules=pendingLeftButtonAssistRules();
+    panel.leftButtonAssistRulesConfigured=true;
+    panel.leftButtonAssistExcludedProcesses=leftButtonAssistExcludedProcesses_->text().trimmed();
     panel.sideButtonTrigger=sideButtonTrigger_->isChecked();
     panel.edgeHotCorner=edgeHotCorner_->isChecked();
     panel.syncFolder=syncFolder_->text().trimmed();
@@ -730,6 +925,7 @@ void SettingsWindow::appendHotkeyRow(const QString& key,const ActionHotkeyTarget
 }
 void SettingsWindow::setActions(const QVector<Action>& actions)
 {
+    leftButtonAssistActions_ = actions;
     const auto selectedCaptureAction=quickCaptureAction_->currentData().toString();
     {
         QSignalBlocker blocker(quickCaptureAction_);
@@ -802,6 +998,23 @@ bool SettingsWindow::selectActionHotkey(const QString& id)
 bool SettingsWindow::apply()
 {
     if(loading_)return true;auto next=pending();HotkeySpec hotkey;QString error;
+    QString leftButtonAssistError;
+    const auto leftButtonAssistRules = pendingLeftButtonAssistRules(&leftButtonAssistError);
+    if (!leftButtonAssistError.isEmpty()) { status_->setText(leftButtonAssistError); return false; }
+    if (leftButtonAssistRules.size() > 128) { status_->setText(QStringLiteral("左键辅助规则最多 128 条。")); return false; }
+    if (next.leftButtonAssistExcludedProcesses.size() > 4096) {
+        status_->setText(QStringLiteral("左键辅助黑名单最多 4096 字符。"));
+        return false;
+    }
+    QSet<QString> actionIds;
+    for (auto it = actionTitles_.cbegin(); it != actionTitles_.cend(); ++it) actionIds.insert(it.key());
+    QVector<LeftButtonAssistRule> normalizedAssist;
+    if (!deserializeLeftButtonAssistRules(serializeLeftButtonAssistRules(leftButtonAssistRules), actionIds,
+                                          normalizedAssist, error)) {
+        status_->setText(error);
+        return false;
+    }
+    next.leftButtonAssistRules = normalizedAssist;
     auto circle=circleEditor_->settings();CircleSettings normalizedCircle;
     if(!deserializeCircleSettings(serializeCircleSettings(circle),normalizedCircle,error)){status_->setText(error);return false;}
     circle=normalizedCircle;
@@ -878,6 +1091,15 @@ void SettingsWindow::closeEvent(QCloseEvent* event){if(apply())event->accept();e
 void SettingsWindow::reject(){close();}
 bool SettingsWindow::eventFilter(QObject* watched,QEvent* event)
 {
+    if (event->type() == QEvent::MouseButtonDblClick && watched->property("leftButtonAssistActionColumn").isValid()) {
+        const int column = watched->property("leftButtonAssistActionColumn").toInt();
+        for (int row = 0; row < leftButtonAssistTable_->rowCount(); ++row) {
+            if (leftButtonAssistTable_->cellWidget(row, column) == watched) {
+                editLeftButtonAssistAction(row, column);
+                return true;
+            }
+        }
+    }
     if(event->type()==QEvent::Wheel&&(watched==categories_||watched==pages_||watched==categories_->viewport()||watched==pages_->viewport())){
         const int delta=static_cast<QWheelEvent*>(event)->angleDelta().y();if(!delta)return true;
         const int row=categories_->currentRow()+(delta>0?-1:1);if(row>=0&&row<categories_->count())categories_->setCurrentRow(row);return true;

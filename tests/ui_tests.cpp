@@ -20,6 +20,7 @@
 #include "floatingwindow.h"
 #include "guidecontent.h"
 #include "selectionassist.h"
+#include "quickactioneditor.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QFontComboBox>
@@ -171,6 +172,79 @@ private slots:
         QVERIFY(enabled->text().contains(QStringLiteral("划词菜单")));
         QVERIFY(enabled->text().contains(QStringLiteral("左键快捷操作")));
         QVERIFY(enabled->text().contains(QStringLiteral("X1/X2")));
+    }
+
+    void leftButtonAssistSettingsPreserveParametersAndRejectInvalidRules()
+    {
+        auto doc = ap::starterDocument();
+        ap::LeftButtonAssistRule rule;
+        rule.id = QStringLiteral("custom-c");
+        rule.key = QStringLiteral("C");
+        rule.pressAction = {ap::QuickActionType::Action, doc.actions.first().id, QStringLiteral("message=你好")};
+        rule.longPressAction = {ap::QuickActionType::Operation, QStringLiteral("quicker_show_search"), QStringLiteral("preset")};
+        rule.processFilter = QStringLiteral("notepad.exe");
+        rule.preserveOriginal = true;
+        doc.panel.leftButtonAssistRules = {rule};
+        doc.panel.leftButtonAssistExcludedProcesses = QStringLiteral("blocked.exe");
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel, doc.hotkey);
+        int saves = 0;
+        settings.setApplyHandler([&](const ap::PanelSettings& panel, const QString&, QString&) {
+            doc.panel = panel;
+            ++saves;
+            return true;
+        });
+        auto* table = settings.findChild<QTableWidget*>("settingsLeftButtonAssistRules");
+        QVERIFY(table);
+        QCOMPARE(table->rowCount(), 1);
+        auto* press = qobject_cast<QLineEdit*>(table->cellWidget(0, 2));
+        QVERIFY(press);
+        bool opened = false;
+        QTimer::singleShot(0, &settings, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto* editor = dialog->findChild<ap::QuickActionEditor*>();
+            QVERIFY(editor);
+            opened = true;
+            QVERIFY(editor->action() == rule.pressAction);
+            editor->setAction({ap::QuickActionType::InputText, QStringLiteral("discard"), {}});
+            dialog->reject();
+        });
+        QTest::mouseDClick(press, Qt::LeftButton);
+        QVERIFY(opened);
+        QCOMPARE(press->property("quickActionParameters").toString(), rule.pressAction.parameters);
+        rule.longPressMs = 850;
+        qobject_cast<QSpinBox*>(table->cellWidget(0, 4))->setValue(rule.longPressMs);
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.leftButtonAssistRules, QVector<ap::LeftButtonAssistRule>{rule});
+        QCOMPARE(doc.panel.leftButtonAssistExcludedProcesses, QStringLiteral("blocked.exe"));
+        auto* key = qobject_cast<QLineEdit*>(table->cellWidget(0, 1));
+        QVERIFY(key);
+        key->setText(QStringLiteral("unsupported key"));
+        QVERIFY(!settings.apply());
+        QCOMPARE(saves, 1);
+        key->setText(QStringLiteral("C"));
+        press->setText(QStringLiteral("invalid-type:content"));
+        QVERIFY(!settings.apply());
+        QCOMPARE(saves, 1);
+        ap::Document restored;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc), restored, error), qPrintable(error));
+        QCOMPARE(restored.panel.leftButtonAssistRules, doc.panel.leftButtonAssistRules);
+        auto legacy = ap::serialize(doc);
+        auto panel = legacy.value("panel").toObject();
+        panel.remove("leftButtonAssistRules");
+        panel.remove("leftButtonAssistRulesConfigured");
+        legacy.insert("panel", panel);
+        QVERIFY2(ap::deserialize(legacy, restored, error), qPrintable(error));
+        QVERIFY(!restored.panel.leftButtonAssistRulesConfigured);
+        QCOMPARE(restored.panel.leftButtonAssistRules, ap::defaultLeftButtonAssistRules());
+        const auto removedId = doc.actions.first().id;
+        doc.actions.removeFirst();
+        ap::removePlacements(doc, removedId);
+        QCOMPARE(doc.panel.leftButtonAssistRules.first().pressAction.type, ap::QuickActionType::None);
+        QVERIFY2(ap::deserialize(ap::serialize(doc), restored, error), qPrintable(error));
     }
 
     void selectionAssistPopupShowsContextActions()

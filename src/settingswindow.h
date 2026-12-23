@@ -88,6 +88,9 @@ private:
     void transferTextCommands(bool upload);
     void previewTextCommands(QVector<TextCommandRule> rules, const QString& source = {});
     void importTextCommandSelection();
+    void populateLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules);
+    QVector<LeftButtonAssistRule> pendingLeftButtonAssistRules(QString* error = nullptr) const;
+    void editLeftButtonAssistAction(int row, int column);
     PanelSettings pending() const;
     PanelSettings saved_;
     CircleSettings savedCircle_;
@@ -125,6 +128,9 @@ private:
     QComboBox *quickCaptureAction_;
     QSpinBox *tileWidth_, *tileHeight_, *fontSize_, *opacity_, *buttonSpacing_, *frameWidth_, *cornerRadius_, *fontWeight_, *backgroundImageOpacity_;
     QTableWidget *textCommandsTable_, *extendedHotkeysTable_, *autoTriggersTable_, *floatingTable_;
+    QTableWidget* leftButtonAssistTable_;
+    QVector<Action> leftButtonAssistActions_;
+    QLineEdit* leftButtonAssistExcludedProcesses_;
     QLineEdit* textCommandSearch_;
     QComboBox* textCommandGroup_;
     QLabel* textCommandCount_;

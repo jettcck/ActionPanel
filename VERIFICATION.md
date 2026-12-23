@@ -1,3 +1,10 @@
+# v0.93.0 左键辅助自定义规则及发行包验证（2026-12-23）
+
+- 左键辅助设置页支持规则新增、删除、恢复默认、双击动作编辑、启用开关、保留原始按键、按下动作、长按动作、长按时间、进程覆盖和全局黑名单。规则运行时接入 `QuickActionRunner`，右键支持复制或粘贴，X1/X2 支持粘贴。
+- 修正黑名单命中后进入旧默认命令回退、同一按键重复 `WM_KEYDOWN` 重复排队、`Escape` 规范化和左键拖选结束后长按状态残留。`CircleTests` 覆盖默认映射、规则进程覆盖与黑名单、单次路由、重复按键、长按实际触发、暂停清理和 `Escape` 规范化。设置页回归 `UiTests::leftButtonAssistSettingsPreserveParametersAndRejectInvalidRules` 覆盖双击编辑入口、取消编辑、动作参数回填和保存、非法键位和动作、JSON 往返、旧配置缺省以及删除引用动作后的规则清理。
+- `scripts/build.ps1 -Package` 的 Release 构建、Windows x64 部署和完整 CTest 通过，**7/7** 测试通过，总测试时间 **57.32 秒**。发行 ZIP 共 **37** 个文件，大小 **14,727,131** 字节，SHA-256 为 `ae5db1c6034362bf7ae7321eb08d328fa91e9f372157985e44cb683b4c2dbfab`。`ActionPanel.exe` 大小 **4,205,568** 字节，SHA-256 为 `3b8dea1b1bfb65de65a2d9ad572079b055d930101559e5450ef7442330180cb5`。解压到独立目录后，EXE、README 和 ALIGNMENT 与部署源文件的哈希一致，PE 文件版本和产品版本均为 `0.93.0`。清除 Qt/QML 环境变量并仅保留 Windows 系统 PATH 后，解压版 `ActionPanel.exe --version` 退出码为 0，输出 `ActionPanel 0.93.0`。
+- 真实物理输入、多 DPI 和本地 Quicker 同版本布局仍待逐项实测。构建工具继续报告既有 Qt 翻译路径警告。证据文件为 `artifacts/v0.93.0-final-build.log`、`artifacts/left-assist-0.93.0.txt`、`artifacts/left-assist-ui-0.93.0.txt` 和 `dist/SHA256SUMS.txt`。
+
 # v0.92.0 左键辅助快捷操作及发行包验证（2026-12-23）
 
 - 纯 HTML 选区由 `QTextDocumentFragment` 提取搜索和翻译文本，并正常显示菜单。纯文本复制不带 HTML MIME，保留格式复制同时写入 HTML 与纯文本。文件 URL 操作采用 URL 解码后的本地路径。剪贴板探测使用专用 MIME 标记，保存和恢复均校验序列号并屏蔽剪贴板自动触发与历史记录。

@@ -21,6 +21,8 @@ public:
     void setTextCommandHandler(std::function<bool(QChar, const QString&, quintptr, quintptr)> handler);
     bool isPaused() const { return paused_; }
     void setSelectionAssistEnabled(bool enabled);
+    void setLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules) { leftButtonAssistRules_ = rules; }
+    void setLeftButtonAssistExcludedProcesses(const QString& processes) { leftButtonAssistExcludedProcesses_ = processes; }
     void setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled);
     void setEdgeTriggerEnabled(bool enabled);
     void setCircleEligibility(std::function<bool(quintptr,const QString&)> eligible) { circleEligible_=std::move(eligible); }
@@ -37,6 +39,7 @@ signals:
     void circleInput(const QString& input);
     void circleCancelled();
     void leftButtonAssistTriggered(const QString& command, quintptr target);
+    void leftButtonAssistActionTriggered(const ap::QuickAction& action, quintptr target);
     void gestureStarted(const QPoint& point, quintptr target, const QString& surface);
     void gestureStartedForProfile(const QPoint& point, quintptr target, const QString& surface, const QString& profileId);
     void gestureMoved(const QPoint& point);
@@ -54,6 +57,10 @@ private:
     static QString leftButtonAssistCommand(DWORD virtualKey);
     static QString leftButtonAssistMouseCommand(UINT message, DWORD mouseData);
     void queueLeftButtonAssist(const QString& command);
+    void queueLeftButtonAssistAction(const QuickAction& action, quintptr target);
+    const LeftButtonAssistRule* leftButtonAssistRule(DWORD virtualKey, quintptr target) const;
+    bool leftButtonAssistProcessAllowed(quintptr target) const;
+    static int leftButtonAssistVirtualKey(const QString& key);
     void activate(bool mouse, POINT point = {});
     void queueCircleEvent(std::function<void()> event);
     void cancelCircle(quint64 sequence);
@@ -117,6 +124,9 @@ private:
     bool globalKbEnabled_ = false;
     std::function<bool(QChar, const QString&, quintptr, quintptr)> textCommandHandler_;
     bool selectionAssistEnabled_ = false;
+    QVector<LeftButtonAssistRule> leftButtonAssistRules_;
+    QString leftButtonAssistExcludedProcesses_;
+    bool leftButtonAssistRulesConfigured_ = false;
     bool x1PanelEnabled_ = false;
     bool x2PanelEnabled_ = false;
     bool edgeTriggerEnabled_ = false;
@@ -132,6 +142,12 @@ private:
     DWORD trackedKeyVk_ = 0;
     ULONGLONG trackedKeyDownMs_ = 0;
     bool trackedKeyClean_ = false;
+    QTimer leftButtonAssistTimer_;
+    DWORD leftButtonAssistKeyVk_ = 0;
+    quintptr leftButtonAssistKeyTarget_ = 0;
+    QuickAction leftButtonAssistLongAction_;
+    bool leftButtonAssistPreserveOriginal_ = false;
+    quint64 leftButtonAssistKeySequence_ = 0;
     void refreshHookInstallation();
 };
 } // namespace ap

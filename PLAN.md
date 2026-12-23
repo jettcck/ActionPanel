@@ -1,10 +1,10 @@
 # ActionPanel · Quicker 对齐方案
 
-v0.92.0 修正纯 HTML 选区显示、纯文本与富文本复制和剪贴板捕获恢复隔离，并接入左键按住时按下即执行的字母与侧键快捷操作。完整功能与界面 1:1 对齐继续推进。
+v0.93.0 接入左键辅助自定义规则、按键长按操作、进程覆盖和全局黑名单，并修正旧配置回退、重复按键、Escape 规范化和拖选结束清理。完整功能与界面 1:1 对齐继续推进。
 
 目标为“1∶1 对标 Quicker 的所有功能和界面，除了名字其他全部一样”。本地参照版本为 Quicker 1.45.5.0。使用 C++20、Qt 6 Widgets 和 Win32 独立实现，逐项验证所有功能和界面。目标仍在进行，当前版本只实现其中一部分。
 
-当前基线为 v0.92.0，已实现 74 种工作流步骤类型。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
+当前基线为 v0.93.0，已实现 74 种工作流步骤类型。v0.93.0 在左键按住操作上增加自定义规则、按下和长按动作、长按时间、进程覆盖、全局进程黑名单、启用开关、保留原始按键、右键复制或粘贴以及 X1/X2 粘贴，并完成旧配置回退、重复按键和长按触发回归测试。v0.92.0 修复纯 HTML 选区显示、纯文本与富文本复制、文件 URL 动作及剪贴板事件隔离，并支持左键按住时的常用键盘和侧键操作。v0.91.0 加入 HTML、图片和文件列表捕获，v0.90.0 加入 URL、邮箱、文件路径与普通文本识别。此前的进程、网络和 Windows 系统事件触发仍保留。进程名和网络状态以首次采样建立基线，不触发现有状态。文件变化监听覆盖缺失多层父目录、目标文件首次创建、修改、删除、重建及目录子项变化，并忽略同目录无关文件。`CoreTests::automationTriggerEngineDetectsProcessStartAndExit`、`CoreTests::automationTriggerEngineDetectsNetworkConnectAndDisconnect`、`CoreTests::automationTriggerEngineHandlesWindowsSystemEvents`、`CoreTests::automationTriggerEngineWatchesCreatedReplacedAndModifiedFiles` 和 `CoreTests::automationTriggerEngineWatchesDirectoryTargets` 已验证相关行为。
 
 本地 Quicker 1.45.5.0 的同 DPI 窗口采集、所有界面与触发的真实桌面对照、多 DPI 和真实物理输入仍需逐项推进。快速操作、组合动作高级语义、云同步、在线动作库等差异以 `ALIGNMENT.md` 和功能矩阵的剩余项为准。
 
@@ -74,6 +74,7 @@ v0.92.0 修正纯 HTML 选区显示、纯文本与富文本复制和剪贴板捕
 - [x] v0.91.0 左键选区辅助捕获 HTML、图片和文件 URL 列表，支持保留格式复制、Bing Visual Search 入口、批量打开文件和批量定位文件，并保留原剪贴板 MIME 内容。
 - [x] v0.92.0 修正纯 HTML 选区、纯文本和富文本复制、文件 URL 目标及剪贴板内部事件隔离，同步 Windows 资源数值版本、下载文档和发行包。
 - [x] v0.92.0 左键按住时支持 C/X/V/A/S/D/R/B/Z/I/U、CapsLock 和 X1/X2 操作，并加入按键映射与设置说明测试。
+- [x] v0.93.0 左键辅助支持自定义规则、按下和长按操作、长按时间、进程覆盖、全局黑名单、启用开关、保留原始按键、右键复制或粘贴、X1/X2 粘贴、规则编辑和动作执行器接入，并通过默认映射、规则路由、黑名单、重复按键、长按、Escape 规范化和暂停清理测试。
 - [ ] 补齐托管分享目录、用户身份、历史标题和图文详情页。继续验证实机动作传参、物理键盘触发、输入法及同 DPI 界面。
 - [ ] 补齐剩余系统事件触发，并进行真实锁屏、解锁、睡眠恢复、显示器变化和用户偏好变化验证。已有启动、周期、每日定时、窗口、剪贴板、文件变化、进程启动、进程退出、网络连接和网络断开，以及本轮 Windows 系统事件的设定和确定性测试。
 - [ ] 补齐外部启动协议、URI 命令、动作库标识、返回值、同步等待、调试入口、兼容命令和完整错误码。
@@ -137,7 +138,7 @@ v0.92.0 修正纯 HTML 选区显示、纯文本与富文本复制和剪贴板捕
 ### 6. 辅助界面和触发方式
 
 - [x] 悬浮动作按钮、悬浮页、文本悬浮窗、触发浮标、窗口绑定、场景绑定、拖动、置顶、透明度、动画和持久化。（已通过 `FloatingWindow` 实现动作按钮/文本便签/触发浮标、拖动/置顶/透明度/进程过滤与持久化并验证）
-- [ ] 左键辅助、高级鼠标、内容上下文菜单，覆盖图片、文件、窗口、浏览器和更多选区上下文。v0.89.0 已补充基本文本选区捕获。
+- [ ] 左键辅助、高级鼠标、内容上下文菜单，覆盖图片、文件、窗口、浏览器和更多选区上下文。v0.93.0 已补充左键辅助自定义规则、长按和进程范围，真实物理输入、多 DPI、浏览器专用上下文和原版菜单布局仍待实测。
 - [ ] 轮盘菜单完成真实物理输入、多 DPI、阈值、引导键、长按、自定义场景、高级鼠标和完整快速操作。
 - [ ] 鼠标手势完成真实物理输入、多 DPI、规则优先级、引导键组合、提示、轨迹显示和原版编辑布局。
 - [ ] 快速操作补齐全部操作项、参数页、剪贴板类型菜单、显示器亮度实机调用和原版输入行为。

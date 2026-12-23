@@ -178,6 +178,23 @@ struct GestureSettings {
     bool operator==(const GestureSettings&) const = default;
 };
 
+struct LeftButtonAssistRule {
+    QString id;
+    QString key;
+    QuickAction pressAction;
+    QuickAction longPressAction;
+    int longPressMs = 700;
+    QString processFilter;
+    bool preserveOriginal = false;
+    bool enabled = true;
+    bool operator==(const LeftButtonAssistRule&) const = default;
+};
+QString normalizeLeftButtonAssistKey(const QString& key);
+QVector<LeftButtonAssistRule> defaultLeftButtonAssistRules();
+QJsonArray serializeLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules);
+bool deserializeLeftButtonAssistRules(const QJsonValue& value, const QSet<QString>& actionIds,
+                                     QVector<LeftButtonAssistRule>& rules, QString& error);
+
 struct Profile {
     QString id;
     QString title;
@@ -231,6 +248,9 @@ struct PanelSettings {
     bool quickCaptureAutoRunAction = false;
     QString quickCaptureActionId;
     bool selectionAssistEnabled = false;
+    QVector<LeftButtonAssistRule> leftButtonAssistRules = defaultLeftButtonAssistRules();
+    bool leftButtonAssistRulesConfigured = true;
+    QString leftButtonAssistExcludedProcesses;
     bool sideButtonTrigger = false;
     bool edgeHotCorner = false;
     QString syncFolder;

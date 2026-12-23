@@ -86,10 +86,13 @@ class CircleTests : public QObject {
         for (auto it = commands.cbegin(); it != commands.cend(); ++it)
             QCOMPARE(ap::PanelTrigger::leftButtonAssistCommand(it.key()), it.value());
         QCOMPARE(ap::PanelTrigger::leftButtonAssistCommand(VK_F8), QString());
+        QCOMPARE(ap::normalizeLeftButtonAssistKey(QStringLiteral("escape")), QStringLiteral("Esc"));
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistVirtualKey(QStringLiteral("ESCAPE")), VK_ESCAPE);
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistVirtualKey(QStringLiteral("Esc")), VK_ESCAPE);
         QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_XBUTTONDOWN, XBUTTON1 << 16), QStringLiteral("Ctrl+V"));
         QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_XBUTTONDOWN, XBUTTON2 << 16), QStringLiteral("Ctrl+V"));
         QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_XBUTTONUP, XBUTTON1 << 16), QString());
-        QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_RBUTTONDOWN, 0), QString());
+        QCOMPARE(ap::PanelTrigger::leftButtonAssistMouseCommand(WM_RBUTTONDOWN, 0), QStringLiteral("CopyOrPaste"));
 
         ap::PanelTrigger trigger;
         trigger.setSelectionAssistEnabled(true);
@@ -158,6 +161,91 @@ class CircleTests : public QObject {
         QCOMPARE(commands.size(), 1);
         QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
         QVERIFY(trigger.consumedKeys_.isEmpty());
+    }
+
+    Q_SLOT void leftButtonAssistRulesSelectProcessOverrideAndBlacklist()
+    {
+        const auto target = ap::platform::foregroundWindow();
+        if (!ap::platform::isExternalWindow(target))
+            QSKIP("Requires an external foreground window.");
+        const auto process = ap::platform::processName(target);
+        QVERIFY(!process.isEmpty());
+        ap::PanelTrigger trigger;
+        ap::LeftButtonAssistRule global;
+        global.id = QStringLiteral("global-c");
+        global.key = QStringLiteral("C");
+        global.pressAction = {ap::QuickActionType::Keystroke, QStringLiteral("Ctrl+C"), {}};
+        ap::LeftButtonAssistRule specific = global;
+        specific.id = QStringLiteral("specific-c");
+        specific.processFilter = process;
+        specific.pressAction = {ap::QuickActionType::Keystroke, QStringLiteral("Ctrl+X"), {}};
+        trigger.leftButtonAssistRules_ = {global, specific};
+        QCOMPARE(trigger.leftButtonAssistRule('C', target)->id, QStringLiteral("specific-c"));
+        trigger.leftButtonAssistExcludedProcesses_ = process;
+        QVERIFY(!trigger.leftButtonAssistProcessAllowed(target));
+        QVERIFY(trigger.leftButtonAssistRule('C', target) == nullptr);
+        if (!ap::platform::modifiersReleased()) QSKIP("Requires released modifiers for hook routing.");
+        trigger.selectionAssistEnabled_ = true;
+        trigger.leftDragTracking_ = true;
+        trigger.leftButtonTarget_ = target;
+        trigger.leftButtonAssistRules_.clear();
+        trigger.leftButtonAssistRulesConfigured_ = false;
+        QSignalSpy commands(&trigger, &ap::PanelTrigger::leftButtonAssistTriggered);
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = 'C';
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, reinterpret_cast<LPARAM>(&key)) != LRESULT(1));
+        QVERIFY(trigger.consumedKeys_.isEmpty());
+        MSLLHOOKSTRUCT mouse{};
+        mouse.mouseData = XBUTTON1 << 16;
+        QVERIFY(ap::PanelTrigger::mouseProc(HC_ACTION, WM_XBUTTONDOWN, reinterpret_cast<LPARAM>(&mouse)) != LRESULT(1));
+        QCoreApplication::processEvents();
+        QVERIFY(commands.isEmpty());
+    }
+
+    Q_SLOT void leftButtonAssistLongPressTriggersConfiguredActionOnce()
+    {
+        const auto target = ap::platform::foregroundWindow();
+        if (!ap::platform::isExternalWindow(target) || !ap::platform::modifiersReleased())
+            QSKIP("Requires an external foreground window with released modifiers.");
+        ap::PanelTrigger trigger;
+        trigger.selectionAssistEnabled_ = true;
+        trigger.leftDragTracking_ = true;
+        trigger.leftButtonTarget_ = target;
+        ap::LeftButtonAssistRule rule;
+        rule.id = QStringLiteral("long-c");
+        rule.key = QStringLiteral("C");
+        rule.pressAction = {};
+        rule.longPressAction = {ap::QuickActionType::InputText, QStringLiteral("long press"), {}};
+        rule.longPressMs = 100;
+        trigger.leftButtonAssistRules_ = {rule};
+        QSignalSpy actions(&trigger, &ap::PanelTrigger::leftButtonAssistActionTriggered);
+        KBDLLHOOKSTRUCT key{};
+        key.vkCode = 'C';
+        const auto raw = reinterpret_cast<LPARAM>(&key);
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw), LRESULT(1));
+        QTRY_COMPARE_WITH_TIMEOUT(actions.size(), 1, 500);
+        const auto action = actions.first()[0].value<ap::QuickAction>();
+        QCOMPARE(action.type, ap::QuickActionType::InputText);
+        QCOMPARE(action.content, QStringLiteral("long press"));
+        QCOMPARE(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw), LRESULT(1));
+        QVERIFY(!trigger.leftButtonAssistTimer_.isActive());
+        rule.preserveOriginal = true;
+        trigger.leftButtonAssistRules_ = {rule};
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw) != LRESULT(1));
+        QTest::qWait(50);
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw) != LRESULT(1));
+        QTRY_COMPARE_WITH_TIMEOUT(actions.size(), 2, 300);
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw) != LRESULT(1));
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw) != LRESULT(1));
+        ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYUP, raw);
+        QTest::qWait(140);
+        QCOMPARE(actions.size(), 2);
+        QVERIFY(ap::PanelTrigger::keyboardProc(HC_ACTION, WM_KEYDOWN, raw) != LRESULT(1));
+        MSLLHOOKSTRUCT mouse{};
+        ap::PanelTrigger::mouseProc(HC_ACTION, WM_LBUTTONUP, reinterpret_cast<LPARAM>(&mouse));
+        QVERIFY(!trigger.leftButtonAssistTimer_.isActive());
+        QCOMPARE(trigger.leftButtonAssistKeyVk_, DWORD(0));
     }
 
     static ap::Document document()

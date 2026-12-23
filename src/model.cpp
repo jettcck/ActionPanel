@@ -20,6 +20,130 @@
 
 namespace ap {
 
+QString normalizeLeftButtonAssistKey(const QString& key)
+{
+    const auto value = key.trimmed();
+    if (value.compare(QStringLiteral("Escape"), Qt::CaseInsensitive) == 0) return QStringLiteral("Esc");
+    for (const auto* name : {"RightButton", "X1", "X2", "CapsLock", "Space", "Tab", "Enter", "Esc"})
+        if (value.compare(QLatin1String(name), Qt::CaseInsensitive) == 0) return QLatin1String(name);
+    for (unsigned int candidate = 8; candidate < 255; ++candidate) {
+        const auto name = circleVirtualKeyName(candidate);
+        if (!name.isEmpty() && name.compare(value, Qt::CaseInsensitive) == 0) return name;
+    }
+    return {};
+}
+
+QVector<LeftButtonAssistRule> defaultLeftButtonAssistRules()
+{
+    QVector<LeftButtonAssistRule> rules;
+    for (const auto* key : {"C", "X", "V", "A", "S", "D", "R", "B", "Z", "I", "U", "CapsLock", "RightButton", "X1", "X2"}) {
+        LeftButtonAssistRule rule;
+        rule.key = QLatin1String(key);
+        rule.id = QStringLiteral("default-") + rule.key;
+        rule.pressAction = {QuickActionType::Keystroke, QStringLiteral("Ctrl+") + rule.key, {}};
+        if (rule.key == "S") rule.pressAction = {QuickActionType::Operation, "search_selected_text", {}};
+        else if (rule.key == "R") rule.pressAction = {QuickActionType::Operation, "run_selected_text", {}};
+        else if (rule.key == "D") rule.pressAction = {QuickActionType::Keystroke, QStringLiteral("Delete"), {}};
+        else if (rule.key == "CapsLock") rule.pressAction.content = QStringLiteral("Enter");
+        else if (rule.key == "RightButton") rule.pressAction = {QuickActionType::Operation, "operation_copy_or_paste", {}};
+        else if (rule.key == "X1" || rule.key == "X2") rule.pressAction = {QuickActionType::Keystroke, QStringLiteral("Ctrl+V"), {}};
+        rules.append(rule);
+    }
+    return rules;
+}
+
+QJsonArray serializeLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules)
+{
+    QJsonArray array;
+    for (const auto& rule : rules) {
+        array.append(QJsonObject{
+            {"id", rule.id}, {"key", rule.key},
+            {"pressAction", serializeQuickAction(rule.pressAction)},
+            {"longPressAction", serializeQuickAction(rule.longPressAction)},
+            {"longPressMs", rule.longPressMs}, {"processFilter", rule.processFilter},
+            {"preserveOriginal", rule.preserveOriginal}, {"enabled", rule.enabled}});
+    }
+    return array;
+}
+
+bool deserializeLeftButtonAssistRules(const QJsonValue& value, const QSet<QString>& actionIds,
+                                      QVector<LeftButtonAssistRule>& rules, QString& error)
+{
+    if (!value.isArray() || value.toArray().size() > 128) {
+        error = QStringLiteral("左键辅助规则格式无效或数量超过 128。");
+        return false;
+    }
+    QVector<LeftButtonAssistRule> next;
+    QSet<QString> ruleIds;
+    QSet<QString> ruleKeys;
+    for (const auto& entry : value.toArray()) {
+        if (!entry.isObject()) {
+            error = QStringLiteral("左键辅助规则必须是对象。");
+            return false;
+        }
+        const auto object = entry.toObject();
+        LeftButtonAssistRule rule;
+        if (!object.value("id").isString() || !object.value("key").isString()) {
+            error = QStringLiteral("左键辅助规则缺少文本 ID 或按键。");
+            return false;
+        }
+        rule.id = object.value("id").toString();
+        rule.key = normalizeLeftButtonAssistKey(object.value("key").toString());
+        if (object.contains("processFilter") && !object.value("processFilter").isString()) {
+            error = QStringLiteral("左键辅助进程列表必须是字符串。");
+            return false;
+        }
+        rule.processFilter = object.value("processFilter").toString().trimmed();
+        for (const auto* field : {"enabled", "preserveOriginal"}) {
+            if (object.contains(field) && !object.value(field).isBool()) {
+                error = QStringLiteral("左键辅助规则开关必须是布尔值。");
+                return false;
+            }
+        }
+        rule.enabled = object.value("enabled").toBool(true);
+        rule.preserveOriginal = object.value("preserveOriginal").toBool(false);
+        if (object.contains("longPressMs")) {
+            const auto number = object.value("longPressMs").toDouble(-1);
+            if (!object.value("longPressMs").isDouble() || number != std::floor(number)
+                || number < 100 || number > 5000) {
+                error = QStringLiteral("左键辅助长按时间必须是 100–5000 毫秒的整数。");
+                return false;
+            }
+            rule.longPressMs = static_cast<int>(number);
+        }
+        if (rule.id.isEmpty() || rule.id.size() > 128 || ruleIds.contains(rule.id)
+            || rule.key.isEmpty() || rule.processFilter.size() > 4096) {
+            error = QStringLiteral("左键辅助规则的 ID、按键或进程列表无效。");
+            return false;
+        }
+        if (object.contains("pressAction")
+            && !deserializeQuickAction(object.value("pressAction"), actionIds, rule.pressAction, error)) return false;
+        if (object.contains("longPressAction")
+            && !deserializeQuickAction(object.value("longPressAction"), actionIds, rule.longPressAction, error)) return false;
+        if ((rule.key == "RightButton" || rule.key == "X1" || rule.key == "X2")
+            && rule.longPressAction.type != QuickActionType::None) {
+            error = QStringLiteral("左键辅助长按操作仅支持键盘按键。");
+            return false;
+        }
+        if (rule.pressAction.type == QuickActionType::InheritGlobal
+            || rule.longPressAction.type == QuickActionType::InheritGlobal) {
+            error = QStringLiteral("左键辅助规则通过进程范围继承全局，请选择具体操作或无。");
+            return false;
+        }
+        const auto ruleKey = rule.key + QLatin1Char('\n') + rule.processFilter.toCaseFolded();
+        if (ruleKeys.contains(ruleKey)) {
+            error = QStringLiteral("左键辅助按键和进程范围重复。");
+            return false;
+        }
+        ruleKeys.insert(ruleKey);
+        ruleIds.insert(rule.id);
+        next.append(rule);
+    }
+    rules = next;
+    error.clear();
+    return true;
+}
+
 bool Step::operator==(const Step& other) const
 {
     return type==other.type&&value==other.value&&arguments==other.arguments&&workingDirectory==other.workingDirectory
@@ -437,6 +561,10 @@ void placeInGlobal(Document& doc, const QString& id)
 }
 void removePlacements(Document& doc, const QString& id)
 {
+    for (auto& rule : doc.panel.leftButtonAssistRules) {
+        if (rule.pressAction.type == QuickActionType::Action && rule.pressAction.content == id) rule.pressAction = {};
+        if (rule.longPressAction.type == QuickActionType::Action && rule.longPressAction.content == id) rule.longPressAction = {};
+    }
     for (auto& page : doc.pages) for (auto& slot : page.actionIds) if (slot == id) slot.clear();
     for (auto& profile : doc.profiles) for (auto& position : profile.circle.positions) {
         if (position.actionId == id) { position.actionId.clear(); position.parameters.clear(); }
@@ -561,6 +689,9 @@ QJsonObject serialize(const Document& document)
             {"quickCaptureAutoShowMenu",document.panel.quickCaptureAutoShowMenu},{"quickCaptureAutoRunAction",document.panel.quickCaptureAutoRunAction},
             {"quickCaptureActionId",document.panel.quickCaptureActionId},
             {"selectionAssistEnabled",document.panel.selectionAssistEnabled},
+            {"leftButtonAssistRules", serializeLeftButtonAssistRules(document.panel.leftButtonAssistRules)},
+            {"leftButtonAssistRulesConfigured", document.panel.leftButtonAssistRulesConfigured},
+            {"leftButtonAssistExcludedProcesses", document.panel.leftButtonAssistExcludedProcesses},
             {"sideButtonTrigger",document.panel.sideButtonTrigger},
             {"edgeHotCorner",document.panel.edgeHotCorner},
             {"syncFolder",document.panel.syncFolder},
@@ -766,6 +897,21 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             else if(key=="edgeHotCorner")next.panel.edgeHotCorner=panel.value(key).toBool();
             else if(key=="remoteDashboardEnabled")next.panel.remoteDashboardEnabled=panel.value(key).toBool();
             else next.panel.autoCheckUpdates=panel.value(key).toBool();
+        }
+        if (panel.contains("leftButtonAssistRulesConfigured") && !panel.value("leftButtonAssistRulesConfigured").isBool())
+            return fail(QStringLiteral("左键辅助规则配置标志必须是布尔值。"));
+        if (panel.contains("leftButtonAssistRules")) {
+            if (!deserializeLeftButtonAssistRules(panel.value("leftButtonAssistRules"), ids,
+                                                   next.panel.leftButtonAssistRules, error)) return false;
+            next.panel.leftButtonAssistRulesConfigured = panel.value("leftButtonAssistRulesConfigured").toBool(true);
+        } else {
+            next.panel.leftButtonAssistRulesConfigured = false;
+        }
+        if (panel.contains("leftButtonAssistExcludedProcesses")) {
+            const auto value = panel.value("leftButtonAssistExcludedProcesses");
+            if (!value.isString() || value.toString().size() > 4096)
+                return fail(QStringLiteral("左键辅助黑名单必须是 4096 字符以内的字符串。"));
+            next.panel.leftButtonAssistExcludedProcesses = value.toString();
         }
         if(panel.contains("remoteDashboardPort")){
             const double p=panel.value("remoteDashboardPort").toDouble(-1);
