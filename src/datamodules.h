@@ -19,6 +19,7 @@ struct ModuleServices {
     // true means the Shell interface handled the request, including an empty selection.
     std::function<bool(platform::Window,QStringList&,QString&)> selectedFiles;
     std::function<platform::SelectionCaptureResult(platform::Window,int,const std::function<bool()>&)> copySelectedFiles;
+    std::function<bool(platform::Window,const QString&,int&,QString&,const std::function<bool()>&)> setSelectedFiles;
 };
 enum class ModuleFieldKind { Text, Multiline, Choice, Boolean, Variable, Output };
 struct ModuleField {

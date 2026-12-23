@@ -378,6 +378,11 @@ public:
                     visible("path",true);visible("selectFile",true);visible("isSuccess",true);
                 }
                 if(type==StepType::SelectFile)visible("outputList",method=="openMultiple");
+                if(type==StepType::GetSelectedFiles){
+                    const bool setting=method=="set";
+                    visible("paths",setting);visible("hWnd",setting);
+                    for(const auto* key:{"waitClipboardMs","sortBy","stopIfFail","isSuccess","elapsedMs","output","firstPath","names","firstName"})visible(key,!setting);
+                }
                 if(type==StepType::StateStorage){
                     const bool read=method.startsWith("read"),write=method.startsWith("write");visible("key",read||write);visible("default",read);visible("prompt",read);
                     visible("title",read&&qobject_cast<QCheckBox*>(fields.value("prompt"))->isChecked());

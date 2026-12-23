@@ -1089,3 +1089,17 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Release URL https://github.com/jettcck/ActionPanel/releases/tag/v1.7.0
 - 远端 ZIP 下载 SHA-256 为 b76b24b6d74bc1b567a96ff1a96b10512842ca655eba67624845c5f6c86f1b33，与本地一致。
 - 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证，记录为 artifacts/v1.7.0-remote-verification.json。
+
+## v1.8.0 local verification
+
+- GetSelectedFiles 增加 get/set 操作选择，保留旧配置默认获取。设置操作支持当前或指定十进制/十六进制句柄、动态规则、完整路径、文件名、regex、系统 ICU 全拼与首字母、文件夹、多选、无匹配和清空，以及最终数量输出。
+- 参数窗口按操作切换字段，修改前检查输出类型和取消。Shell 应用失败时尝试恢复原选区，故障恢复分支尚未进行实机故障注入。
+- 最终 Windows 专项 48 passed / 0 failed，参数编辑器专项 4 passed / 0 failed，均含初始化与清理。证据为 artifacts/v1.8.0-selection-windows.txt 和 artifacts/v1.8.0-selection-ui.txt。
+- 独立真实资源管理器窗口中 11 组规则逐一设置并读取核对通过，涵盖文件夹、全拼、首字母、多选、无匹配和清空，复制回退次数为 0。实机专项 3 passed / 0 failed，含初始化与清理，证据为 artifacts/v1.8.0-selection-live.txt 和 artifacts/v1.8.0-selection-live.json。专用窗口已关闭，未修改用户其他窗口的选区。
+- 实机首次发现批量 SVSI_DESELECTOTHERS 只留下最后一项，已改为先清空再批量选择。空选区返回 ERROR_NOT_FOUND 的情况已兼容为无选区，避免误触发复制回退。
+- Windows 旧剪贴板隔离测试曾因系统剪贴板临时占用失败。测试准备阶段增加有限重试，完整保留执行前后的断言，最终专项全部通过。
+- 完整 CTest 7/7 通过，总计 62.17 秒，完整构建无编译警告。日志为 artifacts/v1.8.0-package.log。
+- ZIP 从干净部署目录生成，独立解压后在仅 Windows PATH、无 QT_PLUGIN_PATH 和 QT_QPA_PLATFORM 环境启动通过，响应正常且独立配置已生成。程序及 Windows 文件版本为 1.8.0，测试进程已结束，URI 注册项已恢复，见 artifacts/v1.8.0-package-smoke.json。
+- ZIP SHA-256 为 b62c922cf06c21dc027bb2e376f453a58f0aeac6fde3bda93243342491ea704e。
+- EXE SHA-256 为 467968ec18a06410015c8f9e4f716f51d6063d0c8acc3410d6f373ddc808d1d1。
+- Qt 部署仍有中文 SDK 路径翻译警告。第三方管理器真实复制、桌面/多标签、多音字、原版窗口像素及多 DPI 仍未完成验收。完整 1:1 目标保持进行。

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.7.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,7 @@ add_library(actionpanel_core STATIC
     src/datetimevalue.cpp src/datetimevalue.h
     src/variablestate.cpp src/variablestate.h
     src/datamodules.cpp src/datamodules.h
+    src/explorerselection.cpp src/explorerselection.h
     src/utilitymodules.cpp src/utilitymodules.h
     src/systemmodules.cpp src/systemmodules.h
     src/networkmodules.cpp src/networkmodules.h

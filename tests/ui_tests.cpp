@@ -2842,6 +2842,31 @@ private slots:
         ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(saved),loaded,error));
         QCOMPARE(loaded.actions[0].steps[0].parameters,parameters);
     }
+    void selectedFilesParameterDialogSwitchesToSetSelection()
+    {
+        auto doc=ap::starterDocument();ap::Step step;step.type=ap::StepType::GetSelectedFiles;doc.actions[0].steps={step};
+        doc.actions[0].variables={{"count",ap::VariableType::Integer,"0",{}}};
+        ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);tree->setCurrentItem(tree->topLevelItem(0));
+        bool edited=false;
+        QTimer::singleShot(0,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            auto* operation=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* paths=dialog->findChild<QPlainTextEdit*>("parameter_paths");auto* window=dialog->findChild<QLineEdit*>("parameter_hWnd");
+            auto* count=dialog->findChild<QComboBox*>("parameter_count");auto* wait=dialog->findChild<QLineEdit*>("parameter_waitClipboardMs");
+            if(!operation||!paths||!window||!count||!wait){dialog->reject();return;}
+            QCOMPARE(operation->currentData().toString(),QString("get"));QVERIFY(!paths->isVisibleTo(dialog));QVERIFY(wait->isVisibleTo(dialog));
+            operation->setCurrentIndex(operation->findData("set"));QVERIFY(paths->isVisibleTo(dialog));QVERIFY(window->isVisibleTo(dialog));QVERIFY(!wait->isVisibleTo(dialog));
+            paths->setPlainText("alpha.txt\nregex:.*\\.log$");window->setText("0x123");count->setCurrentIndex(count->findData("count"));
+            operation->setCurrentIndex(operation->findData("get"));QVERIFY(!paths->isVisibleTo(dialog));
+            operation->setCurrentIndex(operation->findData("set"));QCOMPARE(paths->toPlainText(),QString("alpha.txt\nregex:.*\\.log$"));
+            edited=true;dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(edited);
+        const auto parameters=designer.document().actions[0].steps[0].parameters;
+        QCOMPARE(parameters.value("operation"),QString("set"));QCOMPARE(parameters.value("hWnd"),QString("0x123"));
+        QCOMPARE(parameters.value("paths"),QString("alpha.txt\nregex:.*\\.log$"));QCOMPARE(parameters.value("count"),QString("count"));
+    }
     void filePickerModuleDialogsPersistOptionsAndSeparateFolderFields()
     {
         auto doc=ap::starterDocument();

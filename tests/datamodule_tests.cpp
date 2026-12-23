@@ -1,5 +1,6 @@
 #include "datamodules.h"
 #include "utilitymodules.h"
+#include "explorerselection.h"
 #include "systemmodules.h"
 #include "networkmodules.h"
 #include "visionmodules.h"
@@ -420,6 +421,107 @@ private slots:
         QVERIFY2(ap::executeDataModule(files,context,error),qPrintable(error));
         QVERIFY(!context.values().value("success").toBool());
     }
+    void selectionRulesMatchNamesPathsRegexAndPinyin_data()
+    {
+        QTest::addColumn<QString>("rules");QTest::addColumn<QStringList>("expected");QTest::addColumn<bool>("valid");
+        const QString chinese=QStringLiteral("C:/fixture/文件10.txt"),second=QStringLiteral("C:/fixture/文件2.txt"),other="C:/fixture/Report.TXT";
+        QTest::newRow("name")<<QStringLiteral("文件10.txt")<<QStringList{chinese}<<true;
+        QTest::newRow("case-insensitive")<<QString("report.txt")<<QStringList{other}<<true;
+        QTest::newRow("full-path")<<QStringLiteral("c:\\fixture\\文件2.txt")<<QStringList{second}<<true;
+        QTest::newRow("wrong-parent")<<QStringLiteral("C:/different/文件2.txt")<<QStringList{}<<true;
+        QTest::newRow("regex")<<QStringLiteral("regex:^文件[0-9]+\\.txt$")<<QStringList{chinese,second}<<true;
+        QTest::newRow("regex-case-sensitive")<<QString("regex:^report")<<QStringList{}<<true;
+        QTest::newRow("regex-option")<<QString("regex:(?i)^report")<<QStringList{other}<<true;
+        QTest::newRow("pinyin-full")<<QString("pinyin:wenjian")<<QStringList{chinese,second}<<true;
+        QTest::newRow("pinyin-initials")<<QString("pinyin:WJ")<<QStringList{chinese,second}<<true;
+        QTest::newRow("pinyin-mixed")<<QString("pinyin:wj10")<<QStringList{chinese}<<true;
+        QTest::newRow("pinyin-spaces")<<QString("pinyin:Wen Jian")<<QStringList{chinese,second}<<true;
+        QTest::newRow("pinyin-latin")<<QString("pinyin:report")<<QStringList{other}<<true;
+        QTest::newRow("union-and-dedup")<<QStringLiteral("文件2.txt\r\nregex:^文件\r\n文件2.txt")<<QStringList{chinese,second}<<true;
+        QTest::newRow("empty-clears")<<QString(" \r\n")<<QStringList{}<<true;
+        QTest::newRow("no-wildcard-expansion")<<QString("*.txt")<<QStringList{}<<true;
+        QTest::newRow("bad-regex")<<QString("regex:[")<<QStringList{}<<false;
+        QTest::newRow("empty-pinyin")<<QString("pinyin: ")<<QStringList{}<<false;
+    }
+    void selectionRulesMatchNamesPathsRegexAndPinyin()
+    {
+        QFETCH(QString,rules);QFETCH(QStringList,expected);QFETCH(bool,valid);
+        const QStringList paths{QStringLiteral("C:/fixture/文件10.txt"),QStringLiteral("C:/fixture/文件2.txt"),"C:/fixture/Report.TXT",QStringLiteral("C:/fixture/文件2.txt")};
+        QStringList matched;QString error;
+        QCOMPARE(ap::matchExplorerSelectionRules(rules,paths,matched,error),valid);
+        QCOMPARE(matched,expected);QCOMPARE(error.isEmpty(),valid);
+    }
+    void setSelectedFilesValidatesBeforeNativeChange_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"current","explicit","hex","expression","empty","noOutput","badOutput","badHandle","badRegex","cancelled","nativeFailure","actualInvalidWindow"})
+            QTest::newRow(mode)<<QString(mode);
+    }
+    void setSelectedFilesValidatesBeforeNativeChange()
+    {
+        QFETCH(QString,mode);QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"count",ap::VariableType::Integer,"42",{}},{"rules",ap::VariableType::Text,"file.txt",{}},
+            {"window",ap::VariableType::Text,"456",{}},{"bad",ap::VariableType::List,"keep",{}}},error));
+        const auto before=context.values();auto step=module(ap::StepType::GetSelectedFiles,{{"operation","set"},{"paths","file.txt"},{"count","count"}});
+        ap::ModuleServices services;services.targetWindow=123;int calls=0;ap::platform::Window seen=0;QString seenRules;
+        services.setSelectedFiles=[&](ap::platform::Window target,const QString& rules,int& count,QString& message,const std::function<bool()>&){
+            ++calls;seen=target;seenRules=rules;if(mode=="nativeFailure"){message="native error";return false;}count=rules.isEmpty()?0:2;return true;
+        };
+        if(mode=="explicit")step.parameters["hWnd"]="456";
+        if(mode=="hex")step.parameters["hWnd"]="0x1c8";
+        if(mode=="expression"){step.parameters["hWnd"]="{window}";step.parameters["paths"]="{rules}";}
+        if(mode=="empty")step.parameters["paths"]="";
+        if(mode=="noOutput")step.parameters.remove("count");
+        if(mode=="badOutput")step.parameters["count"]="bad";
+        if(mode=="badHandle")step.parameters["hWnd"]="-2";
+        if(mode=="badRegex")step.parameters["paths"]="regex:[";
+        if(mode=="cancelled")services.cancelled=[]{return true;};
+        if(mode=="actualInvalidWindow"){services.targetWindow=1;services.setSelectedFiles={};}
+        const bool failing=QStringList{"badOutput","badHandle","badRegex","cancelled","nativeFailure","actualInvalidWindow"}.contains(mode);
+        QCOMPARE(ap::executeDataModule(step,context,error,services),!failing);
+        if(failing){QCOMPARE(context.values(),before);QVERIFY(!error.isEmpty());QCOMPARE(calls,mode=="nativeFailure"?1:0);}
+        else {
+            QCOMPARE(calls,1);QCOMPARE(seen,ap::platform::Window(QStringList{"explicit","hex","expression"}.contains(mode)?456:123));
+            QCOMPARE(seenRules,mode=="empty"?QString():QString("file.txt"));
+            QCOMPARE(context.values().value("count").toInt(),mode=="noOutput"?42:mode=="empty"?0:2);
+        }
+        ap::Document doc=ap::starterDocument();doc.actions[0].steps={step};ap::Document loaded;
+        QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QCOMPARE(loaded.actions[0].steps[0].parameters,step.parameters);
+    }
+    void selectionRulesCancellationDoesNotReturnPartialMatches()
+    {
+        QStringList matched;QString error;int checks=0;
+        QVERIFY(!ap::matchExplorerSelectionRules("regex:.*",{"C:/a","C:/b","C:/c"},matched,error,[&]{return ++checks==3;}));
+        QVERIFY(matched.isEmpty());QVERIFY(error.contains(QStringLiteral("取消")));
+    }
+    void setSelectedFilesChangesIsolatedLiveExplorer()
+    {
+        const auto root=qEnvironmentVariable("ACTIONPANEL_TEST_SET_SELECTION_ROOT");
+        if(root.isEmpty())QSKIP("Isolated live Explorer fixture not configured");
+        bool valid=false;const auto hwnd=qEnvironmentVariable("ACTIONPANEL_TEST_SET_SELECTION_HWND").toULongLong(&valid);QVERIFY(valid);
+        QString error;ap::ExecutionContext context;QVERIFY(context.initialize({{"count",ap::VariableType::Integer,"0",{}},{"paths",ap::VariableType::List,{},{}},
+            {"rules",ap::VariableType::Text,{},{}},{"ok",ap::VariableType::Boolean,"false",{}}},error));
+        ap::ModuleServices services;services.targetWindow=hwnd;int fallbacks=0;
+        services.copySelectedFiles=[&](ap::platform::Window,int,const std::function<bool()>&){++fallbacks;return ap::platform::SelectionCaptureResult{};};
+        const QVector<QPair<QString,QStringList>> cases{
+            {"alpha.txt",{"alpha.txt"}},{"regex:^.*\\.txt$",{"alpha.txt",QStringLiteral("文件2.txt")}},
+            {QStringLiteral("资料"),{QStringLiteral("资料")}},{"pinyin:zl",{QStringLiteral("资料")}},
+            {"pinyin:wenjian",{QStringLiteral("文件2.txt")}},{"pinyin:wj2",{QStringLiteral("文件2.txt")}},
+            {QDir(root).filePath("beta.log"),{"beta.log"}},{"alpha.txt\nbeta.log",{"alpha.txt","beta.log"}},
+            {"missing.txt",{}},{"alpha.txt",{"alpha.txt"}},{"",{}}};
+        for(const auto& test:cases){
+            auto setting=module(ap::StepType::GetSelectedFiles,{{"operation","set"},{"paths","{rules}"},{"count","count"}});
+            QVERIFY(context.assign("rules",test.first,error));QVERIFY2(ap::executeDataModule(setting,context,error,services),qPrintable(error));
+            qInfo()<<"Selection rule"<<test.first<<"selected"<<context.values().value("count").toInt();
+            QCOMPARE(context.values().value("count").toInt(),test.second.size());
+            QVERIFY(context.assign("paths",QVariantList{},error));
+            const auto read=module(ap::StepType::GetSelectedFiles,{{"output","paths"},{"stopIfFail","false"}});
+            QVERIFY2(ap::executeDataModule(read,context,error,services),qPrintable(error));QStringList actual;
+            for(const auto& path:context.values().value("paths").toList())actual.append(QFileInfo(path.toString()).fileName());
+            auto expected=test.second;actual.sort();expected.sort();QCOMPARE(actual,expected);
+        }
+        QCOMPARE(fallbacks,0);
+    }
     void selectedFilesUsesShellBeforeCopyAndCommitsAllOutputs_data()
     {
         QTest::addColumn<QString>("mode");
@@ -463,14 +565,22 @@ private slots:
             if(mode!="copyEmpty")result.urls={QUrl::fromLocalFile(first),QUrl("https://example.invalid/stale"),QUrl::fromLocalFile(second)};
             return result;
         };
-        auto* stale=new QMimeData;stale->setText("stale clipboard");stale->setUrls({QUrl::fromLocalFile(directory.filePath("stale.txt"))});
-        QApplication::clipboard()->setMimeData(stale);
+        // Other desktop processes can briefly hold the system clipboard.
+        // Establish the fixture before testing the module, without skipping assertions.
+        for(int attempt=0;attempt<30;++attempt){
+            auto* stale=new QMimeData;stale->setText("stale clipboard");stale->setUrls({QUrl::fromLocalFile(directory.filePath("stale.txt"))});
+            QApplication::clipboard()->setMimeData(stale);
+            if(QApplication::clipboard()->text()==QString("stale clipboard"))break;
+            QTest::qWait(50);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(QApplication::clipboard()->text(),QString("stale clipboard"),2000);
         const bool failed=mode.startsWith("bad")||mode.endsWith("Cancel");
         const bool result=ap::executeDataModule(step,context,error,services);
         QCOMPARE(result,!failed);
         const bool early=mode=="preCancel"||mode=="badWait"||mode=="badSort";
         QCOMPARE(reads,early?0:1);QCOMPARE(copies,copy?1:0);
-        QCOMPARE(QApplication::clipboard()->text(),QString("stale clipboard"));
+        QTRY_COMPARE_WITH_TIMEOUT(QApplication::clipboard()->text(),QString("stale clipboard"),2000);
+        QTRY_COMPARE_WITH_TIMEOUT(QApplication::clipboard()->mimeData()->urls().size(),1,2000);
         QCOMPARE(QApplication::clipboard()->mimeData()->urls().first().toLocalFile(),directory.filePath("stale.txt"));
         if(failed){QVERIFY(!error.isEmpty());QCOMPARE(context.values(),before);}
         else if(mode=="empty"||mode=="copyEmpty"){

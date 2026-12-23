@@ -1,5 +1,6 @@
 ﻿#include "datamodules.h"
 #include "utilitymodules.h"
+#include "explorerselection.h"
 #include "systemmodules.h"
 #include "networkmodules.h"
 #include "visionmodules.h"
@@ -503,7 +504,7 @@ bool selectedExplorerPaths(platform::Window target,QStringList& paths,QString& e
         ||FAILED(browser->QueryActiveShellView(&view))||FAILED(view.As(&folderView)))return false;
     ComPtr<IShellItemArray> items;
     const auto status=folderView->Items(SVGIO_SELECTION,IID_PPV_ARGS(&items));
-    if(status==S_FALSE)return true;
+    if(status==S_FALSE||status==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return true;
     if(FAILED(status)){error=QStringLiteral("读取资源管理器选区失败（0x%1）。").arg(static_cast<quint32>(status),8,16,QChar('0'));return false;}
     DWORD count=0;
     if(!items)return true;
@@ -799,6 +800,9 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output)};
     if(type==StepType::GetSelectedFiles)return {
+        choices("operation",QStringLiteral("操作类型"),{{QStringLiteral("获取选择的文件"),"get"},{QStringLiteral("设置选择的文件"),"set"}}),
+        field("paths",QStringLiteral("路径或文件名（每行一条，支持 regex: 和 pinyin:）"),Kind::Multiline),
+        field("hWnd",QStringLiteral("指定窗口句柄")),
         field("waitClipboardMs",QStringLiteral("等待剪贴板时间（毫秒）"),Kind::Text,"300"),
         choices("sortBy",QStringLiteral("排序文件列表"),{{QStringLiteral("不排序"),"none"},{QStringLiteral("文件名升序"),"nameAsc"},
             {QStringLiteral("文件名降序"),"nameDesc"},{QStringLiteral("完整路径升序"),"pathAsc"},{QStringLiteral("完整路径降序"),"pathDesc"}}),
@@ -1341,6 +1345,26 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     }
     if(kind==StepType::GetSelectedFiles){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
+        if(op.raw("operation")=="set"){
+            const auto rules=op.text("paths");const auto window=op.text("hWnd").trimmed();if(!op.ok)return false;
+            auto target=services.targetWindow?services.targetWindow:platform::foregroundWindow();
+            if(!window.isEmpty()){
+                bool valid=false;const auto value=window.toULongLong(&valid,window.startsWith("0x",Qt::CaseInsensitive)?16:10);
+                if(!valid||value==0||value>std::numeric_limits<platform::Window>::max())return op.fail(QStringLiteral("指定窗口句柄无效。"));
+                target=static_cast<platform::Window>(value);
+            }
+            if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
+            QStringList validated;if(!matchExplorerSelectionRules(rules,{},validated,error,services.cancelled))return false;
+            // Validate the output before changing any external selection.
+            auto next=context;const auto output=op.raw("count");
+            if(!output.isEmpty()&&!next.assign(output,0,error))return false;
+            int count=0;
+            const bool success=services.setSelectedFiles?services.setSelectedFiles(target,rules,count,error,services.cancelled):
+                setExplorerSelection(target,rules,count,error,services.cancelled);
+            if(!success)return op.fail(error.isEmpty()?QStringLiteral("设置选择的文件失败。"):error);
+            if(!output.isEmpty()&&!next.assign(output,count,error))return false;
+            context=std::move(next);return true;
+        }
         bool validWait=false;const auto waitValue=op.value("waitClipboardMs").toDouble(&validWait);
         if(!op.ok)return false;
         if(!validWait||!std::isfinite(waitValue)||std::floor(waitValue)!=waitValue||waitValue<0||waitValue>60000)
