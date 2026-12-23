@@ -1103,3 +1103,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ZIP SHA-256 为 b62c922cf06c21dc027bb2e376f453a58f0aeac6fde3bda93243342491ea704e。
 - EXE SHA-256 为 467968ec18a06410015c8f9e4f716f51d6063d0c8acc3410d6f373ddc808d1d1。
 - Qt 部署仍有中文 SDK 路径翻译警告。第三方管理器真实复制、桌面/多标签、多音字、原版窗口像素及多 DPI 仍未完成验收。完整 1:1 目标保持进行。
+
+## v1.8.0 remote release verification
+
+- Release URL https://github.com/jettcck/ActionPanel/releases/tag/v1.8.0
+- 远端 ZIP 下载 SHA-256 为 b62c922cf06c21dc027bb2e376f453a58f0aeac6fde3bda93243342491ea704e，与本地一致。
+- 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证，见 artifacts/v1.8.0-remote-verification.json。
+- 本地 Quicker 当前仍为重复实例提示。Computer Use 报告目标窗口完整性级别高于 helper，限制可访问性；截图确认未获得主面板。本轮未将其计入界面对齐验收。
