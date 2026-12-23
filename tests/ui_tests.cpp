@@ -2852,11 +2852,15 @@ private slots:
             seenFolder=!dialog->findChild<QWidget*>("parameter_filter")&&!dialog->findChild<QWidget*>("parameter_multiple")
                 &&!dialog->findChild<QWidget*>("parameter_operation")&&!dialog->findChild<QWidget*>("parameter_outputList")
                 &&dialog->findChild<QWidget*>("parameter_initialPath")&&dialog->findChild<QWidget*>("parameter_output")
-                &&dialog->findChild<QWidget*>("parameter_cancelStops");
-            dialog->reject();
+                &&dialog->findChild<QWidget*>("parameter_cancelStops")&&dialog->findChild<QCheckBox*>("parameter_showOpenFolders");
+            if(auto* showOpen=dialog->findChild<QCheckBox*>("parameter_showOpenFolders")){
+                QVERIFY(!showOpen->isChecked());showOpen->setChecked(true);
+            }
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
         designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seenFolder);
-        QVERIFY(designer.document()==saved);
+        QCOMPARE(designer.document().actions[0].steps[1].parameters.value("showOpenFolders"),QString("true"));
+        saved=designer.document();
         ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(saved),loaded,error));
         QCOMPARE(loaded.actions[0].steps[0].parameters,params);
     }

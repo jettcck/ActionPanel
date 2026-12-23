@@ -22,7 +22,14 @@ output 为单个路径文本，openMultiple 时额外提供 outputList，输出 
 文件夹提供 cancelStops 选项，默认 false。开启时取消返回失败，关闭时可输出 false 并继续。
 动作取消关闭对话框并返回失败。任意输出赋值失败都保留原上下文。
 动态参数解析失败或筛选格式错误时不打开对话框。
-文件夹当前展示标题、初始路径、取消后停止和输出参数。
+文件夹展示标题、初始路径、显示已打开的文件夹、取消后停止和输出参数。
+
+## v1.6.0 已打开文件夹列表
+
+showOpenFolders 启用后枚举 Windows Shell 中的资源管理器文件夹，排除非文件系统位置、不存在的目录和普通文件，并按路径忽略大小写去重。
+列表支持选择按钮、双击和“浏览其他文件夹”。初始路径匹配已打开目录时预选该项，列表为空时直接打开目录选择对话框。
+选择前再次检查目录是否存在，目录已删除时保留列表并提示重新选择。取消策略、动作取消和原子输出与普通目录浏览共用。
+showOpenFolders 默认 false，以保持历史配置的直接浏览行为。原版默认值与完整列表外观尚未逐项实测。
 
 ## 自动验证
 
@@ -31,13 +38,15 @@ output 为单个路径文本，openMultiple 时额外提供 outputList，输出 
 - DataModuleTests::filePickerRejectsInvalidInputsAndRespondsToCancellation
 - DataModuleTests::filePickerSaveModesFiltersAndCancelPolicies
 - DataModuleTests::filePickerCancelPolicyControlsFollowingWorkflowSteps
+- DataModuleTests::folderPickerOffersOpenedFoldersAndKeepsOutputTransactions
 - UiTests::filePickerModuleDialogsPersistOptionsAndSeparateFolderFields
 
 自动测试禁用 Windows 原生对话框，操作实际 Qt QFileDialog，包含中文与空格路径、多文件列表、取消、错误输出与回滚。
+真实 Windows Shell 路径集成由设置 ACTIONPANEL_TEST_EXPLORER_FOLDER 后新增的 liveShell 数据行验证，可选 ACTIONPANEL_TEST_FOLDER_SCREENSHOT 保存列表截图。
 尚未人工验证 Windows 原生外壳对话框和多 DPI 外观。
 
 ## 剩余差异
 
-选择文件夹的“显示已打开文件夹”列表尚未提供。
+已打开文件夹列表已用真实 Windows Shell 枚举验证。资源管理器多标签、特殊虚拟目录和网络共享仍待对照。
 Windows 原生对话框的覆盖确认、系统特殊目录、网络共享和多 DPI 外观仍待实机验证。
 原版参数窗口的布局、字体、间距及错误提示文案尚未逐项对照。

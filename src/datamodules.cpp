@@ -22,6 +22,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
@@ -652,7 +657,10 @@ QVector<ModuleField> dataModuleFields(StepType type)
             fields.append(field("defaultExtension",QStringLiteral("默认扩展名（如 .txt）")));
             fields.append(field("initialFileName",QStringLiteral("初始文件名")));
             fields.append(field("outputList",QStringLiteral("路径列表（打开多个文件）"),Kind::Output));
-        }else fields.append(field("cancelStops",QStringLiteral("取消后停止"),Kind::Boolean,"false"));
+        }else {
+            fields.append(field("showOpenFolders",QStringLiteral("显示已打开的文件夹"),Kind::Boolean,"false"));
+            fields.append(field("cancelStops",QStringLiteral("取消后停止"),Kind::Boolean,"false"));
+        }
         fields.append(field("output",QStringLiteral("路径"),Kind::Output));
         fields.append(field("isSuccess",QStringLiteral("是否成功"),Kind::Output));
         return fields;
@@ -891,7 +899,10 @@ QString validateDataModule(const Step& step)
             if(!filter.startsWith("$$")&&!filter.startsWith("$=")&&!filter.startsWith('{')){
                 QStringList filters;QString filterError;if(!filePickerFilters(filter,filters,filterError))return filterError;
             }
-        }else if(!QStringList{"true","false"}.contains(step.parameters.value("cancelStops","false")))return QStringLiteral("取消后停止选项无效。");
+        }else {
+            if(!QStringList{"true","false"}.contains(step.parameters.value("cancelStops","false")))return QStringLiteral("取消后停止选项无效。");
+            if(!QStringList{"true","false"}.contains(step.parameters.value("showOpenFolders","false")))return QStringLiteral("显示已打开文件夹选项无效。");
+        }
     }
     if(step.type==StepType::GetClipboardText||step.type==StepType::GetClipboardImage||step.type==StepType::GetClipboardFiles||step.type==StepType::GetSelectedFiles){
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
@@ -1176,25 +1187,77 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         if(extension.startsWith('.'))extension.remove(0,1);
         if(extension.contains(QRegularExpression("[\\\\/:*?\"<>|\\s]")))return op.fail(QStringLiteral("默认扩展名无效。"));
         if(services.cancelled&&services.cancelled())return op.fail(QStringLiteral("操作已取消。"));
-        QFileDialog picker(nullptr,title,initial);
-        picker.setAcceptMode(save?QFileDialog::AcceptSave:QFileDialog::AcceptOpen);
-        picker.setFileMode(folder?QFileDialog::Directory:save?QFileDialog::AnyFile:multiple?QFileDialog::ExistingFiles:QFileDialog::ExistingFile);
-        if(folder)picker.setOption(QFileDialog::ShowDirsOnly,true);
-        else {
-            if(!filters.isEmpty())picker.setNameFilters(filters);
-            if(!extension.isEmpty())picker.setDefaultSuffix(extension);
-            if(!initialFile.isEmpty())picker.selectFile(initialFile);
+        bool cancelled=false;
+        auto execPicker=[&](QDialog& dialog){
+            QTimer cancellationTimer;
+            if(services.cancelled){
+                QObject::connect(&cancellationTimer,&QTimer::timeout,&dialog,[&]{
+                    if(services.cancelled()){cancelled=true;dialog.reject();}
+                });
+                cancellationTimer.start(50);
+            }
+            return dialog.exec();
+        };
+        QStringList selected;
+        bool accepted=false,browse=true;
+        if(folder&&op.flag("showOpenFolders")){
+            const auto candidates=services.openedFolders?services.openedFolders():openedExplorerPaths();
+            QStringList paths;
+            for(const auto& candidate:candidates){
+                const QFileInfo info(candidate);
+                if(!info.isAbsolute()||!info.isDir())continue;
+                const auto path=QDir::cleanPath(info.absoluteFilePath());
+                if(!paths.contains(path,Qt::CaseInsensitive))paths.append(path);
+            }
+            if(!paths.isEmpty()){
+                QDialog dialog;dialog.setObjectName("openedFolderPicker");
+                dialog.setWindowTitle(title.isEmpty()?QStringLiteral("选择文件夹"):title);
+                dialog.resize(640,360);
+                auto* layout=new QVBoxLayout(&dialog);
+                auto* prompt=new QLabel(QStringLiteral("选择已在 Windows 资源管理器中打开的文件夹，或浏览其他文件夹。"));
+                prompt->setWordWrap(true);layout->addWidget(prompt);
+                auto* list=new QListWidget;list->setObjectName("openedFolderList");layout->addWidget(list);
+                for(const auto& path:paths){
+                    auto* item=new QListWidgetItem(QDir::toNativeSeparators(path),list);
+                    item->setData(Qt::UserRole,path);item->setToolTip(item->text());
+                }
+                list->setCurrentRow(0);
+                for(int row=0;row<list->count();++row)
+                    if(paths[row].compare(QDir::cleanPath(initial),Qt::CaseInsensitive)==0)list->setCurrentRow(row);
+                auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+                buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("选择"));
+                buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+                auto* browseButton=buttons->addButton(QStringLiteral("浏览其他文件夹…"),QDialogButtonBox::ActionRole);
+                browseButton->setObjectName("browseOtherFolder");layout->addWidget(buttons);
+                auto choose=[&]{
+                    const auto* item=list->currentItem();if(!item)return;
+                    const auto path=item->data(Qt::UserRole).toString();
+                    if(!QFileInfo(path).isDir()){prompt->setText(QStringLiteral("文件夹已不存在，请选择其他文件夹或浏览。"));return;}
+                    selected={path};dialog.accept();
+                };
+                QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,choose);
+                QObject::connect(list,&QListWidget::itemDoubleClicked,&dialog,[&](QListWidgetItem*){choose();});
+                QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+                QObject::connect(browseButton,&QPushButton::clicked,&dialog,[&]{dialog.done(2);});
+                const auto dialogResult=execPicker(dialog);
+                browse=dialogResult==2;accepted=dialogResult==QDialog::Accepted;
+            }
         }
-        bool cancelled=false;QTimer cancellationTimer;
-        if(services.cancelled){
-            QObject::connect(&cancellationTimer,&QTimer::timeout,&picker,[&]{
-                if(services.cancelled()){cancelled=true;picker.reject();}
-            });
-            cancellationTimer.start(50);
+        if(browse&&!cancelled&&!(services.cancelled&&services.cancelled())){
+            QFileDialog picker(nullptr,title,initial);
+            picker.setAcceptMode(save?QFileDialog::AcceptSave:QFileDialog::AcceptOpen);
+            picker.setFileMode(folder?QFileDialog::Directory:save?QFileDialog::AnyFile:multiple?QFileDialog::ExistingFiles:QFileDialog::ExistingFile);
+            if(folder)picker.setOption(QFileDialog::ShowDirsOnly,true);
+            else {
+                if(!filters.isEmpty())picker.setNameFilters(filters);
+                if(!extension.isEmpty())picker.setDefaultSuffix(extension);
+                if(!initialFile.isEmpty())picker.selectFile(initialFile);
+            }
+            accepted=execPicker(picker)==QDialog::Accepted;
+            selected=picker.selectedFiles();
         }
-        const bool accepted=picker.exec()==QDialog::Accepted;
         if(cancelled||(services.cancelled&&services.cancelled()))return op.fail(QStringLiteral("操作已取消。"));
-        const auto selected=picker.selectedFiles();const bool success=accepted&&!selected.isEmpty()&&!selected.first().isEmpty();
+        const bool success=accepted&&!selected.isEmpty()&&!selected.first().isEmpty();
         if(!success&&cancelStops)return op.fail(QStringLiteral("用户取消选择。"));
         auto next=context;
         if(success){

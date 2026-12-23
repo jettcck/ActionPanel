@@ -34,6 +34,9 @@
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QDialogButtonBox>
 #include <QtEndian>
 #include <windows.h>
 #include <shlobj.h>
@@ -640,6 +643,125 @@ private slots:
             QCOMPARE(runner.variables().value("picked").toString(),QString("keep"));
             QCOMPARE(runner.variables().value("ok").toBool(),scenario!=0);
         }
+    }
+    void folderPickerOffersOpenedFoldersAndKeepsOutputTransactions_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"choose","doubleClick","browse","empty","disabled","cancel","cancelStops","externalCancel","preCancelled","badOutput","badStatus","deleted"})
+            QTest::newRow(mode)<<QString(mode);
+        if(!qEnvironmentVariableIsEmpty("ACTIONPANEL_TEST_EXPLORER_FOLDER"))QTest::newRow("liveShell")<<QString("liveShell");
+    }
+    void folderPickerOffersOpenedFoldersAndKeepsOutputTransactions()
+    {
+        QFETCH(QString,mode);
+        if(mode=="liveShell"){
+            const auto expected=QDir::cleanPath(qEnvironmentVariable("ACTIONPANEL_TEST_EXPLORER_FOLDER"));
+            QVERIFY(QFileInfo(expected).isDir());
+            QString error;ap::ExecutionContext context;
+            QVERIFY(context.initialize({{"picked",ap::VariableType::Text,"keep",{}},{"ok",ap::VariableType::Boolean,"false",{}}},error));
+            auto step=module(ap::StepType::SelectFolder,{{"showOpenFolders","true"},{"output","picked"},{"isSuccess","ok"}});
+            bool found=false,timedOut=false;
+            QTimer actor,timeout;timeout.setSingleShot(true);
+            connect(&timeout,&QTimer::timeout,[&]{
+                timedOut=true;actor.stop();
+                if(auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();
+            });
+            connect(&actor,&QTimer::timeout,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+                if(dialog->objectName()!="openedFolderPicker"){dialog->reject();actor.stop();return;}
+                auto* list=dialog->findChild<QListWidget*>("openedFolderList");
+                if(!list){dialog->reject();return;}
+                for(int row=0;row<list->count();++row){
+                    if(list->item(row)->data(Qt::UserRole).toString().compare(expected,Qt::CaseInsensitive)!=0)continue;
+                    found=true;list->setCurrentRow(row);
+                    dialog->grab().save(qEnvironmentVariable("ACTIONPANEL_TEST_FOLDER_SCREENSHOT"));
+                    dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+                    return;
+                }
+                dialog->reject();
+            });
+            actor.start(10);timeout.start(5000);
+            const bool result=ap::executeDataModule(step,context,error);
+            actor.stop();timeout.stop();
+            QVERIFY(!timedOut);QVERIFY(found);QVERIFY2(result,qPrintable(error));
+            QCOMPARE(context.values().value("picked").toString().compare(expected,Qt::CaseInsensitive),0);
+            QVERIFY(context.values().value("ok").toBool());
+            return;
+        }
+        struct DialogModeGuard {
+            bool previous=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);}
+            ~DialogModeGuard(){QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,previous);}
+        } dialogMode;
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        const auto first=directory.filePath(QStringLiteral("中文 folder")),second=directory.filePath("second");
+        QVERIFY(QDir().mkpath(first));QVERIFY(QDir().mkpath(second));
+        QFile file(directory.filePath("file.txt"));QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        QString error;ap::ExecutionContext context;
+        QVERIFY(context.initialize({{"picked",ap::VariableType::Text,"keep",{}},{"ok",ap::VariableType::Boolean,"true",{}},
+            {"bad",ap::VariableType::Integer,"42",{}},{"badStatus",ap::VariableType::List,"keep",{}}},error));
+        const auto before=context.values();
+        auto step=module(ap::StepType::SelectFolder,{{"showOpenFolders",mode=="disabled"?"false":"true"},
+            {"title",QStringLiteral("选择测试目录")},{"initialPath",second},{"output",mode=="badOutput"?"bad":"picked"},
+            {"isSuccess",mode=="badStatus"?"badStatus":"ok"},{"cancelStops",mode=="cancelStops"?"true":"false"}});
+        ap::ModuleServices services;int enumerations=0;bool cancel=mode=="preCancelled";
+        services.cancelled=[&]{return cancel;};
+        services.openedFolders=[&]{
+            ++enumerations;
+            return mode=="empty"?QStringList{}:QStringList{first,QDir::toNativeSeparators(first),first.toUpper(),second,
+                directory.filePath("missing"),file.fileName(),"shell:Downloads","relative/path"};
+        };
+        int listDialogs=0,fileDialogs=0;bool configured=true,timedOut=false,acted=false;
+        QTimer actor,timeout;
+        timeout.setSingleShot(true);
+        connect(&timeout,&QTimer::timeout,[&]{
+            timedOut=true;actor.stop();
+            if(auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();
+        });
+        connect(&actor,&QTimer::timeout,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            if(dialog->objectName()=="openedFolderPicker"){
+                if(acted)return;acted=true;++listDialogs;
+                auto* list=dialog->findChild<QListWidget*>("openedFolderList");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                configured=configured&&list&&buttons&&dialog->windowTitle()==QStringLiteral("选择测试目录");
+                if(!list||!buttons){dialog->reject();return;}
+                configured=configured&&list->count()==2&&list->currentItem()
+                    &&list->currentItem()->data(Qt::UserRole).toString()==second;
+                if(mode=="externalCancel"){cancel=true;actor.stop();return;}
+                if(mode=="cancel"||mode=="cancelStops"){dialog->reject();return;}
+                if(mode=="browse"){dialog->findChild<QPushButton*>("browseOtherFolder")->click();return;}
+                list->setCurrentRow(0);
+                if(mode=="deleted"){
+                    configured=configured&&QDir(first).rmdir(".");
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    configured=configured&&dialog->isVisible();
+                    list->setCurrentRow(1);
+                }
+                if(mode=="doubleClick")QMetaObject::invokeMethod(list,"itemDoubleClicked",Qt::DirectConnection,Q_ARG(QListWidgetItem*,list->currentItem()));
+                else buttons->button(QDialogButtonBox::Ok)->click();
+            }else if(auto* picker=qobject_cast<QFileDialog*>(dialog)){
+                ++fileDialogs;configured=configured&&picker->fileMode()==QFileDialog::Directory;
+                picker->setDirectory(second);QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection);
+            }
+        });
+        actor.start(10);timeout.start(3000);
+        const bool result=ap::executeDataModule(step,context,error,services);
+        actor.stop();timeout.stop();QVERIFY(!timedOut);QVERIFY(configured);
+        const bool failed=mode=="cancelStops"||mode=="externalCancel"||mode=="preCancelled"||mode=="badOutput"||mode=="badStatus";
+        QCOMPARE(result,!failed);
+        QCOMPARE(enumerations,mode=="disabled"||mode=="preCancelled"?0:1);
+        QCOMPARE(listDialogs,mode=="disabled"||mode=="empty"||mode=="preCancelled"?0:1);
+        QCOMPARE(fileDialogs,mode=="disabled"||mode=="empty"||mode=="browse"?1:0);
+        if(failed){QVERIFY(!error.isEmpty());QCOMPARE(context.values(),before);}
+        else if(mode=="cancel"){auto expected=before;expected["ok"]=false;QCOMPARE(context.values(),expected);}
+        else{
+            QCOMPARE(context.values().value("picked").toString(),mode=="choose"||mode=="doubleClick"?first:second);
+            QVERIFY(context.values().value("ok").toBool());QVERIFY(error.isEmpty());
+        }
+        auto doc=ap::starterDocument();doc.actions[0].steps={step};ap::Document restored;
+        QVERIFY(ap::deserialize(ap::serialize(doc),restored,error));QCOMPARE(restored.actions[0].steps[0].parameters,step.parameters);
+        step.parameters["showOpenFolders"]="invalid";QVERIFY(!ap::validateDataModule(step).isEmpty());
     }
     void clipboardWriteAndFileReadModules()
     {

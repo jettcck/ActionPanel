@@ -15,6 +15,7 @@ struct ModuleServices {
     std::function<void(const ActionAdornment&)> adornmentChanged;
     platform::Window targetWindow = 0;
     const ActionExtraContextData* extraContext = nullptr;
+    std::function<QStringList()> openedFolders;
 };
 enum class ModuleFieldKind { Text, Multiline, Choice, Boolean, Variable, Output };
 struct ModuleField {

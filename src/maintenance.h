@@ -27,7 +27,7 @@ struct RecycledActionEntry {
 struct ActionPackageMeta {
     QString name;
     QString author;
-    QString version = QStringLiteral("1.5.0");
+    QString version = QStringLiteral("1.6.0");
     QString description;
 };
 

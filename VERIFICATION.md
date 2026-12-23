@@ -1047,3 +1047,17 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Release URL https://github.com/jettcck/ActionPanel/releases/tag/v1.5.0
 - 远端 ZIP 下载 SHA-256 为 0f8b8a2e0158dddb67654ef4c50b89399b701cb49396b13b401ae2bff242f2e8，与本地一致。
 - 远端 SHA256SUMS.txt 下载后与本地逐字节一致，两个附件均已验证。
+
+## v1.6.0 local verification
+
+- 选择文件夹增加 showOpenFolders 参数，复用 Windows Shell 枚举并提供列表选择、双击、浏览其他目录、失效目录提示、取消及输出事务。
+- Windows 文件选择专项 37 passed / 0 failed，参数编辑器专项 3 passed / 0 failed，均含初始化与清理。日志为 artifacts/v1.6.0-pickers-windows.txt 和 artifacts/v1.6.0-picker-ui-windows.txt。
+- 实际 Windows Shell 枚举和路径选择专项 3 passed / 0 failed，含初始化与清理，日志为 artifacts/v1.6.0-open-folders-live.txt，列表截图为 artifacts/v1.6.0-open-folders-windows.png。
+- 本轮测试发现布尔成功值可以转换为整数，状态输出失败测试改用列表变量，保持不兼容输出回滚的验收目的。
+- showOpenFolders 默认 false 以保持旧配置行为。原版默认值、列表像素布局、资源管理器多标签、网络共享和多 DPI 尚未完成对照。
+
+- 完整 CTest 7/7 通过，总计 62.94 秒，构建、部署和打包日志为 artifacts/v1.6.0-package.log。
+- ZIP 独立解压后在仅 Windows PATH、无 QT_PLUGIN_PATH 环境启动通过，响应正常且独立配置已生成。程序及 Windows 文件版本均为 1.6.0，测试进程已结束，URI 注册项已恢复。证据为 artifacts/v1.6.0-package-smoke.json。
+- ZIP SHA-256 为 4e143431ec2c77a23135add05514c355feddffa0f10332277d6b936a7e770c20。
+- EXE SHA-256 为 00b37370fdbdca003a8f9ace5edbb3b83506ce2832ae866b567798d2260d2109。
+- Qt 部署仍有中文 SDK 路径翻译警告，未影响独立启动。取消按钮已显式改为中文，真实 Shell 专项在最终构建再次通过。
