@@ -24,6 +24,7 @@
 #include <QFontComboBox>
 #include <QGridLayout>
 #include <QLineEdit>
+#include <QKeySequenceEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -3182,6 +3183,64 @@ private slots:
         QCOMPARE(settings.pendingAutomationConfig().textCommands, QVector<ap::TextCommandRule>{changed.textCommands[0]});
         QCOMPARE(saves.size(), 0);
     }
+    void settingsTextCommandShortcutCaptureAndActionLookup()
+    {
+        ap::SettingsWindow settings;
+        ap::Action first;
+        first.id = "a";
+        first.title = QStringLiteral("重复标题");
+        auto second = first;
+        second.id = "b";
+        settings.setActions({first, second});
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id = "test";
+        rule.keyword = "abc";
+        rule.shortcut = "Ctrl+K, Ctrl+D";
+        config.textCommands = {rule};
+        settings.setAutomationConfig(config);
+        auto* table = settings.findChild<QTableWidget*>("settingsTextCommands");
+        auto* search = settings.findChild<QLineEdit*>("settingsTextCommandSearch");
+        QVERIFY(table && search);
+        const auto edit = [&](int step) {
+            bool ran = false;
+            QTimer::singleShot(0, &settings, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* combo = dialog->findChild<QComboBox*>("textCommandEditAction");
+                auto* type = dialog->findChild<QComboBox*>("textCommandEditType");
+                auto* keys = dialog->findChild<QKeySequenceEdit*>("textCommandEditShortcut");
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                if (!combo || !type || !keys || !buttons) { dialog->reject(); return; }
+                if (step == 0) {
+                    ran = keys->isVisible() && keys->keySequence().count() == 2;
+                    keys->setFocus();
+                    keys->clear();
+                    QTest::keyClick(keys, Qt::Key_B, Qt::ControlModifier);
+                } else if (step == 1) {
+                    type->setCurrentIndex(type->findData("action"));
+                    combo->setCurrentIndex(combo->findData("b"));
+                    ran = combo->isVisible() && !keys->isVisible() && combo->itemText(0) != combo->itemText(1);
+                } else {
+                    ran = combo->currentData() == "b";
+                    combo->setEditText("unknown-id");
+                }
+                buttons->button(QDialogButtonBox::Ok)->click();
+                if (dialog->isVisible()) { ran = false; dialog->reject(); }
+            });
+            QVERIFY(QMetaObject::invokeMethod(table, "cellDoubleClicked", Q_ARG(int, 0), Q_ARG(int, 0)));
+            QVERIFY(ran);
+        };
+        edit(0);
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().shortcut, QStringLiteral("Ctrl+B"));
+        edit(1);
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().actionId, QStringLiteral("b"));
+        search->setText(QStringLiteral("重复标题"));
+        QVERIFY(!table->isRowHidden(0));
+        search->clear();
+        edit(2);
+        QCOMPARE(settings.pendingAutomationConfig().textCommands.first().actionId, QStringLiteral("unknown-id"));
+    }
     void settingsTextCommandOperationPickerPreservesRulesAndDrafts()
     {
         ap::SettingsWindow settings;
@@ -3206,7 +3265,7 @@ private slots:
                 auto* op = dialog->findChild<QComboBox*>("textCommandEditOperation");
                 auto* params = dialog->findChild<QLineEdit*>("textCommandEditOperationParams");
                 auto* content = dialog->findChild<QPlainTextEdit*>("textCommandEditContent");
-                auto* shortcut = dialog->findChild<QLineEdit*>("textCommandEditShortcut");
+                auto* shortcut = dialog->findChild<QKeySequenceEdit*>("textCommandEditShortcut");
                 auto* buttons = dialog->findChild<QDialogButtonBox*>();
                 if (!type || !op || !params || !content || !shortcut || !buttons
                     || type->currentData() != initial || type->findData(typeKey) < 0) {

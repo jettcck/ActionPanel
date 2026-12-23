@@ -4,6 +4,7 @@
 #include "quickactionrunner.h"
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QThread>
@@ -137,6 +138,20 @@ bool checkEditor(QProcess& editor, HWND window, HWND first, HWND second)
     QTemporaryDir temp;
     if (!temp.isValid() || start(Type::InputText, "FILE:" + temp.filePath("missing.txt"), 1)
         || editText(first) != QStringLiteral("中字测")) return failure(__LINE__);
+    QFile keys(temp.filePath(QStringLiteral("测试按键.txt")));
+    const QString fileScript = QStringLiteral("FILE:") + keys.fileName();
+    auto writeKeys = [&](const QByteArray& data) {
+        if (!keys.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        const bool written = keys.write(data) == data.size();
+        keys.close();
+        return written;
+    };
+    if (!writeKeys("{BADKEY}") || send(1, {}, {}, fileScript)
+        || !writeKeys("") || send(1, {}, {}, fileScript)
+        || editText(first) != QStringLiteral("中字测")) return failure(__LINE__);
+    if (!writeKeys(QStringLiteral("文").toUtf8()) || !send(1, {}, {}, fileScript)
+        || !waitUntil([&] { return editText(first) == QStringLiteral("中字文"); })) return failure(__LINE__);
+    std::puts("PASS file-backed SendKeys rejects invalid or empty input before erase, then reads updated file");
     if (!start(Type::InputText, QStringLiteral("试{0:yyyy}"), 1)
         || !waitUntil([&] { return completed; }) || !success
         || !waitUntil([&] { return editText(first) == QStringLiteral("中字试") + QDate::currentDate().toString("yyyy"); }))

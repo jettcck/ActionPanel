@@ -34,6 +34,8 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QKeySequenceEdit>
+#include <QCompleter>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <algorithm>
@@ -892,6 +894,7 @@ void SettingsWindow::populateTextCommandRow(int row, const TextCommandRule& rule
     put(Keyword, rule.keyword);
     table->item(row, Keyword)->setData(Qt::UserRole, rule.id.isEmpty() ? newId() : rule.id);
     put(ActionId, rule.actionId);
+    table->item(row, ActionId)->setToolTip(actionTitles_.value(rule.actionId));
     put(Replacement, rule.replacementText);
     put(Process, rule.processFilter);
     put(Parameters, rule.parameters);
@@ -1003,17 +1006,46 @@ void SettingsWindow::editTextCommand(int row)
     type->addItem(QStringLiteral("替换文本（支持正则捕获组）"), "replacement");
     type->addItem(QStringLiteral("替换文本并运行动作"), "combined");
     form->addRow(QStringLiteral("操作类型"), type);
-    auto* action = line(QStringLiteral("动作 ID"), rule.actionId, "textCommandEditAction");
+    auto* action = new QComboBox;
+    action->setObjectName("textCommandEditAction");
+    action->setEditable(true);
+    action->setInsertPolicy(QComboBox::NoInsert);
+    action->lineEdit()->setPlaceholderText(QStringLiteral("搜索动作名称或填写动作 ID"));
+    action->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    action->setMinimumContentsLength(20);
+    QHash<QString, int> titleCounts;
+    for (const auto& title : std::as_const(actionTitles_)) ++titleCounts[title];
+    for (auto it = actionTitles_.cbegin(); it != actionTitles_.cend(); ++it) {
+        const QString label = it.value().isEmpty() ? it.key() : titleCounts.value(it.value()) > 1
+            ? it.value() + QStringLiteral(" · ") + it.key() : it.value();
+        action->addItem(label, it.key());
+        action->setItemData(action->count() - 1, it.key(), Qt::ToolTipRole);
+    }
+    action->model()->sort(0);
+    action->completer()->setCompletionMode(QCompleter::PopupCompletion);
+    action->completer()->setFilterMode(Qt::MatchContains);
+    action->completer()->setCaseSensitivity(Qt::CaseInsensitive);
+    const int currentAction = action->findData(rule.actionId);
+    action->setCurrentIndex(currentAction);
+    if (currentAction < 0) action->setEditText(rule.actionId);
+    form->addRow(QStringLiteral("动作"), action);
     auto* params = line(QStringLiteral("动作参数"), rule.parameters, "textCommandEditParameters");
     auto* replacement = new QPlainTextEdit(rule.replacementText);
     replacement->setObjectName("textCommandEditReplacement");
     replacement->setMaximumHeight(80);
     form->addRow(QStringLiteral("替换文本"), replacement);
-    auto* shortcut = line(QStringLiteral("发送快捷键"), rule.shortcut, "textCommandEditShortcut");
-    shortcut->setPlaceholderText(QStringLiteral("例如 Ctrl+B"));
+    const auto savedShortcut = rule.shortcut;
+    const auto savedSequence = QKeySequence::fromString(savedShortcut, QKeySequence::PortableText);
+    auto* shortcut = new QKeySequenceEdit(savedSequence);
+    shortcut->setObjectName("textCommandEditShortcut");
+    shortcut->setClearButtonEnabled(true);
+    shortcut->setMaximumSequenceLength(4);
+    shortcut->setFinishingKeyCombinations({});
+    shortcut->setToolTip(QStringLiteral("按下按键组合，最多连续录入四组。点击右侧清除。"));
+    form->addRow(QStringLiteral("按键组合"), shortcut);
     auto* inputScript = new QPlainTextEdit(rule.inputScript);
     inputScript->setObjectName("textCommandEditInputScript");
-    inputScript->setPlaceholderText(QStringLiteral("例如：^b，或 {HOME}+{END}"));
+    inputScript->setPlaceholderText(QStringLiteral("例如 ^b 或 {HOME}+{END}，也可填写 FILE:文件路径"));
     inputScript->setMaximumHeight(74);
     form->addRow(QStringLiteral("键入内容（模拟按键 B）"), inputScript);
     auto* operation = new QComboBox;
@@ -1076,10 +1108,14 @@ void SettingsWindow::editTextCommand(int row)
         rule.triggerKey = trigger->currentData().toString();
         const auto key = type->currentData().toString();
         const bool run = key == "action" || key == "combined";
-        rule.actionId = run ? action->text().trimmed() : QString();
+        const auto actionText = action->currentText().trimmed();
+        int index = action->currentIndex();
+        if (index < 0 || action->itemText(index) != actionText) index = action->findText(actionText);
+        rule.actionId = !run ? QString() : index >= 0 ? action->itemData(index).toString() : actionText;
         rule.parameters = run || key == selected ? params->text() : QString();
         rule.replacementText = key == "replacement" || key == "combined" ? replacement->toPlainText() : QString();
-        rule.shortcut = key == "keystroke" ? shortcut->text().trimmed() : QString();
+        rule.shortcut = key != "keystroke" ? QString() : shortcut->keySequence() == savedSequence
+            ? savedShortcut : shortcut->keySequence().toString(QKeySequence::PortableText);
         rule.inputScript = key == "sendKeys" ? inputScript->toPlainText() : QString();
         rule.operation = {};
         for (const auto kind : textCommandOperationTypes()) {
@@ -1173,6 +1209,8 @@ void SettingsWindow::filterTextCommands()
         for (const int column : {Keyword, Description, Group, Process, ActionId, Replacement, Parameters, Shortcut, InputScript, QuickOperation}) {
             if (matches) break;
             matches = field(column).contains(query, Qt::CaseInsensitive);
+            if (!matches && column == ActionId)
+                matches = actionTitles_.value(field(ActionId)).contains(query, Qt::CaseInsensitive);
             if (!matches && column == QuickOperation) {
                 if (auto* item = textCommandsTable_->item(row, QuickOperation))
                     matches = item->toolTip().contains(query, Qt::CaseInsensitive);

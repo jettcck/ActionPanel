@@ -1,5 +1,6 @@
 #include "platform.h"
 #include "inputsequence.h"
+#include "quickaction.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -229,7 +230,14 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
     QVector<QVector<quint16>> chords;
     if (!shortcut.isEmpty() && !parseKeys(shortcut, chords, error)) return false;
     QVector<InputCommand> scriptedInput;
-    if (!inputScript.isEmpty() && !compileSendKeys(inputScript, scriptedInput, error)) return false;
+    if (!inputScript.isEmpty()) {
+        QString source;
+        if (!readQuickText(inputScript, source, error) || !compileSendKeys(source, scriptedInput, error)) return false;
+        if (scriptedInput.isEmpty()) {
+            error = QStringLiteral("键入内容须包含有效的按键或文本。");
+            return false;
+        }
+    }
     const auto erase = textCommandEraseMode(imeBackspace, imeBackspace || !eraseLength
         ? std::optional<bool>(false) : focusedImeOpen(focus));
     if (erase == TextErase::Cancel) {

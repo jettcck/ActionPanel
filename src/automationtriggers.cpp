@@ -161,7 +161,11 @@ QString validateTextCommand(const TextCommandRule& rule)
         QString error;
         if (!platform::parseKeys(rule.shortcut, chords, error)) return error;
     }
-    if (!rule.inputScript.isEmpty()) {
+    if (rule.inputScript.startsWith("FILE:", Qt::CaseInsensitive)) {
+        const auto path = rule.inputScript.mid(5).trimmed();
+        if (path.isEmpty() || path.contains('\n') || path.contains('\r'))
+            return QStringLiteral("FILE: 后请填写一行文本文件路径。");
+    } else if (!rule.inputScript.isEmpty()) {
         QVector<InputCommand> commands;
         QString error;
         if (!compileSendKeys(rule.inputScript, commands, error)) return error;

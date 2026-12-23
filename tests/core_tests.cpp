@@ -1019,6 +1019,10 @@ private slots:
         QVERIFY(ap::validateTextCommand(invalid).isEmpty());
         invalid.inputScript = QStringLiteral("{HOME}+{END}");
         QVERIFY(ap::validateTextCommand(invalid).isEmpty());
+        invalid.inputScript = QStringLiteral("FILE:   ");
+        QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
+        invalid.inputScript = QStringLiteral("file:later.txt");
+        QVERIFY(ap::validateTextCommand(invalid).isEmpty());
         invalid.inputScript = QStringLiteral("{LEFT 0}");
         QVERIFY(!ap::validateTextCommand(invalid).isEmpty());
         invalid.inputScript = QStringLiteral("^{ENTER");
