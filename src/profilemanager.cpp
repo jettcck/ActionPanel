@@ -97,6 +97,51 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(removePage_,&QPushButton::clicked,this,&ProfileManager::deletePage);
     right->addLayout(pageButtons);
     pages_=new QListWidget; pages_->setObjectName("pagesList");pages_->setMaximumHeight(150);
+    pages_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(pages_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        auto* item=pages_->itemAt(point);if(!item)return;
+        pages_->setCurrentItem(item);
+        QMenu menu(this);menu.setObjectName("pageContextMenu");
+        auto* rename=menu.addAction(QStringLiteral("重命名动作页…"));rename->setObjectName("pageMenuRename");
+        auto* copy=menu.addAction(QStringLiteral("复制或移动动作…"));copy->setObjectName("pageMenuCopyActions");
+        menu.addSeparator();
+        auto* up=menu.addAction(QStringLiteral("上移"));up->setObjectName("pageMenuMoveUp");
+        auto* down=menu.addAction(QStringLiteral("下移"));down->setObjectName("pageMenuMoveDown");
+        auto* move=menu.addAction(QStringLiteral("移动到场景…"));move->setObjectName("pageMenuMoveScene");
+        menu.addSeparator();
+        auto* remove=menu.addAction(QStringLiteral("从当前场景移除"));remove->setObjectName("pageMenuRemove");
+        const auto* profile=findProfile(document_,profileId());
+        const auto id=pageId();
+        const bool protectedPage=profile&&protectsGlobalFallback(document_,*profile,id);
+        const bool attached=profile&&attachedGenericPage(document_,*profile,id);
+        const int owned=profile?ownedPageCount(document_,*profile):0;
+        const int row=pages_->currentRow();
+        up->setEnabled(row>0&&(!attached||row>owned));
+        down->setEnabled(profile&&row+1<profile->pageIds.size()&&(attached||row+1<owned));
+        remove->setEnabled(!protectedPage);
+        move->setEnabled(!protectedPage&&document_.profiles.size()>1);
+        connect(rename,&QAction::triggered,this,[this]{pageTitle_->setFocus();pageTitle_->selectAll();});
+        connect(copy,&QAction::triggered,this,&ProfileManager::copyPage);
+        connect(up,&QAction::triggered,this,[this]{movePage(-1);});
+        connect(down,&QAction::triggered,this,[this]{movePage(1);});
+        connect(remove,&QAction::triggered,this,&ProfileManager::deletePage);
+        const auto sourceProfileId=profileId();
+        connect(move,&QAction::triggered,this,[this,id,sourceProfileId]{
+            QStringList labels,ids;
+            for(const auto& candidate:document_.profiles)if(candidate.id!=sourceProfileId){
+                labels.append(candidate.title);ids.append(candidate.id);
+            }
+            if(ids.isEmpty())return;
+            QInputDialog dialog(this);dialog.setObjectName("movePageSceneDialog");
+            dialog.setWindowTitle(QStringLiteral("移动动作页"));dialog.setLabelText(QStringLiteral("目标场景"));
+            dialog.setComboBoxItems(labels);dialog.setComboBoxEditable(false);
+            if(dialog.exec()!=QDialog::Accepted)return;
+            const auto* choices=dialog.findChild<QComboBox*>();
+            if(!choices)return;
+            movePageToProfile(sourceProfileId,id,ids.value(choices->currentIndex()));
+        });
+        menu.exec(pages_->viewport()->mapToGlobal(point));
+    });
     pages_->setDragDropMode(QAbstractItemView::InternalMove);pages_->setDefaultDropAction(Qt::MoveAction);right->addWidget(pages_);
     auto* pageForm=new QFormLayout;pageTitle_=new QLineEdit;pageTitle_->setObjectName("pageTitle");pageForm->addRow(QStringLiteral("动作页标题"),pageTitle_);
     auto* hostRow=new QWidget;auto* hostLayout=new QHBoxLayout(hostRow);hostLayout->setContentsMargins(0,0,0,0);
@@ -107,11 +152,7 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     auto* move=new QHBoxLayout;auto* destination=new QComboBox;destination->setObjectName("pageDestination");move->addWidget(destination,1);
     movePageButton_=button(QStringLiteral("移动到场景"),"movePage",move);
     connect(movePageButton_,&QPushButton::clicked,this,[this,destination]{
-        const auto id=pageId();const auto source=profileId();const auto targetId=destination->currentData().toString();
-        if(id.isEmpty() || source==targetId) return;
-        auto* target=findProfile(document_,targetId);auto* from=findProfile(document_,source);if(!target || !from) return;
-        if(protectsGlobalFallback(document_,*from,id))return;
-        if(!target->pageIds.contains(id))target->pageIds.append(id);from->pageIds.removeAll(id);refreshPages();commit();
+        movePageToProfile(profileId(),pageId(),destination->currentData().toString());
     });right->addLayout(move);
     cells_=new QGridLayout;right->addLayout(cells_);right->addStretch();
     connect(profiles_,&QListWidget::currentRowChanged,this,[this,destination]{
@@ -381,6 +422,29 @@ void ProfileManager::movePage(int delta)
     const int ownedCount=ownedPageCount(document_,*profile);const bool attached=attachedGenericPage(document_,*profile,pageId());
     if((attached&&next<ownedCount)||(!attached&&next>=ownedCount))return;
     const auto id=pageId();profile->pageIds.move(row,next);refreshPages(id);commit();
+}
+bool ProfileManager::movePageToProfile(const QString& sourceProfileId,const QString& id,const QString& targetProfileId)
+{
+    const auto* source=findProfile(document_,sourceProfileId);
+    const auto* target=findProfile(document_,targetProfileId);
+    if(id.isEmpty()||sourceProfileId==targetProfileId||!source||!target||!source->pageIds.contains(id)
+        ||!findPage(document_,id)||protectsGlobalFallback(document_,*source,id))return false;
+    auto next=document_;
+    auto* from=findProfile(next,sourceProfileId);auto* to=findProfile(next,targetProfileId);
+    from->pageIds.removeAll(id);
+    if(!to->pageIds.contains(id))to->pageIds.append(id);
+    // Moving a page into or out of the generic scene changes which references are attached.
+    for(auto& profile:next.profiles){
+        QStringList owned,attached;
+        for(const auto& page:profile.pageIds)
+            (attachedGenericPage(next,profile,page)?attached:owned).append(page);
+        profile.pageIds=owned+attached;
+    }
+    Document checked;QString error;
+    if(!deserialize(serialize(next),checked,error)){
+        QToolTip::showText(QCursor::pos(),error,this);return false;
+    }
+    document_=std::move(next);refreshPages();commit();return true;
 }
 void ProfileManager::commit(){emit documentEdited(document_);}
 } // namespace ap

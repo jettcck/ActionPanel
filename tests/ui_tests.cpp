@@ -2395,6 +2395,120 @@ private slots:
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(manager.document()),restored,error),qPrintable(error));
         QCOMPARE(ap::findPage(restored,pageId)->hostName,QStringLiteral("work-pc"));
     }
+    void profileManagerPageContextMenu_data()
+    {
+        QTest::addColumn<QString>("operation");
+        for(const auto* name:{"down","up","rename","remove","boundary","protected","move","cancel","selectionChanged","copy"})
+            QTest::newRow(name)<<QString::fromLatin1(name);
+    }
+    void profileManagerPageContextMenu()
+    {
+        QFETCH(QString,operation);
+        auto doc=ap::starterDocument();
+        const auto genericPage=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::Page first{ap::newId(),"First"},second{ap::newId(),"Second"},targetPage{ap::newId(),"Target"};
+        doc.pages.append(first);doc.pages.append(second);doc.pages.append(targetPage);
+        doc.profiles.append({"menu-source","Source",{}, {first.id,second.id,genericPage},false});
+        doc.profiles.append({"menu-target-a","Same title",{}, {},false});
+        doc.profiles.append({"menu-target-b","Same title",{}, {targetPage.id,genericPage},false});
+        const auto source=operation=="protected"?QString("global"):QString("menu-source");
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(source);manager.show();
+        auto* pages=manager.findChild<QListWidget*>("pagesList");QVERIFY(pages);
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        const int row=operation=="up"?1:(operation=="boundary"?2:0);
+        bool observed=false,timedOut=false;
+        QTimer watchdog;watchdog.setSingleShot(true);
+        connect(&watchdog,&QTimer::timeout,&manager,[&]{
+            timedOut=true;
+            for(auto* dialog:manager.findChildren<QDialog*>())if(dialog->isVisible())dialog->reject();
+            if(auto* menu=manager.findChild<QMenu*>("pageContextMenu"))menu->close();
+        });watchdog.start(2000);
+        QTimer::singleShot(0,&manager,[&]{
+            auto* menu=manager.findChild<QMenu*>("pageContextMenu");QVERIFY(menu);
+            if(operation=="protected"){
+                QVERIFY(!menu->findChild<QAction*>("pageMenuMoveScene")->isEnabled());
+                QVERIFY(!menu->findChild<QAction*>("pageMenuRemove")->isEnabled());
+                observed=true;menu->close();return;
+            }
+            if(operation=="boundary"){
+                QVERIFY(!menu->findChild<QAction*>("pageMenuMoveUp")->isEnabled());
+                QVERIFY(!menu->findChild<QAction*>("pageMenuMoveDown")->isEnabled());
+                observed=true;menu->close();return;
+            }
+            QString actionName;
+            if(operation=="down")actionName="pageMenuMoveDown";
+            else if(operation=="up")actionName="pageMenuMoveUp";
+            else if(operation=="rename")actionName="pageMenuRename";
+            else if(operation=="remove")actionName="pageMenuRemove";
+            else if(operation=="copy")actionName="pageMenuCopyActions";
+            else actionName="pageMenuMoveScene";
+            auto* action=menu->findChild<QAction*>(actionName);QVERIFY(action&&action->isEnabled());
+            menu->close();
+            if(operation=="copy")QTimer::singleShot(0,&manager,[&]{
+                auto* dialog=manager.findChild<QDialog*>("copyPageDialog");QVERIFY(dialog);observed=true;dialog->reject();
+            });
+            else if(actionName=="pageMenuMoveScene")QTimer::singleShot(0,&manager,[&]{
+                auto* dialog=manager.findChild<QInputDialog*>("movePageSceneDialog");QVERIFY(dialog);
+                auto* choices=dialog->findChild<QComboBox*>();QVERIFY(choices);
+                QStringList ids;for(const auto& profile:doc.profiles)if(profile.id!=source)ids.append(profile.id);
+                choices->setCurrentIndex(ids.indexOf("menu-target-b"));
+                if(operation=="selectionChanged")manager.selectProfile("desktop");
+                observed=true;
+                if(operation=="cancel")dialog->reject();else dialog->accept();
+            });
+            action->trigger();
+            if(operation=="down"||operation=="up"||operation=="rename"||operation=="remove")observed=true;
+        });
+        QMetaObject::invokeMethod(pages,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,pages->visualItemRect(pages->item(row)).center()));
+        watchdog.stop();QVERIFY(!timedOut);QVERIFY(observed);
+        const auto& result=manager.document();
+        if(operation=="down"||operation=="up"){
+            QCOMPARE(ap::findProfile(result,source)->pageIds,QStringList({second.id,first.id,genericPage}));
+            QCOMPARE(pages->currentRow(),operation=="down"?1:0);QCOMPARE(changed.count(),1);
+        }else if(operation=="remove"){
+            QVERIFY(!ap::findProfile(result,source)->pageIds.contains(first.id));QVERIFY(ap::findPage(result,first.id));QCOMPARE(changed.count(),1);
+        }else if(operation=="move"||operation=="selectionChanged"){
+            QVERIFY(!ap::findProfile(result,source)->pageIds.contains(first.id));
+            QCOMPARE(ap::findProfile(result,"menu-target-b")->pageIds,QStringList({targetPage.id,first.id,genericPage}));
+            QVERIFY(ap::findProfile(result,"menu-target-a")->pageIds.isEmpty());QCOMPARE(changed.count(),1);
+        }else{
+            QCOMPARE(ap::serialize(result),ap::serialize(doc));QCOMPARE(changed.count(),0);
+            if(operation=="rename")QCOMPARE(manager.findChild<QLineEdit*>("pageTitle")->selectedText(),first.title);
+        }
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(result),restored,error),qPrintable(error));
+        QCOMPARE(ap::serialize(restored),ap::serialize(result));
+    }
+    void profileManagerPageMoveButtonPreservesAttachedPageOrder_data()
+    {
+        QTest::addColumn<bool>("fromGeneric");
+        QTest::newRow("move-into-generic")<<false;
+        QTest::newRow("move-out-of-generic")<<true;
+    }
+    void profileManagerPageMoveButtonPreservesAttachedPageOrder()
+    {
+        QFETCH(bool,fromGeneric);
+        auto doc=ap::starterDocument();const auto genericPage=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::Page sourcePage{ap::newId(),"Source"},targetPage{ap::newId(),"Target"};
+        doc.pages.append(sourcePage);doc.pages.append(targetPage);
+        doc.profiles.append({"move-source","Source",{}, {sourcePage.id},false});
+        doc.profiles.append({"move-target","Target",{}, {targetPage.id,genericPage},false});
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(fromGeneric?"generic":"move-source");
+        auto* target=manager.findChild<QComboBox*>("pageDestination");QVERIFY(target);
+        const auto targetId=fromGeneric?QString("move-target"):QString("generic");
+        target->setCurrentIndex(target->findData(targetId));
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        manager.findChild<QPushButton*>("movePage")->click();QCOMPARE(changed.count(),1);
+        const auto& result=manager.document();
+        if(fromGeneric){
+            QVERIFY(!ap::findProfile(result,"generic")->pageIds.contains(genericPage));
+            QCOMPARE(ap::findProfile(result,"move-target")->pageIds,QStringList({targetPage.id,genericPage}));
+        }else{
+            QCOMPARE(ap::findProfile(result,"generic")->pageIds,QStringList({genericPage,sourcePage.id}));
+            QVERIFY(ap::findProfile(result,"move-source")->pageIds.isEmpty());
+        }
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(result),restored,error),qPrintable(error));
+        QCOMPARE(ap::serialize(restored),ap::serialize(result));
+    }
     void profileManagerProtectsTheLastUnboundGlobalPage()
     {
         auto doc=ap::starterDocument();auto* global=ap::findProfile(doc,QStringLiteral("global"));

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.11.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.12.0 LANGUAGES CXX)
+configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,6 +84,7 @@ qt_add_executable(ActionPanel WIN32
     src/app.rc
 )
 target_link_libraries(ActionPanel PRIVATE actionpanel_core Qt6::Network)
+target_include_directories(ActionPanel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 include(CTest)
 if(BUILD_TESTING)

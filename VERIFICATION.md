@@ -1178,3 +1178,15 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ZIP 大小 14,805,419 字节，SHA-256 为 `396da7ceb305671eada45ef94b557505dcc061d62b909486d2ef30935529b018`，与本地一致。
 - 远端 `SHA256SUMS.txt` 大小 181 字节，SHA-256 为 `c75ad63de7e6375f4ea943a7e00eeca7edfa502ef62ee2f6e270968b88a9b21c`，与本地一致。两个附件下载核验记录见 `artifacts/v1.11.0-remote-verification.json`。
 - 原版移动窗口交互与像素仍未采集，完整 Quicker 对标目标继续 active。
+
+## v1.12.0 local verification
+
+- 页列表右键菜单支持重命名、复制或移动动作、上下移、跨场景移动和移除。菜单保护全局兜底页，并保持自有页在附加通用页之前。
+- UI 回归专项 14 passed / 0 failed，覆盖右键菜单与通用场景移入、移出排序。
+- 完整构建与 CTest 7/7 通过，总测试时间 64.38 秒。
+- 独立包输出 ActionPanel 1.12.0，Windows FileVersion 和 ProductVersion 均为 1.12.0，包内文档与工作区一致。
+- ZIP SHA-256 6661fbf08b479a3e42e9e1fb0cdc014f543f6631c8b1dc56daaf169b141b6889。EXE SHA-256 673e570be707bc52ba8c91e9627566fc4a1c8f7c9b6243e97ecf2be5204bc592。
+
+## v1.12.0 remote release verification
+
+发布完成后补记 Release URL 与远端附件哈希。

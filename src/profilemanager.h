@@ -38,6 +38,7 @@ private:
     void copyPage();
     void deletePage();
     void movePage(int delta);
+    bool movePageToProfile(const QString& sourceProfileId,const QString& pageId,const QString& targetProfileId);
     void commit();
     Document document_;
     QListWidget* profiles_;

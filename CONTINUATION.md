@@ -66,3 +66,9 @@ Qt 部署存在中文 SDK 路径的翻译警告，已发布版本的独立启动
 - 当前发布步骤为提交并推送 main、推送 v1.11.0 标签、创建 GitHub Release、上传 ZIP 与 SHA256SUMS，再下载两个附件核验哈希。
 - 发布后回到 `ALIGNMENT.md`、`PLAN.md` 和功能矩阵继续对齐完整 Quicker 界面与功能，目标保持 active。
 - v1.11.0 已发布 Release `https://github.com/jettcck/ActionPanel/releases/tag/v1.11.0`，提交 `6e519f7`，ZIP 和清单远端下载哈希核对通过。下一轮依 ALIGNMENT.md / PLAN.md / reference/feature-matrix.md 推进尚未完成的 Quicker 界面与功能。
+
+## v1.12.0 continuation
+
+- v1.12.0 增加动作页列表右键操作和统一场景迁移逻辑。完整 CTest 7/7、菜单专项 14/14、独立包版本和启动验证通过。
+- 当前待办是提交、推送 main、创建 v1.12.0 Release、上传 ZIP 与 SHA256SUMS，并下载核对远端哈希。
+- 原版 Quicker 页菜单项目、层级和像素尚未采集，完整 1:1 目标保持 active。
