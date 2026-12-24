@@ -76,5 +76,5 @@ Qt 部署存在中文 SDK 路径的翻译警告，已发布版本的独立启动
 ## v1.13.0 continuation
 
 - v1.12.0 GitHub Release 已通过附件下载核验。v1.13.0 增加「信息」「复制 ID」及「生成加载动作页的动作」，已通过全量测试、专项和 ZIP 独立启动。
-- v1.13.0 远端 Release 核验待记录。
+- v1.13.0 已发布，提交 `edaad07`。远端 ZIP 与 SHA256SUMS.txt 已下载并核验，见 https://github.com/jettcck/ActionPanel/releases/tag/v1.13.0 和 VERIFICATION.md。
 - 下一轮继续按公开手册补齐从动作页列表拖放到目标场景的交互。页管理像素与原版实际剪贴板格式待对照，完整 1:1 目标继续 active。
