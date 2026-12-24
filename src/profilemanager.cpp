@@ -4,7 +4,10 @@
 #include "actionclipboard.h"
 #include "pageoperations.h"
 #include "uipicker.h"
+#include <QApplication>
+#include <QClipboard>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMenu>
@@ -101,8 +104,13 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(pages_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
         auto* item=pages_->itemAt(point);if(!item)return;
         pages_->setCurrentItem(item);
+        const auto sourceProfileId=profileId();
+        const auto id=pageId();
         QMenu menu(this);menu.setObjectName("pageContextMenu");
+        auto* info=menu.addAction(QStringLiteral("信息"));info->setObjectName("pageMenuInfo");
+        auto* copyId=menu.addAction(QStringLiteral("复制 ID"));copyId->setObjectName("pageMenuCopyId");
         auto* rename=menu.addAction(QStringLiteral("重命名动作页…"));rename->setObjectName("pageMenuRename");
+        auto* generate=menu.addAction(QStringLiteral("生成加载动作页的动作"));generate->setObjectName("pageMenuGenerateLoadAction");
         auto* copy=menu.addAction(QStringLiteral("复制或移动动作…"));copy->setObjectName("pageMenuCopyActions");
         menu.addSeparator();
         auto* up=menu.addAction(QStringLiteral("上移"));up->setObjectName("pageMenuMoveUp");
@@ -110,8 +118,7 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
         auto* move=menu.addAction(QStringLiteral("移动到场景…"));move->setObjectName("pageMenuMoveScene");
         menu.addSeparator();
         auto* remove=menu.addAction(QStringLiteral("从当前场景移除"));remove->setObjectName("pageMenuRemove");
-        const auto* profile=findProfile(document_,profileId());
-        const auto id=pageId();
+        const auto* profile=findProfile(document_,sourceProfileId);
         const bool protectedPage=profile&&protectsGlobalFallback(document_,*profile,id);
         const bool attached=profile&&attachedGenericPage(document_,*profile,id);
         const int owned=profile?ownedPageCount(document_,*profile):0;
@@ -120,12 +127,62 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
         down->setEnabled(profile&&row+1<profile->pageIds.size()&&(attached||row+1<owned));
         remove->setEnabled(!protectedPage);
         move->setEnabled(!protectedPage&&document_.profiles.size()>1);
+        connect(info,&QAction::triggered,this,[this,id,sourceProfileId]{
+            const auto* page=findPage(document_,id);
+            const auto* scene=findProfile(document_,sourceProfileId);
+            if(!page||!scene||!scene->pageIds.contains(id))return;
+            Document shell;
+            shell.pages.append(*page);
+            const auto serializedPage=serialize(shell).value("pages").toArray().first().toObject();
+            const auto bytes=QJsonDocument(serializedPage).toJson(QJsonDocument::Compact).size();
+            const int capacity=sourceProfileId==QStringLiteral("global")?GlobalSlots:PageSlots;
+            int used=0;
+            for(int slot=0;slot<capacity&&slot<page->actionIds.size();++slot)
+                if(!page->actionIds[slot].isEmpty())++used;
+            QDialog dialog(this);
+            dialog.setObjectName("pageInfoDialog");
+            dialog.setWindowTitle(QStringLiteral("动作页信息"));
+            auto* layout=new QFormLayout(&dialog);
+            const auto addValue=[layout](const QString& caption,const QString& value,const char* name){
+                auto* label=new QLabel(value);
+                label->setObjectName(name);
+                label->setTextFormat(Qt::PlainText);
+                label->setTextInteractionFlags(Qt::TextSelectableByKeyboard|Qt::TextSelectableByMouse);
+                label->setWordWrap(true);
+                layout->addRow(caption,label);
+            };
+            addValue(QStringLiteral("标题"),page->title,"pageInfoTitle");
+            addValue(QStringLiteral("ID"),page->id,"pageInfoId");
+            addValue(QStringLiteral("当前场景"),scene->title,"pageInfoScene");
+            addValue(QStringLiteral("适用主机"),page->hostName.isEmpty()?QStringLiteral("任意主机"):page->hostName,"pageInfoHost");
+            addValue(QStringLiteral("可见槽位"),QStringLiteral("%1 / %2").arg(used).arg(capacity),"pageInfoSlots");
+            addValue(QStringLiteral("配置 JSON 大小"),QStringLiteral("%1 字节").arg(bytes),"pageInfoSize");
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close);
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            layout->addRow(buttons);
+            dialog.exec();
+        });
+        connect(copyId,&QAction::triggered,this,[this,id]{
+            if(findPage(document_,id))QApplication::clipboard()->setText(id);
+        });
+        connect(generate,&QAction::triggered,this,[this,id]{
+            const auto* page=findPage(document_,id);
+            if(!page)return;
+            Action action;
+            action.id=newId();
+            action.title=QStringLiteral("加载动作页 · ")+page->title;
+            Step step;
+            step.type=StepType::LoadPage;
+            step.value=id;
+            action.steps.append(step);
+            QString error;
+            if(!ActionClipboard::copy(action,error))QToolTip::showText(QCursor::pos(),error,this);
+        });
         connect(rename,&QAction::triggered,this,[this]{pageTitle_->setFocus();pageTitle_->selectAll();});
         connect(copy,&QAction::triggered,this,&ProfileManager::copyPage);
         connect(up,&QAction::triggered,this,[this]{movePage(-1);});
         connect(down,&QAction::triggered,this,[this]{movePage(1);});
         connect(remove,&QAction::triggered,this,&ProfileManager::deletePage);
-        const auto sourceProfileId=profileId();
         connect(move,&QAction::triggered,this,[this,id,sourceProfileId]{
             QStringList labels,ids;
             for(const auto& candidate:document_.profiles)if(candidate.id!=sourceProfileId){

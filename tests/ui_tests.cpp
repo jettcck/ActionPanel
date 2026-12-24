@@ -2478,6 +2478,95 @@ private slots:
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(result),restored,error),qPrintable(error));
         QCOMPARE(ap::serialize(restored),ap::serialize(result));
     }
+    void profileManagerPageInformationAndClipboard_data()
+    {
+        QTest::addColumn<QString>("operation");
+        for(const auto* name:{"info","copy-id","generate"})
+            QTest::newRow(name)<<QString::fromLatin1(name);
+    }
+    void profileManagerPageInformationAndClipboard()
+    {
+        QFETCH(QString,operation);
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::Page first{ap::newId(),QStringLiteral("<b>测试页</b>")};
+        ap::Page second{ap::newId(),first.title};
+        second.actionIds[15]=doc.actions.first().id;
+        if(operation=="info")second.hostName=QStringLiteral("TEST-HOST");
+        doc.pages.append(first);
+        doc.pages.append(second);
+        doc.profiles.append({"menu-details",QStringLiteral("场景 <X>"),{}, {first.id,second.id},false});
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile("menu-details");manager.show();
+        auto* pages=manager.findChild<QListWidget*>("pagesList");QVERIFY(pages);
+        QCOMPARE(pages->currentRow(),0);
+        QSignalSpy edited(&manager,&ap::ProfileManager::documentEdited);
+        QApplication::clipboard()->setText(QStringLiteral("before"));
+        bool observed=false,timedOut=false;
+        QTimer watchdog;watchdog.setSingleShot(true);
+        connect(&watchdog,&QTimer::timeout,&manager,[&]{
+            timedOut=true;
+            if(auto* dialog=manager.findChild<QDialog*>("pageInfoDialog"))dialog->reject();
+            if(auto* menu=manager.findChild<QMenu*>("pageContextMenu"))menu->close();
+        });watchdog.start(2000);
+        QTimer::singleShot(0,&manager,[&]{
+            auto* menu=manager.findChild<QMenu*>("pageContextMenu");QVERIFY(menu);
+            const auto name=operation=="info"?"pageMenuInfo":(operation=="copy-id"?"pageMenuCopyId":"pageMenuGenerateLoadAction");
+            auto* command=menu->findChild<QAction*>(name);QVERIFY(command&&command->isEnabled());
+            menu->close();
+            if(operation=="info")QTimer::singleShot(0,&manager,[&]{
+                auto* dialog=manager.findChild<QDialog*>("pageInfoDialog");QVERIFY(dialog);
+                const auto* title=dialog->findChild<QLabel*>("pageInfoTitle");QVERIFY(title);
+                QCOMPARE(title->text(),second.title);QCOMPARE(title->textFormat(),Qt::PlainText);
+                QCOMPARE(dialog->findChild<QLabel*>("pageInfoId")->text(),second.id);
+                QCOMPARE(dialog->findChild<QLabel*>("pageInfoScene")->text(),QStringLiteral("场景 <X>"));
+                QCOMPARE(dialog->findChild<QLabel*>("pageInfoHost")->text(),second.hostName);
+                QCOMPARE(dialog->findChild<QLabel*>("pageInfoSlots")->text(),QStringLiteral("1 / 16"));
+                const auto entry=ap::serialize(doc).value("pages").toArray().last().toObject();
+                QCOMPARE(dialog->findChild<QLabel*>("pageInfoSize")->text(),
+                         QStringLiteral("%1 字节").arg(QJsonDocument(entry).toJson(QJsonDocument::Compact).size()));
+                observed=true;
+                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Close)->click();
+            });
+            command->trigger();
+            if(operation!="info")observed=true;
+        });
+        QMetaObject::invokeMethod(pages,"customContextMenuRequested",Qt::DirectConnection,
+                                 Q_ARG(QPoint,pages->visualItemRect(pages->item(1)).center()));
+        watchdog.stop();QVERIFY(!timedOut);QVERIFY(observed);
+        QCOMPARE(ap::serialize(manager.document()),ap::serialize(doc));
+        QCOMPARE(edited.count(),0);
+        if(operation=="info"){
+            QCOMPARE(QApplication::clipboard()->text(),QStringLiteral("before"));
+        }else if(operation=="copy-id"){
+            QCOMPARE(QApplication::clipboard()->text(),second.id);
+            QVERIFY(!ap::ActionClipboard::available());
+        }else{
+            QVERIFY(ap::ActionClipboard::available());
+            const auto envelope=QJsonDocument::fromJson(QApplication::clipboard()->text().toUtf8()).object();
+            QVERIFY(!envelope.value("cut").toBool());
+            ap::PaletteWindow palette;palette.setDocument(doc);palette.present();
+            auto* tile=slotWidget(palette,global,11);QVERIFY(tile);
+            QSignalSpy pasted(&palette,&ap::PaletteWindow::documentEdited);
+            QTest::keyClick(tile,Qt::Key_V,Qt::ControlModifier);
+            QCOMPARE(pasted.count(),1);
+            const auto result=qvariant_cast<ap::Document>(pasted.first().first());
+            const auto* page=ap::findPage(result,global);QVERIFY(page);
+            const auto* action=ap::findAction(result,page->actionIds[11]);QVERIFY(action);
+            QVERIFY(action->id!=envelope.value("action").toObject().value("id").toString());
+            QCOMPARE(action->title,QStringLiteral("加载动作页 · ")+second.title);
+            QCOMPARE(action->steps.size(),1);
+            QCOMPARE(action->steps.first().type,ap::StepType::LoadPage);
+            QCOMPARE(action->steps.first().value,second.id);
+            palette.setDocument(result);
+            ap::ActionRunner runner;
+            runner.setPageLoader([&](const QString& id,QString& error){return palette.loadPage(id,error);});
+            QSignalSpy finished(&runner,&ap::ActionRunner::finished);
+            QVERIFY(runner.start(*action,0));
+            QTRY_COMPARE(finished.count(),1);
+            QVERIFY(finished.first().first().toBool());
+            QVERIFY(slotWidget(palette,second.id,15));
+        }
+    }
     void profileManagerPageMoveButtonPreservesAttachedPageOrder_data()
     {
         QTest::addColumn<bool>("fromGeneric");

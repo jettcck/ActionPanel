@@ -85,6 +85,16 @@ void publish(const QJsonObject& envelope)
     mime->setText(QString::fromUtf8(bytes));
     QApplication::clipboard()->setMimeData(mime);
 }
+
+bool publishChecked(const QJsonObject& envelope, QString& error)
+{
+    if (QJsonDocument(envelope).toJson(QJsonDocument::Compact).size() > MaximumBytes) {
+        error = QStringLiteral("剪贴板动作超过 8 MB。");
+        return false;
+    }
+    publish(envelope);
+    return true;
+}
 }
 
 bool ActionClipboard::copy(const Document& document, const QString& actionId, const QString& scope,
@@ -110,12 +120,13 @@ bool ActionClipboard::copy(const Document& document, const QString& actionId, co
         envelope.insert("page", pageId);
         envelope.insert("slot", slot);
     }
-    if (QJsonDocument(envelope).toJson(QJsonDocument::Compact).size() > MaximumBytes) {
-        error = QStringLiteral("剪贴板动作超过 8 MB。");
-        return false;
-    }
-    publish(envelope);
-    return true;
+    return publishChecked(envelope, error);
+}
+
+bool ActionClipboard::copy(const Action& action, QString& error)
+{
+    error.clear();
+    return publishChecked({{"format", "actionpanel-action"}, {"version", 1}, {"action", actionJson(action)}, {"cut", false}}, error);
 }
 
 bool ActionClipboard::available()

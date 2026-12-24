@@ -1193,3 +1193,15 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 `ActionPanel-1.12.0-win-x64.zip` 大小 14,808,178 字节，下载 SHA-256 为 `6661fbf08b479a3e42e9e1fb0cdc014f543f6631c8b1dc56daaf169b141b6889`，与本地一致。
 - 远端 `SHA256SUMS.txt` 大小 181 字节，下载 SHA-256 为 `665536248200b21c4f283f5e2259f9ccf85ac778145a22dd1d1d169128b6320f`，与本地一致。
 - 两个附件的下载核验记录见 `artifacts/v1.12.0-remote-verification.json`。原版动作页菜单项目、层级和像素仍待实测。
+
+## v1.13.0 local verification
+
+- 动作页信息、纯文本 ID、生成加载页动作均按右键点击的行定位。测试覆盖同名页、生成时配置不变、粘贴后运行并加载正确的目标页。
+- 完整 CTest 7/7，68.31 秒，UI 35.13 秒。菜单与场景迁移专项 17 passed / 0 failed。
+- 独立解压包使用 Windows PATH 启动通过，程序和 Windows 文件/产品版本均为 1.13.0。README 和 ALIGNMENT 与工作区逐字节一致。Qt SDK 路径仍出现翻译目录警告。
+- ZIP SHA-256 为 `850fd1f3ecc323b97fc2fa6e4ff3e0ff1e5a88db7c96d63d897509c5d301f2fe`。EXE SHA-256 为 `6aaccd2f63cbb92e961fc9a162c34352a01246929a4a1e93748e0b1f34db410f`。
+- 本地日志见 `artifacts/v1.13.0-package.log`、`artifacts/v1.13.0-page-ui.txt` 和 `artifacts/v1.13.0-package-smoke.json`。
+
+## v1.13.0 remote release verification
+
+v1.13.0 远端 Release 核验待记录。
