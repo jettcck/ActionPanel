@@ -1224,3 +1224,14 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ActionPanel-1.14.0-win-x64.zip 下载大小 14,816,675 字节，SHA-256 为 3fd5ab6eb02b3baf64a1416d7768006f06fb178b87fc8a4a4622fff01c720e82，与本地一致。
 - 远端 SHA256SUMS.txt 下载大小 181 字节，SHA-256 为 06b5ad7e196be7a773aa40402c13d067d416ba67e77212d622ce2da2692663fe，与本地一致。
 - 附件下载核验记录见 artifacts/v1.14.0-remote-verification.json。
+
+## v1.15.0 local verification
+
+- 动作页右键菜单保留「从当前场景移除」，新增「删除动作页…」。确认前可查看关联场景和直接加载此页的动作，包括分支、停用步骤和子程序。
+- 确认后移除页面定义和所有场景链接，动作库保留。加载已删除页面的步骤会报告目标不存在。取消、退出、确认期间配置变化和全局兜底保护均有测试。
+
+- 完整 CTest 7/7，用时 65.39 秒。界面专项 37 项通过，含初始化与清理。日志见 artifacts/v1.15.0-package.log 和 artifacts/v1.15.0-page-ui.txt。
+- 独立解压启动通过，程序、文件及产品版本为 1.15.0。包内 README 与 ALIGNMENT 均与工作区一致。记录见 artifacts/v1.15.0-package-smoke.json。
+- ZIP SHA-256 为 053b3834499c3ccc67895e1d34db65016e3580ae6760dc1aabba6eeda9ad2bb7。EXE SHA-256 为 0593080584fe2c73b39b1ff2b7a3c3ce6e40470109ba5317cae9cf5daa41306f。
+- 运行时计算的引用未计入明细。共享页删除联动及确认窗口外观仍待原版对照。
+- windeployqt 仍报告翻译目录警告。

@@ -2479,6 +2479,119 @@ private slots:
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(result),restored,error),qPrintable(error));
         QCOMPARE(ap::serialize(restored),ap::serialize(result));
     }
+    void profileManagerDeletesPageDefinition_data()
+    {
+        QTest::addColumn<QString>("operation");
+        for(const auto* operation:{"delete","cancel","escape","stale","switch-scene","protected-link","global-with-fallback"})
+            QTest::newRow(operation)<<QString::fromLatin1(operation);
+    }
+
+    void profileManagerDeletesPageDefinition()
+    {
+        QFETCH(QString,operation);
+        auto doc=ap::starterDocument();
+        const auto fallback=ap::findProfile(doc,"global")->pageIds.first();
+        ap::Page keep{ap::newId(),QStringLiteral("<b>同名页</b>")};
+        ap::Page target{ap::newId(),keep.title};
+        target.actionIds[15]=doc.actions.first().id;
+        doc.pages.append(keep);
+        doc.pages.append(target);
+        const auto id=operation=="protected-link"?fallback:target.id;
+        doc.profiles.append({"erase-origin","Identical",{}, {keep.id,id},false});
+        doc.profiles.append({"erase-link","Identical",{}, {id},false});
+        if(operation=="global-with-fallback")ap::findProfile(doc,"global")->pageIds.append(target.id);
+
+        ap::Step load;load.type=ap::StepType::LoadPage;load.value=id;
+        ap::Step branch;branch.type=ap::StepType::If;branch.value="true";
+        branch.otherwise={load};
+        ap::Action nested{ap::newId(),"Nested loader"};
+        nested.steps={branch,branch};
+        ap::Action indirect{ap::newId(),"Subprogram loader"};
+        indirect.steps={{ap::StepType::Comment,"Keep me"}};
+        load.enabled=false;
+        indirect.subprograms={{"Loader",{load},{}}};
+        doc.actions.append(nested);
+        doc.actions.append(indirect);
+
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile("erase-origin");manager.show();
+        auto* list=manager.findChild<QListWidget*>("pagesList");QVERIFY(list);QCOMPARE(list->count(),2);
+        auto expected=doc;
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        bool seen=false,timedOut=false;
+        QTimer watchdog;watchdog.setSingleShot(true);
+        connect(&watchdog,&QTimer::timeout,&manager,[&]{
+            timedOut=true;
+            if(auto* dialog=manager.findChild<QMessageBox*>("deletePageDialog"))dialog->reject();
+            if(auto* menu=manager.findChild<QMenu*>("pageContextMenu"))menu->close();
+        });
+        watchdog.start(3500);
+        QTimer::singleShot(0,&manager,[&]{
+            auto* menu=manager.findChild<QMenu*>("pageContextMenu");QVERIFY(menu);
+            auto* erase=menu->findChild<QAction*>("pageMenuDelete");QVERIFY(erase);
+            if(operation=="protected-link"){
+                QVERIFY(!erase->isEnabled());
+                QVERIFY(menu->findChild<QAction*>("pageMenuRemove")->isEnabled());
+                seen=true;menu->close();return;
+            }
+            QVERIFY(erase->isEnabled());
+            menu->close();
+            QTimer::singleShot(0,&manager,[&]{
+                auto* dialog=manager.findChild<QMessageBox*>("deletePageDialog");QVERIFY(dialog);
+                QCOMPARE(dialog->textFormat(),Qt::PlainText);
+                QVERIFY(dialog->text().contains(target.title));
+                QCOMPARE(dialog->defaultButton(),dialog->button(QMessageBox::Cancel));
+                const auto details=dialog->detailedText();
+                QVERIFY(details.contains(id));QVERIFY(details.contains("erase-link"));QVERIFY(details.contains("erase-origin"));
+                QCOMPARE(details.count(nested.id),1);
+                QCOMPARE(details.count(indirect.id),1);
+                QVERIFY(dialog->informativeText().contains(QStringLiteral("2 个动作")));
+                QVERIFY(dialog->informativeText().contains(operation=="global-with-fallback"?QStringLiteral("3 个场景"):QStringLiteral("2 个场景")));
+                QCOMPARE(changed.count(),0);
+                auto* confirm=dialog->findChild<QPushButton*>("confirmDeletePage");QVERIFY(confirm);
+                if(operation=="stale"){
+                    ap::findPage(expected,id)->title="Changed";
+                    manager.setDocument(expected);
+                }
+                if(operation=="switch-scene")manager.selectProfile("desktop");
+                seen=true;
+                if(operation=="cancel")dialog->button(QMessageBox::Cancel)->click();
+                else if(operation=="escape")QTest::keyClick(dialog,Qt::Key_Escape);
+                else confirm->click();
+            });
+            erase->trigger();
+        });
+        QMetaObject::invokeMethod(list,"customContextMenuRequested",Qt::DirectConnection,
+                                 Q_ARG(QPoint,list->visualItemRect(list->item(1)).center()));
+        watchdog.stop();QVERIFY(!timedOut);QVERIFY(seen);
+        const bool deleted=operation=="delete"||operation=="switch-scene"||operation=="global-with-fallback";
+        QCOMPARE(changed.count(),deleted?1:0);
+        const auto& result=manager.document();
+        if(!deleted){
+            QVERIFY(result==expected);
+            return;
+        }
+        QVERIFY(!ap::findPage(result,id));
+        QVERIFY(ap::findPage(result,keep.id));
+        QCOMPARE(result.pages.size(),doc.pages.size()-1);
+        QCOMPARE(result.actions,doc.actions);
+        for(const auto& profile:result.profiles)QVERIFY(!profile.pageIds.contains(id));
+        QVERIFY(ap::findProfile(result,"global")->pageIds.contains(fallback));
+        if(operation!="switch-scene"){
+            QCOMPARE(list->count(),1);QVERIFY(list->currentItem());
+            QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),keep.id);
+        }
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        ap::ActionStore store(temp.filePath("pages.json"));
+        ap::Document restored;QString error;
+        QVERIFY2(store.save(result,error),qPrintable(error));
+        QVERIFY2(ap::deserialize(ap::serialize(result),restored,error),qPrintable(error));
+        QVERIFY(restored==result);
+        ap::PaletteWindow palette;palette.setDocument(doc);QVERIFY(palette.loadPage(id,error));
+        palette.setDocument(result);
+        QVERIFY(!palette.findChild<QPushButton*>("contextTitle")->text().contains(QStringLiteral(" · 临时")));
+        QVERIFY(!palette.loadPage(id,error));
+    }
+
     void profileManagerPageInformationAndClipboard_data()
     {
         QTest::addColumn<QString>("operation");

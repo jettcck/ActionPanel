@@ -93,6 +93,35 @@ bool protectsGlobalFallback(const Document& document,const Profile& profile,cons
         if(candidate->hostName.trimmed().isEmpty())++unboundCount;
     return unboundCount<=1;
 }
+
+bool protectsPageDefinition(const Document& document,const QString& id)
+{
+    const auto* global=findProfile(document,QStringLiteral("global"));
+    return global&&global->pageIds.contains(id)&&protectsGlobalFallback(document,*global,id);
+}
+
+bool loadsPage(const QVector<Step>& steps,const QString& pageId)
+{
+    for(const auto& step:steps){
+        if(step.type==StepType::LoadPage&&step.value==pageId)return true;
+        if(loadsPage(step.children,pageId)||loadsPage(step.otherwise,pageId))return true;
+    }
+    return false;
+}
+
+QStringList actionsLoadingPage(const Document& document,const QString& id)
+{
+    QStringList names;
+    for(const auto& action:document.actions){
+        bool used=loadsPage(action.steps,id);
+        for(const auto& subprogram:action.subprograms){
+            if(used)break;
+            used=loadsPage(subprogram.steps,id);
+        }
+        if(used)names.append(action.title+QStringLiteral(" · ")+action.id);
+    }
+    return names;
+}
 }
 ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
 {
@@ -144,7 +173,7 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     connect(button(QStringLiteral("↑"),"pageUp",pageButtons),&QPushButton::clicked,this,[this]{movePage(-1);});
     connect(button(QStringLiteral("↓"),"pageDown",pageButtons),&QPushButton::clicked,this,[this]{movePage(1);});
     removePage_=button(QStringLiteral("移除页"),"removePage",pageButtons);
-    connect(removePage_,&QPushButton::clicked,this,&ProfileManager::deletePage);
+    connect(removePage_,&QPushButton::clicked,this,[this]{unlinkPage(profileId(),pageId());});
     right->addLayout(pageButtons);
     pages_=new DraggablePageList([this](const QString& id){
         if(!findPage(document_,id))return QByteArray();
@@ -169,6 +198,8 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
         auto* move=menu.addAction(QStringLiteral("移动到场景…"));move->setObjectName("pageMenuMoveScene");
         menu.addSeparator();
         auto* remove=menu.addAction(QStringLiteral("从当前场景移除"));remove->setObjectName("pageMenuRemove");
+        auto* erase=menu.addAction(QStringLiteral("删除动作页…"));erase->setObjectName("pageMenuDelete");
+        erase->setEnabled(!protectsPageDefinition(document_,id));
         const auto* profile=findProfile(document_,sourceProfileId);
         const bool protectedPage=profile&&protectsGlobalFallback(document_,*profile,id);
         const bool attached=profile&&attachedGenericPage(document_,*profile,id);
@@ -233,7 +264,8 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
         connect(copy,&QAction::triggered,this,&ProfileManager::copyPage);
         connect(up,&QAction::triggered,this,[this]{movePage(-1);});
         connect(down,&QAction::triggered,this,[this]{movePage(1);});
-        connect(remove,&QAction::triggered,this,&ProfileManager::deletePage);
+        connect(remove,&QAction::triggered,this,[this,sourceProfileId,id]{unlinkPage(sourceProfileId,id);});
+        connect(erase,&QAction::triggered,this,[this,sourceProfileId,id]{confirmPageDeletion(sourceProfileId,id);});
         connect(move,&QAction::triggered,this,[this,id,sourceProfileId]{
             QStringList labels,ids;
             for(const auto& candidate:document_.profiles)if(candidate.id!=sourceProfileId){
@@ -564,12 +596,68 @@ void ProfileManager::copyPage()
     if(dialog.exec()!=QDialog::Accepted)return;
     refreshPages(created);commit();
 }
-void ProfileManager::deletePage()
+void ProfileManager::unlinkPage(const QString& sceneId,const QString& id)
 {
-    auto* profile=findProfile(document_,profileId());const auto id=pageId();if(!profile||id.isEmpty())return;
+    auto* profile=findProfile(document_,sceneId);
+    if(!profile||id.isEmpty()||!profile->pageIds.contains(id))return;
     if(protectsGlobalFallback(document_,*profile,id)){QToolTip::showText(QCursor::pos(),QStringLiteral("全局场景至少保留一个不绑定主机的动作页。"),this);return;}
     profile->pageIds.removeAll(id);refreshPages();commit();
 }
+void ProfileManager::confirmPageDeletion(const QString& sceneId,const QString& id)
+{
+    const auto* source=findProfile(document_,sceneId);
+    const auto* page=findPage(document_,id);
+    if(!source||!source->pageIds.contains(id)||!page||protectsPageDefinition(document_,id))return;
+
+    const auto snapshot=document_;
+    QStringList scenes;
+    for(const auto& profile:snapshot.profiles)
+        if(profile.pageIds.contains(id))scenes.append(profile.title+QStringLiteral(" · ")+profile.id);
+    const auto actions=actionsLoadingPage(snapshot,id);
+    QMessageBox dialog(this);
+    dialog.setOption(QMessageBox::Option::DontUseNativeDialog);
+    dialog.setObjectName("deletePageDialog");
+    dialog.setWindowTitle(QStringLiteral("删除动作页"));
+    dialog.setIcon(QMessageBox::Warning);
+    dialog.setTextFormat(Qt::PlainText);
+    dialog.setText(QStringLiteral("永久删除动作页「%1」？").arg(page->title));
+    dialog.setInformativeText(QStringLiteral("此页将从 %1 个场景中删除，删除后无法恢复。动作库中的动作会保留。\n"
+                                             "有 %2 个动作直接引用此页，删除后将无法加载。动态引用未计入。")
+                              .arg(scenes.size()).arg(actions.size()));
+    dialog.setDetailedText(QStringLiteral("动作页 ID  %1\n\n关联场景\n%2\n\n直接加载此页的动作\n%3")
+                           .arg(id,scenes.join('\n'),actions.isEmpty()?QStringLiteral("无"):actions.join('\n')));
+    auto* cancel=dialog.addButton(QMessageBox::Cancel);
+    cancel->setText(QStringLiteral("取消"));
+    auto* erase=dialog.addButton(QStringLiteral("删除动作页"),QMessageBox::DestructiveRole);
+    erase->setObjectName("confirmDeletePage");
+    dialog.setDefaultButton(cancel);
+    dialog.setEscapeButton(cancel);
+    dialog.exec();
+    if(dialog.clickedButton()!=erase)return;
+    // A modal dialog can dispatch configuration updates. Never apply a stale confirmation.
+    if(!(document_==snapshot)||protectsPageDefinition(document_,id)){
+        QToolTip::showText(QCursor::pos(),QStringLiteral("配置已变化，请重新确认删除。"),this);
+        return;
+    }
+    auto next=document_;
+    for(auto& profile:next.profiles)profile.pageIds.removeAll(id);
+    next.pages.removeIf([&id](const Page& candidate){return candidate.id==id;});
+    Document checked;
+    QString error;
+    if(!deserialize(serialize(next),checked,error)){
+        QToolTip::showText(QCursor::pos(),error,this);
+        return;
+    }
+    auto selected=pageId();
+    if(selected==id){
+        const auto* current=findProfile(next,profileId());
+        selected=current?current->pageIds.value(qMin(pages_->currentRow(),int(current->pageIds.size())-1)):QString();
+    }
+    document_=std::move(next);
+    refreshPages(selected);
+    commit();
+}
+
 void ProfileManager::movePage(int delta)
 {
     auto* profile=findProfile(document_,profileId());const int row=pages_->currentRow(),next=row+delta;if(!profile||row<0||next<0||next>=profile->pageIds.size())return;

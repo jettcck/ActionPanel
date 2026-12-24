@@ -37,7 +37,8 @@ private:
     void deleteProfile();
     void addPage(int mode);
     void copyPage();
-    void deletePage();
+    void unlinkPage(const QString& sceneId,const QString& id);
+    void confirmPageDeletion(const QString& sceneId,const QString& id);
     void movePage(int delta);
     bool canMovePageToProfile(const QString& sourceProfileId,const QString& pageId,const QString& targetProfileId) const;
     bool movePageToProfile(const QString& sourceProfileId,const QString& pageId,const QString& targetProfileId);
