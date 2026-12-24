@@ -24,6 +24,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPalette>
 #include <QPointer>
 #include <QShowEvent>
 #include <QPushButton>
@@ -31,7 +32,6 @@
 #include <QSysInfo>
 #include <QScrollArea>
 #include <QShortcut>
-#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -212,6 +212,121 @@ private:
     }
     QPointer<QLabel> zoom_;
 };
+enum class PanelSymbol { Settings, Guide, Menu, Pin, Close, Search, Lock, Tools, Back, Editor };
+
+class PanelIconButton final : public QPushButton {
+public:
+    explicit PanelIconButton(PanelSymbol symbol,QWidget* parent=nullptr):QPushButton(parent),symbol_(symbol)
+    {
+        setAutoDefault(false);
+        setProperty("panelTool",true);
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPushButton::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto color=palette().color(QPalette::ButtonText);
+        const qreal side=std::min({18,width()-1,height()-1});
+        painter.translate(width()/2.0,height()/2.0+(isDown()?0.7:0.0));
+        painter.scale(side/20.0,side/20.0);
+        if(symbol_==PanelSymbol::Pin&&!isChecked())painter.rotate(36);
+        painter.translate(-10,-10);
+        painter.setPen(QPen(color,1.65,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const auto dot=[&](qreal x,qreal y,qreal radius){
+            painter.save();
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawEllipse(QPointF(x,y),radius,radius);
+            painter.restore();
+        };
+        QPainterPath path;
+        switch(symbol_){
+        case PanelSymbol::Settings:
+            painter.drawEllipse(QPointF(10,10),2.6,2.6);
+            painter.drawEllipse(QPointF(10,10),6.2,6.2);
+            painter.save();
+            painter.translate(10,10);
+            painter.setPen(QPen(color,2.5,Qt::SolidLine,Qt::FlatCap));
+            for(int i=0;i<8;++i){
+                painter.drawLine(QPointF(0,-6.2),QPointF(0,-8.8));
+                painter.rotate(45);
+            }
+            painter.restore();
+            break;
+        case PanelSymbol::Guide:
+            painter.drawEllipse(QPointF(10,10),8,8);
+            path.moveTo(7.6,7.4);
+            path.cubicTo(8,4.4,13.2,4.8,12.6,8);
+            path.cubicTo(12.4,9.5,10,9.4,10,11.2);
+            painter.drawPath(path);
+            dot(10,14.3,1.0);
+            break;
+        case PanelSymbol::Menu:
+            for(int x:{4,10,16})dot(x,10,1.55);
+            break;
+        case PanelSymbol::Pin:
+            path.moveTo(5,3);path.lineTo(15,3);path.lineTo(13.4,5);
+            path.lineTo(13.4,9.2);path.lineTo(16,12.4);
+            path.lineTo(4,12.4);path.lineTo(6.6,9.2);path.lineTo(6.6,5);path.closeSubpath();
+            if(isChecked())painter.fillPath(path,color);
+            painter.drawPath(path);
+            painter.drawLine(QPointF(10,12.4),QPointF(10,18));
+            break;
+        case PanelSymbol::Close:
+            painter.drawLine(4,4,16,16);painter.drawLine(4,16,16,4);
+            break;
+        case PanelSymbol::Search:
+            painter.drawEllipse(QPointF(8.3,8.3),5.9,5.9);
+            painter.drawLine(QPointF(12.6,12.6),QPointF(17.6,17.6));
+            break;
+        case PanelSymbol::Lock:
+            painter.drawRoundedRect(QRectF(3.5,8.5,13,9),1.7,1.7);
+            path.moveTo(6,8.5);path.lineTo(6,6);
+            path.cubicTo(6,0.5,14,0.5,14,6);
+            if(isChecked())path.lineTo(14,8.5);
+            painter.drawPath(path);
+            dot(10,12.3,1.3);
+            painter.drawLine(QPointF(10,12.3),QPointF(10,14.6));
+            break;
+        case PanelSymbol::Tools:
+            painter.drawRoundedRect(QRectF(2,6,16,11),1.6,1.6);
+            path.moveTo(7,6);path.lineTo(7,3);path.lineTo(13,3);path.lineTo(13,6);
+            painter.drawPath(path);
+            painter.drawLine(2,10,18,10);
+            painter.drawLine(6,10,6,12);painter.drawLine(14,10,14,12);
+            break;
+        case PanelSymbol::Back:
+            path.moveTo(9,3);path.lineTo(2,10);path.lineTo(9,17);
+            path.moveTo(2,10);path.lineTo(18,10);
+            painter.setPen(QPen(color,2.3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            painter.drawPath(path);
+            break;
+        case PanelSymbol::Editor:
+            path.moveTo(12,3);path.lineTo(3,3);path.lineTo(3,17);
+            path.lineTo(17,17);path.lineTo(17,10);
+            path.moveTo(7,13);path.lineTo(8,9.5);path.lineTo(15.5,2);
+            path.lineTo(18,4.5);path.lineTo(10.5,12);path.closeSubpath();
+            painter.drawPath(path);
+            break;
+        }
+    }
+private:
+    PanelSymbol symbol_;
+};
+
+QPushButton* iconTool(PanelSymbol symbol,const QString& tip,const char* name,QHBoxLayout* layout)
+{
+    auto* button=new PanelIconButton(symbol);
+    button->setObjectName(name);
+    button->setFixedSize(26,24);
+    button->setToolTip(tip);
+    button->setAccessibleName(tip);
+    layout->addWidget(button);
+    return button;
+}
+
 QPushButton* tool(const QString& text, const QString& tip, const char* name, QHBoxLayout* layout)
 {
     auto* b = new QPushButton(text); b->setObjectName(name); b->setProperty("panelTool", true);
@@ -244,9 +359,9 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     headerWidget->setFixedHeight(30);
     auto* brand = new QLabel("ActionPanel"); brand->setAttribute(Qt::WA_TransparentForMouseEvents);
     header->addWidget(brand);
-    connect(tool(QStringLiteral("⚙"),QStringLiteral("设置"),"panelSettings",header), &QPushButton::clicked, this, &PaletteWindow::settingsRequested);
-    connect(tool(QStringLiteral("?"),QStringLiteral("使用与配置教程"),"panelGuide",header), &QPushButton::clicked, this, &PaletteWindow::guideRequested);
-    auto* more = tool(QStringLiteral("⋯"),QStringLiteral("主菜单"),"panelMenu",header);
+    connect(iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"panelSettings",header), &QPushButton::clicked, this, &PaletteWindow::settingsRequested);
+    connect(iconTool(PanelSymbol::Guide,QStringLiteral("使用与配置教程"),"panelGuide",header), &QPushButton::clicked, this, &PaletteWindow::guideRequested);
+    auto* more = iconTool(PanelSymbol::Menu,QStringLiteral("主菜单"),"panelMenu",header);
     connect(more, &QPushButton::clicked, this, [this,more] {
         QMenu menu(this);
         menu.addAction(QStringLiteral("📖 使用与配置指南"),this,&PaletteWindow::guideRequested);
@@ -258,12 +373,14 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         menu.exec(more->mapToGlobal(QPoint(0,more->height())));
     });
     header->addStretch();
-    auto* pin = tool(QStringLiteral("◇"),QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
-    connect(pin,&QPushButton::toggled,this,[this](bool on){
+    auto* pin = iconTool(PanelSymbol::Pin,QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
+    connect(pin,&QPushButton::toggled,this,[this,pin](bool on){
+        pin->setToolTip(on?QStringLiteral("取消钉住面板"):QStringLiteral("钉住面板"));
+        pin->setAccessibleName(pin->toolTip());
         pinned_=on; const bool visible=isVisible(); setWindowFlag(Qt::WindowStaysOnTopHint,on);
         if(visible){show();raise();activateWindow();}
     });
-    connect(tool(QStringLiteral("×"),QStringLiteral("关闭面板"),"closePanel",header),&QPushButton::clicked,this,&QWidget::hide);
+    connect(iconTool(PanelSymbol::Close,QStringLiteral("关闭面板"),"closePanel",header),&QPushButton::clicked,this,&QWidget::hide);
     root->addWidget(headerWidget);
     search_ = new QLineEdit; search_->setObjectName("actionSearch"); search_->setPlaceholderText(QStringLiteral("搜索全部动作…"));
     search_->setClearButtonEnabled(true); search_->hide(); root->addWidget(search_);
@@ -289,25 +406,28 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     auto* pageIndicators=new QWidget;pageIndicators->setObjectName("pageIndicators");auto* indicatorLayout=new QVBoxLayout(pageIndicators);indicatorLayout->setContentsMargins(0,1,0,1);indicatorLayout->setSpacing(0);
     globalDots_=new QHBoxLayout;globalDots_->setSpacing(1);contextDots_=new QHBoxLayout;contextDots_->setSpacing(1);indicatorLayout->addLayout(globalDots_);indicatorLayout->addLayout(contextDots_);waist->addWidget(pageIndicators,1);
     // Keep the return control outside the dot layouts cleared on every document refresh.
-    returnToSceneButton_=new QPushButton(pageIndicators);
+    returnToSceneButton_=new PanelIconButton(PanelSymbol::Back,pageIndicators);
     returnToSceneButton_->setObjectName("returnToScene");
     returnToSceneButton_->setProperty("panelTool",true);
     returnToSceneButton_->setProperty("region","context");
     returnToSceneButton_->setAutoDefault(false);
     returnToSceneButton_->setFixedSize(28,13);
-    returnToSceneButton_->setIcon(style()->standardIcon(QStyle::SP_ArrowBack));
-    returnToSceneButton_->setIconSize(QSize(12,12));
     returnToSceneButton_->setToolTip(QStringLiteral("返回场景动作页"));
     returnToSceneButton_->setAccessibleName(returnToSceneButton_->toolTip());
     returnToSceneButton_->installEventFilter(this);
     returnToSceneButton_->hide();
     indicatorLayout->addWidget(returnToSceneButton_,0,Qt::AlignHCenter);
     connect(returnToSceneButton_,&QPushButton::clicked,this,&PaletteWindow::returnToScene);
-    connect(tool(QStringLiteral("⌕"),QStringLiteral("搜索动作"),"searchToggle",waist),&QPushButton::clicked,this,[this] {
+    connect(iconTool(PanelSymbol::Search,QStringLiteral("搜索动作"),"searchToggle",waist),&QPushButton::clicked,this,[this] {
         search_->setVisible(!search_->isVisible()); search_->clear(); if(search_->isVisible()) search_->setFocus(); rebuild();
     });
-    lock_=tool(QStringLiteral("♧"),QStringLiteral("锁定当前场景；右键选择场景"),"lockContext",waist); lock_->setCheckable(true);
-    connect(lock_,&QPushButton::toggled,this,[this](bool on){ locked_=on; if(!on) setContext(process_,surface_,browserUrl_); });
+    lock_=iconTool(PanelSymbol::Lock,QStringLiteral("锁定当前场景；右键选择场景"),"lockContext",waist); lock_->setCheckable(true);
+    connect(lock_,&QPushButton::toggled,this,[this](bool on){
+        locked_=on;
+        lock_->setToolTip(on?QStringLiteral("解锁当前场景，右键选择场景"):QStringLiteral("锁定当前场景，右键选择场景"));
+        lock_->setAccessibleName(lock_->toolTip());
+        if(!on)setContext(process_,surface_,browserUrl_);
+    });
     lock_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(lock_,&QPushButton::customContextMenuRequested,this,[this](const QPoint& point) {
         QMenu menu(this);menu.setObjectName("panelSceneMenu");
@@ -324,7 +444,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         }
         menu.exec(lock_->mapToGlobal(point));
     });
-    connect(tool(QStringLiteral("⚒"),QStringLiteral("场景与动作管理"),"panelTools",waist),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    connect(iconTool(PanelSymbol::Tools,QStringLiteral("场景与动作管理"),"panelTools",waist),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
     root->addWidget(waist_); region(false);
     auto* scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* searchContent=new QWidget; searchContent->setObjectName("searchContent");
@@ -334,8 +454,12 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     footer_=new QWidget;footer_->setObjectName("panelFooter");footer_->setFixedHeight(24);auto* footer=new QHBoxLayout(footer_);footer->setContentsMargins(3,0,0,0);footer->setSpacing(0);
     sceneHint_=tool({},QStringLiteral("场景与动作管理"),"sceneHint",footer);sceneHint_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);sceneHint_->setMinimumWidth(0);sceneHint_->setMaximumWidth(QWIDGETSIZE_MAX);footer->setStretch(0,1);
     connect(sceneHint_,&QPushButton::clicked,this,&PaletteWindow::manageRequested);
-    connect(tool(QStringLiteral("▱"),QStringLiteral("场景与动作管理"),"footerManage",footer),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
-    connect(tool(QStringLiteral("⚙"),QStringLiteral("设置"),"footerSettings",footer),&QPushButton::clicked,this,&PaletteWindow::settingsRequested);root->addWidget(footer_);
+    connect(iconTool(PanelSymbol::Editor,QStringLiteral("场景与动作管理"),"footerManage",footer),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    connect(iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"footerSettings",footer),&QPushButton::clicked,this,&PaletteWindow::settingsRequested);root->addWidget(footer_);
+    pageIndicators->installEventFilter(this);
+    footer_->installEventFilter(this);
+    for(auto* button:findChildren<QPushButton*>())
+        if(button->property("panelTool").toBool())button->installEventFilter(this);
     status_=new QLabel(this); status_->setObjectName("panelStatus"); status_->setWordWrap(true); status_->hide();
     cancel_=new QPushButton(QStringLiteral("取消运行")); cancel_->setObjectName("cancelRun"); cancel_->hide(); root->addWidget(cancel_);
     connect(cancel_,&QPushButton::clicked,this,&PaletteWindow::cancelRequested);
@@ -722,6 +846,18 @@ void PaletteWindow::present(bool atCursor)
 }
 bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
 {
+    if(event->type()==QEvent::MouseButtonPress&&static_cast<QMouseEvent*>(event)->button()==Qt::MiddleButton){
+        // Consume the press on controls too so it cannot bubble into an empty region.
+        if(auto* button=qobject_cast<QPushButton*>(watched)){
+            if(button->objectName()!="emptySlot")return true;
+        }else if(watched!=globalRegion_&&watched!=contextRegion_&&watched!=waist_&&watched!=footer_
+                 &&watched->objectName()!="panelHeader"&&watched->objectName()!="pageIndicators"){
+            return QDialog::eventFilter(watched,event);
+        }
+        dragging_=false;
+        hide();
+        return true;
+    }
     if(event->type()==QEvent::KeyPress&&watched->property("slot").isValid()){
         auto* key=static_cast<QKeyEvent*>(event);const int operation=key->matches(QKeySequence::Copy)?0:key->matches(QKeySequence::Cut)?1:key->matches(QKeySequence::Paste)?2:-1;
         if(operation>=0){clipboardAction(watched->property("pageId").toString(),watched->property("slot").toInt(),operation);return true;}

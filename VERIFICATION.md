@@ -1262,3 +1262,14 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ActionPanel-1.16.0-win-x64.zip 公开下载大小为 14,827,397 字节，SHA-256 为 e08c109b0fa7712b7fb4f85ebf3057ba3f4702382b8fde506be84bfb7b277110，与本地逐字节一致。
 - SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 4b85db6944af5f4271e0ccbf33fdbf57d8b9ab308044071b4625702dc11590b4，与本地逐字节一致。
 - 记录见 artifacts/v1.16.0-remote-verification.json。
+
+## v1.17.0 local verification
+
+主面板工具栏图标按文字色绘制并显示图钉和场景锁状态。面板空白区域与空槽支持中键收起，关闭快捷捕获后不再接管中键。
+
+- 完整 CTest 7/7 通过，用时 70.41 秒，见 artifacts/v1.17.0-package.log。全量 UI 199 项通过，见 artifacts/v1.17.0-ui-full-recheck.txt。Windows UI 19 项和中键路由 4 项通过，离屏 UI 19 项和中键路由 4 项通过。
+- 首轮完整打包中 QtTest 在 `rightShiftPanelDebugRunsContinuouslyOnceAndPreservesConfiguration` 报告访问冲突，原始证据见 artifacts/v1.17.0-package-first-failure.log。单用例、前序组合与 15 次重复复跑未复现。动态按钮轮询补充空指针保护后，全量离屏 UI 和完整打包均通过。
+- 独立包启动响应正常，程序、文件及产品版本均为 1.17.0。ZIP 内 README 和 ALIGNMENT 与工作区逐字节一致。见 artifacts/v1.17.0-package-smoke.json。
+- ZIP SHA-256 为 8a4ee18ea0fbd4f618926fca9eeed791294c613dc5ef66e4bb9bc7e39a949979。EXE SHA-256 为 7ad4506409570f7dcad36303917156821bc18565ec24ec4a20450a289601cf30。
+- 独立图标的原版轮廓、物理鼠标与多屏 DPI 尚未逐项核验。
+- windeployqt 在中文用户路径下仍报告翻译目录无法访问。打包和独立启动验证通过。

@@ -902,8 +902,9 @@ private slots:
         QTest::mouseClick(target(),Qt::LeftButton,Qt::ShiftModifier);QVERIFY(keys.set(false,false));
         QTRY_COMPARE(urls.urls.size(),1);QCOMPARE(QApplication::clipboard()->text(),QString("5"));
         QFile log(urls.urls[0].toLocalFile());QVERIFY(log.open(QIODevice::ReadOnly));const auto html=log.readAll();QVERIFY(html.contains("<pre>5</pre>"));QVERIFY(!html.contains("class=\"running\""));
-        QVERIFY(target());QTRY_VERIFY(target()->isEnabled());QTest::mouseClick(target(),Qt::LeftButton);
-        QTRY_VERIFY(target()->isEnabled());QCOMPARE(urls.urls.size(),1);
+        QTRY_VERIFY([&]{auto* tile=target();return tile&&tile->isEnabled();}());
+        if(auto* tile=target())QTest::mouseClick(tile,Qt::LeftButton);else QFAIL("Action tile disappeared before the second run.");
+        QTRY_VERIFY([&]{auto* tile=target();return tile&&tile->isEnabled();}());QCOMPARE(urls.urls.size(),1);
         ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);
         QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),bytes);
     }
@@ -2128,6 +2129,89 @@ private slots:
         editor.findChild<QPushButton*>("applyHotkey")->click();
         QCOMPARE(requests.size(), 1); QCOMPARE(requests[0][0].toString(), QString("Alt+K"));
     }
+    void paletteMiddleClickDismissal_data()
+    {
+        QTest::addColumn<QString>("surface");
+        for(const auto* mode:{"header","waist","indicators","footer","global-blank","context-blank","empty-slot","filled-slot","tool","pinned","disabled-trigger"})
+            QTest::newRow(mode)<<QString::fromLatin1(mode);
+    }
+
+    void paletteMiddleClickDismissal()
+    {
+        QFETCH(QString,surface);
+        auto doc=ap::starterDocument();
+        if(surface=="disabled-trigger")doc.panel.middleButton=false;
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::findPage(doc,global)->actionIds[11].clear();
+        ap::PaletteWindow palette;
+        palette.setDocument(doc);
+        palette.present();
+        if(surface=="pinned")palette.findChild<QPushButton*>("pinPanel")->click();
+        QCoreApplication::processEvents();
+        QVERIFY(palette.isVisible());
+        QSignalSpy run(&palette,&ap::PaletteWindow::runRequested);
+        QSignalSpy edit(&palette,&ap::PaletteWindow::documentEdited);
+        QSignalSpy manage(&palette,&ap::PaletteWindow::manageRequested);
+        QWidget* target=palette.findChild<QWidget*>("panelWaist");
+        if(surface=="header")target=palette.findChild<QWidget*>("panelHeader");
+        else if(surface=="indicators")target=palette.findChild<QWidget*>("pageIndicators");
+        else if(surface=="footer")target=palette.findChild<QWidget*>("panelFooter");
+        else if(surface=="global-blank")target=palette.findChild<QWidget*>("globalRegion");
+        else if(surface=="context-blank")target=palette.findChild<QWidget*>("contextRegion");
+        else if(surface=="empty-slot"||surface=="pinned"||surface=="disabled-trigger")target=slotWidget(palette,global,11);
+        else if(surface=="filled-slot")target=slotWidget(palette,global,0);
+        else if(surface=="tool")target=palette.findChild<QPushButton*>("contextTitle");
+        QVERIFY(target);
+        QTest::mouseClick(target,Qt::MiddleButton,Qt::NoModifier,target->rect().center());
+        QCOMPARE(palette.isVisible(),surface=="filled-slot"||surface=="tool");
+        QCOMPARE(palette.pinned(),surface=="pinned");
+        QVERIFY(run.isEmpty());QVERIFY(edit.isEmpty());QVERIFY(manage.isEmpty());
+        QVERIFY(!QApplication::activePopupWidget());
+    }
+
+    void paletteToolbarStateAndRendering()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.toolbarTextColor="#146ea3";
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.present();
+        QCoreApplication::processEvents();
+        const auto screenshot=[&](const QString& state){
+            const auto file=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/v1.17.0-toolbar-"+state+"-"+QGuiApplication::platformName()+".png");
+            return palette.grab().save(file);
+        };
+        QVERIFY(screenshot("idle"));
+        const auto* waist=palette.findChild<QWidget*>("panelWaist");QVERIFY(waist);
+        for(const auto* name:{"panelSettings","panelGuide","panelMenu","pinPanel","closePanel","searchToggle","lockContext","panelTools","footerManage","footerSettings"}){
+            auto* tool=palette.findChild<QPushButton*>(name);
+            QVERIFY2(tool,name);
+            QVERIFY2(!tool->accessibleName().isEmpty(),name);
+            QVERIFY2(palette.rect().contains(QRect(tool->mapTo(&palette,QPoint()),tool->size())),name);
+            auto image=tool->grab().toImage();
+            int accent=0;
+            for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+                const auto pixel=image.pixelColor(x,y);
+                if(pixel.blue()-pixel.red()>65&&pixel.green()-pixel.red()>34)++accent;
+            }
+            QVERIFY2(accent>=5,name);
+        }
+        auto* lock=palette.findChild<QPushButton*>("lockContext");
+        auto* pin=palette.findChild<QPushButton*>("pinPanel");
+        const auto unlocked=lock->grab().toImage();
+        const auto unpinned=pin->grab().toImage();
+        pin->click();lock->click();QCoreApplication::processEvents();
+        QVERIFY(palette.pinned()&&palette.contextLocked());
+        QVERIFY2(lock->accessibleName().contains(QStringLiteral("解锁")),"lock label");
+        QVERIFY2(pin->accessibleName().contains(QStringLiteral("取消钉住")),"pin label");
+        QVERIFY(lock->grab().toImage()!=unlocked);QVERIFY(pin->grab().toImage()!=unpinned);
+        QVERIFY(screenshot("locked"));
+        palette.setBusy(true);
+        QVERIFY(palette.pinned()&&palette.contextLocked());
+        lock->click();pin->click();QVERIFY(!palette.pinned()&&!palette.contextLocked());
+        QVERIFY(lock->accessibleName().contains(QStringLiteral("锁定")));
+        QVERIFY(pin->accessibleName().contains(QStringLiteral("钉住")));
+    }
+
     void paletteTemporaryPageNavigation_data()
     {
         QTest::addColumn<QString>("mode");

@@ -365,10 +365,15 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         if(quickUp&&self->quickCaptureCaptured_){
             const auto target=self->quickCaptureTarget_;
             self->quickCaptureCaptured_=false;self->quickCaptureButton_.clear();self->quickCaptureTarget_=0;
-            self->queueCircleEvent([self,target]{emit self->quickCaptureRequested(target);});
+            // Always pair a consumed press with its release, even when capture has since been disabled.
+            if(!self->paused_&&self->settings_.quickCaptureEnabled){
+                self->queueCircleEvent([self,target]{
+                    if(!self->paused_&&self->settings_.quickCaptureEnabled)emit self->quickCaptureRequested(target);
+                });
+            }
             return 1;
         }
-        if(!self->paused_&&!self->quickCaptureCaptured_&&quickDown&&
+        if(!self->paused_&&self->settings_.quickCaptureEnabled&&!self->quickCaptureCaptured_&&quickDown&&
            (self->settings_.quickCaptureAdornKey.isEmpty()||keyPressed(self->settings_.quickCaptureAdornKey))){
             self->quickCaptureCaptured_=true;self->quickCaptureButton_=quickButton;
             self->quickCaptureTarget_=platform::foregroundWindow();
@@ -585,6 +590,10 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         }
         if(message==WM_MBUTTONUP && self->middleCaptured_){self->middleCaptured_=false;return 1;}
         if(!self->paused_ && self->settings_.middleButton && button!="middle" && message==WM_MBUTTONDOWN){
+            // Use the physical screen coordinates supplied by Windows. The panel knows which child was hit.
+            const auto panel=self->panelWindow_?self->panelWindow_():0;
+            if(panel&&reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT))==panel)
+                return CallNextHookEx(nullptr,code,message,raw);
             self->middleCaptured_=true;self->activate(true,data->pt);return 1;
         }
         // Side-button (X1 / X2) direct panel activation when not claimed by circle/gesture

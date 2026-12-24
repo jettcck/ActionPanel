@@ -34,6 +34,113 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void middleButtonRoutesPanelClicksLocallyAndCapturesOutsidePairs()
+    {
+        ap::PanelTrigger trigger;
+        trigger.setPaused(false);
+        trigger.settings_.middleButton=true;
+        trigger.settings_.quickCaptureEnabled=false;
+        trigger.circleSettings_.mouseButton="none";
+        trigger.gestureSettings_.mouseButton="none";
+        QSignalSpy activated(&trigger,&ap::PanelTrigger::activated);
+        QSignalSpy captures(&trigger,&ap::PanelTrigger::quickCaptureRequested);
+        MSLLHOOKSTRUCT mouse{};
+        auto send=[&](WPARAM event){
+            return ap::PanelTrigger::mouseProc(HC_ACTION,event,reinterpret_cast<LPARAM>(&mouse));
+        };
+        quintptr panelId=0;
+        trigger.setPanelWindowProvider([&]{return panelId;});
+        QWidget window(nullptr,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint);
+        if(QGuiApplication::platformName()=="windows"){
+            window.resize(160,90);
+            window.move(QGuiApplication::primaryScreen()->availableGeometry().center()-QPoint(80,45));
+            window.show();window.raise();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            panelId=window.internalWinId();
+            RECT frame{};
+            QVERIFY(GetWindowRect(reinterpret_cast<HWND>(panelId),&frame));
+            mouse.pt=POINT{(frame.left+frame.right)/2,(frame.top+frame.bottom)/2};
+            QTRY_COMPARE(reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(mouse.pt),GA_ROOT)),panelId);
+            send(WM_MBUTTONDOWN);
+            QVERIFY(!trigger.middleCaptured_);
+            send(WM_MBUTTONUP);
+            QCoreApplication::processEvents();
+            QVERIFY(activated.isEmpty());
+        }
+        const auto inside=mouse.pt;
+        mouse.pt=POINT{-32000,-32000};
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QVERIFY(trigger.middleCaptured_);
+        mouse.pt=inside;
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QVERIFY(!trigger.middleCaptured_);
+        QTRY_COMPARE(activated.count(),1);
+        QVERIFY(activated.first().first().toBool());
+        panelId=0;
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QTRY_COMPARE(activated.count(),2);
+        trigger.settings_.middleButton=false;
+        send(WM_MBUTTONDOWN);send(WM_MBUTTONUP);
+        QCoreApplication::processEvents();
+        QCOMPARE(activated.count(),2);
+        QVERIFY(captures.isEmpty());
+        QVERIFY(!trigger.quickCaptureCaptured_);
+    }
+
+    Q_SLOT void quickCaptureRespectsEnablementAcrossMousePressAndRelease()
+    {
+        ap::PanelTrigger trigger;
+        trigger.setPaused(false);
+        trigger.settings_.middleButton=true;
+        trigger.settings_.quickCaptureTrigger="middle";
+        trigger.settings_.quickCaptureAdornKey.clear();
+        trigger.settings_.quickCaptureEnabled=true;
+        trigger.circleSettings_.mouseButton="none";
+        trigger.gestureSettings_.mouseButton="none";
+        QSignalSpy panel(&trigger,&ap::PanelTrigger::activated);
+        QSignalSpy capture(&trigger,&ap::PanelTrigger::quickCaptureRequested);
+        MSLLHOOKSTRUCT mouse{};
+        auto send=[&](WPARAM message){
+            return ap::PanelTrigger::mouseProc(HC_ACTION,message,reinterpret_cast<LPARAM>(&mouse));
+        };
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QVERIFY(trigger.quickCaptureCaptured_);
+        QVERIFY(!trigger.middleCaptured_);
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QTRY_COMPARE(capture.count(),1);
+        QVERIFY(panel.isEmpty());
+        QVERIFY(!trigger.quickCaptureCaptured_);
+
+        // Disable an in-flight capture. Suppress its up event but do not run either command.
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        trigger.settings_.quickCaptureEnabled=false;
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QCoreApplication::processEvents();
+        QCOMPARE(capture.count(),1);
+        QVERIFY(panel.isEmpty());
+        QVERIFY(!trigger.quickCaptureCaptured_);
+        QVERIFY(trigger.quickCaptureButton_.isEmpty());
+        QCOMPARE(trigger.quickCaptureTarget_,quintptr(0));
+
+        // A press that opened the panel should still own its release after capture is enabled.
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QVERIFY(trigger.middleCaptured_);
+        trigger.settings_.quickCaptureEnabled=true;
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QTRY_COMPARE(panel.count(),1);
+        QVERIFY(!trigger.middleCaptured_);
+        QCOMPARE(capture.count(),1);
+
+        // A queued capture may also be disabled before the event loop dispatches it.
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        trigger.settings_.quickCaptureEnabled=false;
+        QCoreApplication::processEvents();
+        QCOMPARE(capture.count(),1);
+        QCOMPARE(panel.count(),1);
+    }
+
     Q_SLOT void textCommandHookConsumesMatchedKeyAndIgnoresInjectedEvents()
     {
         ap::PanelTrigger trigger;

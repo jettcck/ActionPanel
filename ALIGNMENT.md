@@ -23,7 +23,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 前台进程/别名匹配、无场景回退 | 已测（模型），集成待测 | Win32 `QueryFullProcessImageNameW`，200ms 上下文刷新 | 多进程窗口、浏览器 URL 场景、黑名单未齐 |
 | 两区独立分页、圆点、滚轮和方向键 | 部分 | `contextLockAndIndependentPaging`、`paletteLongPageNavigation`、`paletteSceneChoicesAndArrowKeys` 覆盖双区滚轮、方向键、白点和长列表 | 原版长列表布局、手写笔与多 DPI 待实测 |
 | 场景锁定、手动场景选择 | 部分 | 右键场景菜单按 ID 选择并锁定，按主机过滤，解锁恢复网址匹配 | 原版菜单布局及桌面鼠标操作待核对 |
-| 钉住、置顶、失焦隐藏、Esc、拖动面板 | 部分 | `palettewindow.cpp`，钉住状态测试 | 真实置顶、失焦、拖动、多屏 DPI 待测 |
+| 钉住、置顶、失焦隐藏、Esc、拖动面板 | 部分 | v1.17.0 的工具栏图标随文字色绘制，钉住时图钉竖直，锁定时显示闭锁。见 `paletteToolbarStateAndRendering` | 原版轮廓、真实置顶、失焦、拖动、多屏 DPI 待测 |
 | 全部动作搜索 | 已测（名称/说明/拼音/步骤目标排序） | `src/pinyinsearch.*` + `palettewindow.cpp`；`CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`、`UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 完整参数全文检索与原版多音字完整词库待按需扩展 |
 | 空槽菜单、新建、编辑、动作复制/剪切/粘贴、位置移除 | 部分 | 八类基础动作快捷创建；面板/场景管理共用系统剪贴板与 Ctrl+C/X/V，完整快照副本、剪切移动、覆盖取消、配置保存和状态隔离已测，见 `reference/action-clipboard.md` | 原版复制命名、热键/状态、占用目标及跨会话策略待实测；跨进程实际剪贴板互通未执行 |
 | 面板/场景管理槽位拖动 | 部分，投放事件与控制器已测 | 普通交换/Ctrl创建独立副本，跨全局/上下文/管理窗口、Ctrl切换、链接页、保存恢复及状态隔离，见 `reference/action-slot-drag.md` | 原版占用目标时的策略、跨进程拖动、拖动翻页与真实桌面组合拖动待核验；管理窗口完整布局未齐 |
@@ -31,7 +31,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 页复制、链接、移动、排序、返回首页 | 部分 | 共享 page ID 实现链接；v1.10.0 支持部分动作复制，v1.11.0 支持保留原动作 ID 的部分动作移动；页列表右键提供信息、复制 ID、生成加载页动作、重命名、复制/移动动作、排序、跨场景移动、移除关联和确认删除页面，菜单和拖放共用迁移规则，排序与兜底保护已测；见 `reference/action-page-copy.md` | 原版临时页返回、复制、移动、删除联动语义和窗口像素待核对 |
 | JSON 版本 1/2/3→4 迁移 | 已测 | 原始字节备份；旧 12 槽补齐至 16 槽，动作/位置保留；v4 第 16 槽往返；全局自动放置保持 12 槽 | 大规模历史配置与页跨区链接后四槽显示策略待对照 |
 | Ctrl+Shift+Space 全局呼出 | 旧版端到端已测，新版待复测 | RegisterHotKey；冲突回退和空 result 回归 | 新版实际快捷键操作待测 |
-| 中键、轻按 Ctrl 触发 | 部分 | `src/paneltrigger.*` 低级钩子；设置可保存 | 真实输入触发待测；侧键/长按/组合鼠标/其他模式未实现 |
+| 中键、轻按 Ctrl 触发 | 部分 | v1.17.0 默认中键触发识别面板窗口，空白处中键收起，已占槽和工具按钮保留。见 `paletteMiddleClickDismissal` 和 `middleButtonRoutesPanelClicksLocallyAndCapturesOutsidePairs` | 物理键鼠、多屏及其他触发组合待核对 |
 | 托盘菜单、暂停/恢复、取消动作 | 部分 | 菜单接入；全局热键独立于暂停 | 双击时抑制单击、录制工具、悬浮窗菜单等未齐 |
 | 运行程序/文件夹/网址、复制/粘贴/等待 | 部分 | `actionrunner.*`；原有顺序/失败/取消/粘贴测试 | 新增任意文件、模拟键、五类脚本、加载页；文件实际打开/按键发送待测；脚本已真实执行 |
 | 悬停放大与玻璃背景 | 部分 | 放大预览、鼠标/空格执行、搜索/禁用恢复；DWM 属性开启 3 / 关闭 1 已测 | 原版放大倍率/动画、玻璃材质尚未精确对照；旧系统回退，Windows 合成效果需结合桌面验证 |
