@@ -65,3 +65,4 @@ Qt 部署存在中文 SDK 路径的翻译警告，已发布版本的独立启动
 - 完整构建与 CTest 7/7 通过，独立解压包版本与隔离配置启动通过。日志和哈希见 `VERIFICATION.md` 与 `artifacts/v1.11.0-package-smoke.json`。
 - 当前发布步骤为提交并推送 main、推送 v1.11.0 标签、创建 GitHub Release、上传 ZIP 与 SHA256SUMS，再下载两个附件核验哈希。
 - 发布后回到 `ALIGNMENT.md`、`PLAN.md` 和功能矩阵继续对齐完整 Quicker 界面与功能，目标保持 active。
+- v1.11.0 已发布 Release `https://github.com/jettcck/ActionPanel/releases/tag/v1.11.0`，提交 `6e519f7`，ZIP 和清单远端下载哈希核对通过。下一轮依 ALIGNMENT.md / PLAN.md / reference/feature-matrix.md 推进尚未完成的 Quicker 界面与功能。

@@ -1172,3 +1172,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 ## v1.11.0 remote release verification
 
 发布完成后将提交、标签、Release URL 和两个远端附件下载哈希记录于此。
+## v1.11.0 remote release verification
+
+- 提交 `6e519f7`，标签 `v1.11.0` 已推送。GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.11.0。
+- 远端 ZIP 大小 14,805,419 字节，SHA-256 为 `396da7ceb305671eada45ef94b557505dcc061d62b909486d2ef30935529b018`，与本地一致。
+- 远端 `SHA256SUMS.txt` 大小 181 字节，SHA-256 为 `c75ad63de7e6375f4ea943a7e00eeca7edfa502ef62ee2f6e270968b88a9b21c`，与本地一致。两个附件下载核验记录见 `artifacts/v1.11.0-remote-verification.json`。
+- 原版移动窗口交互与像素仍未采集，完整 Quicker 对标目标继续 active。
