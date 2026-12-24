@@ -95,3 +95,10 @@ Qt 部署存在中文 SDK 路径的翻译警告，已发布版本的独立启动
 - 主面板分页与临时页返回已发布，提交 47c16f1。完整测试 7/7、专项 27 项、独立包启动和两个附件重新下载核验通过。https://github.com/jettcck/ActionPanel/releases/tag/v1.16.0
 - 临时页返回入口和长页折叠样式尚未与原版逐像素对照。手写笔及多 DPI 实机操作待测。
 - 继续核对主面板外观、场景管理窗口与触发交互。 完整 1:1 目标继续进行。
+
+## v1.17.0 continuation
+
+- 主面板工具栏状态绘制与中键收起已发布，提交 f0c05d6。完整 CTest 7/7、全量 UI 199 项、Windows 和离屏专项、独立包启动及公开附件核验通过。https://github.com/jettcck/ActionPanel/releases/tag/v1.17.0
+- 首次 UI 崩溃日志保留在 artifacts/v1.17.0-package-first-failure.log。动态按钮轮询增加空指针保护后复测通过。
+- 独立图标的原版轮廓、物理鼠标与多屏 DPI 尚未逐项核验。
+- 下一轮核对腰栏工具菜单和应用程序管理窗口。完整 1:1 目标继续进行。

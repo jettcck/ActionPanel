@@ -1273,3 +1273,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ZIP SHA-256 为 8a4ee18ea0fbd4f618926fca9eeed791294c613dc5ef66e4bb9bc7e39a949979。EXE SHA-256 为 7ad4506409570f7dcad36303917156821bc18565ec24ec4a20450a289601cf30。
 - 独立图标的原版轮廓、物理鼠标与多屏 DPI 尚未逐项核验。
 - windeployqt 在中文用户路径下仍报告翻译目录无法访问。打包和独立启动验证通过。
+
+## v1.17.0 remote release verification
+
+- 发布提交 f0c05d6，GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.17.0。
+- ActionPanel-1.17.0-win-x64.zip 公开下载大小为 14,831,244 字节，SHA-256 为 8a4ee18ea0fbd4f618926fca9eeed791294c613dc5ef66e4bb9bc7e39a949979，与本地逐字节一致。
+- SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 a3a6d8e07b58141f95449421e156ef952cc298eaa9d6bf90990cf3989e1d4886，与本地逐字节一致。
+- 记录见 artifacts/v1.17.0-remote-verification.json。
