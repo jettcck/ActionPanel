@@ -1299,3 +1299,15 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ActionPanel-1.18.0-win-x64.zip 公开下载大小为 14,862,903 字节，SHA-256 为 ad61f816bc45344f45a13e9bd4900f9ce6c193f2ed0542869682ec08393f9548，与本地逐字节一致。
 - SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 e58c5f106ac314c244187a9b0b04c87ba9f8e2678a3e56ff48ef39677df512a5，与本地逐字节一致。
 - 记录见 artifacts/v1.18.0-remote-verification.json。
+
+## v1.19.0 local verification
+
+- 在基础动作编辑器中，点击“启动程序”或“打开文件”路径旁的“选择…”并选择“已安装的软件…”。支持搜索、刷新、浏览本地启动项和预览路径。
+- 点击保存或双击目标即可应用选择。单步骤动作同步回填名称、图标和路径，多步骤动作只改选中步骤。快捷方式保留原路径并通过文件关联打开。
+- 取消、筛选隐藏当前选择、目标丢失、动作被修改或执行中时，不写入原动作。
+
+- 完整 CTest 7/7 通过，耗时 76.45 秒。Windows 和离屏专项各 27 项通过，含初始化和清理。见 artifacts/v1.19.0-package.log、artifacts/v1.19.0-recheck-windows.txt 和 artifacts/v1.19.0-recheck-offscreen.txt。
+- 三个新增用例通过菜单进入软件选择窗口，对测试 EXE 和临时 .lnk 验证保存、双击、路径预览、图标、参数及工作目录保留、多步骤行号、过滤、取消、文件不存在、外部修改、运行中拒绝写入、配置落盘与往返。Windows 选择窗口截图见 artifacts/v1.19.0-picker-windows.png。未实际启动所选第三方软件。
+- 独立 ZIP 解压后启动正常，程序、文件及产品版本为 1.19.0，配置创建成功，README 和 ALIGNMENT 与本地逐字节相同。见 artifacts/v1.19.0-package-smoke.json。windeployqt 提示翻译目录不可用，独立包启动正常。
+- ZIP SHA-256 为 623b5b00edbb2a220e59c59b6c9c017acc34872d05aa95d757e41e7037f01301。EXE SHA-256 为 44bfed895783bfea127f1ddf38dbfcde4bcc5d195b53c17b2684ce36ca99e1fa。
+- 保留多步骤动作的原名称和图标是本项目的处理方式。系统文件浏览器的手动操作、无开始菜单入口的商店应用和原版同 DPI 外观尚未核对。

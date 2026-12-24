@@ -1,6 +1,10 @@
 #include "editorwindow.h"
 #include "iconeditor.h"
 #include "actionicon.h"
+#include "paneltools.h"
+#include <QMenu>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include "hotkey.h"
 
 #include <QCloseEvent>
@@ -171,7 +175,12 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     value_ = new QPlainTextEdit; value_->setObjectName("stepValue"); value_->setFixedHeight(72);
     value_->setTabChangesFocus(true);
     valueLabel_ = new QLabel(QStringLiteral("内容"));
-    parameters->addRow(valueLabel_, value_);
+    auto* pathRow = new QHBoxLayout;
+    pathRow->addWidget(value_, 1);
+    browse_ = new QPushButton(QStringLiteral("选择…"));
+    browse_->setObjectName("browseStep");
+    pathRow->addWidget(browse_, 0, Qt::AlignTop);
+    parameters->addRow(valueLabel_, pathRow);
     argumentsRow_ = new QWidget;
     auto* argumentLayout = new QHBoxLayout(argumentsRow_); argumentLayout->setContentsMargins(0, 0, 0, 0);
     arguments_ = new QLineEdit; arguments_->setObjectName("stepArguments");
@@ -183,9 +192,8 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     directory_ = new QLineEdit; directory_->setObjectName("workingDirectory"); directory_->setPlaceholderText(QStringLiteral("可选工作目录"));
     directoryLayout->addWidget(new QLabel(QStringLiteral("工作目录"))); directoryLayout->addWidget(directory_, 1);
     parameters->addRow(directoryRow_);
-    browse_ = new QPushButton(QStringLiteral("浏览文件…")); browse_->setObjectName("browseStep");
     parameterHint_ = new QLabel; parameterHint_->setObjectName("hint"); parameterHint_->setWordWrap(true);
-    parameters->addRow(parameterHint_, browse_);
+    parameters->addRow(parameterHint_);
     edit->addWidget(parameterSurface);
     auto* editorScroll=new QScrollArea;editorScroll->setObjectName("actionEditorScroll");editorScroll->setWidgetResizable(true);editorScroll->setWidget(editorSurface_);body->addWidget(editorScroll,1);
     layout->addLayout(body, 1);
@@ -241,13 +249,18 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     connect(value_, &QPlainTextEdit::textChanged, this, stepChanged);
     connect(arguments_, &QLineEdit::textChanged, this, stepChanged);
     connect(directory_, &QLineEdit::textChanged, this, stepChanged);
-    connect(browse_, &QPushButton::clicked, this, [this] {
-        const auto* step = currentStep(); if (!step) return;
-        const auto path = step->type == StepType::OpenFolder
-            ? QFileDialog::getExistingDirectory(this, QStringLiteral("选择文件夹"), step->value)
-            : QFileDialog::getOpenFileName(this, QStringLiteral("选择文件"), step->value,
-                step->type == StepType::OpenProgram ? QStringLiteral("可执行程序 (*.exe *.com);;全部文件 (*)") : QStringLiteral("全部文件 (*)"));
-        if (!path.isEmpty()) value_->setPlainText(path);
+    auto* pathMenu = new QMenu(browse_);
+    pathMenu->setObjectName("stepPathMenu");
+    auto* installed = pathMenu->addAction(QStringLiteral("已安装的软件…"), this, &EditorWindow::chooseInstalledApplication);
+    installed->setObjectName("chooseInstalledApplication");
+    auto* localPath = pathMenu->addAction(QStringLiteral("浏览…"), this, &EditorWindow::browsePath);
+    localPath->setObjectName("browseLocalPath");
+    connect(browse_, &QPushButton::clicked, this, [this, pathMenu] {
+        const auto* step = currentStep();
+        if (!step || !value_->isEnabled()) return;
+        if (step->type == StepType::OpenFolder) { browsePath(); return; }
+        if (step->type == StepType::OpenProgram || step->type == StepType::OpenFile)
+            pathMenu->popup(browse_->mapToGlobal(QPoint(0, browse_->height())));
     });
     connect(actions_->model(), &QAbstractItemModel::rowsMoved, this, [this] {
         if (loading_) return;
@@ -365,7 +378,8 @@ void EditorWindow::updateStepFields()
     directoryRow_->setVisible(step && (type == StepType::OpenProgram || type == StepType::RunScript));
     arguments_->setPlaceholderText(type == StepType::RunScript ? QStringLiteral("powershell / cmd / python / javascript / vbscript") : QStringLiteral("程序参数"));
     browse_->setVisible(step && (type == StepType::OpenProgram || type == StepType::OpenFolder || type == StepType::OpenFile));
-    browse_->setText(type == StepType::OpenFolder ? QStringLiteral("浏览文件夹…") : QStringLiteral("浏览程序…"));
+    browse_->setText(type == StepType::OpenFolder ? QStringLiteral("浏览文件夹…") : QStringLiteral("选择…"));
+    browse_->setEnabled(value_->isEnabledTo(editorSurface_));
     QString hint, label, placeholder;
     switch (type) {
     case StepType::OpenProgram: label = QStringLiteral("程序"); placeholder = "notepad.exe"; hint = QStringLiteral("程序路径和参数分开填写，含空格的参数用双引号括起。"); break;
@@ -382,6 +396,90 @@ void EditorWindow::updateStepFields()
     }
     if (!step) hint = QStringLiteral("添加或选择一个步骤，编辑它的参数。");
     valueLabel_->setText(label); value_->setPlaceholderText(placeholder); parameterHint_->setText(hint);
+}
+
+void EditorWindow::chooseInstalledApplication()
+{
+    const auto* step = currentStep();
+    if (!step || !value_->isEnabled() || !actions_->isEnabled() ||
+        (step->type != StepType::OpenProgram && step->type != StepType::OpenFile)) return;
+    auto* picker = new PanelToolsWindow(PanelToolsWindow::Source::Picker, this);
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    connect(picker, &QDialog::accepted, this, [this, picker, initial = *currentAction(), row = steps_->currentRow()] {
+        if (const auto choice = picker->selectedApplication())
+            applyApplication(initial, row, choice->key, choice->type);
+    });
+    picker->open();
+}
+
+void EditorWindow::applyApplication(const Action& initial, int row, const QString& path, StepType type)
+{
+    // The asynchronous picker may outlive a refresh, a running action or a change of selection.
+    const auto* action = currentAction();
+    if (!isVisible() || !actions_->isEnabled() || !value_->isEnabled() || !action ||
+        !(*action == initial) || steps_->currentRow() != row || !currentStep()) {
+        setStatus(QStringLiteral("动作或步骤已变化，请重新选择软件。"));
+        return;
+    }
+    const QFileInfo file(path);
+    if (!file.isFile() || !file.isReadable()) { setStatus(QStringLiteral("启动项不可用。")); return; }
+    auto next = document_;
+    auto updated = std::find_if(next.actions.begin(), next.actions.end(), [&initial](const Action& item) {
+        return item.id == initial.id;
+    });
+    if (updated == next.actions.end()) return;
+    auto& step = updated->steps[row];
+    step.type = type;
+    step.value = file.absoluteFilePath();
+    if (updated->steps.size() == 1) {
+        const auto label = file.completeBaseName().left(title_->maxLength());
+        updated->title = label.isEmpty() ? file.fileName().left(title_->maxLength()) : label;
+        updated->iconFile = step.value;
+    }
+    if (*updated == initial) return;
+    Document checked;
+    QString error;
+    const auto json = serialize(next);
+    if (!deserialize(json, checked, error)) { setStatus(error); return; }
+    if (QJsonDocument(json).toJson(QJsonDocument::Indented).size() > 8 * 1024 * 1024) {
+        setStatus(QStringLiteral("配置超过 8 MB，未更新启动项。"));
+        return;
+    }
+    document_ = std::move(next);
+    loading_ = true;
+    const auto* selected = currentAction();
+    title_->setText(selected->title);
+    icon_->setIcon(selected->icon, selected->iconFile);
+    auto* item = actions_->currentItem();
+    item->setText(QStringLiteral("%1\n%2").arg(selected->title, selected->description));
+    item->setIcon(actionIcon(selected->iconFile, selected->icon));
+    loading_ = false;
+    refreshSteps(row);
+    commit();
+}
+
+void EditorWindow::browsePath()
+{
+    if (!currentStep() || !value_->isEnabled() || !actions_->isEnabled()) return;
+    const auto initial = *currentAction();
+    const auto row = steps_->currentRow();
+    const auto& step = initial.steps[row];
+    const bool program = step.type == StepType::OpenProgram;
+    if (!program && step.type != StepType::OpenFolder && step.type != StepType::OpenFile) return;
+    const auto path = step.type == StepType::OpenFolder
+        ? QFileDialog::getExistingDirectory(this, QStringLiteral("选择文件夹"), step.value)
+        : QFileDialog::getOpenFileName(this, QStringLiteral("选择文件"), step.value,
+            program ? QStringLiteral("程序与快捷方式 (*.exe *.com *.lnk *.appref-ms *.url);;全部文件 (*)")
+                    : QStringLiteral("全部文件 (*)"), nullptr, QFileDialog::DontResolveSymlinks);
+    if (path.isEmpty()) return;
+    if (program) {
+        const auto suffix = QFileInfo(path).suffix().toLower();
+        const bool shortcut = QStringList{"lnk", "appref-ms", "url"}.contains(suffix);
+        applyApplication(initial, row, path, shortcut ? StepType::OpenFile : StepType::OpenProgram);
+        return;
+    }
+    if (isVisible() && actions_->isEnabled() && value_->isEnabled() && currentAction() &&
+        *currentAction() == initial && steps_->currentRow() == row) value_->setPlainText(path);
 }
 
 void EditorWindow::commit() { emit documentEdited(document_); }

@@ -109,6 +109,22 @@ public slots:
 
 class UiTests : public QObject {
     Q_OBJECT
+    static ap::PanelToolsWindow* openApplicationPicker(ap::EditorWindow& editor)
+    {
+        auto* browse=editor.findChild<QPushButton*>("browseStep");
+        if(!browse || !browse->isEnabled())return nullptr;
+        browse->click();
+        auto* menu=browse->findChild<QMenu*>("stepPathMenu");
+        if(!menu||!menu->isVisible())return nullptr;
+        auto* installed=menu->findChild<QAction*>("chooseInstalledApplication");
+        if(!installed||!menu->findChild<QAction*>("browseLocalPath")||
+            installed->text()!=QStringLiteral("已安装的软件…")) {menu->hide();return nullptr;}
+        QTest::mouseClick(menu,Qt::LeftButton,Qt::NoModifier,menu->actionGeometry(installed).center());
+        for(auto* picker:editor.findChildren<ap::PanelToolsWindow*>("applicationPicker"))
+            if(picker->isVisible())return picker;
+        return nullptr;
+    }
+
     static bool chooseTool(ap::PaletteWindow& panel, const QString& key)
     {
         auto* button=panel.findChild<QPushButton*>("panelTools");
@@ -2112,6 +2128,120 @@ private slots:
         QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("error"),QStringLiteral("Error"),0}).accepted);
         settings.close();
     }
+    void installedPickerAppliesAndPersists()
+    {
+        QTemporaryDir tmp;QVERIFY(tmp.isValid());
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& action=doc.actions[1];
+        action.steps={{ap::StepType::OpenProgram,"notepad.exe","--sample",tmp.path()}};
+        const auto path=tmp.filePath("picker.json");
+        ap::ActionStore store(path);QString error;QVERIFY(store.save(doc,error));
+        ap::Controller controller(path);QVERIFY(controller.initialize(true,false));
+        auto& editor=controller.editor();editor.show();editor.editAction(action.id);
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        QSignalSpy run(&editor,&ap::EditorWindow::runRequested);
+        auto* picker=openApplicationPicker(editor);QVERIFY(picker);
+        QVERIFY(picker->isModal());
+        auto* refresh=picker->findChild<QPushButton*>("refreshApplications");QVERIFY(refresh);
+        auto* save=picker->findChild<QPushButton*>("saveApplication");QVERIFY(save);
+        auto* search=picker->findChild<QLineEdit*>("toolSearch");QVERIFY(search);
+        auto* list=picker->findChild<QListWidget*>("toolItems");QVERIFY(list);
+        QCOMPARE(list->dragDropMode(),QAbstractItemView::NoDragDrop);
+        QTRY_VERIFY_WITH_TIMEOUT(refresh->isEnabled(),15000);
+        const auto exe=QCoreApplication::applicationFilePath();
+        QVERIFY(picker->includeApplication(exe));QVERIFY(save->isEnabled());
+        search->setText("___not_a_path_or_app___");QVERIFY(!save->isEnabled());
+        QVERIFY(!picker->selectedApplication());QVERIFY(edits.isEmpty());
+        search->setText("ActionPanelUiTests");
+        QVERIFY(!list->item(0)->isHidden());
+        list->setCurrentRow(0);QVERIFY(save->isEnabled());
+        auto* preview=picker->findChild<QLineEdit*>("selectedApplicationPath");QVERIFY(preview);
+        QCOMPARE(QDir::fromNativeSeparators(preview->text()),exe);
+        if(QGuiApplication::platformName()=="windows"){
+            const auto file=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/v1.19.0-picker-windows.png");
+            QVERIFY(picker->grab().save(file));
+        }
+        QVERIFY(editor.document()==doc);QVERIFY(edits.isEmpty());
+        save->click();QCOMPARE(edits.size(),1);QVERIFY(run.isEmpty());
+        auto expected=doc;auto& applied=expected.actions[1];
+        applied.title=QFileInfo(exe).completeBaseName();applied.iconFile=exe;applied.steps[0].value=exe;
+        QVERIFY(editor.document()==expected);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionTitle")->text(),applied.title);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionIconFile")->text(),exe);
+        QCOMPARE(editor.findChild<QPlainTextEdit*>("stepValue")->toPlainText(),exe);
+        QCOMPARE(editor.findChild<QLineEdit*>("stepArguments")->text(),QString("--sample"));
+        QCOMPARE(editor.findChild<QLineEdit*>("workingDirectory")->text(),tmp.path());
+        ap::Document saved;QTRY_VERIFY(store.load(saved,error)&&saved==expected);
+    }
+
+    void installedPickerShortcutAndMultipleSteps()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        QFile target(temp.filePath("test.txt"));QVERIFY(target.open(QIODevice::WriteOnly));target.close();
+        const auto link=temp.filePath(QStringLiteral("示例 应用.lnk"));QVERIFY(QFile::link(target.fileName(),link));
+        auto doc=ap::starterDocument();auto& a=doc.actions.first();
+        a.steps={{ap::StepType::OpenProgram,"notepad.exe",{}, {}}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        auto* picker=openApplicationPicker(editor);QVERIFY(picker);
+        QTRY_VERIFY_WITH_TIMEOUT(picker->findChild<QPushButton*>("refreshApplications")->isEnabled(),15000);
+        QVERIFY(picker->includeApplication(link));
+        picker->findChild<QPushButton*>("saveApplication")->click();
+        QCOMPARE(edits.size(),1);
+        a.steps[0].value=link;a.steps[0].type=ap::StepType::OpenFile;a.iconFile=link;a.title=QStringLiteral("示例 应用");
+        QVERIFY(editor.document()==doc);
+        QCOMPARE(editor.findChild<QComboBox*>("stepType")->currentData().toInt(),static_cast<int>(ap::StepType::OpenFile));
+        QVERIFY(!editor.findChild<QLabel*>("actionIconPreview")->pixmap().isNull());
+        a.title=QStringLiteral("保留多步骤标题");
+        a.steps.prepend(ap::Step{ap::StepType::Wait,"80",{}, {}});
+        editor.setDocument(doc);
+        auto* steps=editor.findChild<QListWidget*>("stepsList");QVERIFY(steps);
+        QVERIFY(editor.findChild<QPushButton*>("browseStep")->isHidden());
+        steps->setCurrentRow(1);
+        auto* next=openApplicationPicker(editor);QVERIFY(next);
+        QTRY_VERIFY_WITH_TIMEOUT(next->findChild<QPushButton*>("refreshApplications")->isEnabled(),15000);
+        const auto exe=QCoreApplication::applicationFilePath();QVERIFY(next->includeApplication(exe));
+        auto* list=next->findChild<QListWidget*>("toolItems");QVERIFY(list&&list->currentItem());
+        QCoreApplication::processEvents();
+        const auto point=list->visualItemRect(list->currentItem()).center();
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,point);
+        QTest::mouseDClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,point);
+        QTRY_COMPARE(edits.size(),2);
+        a.steps[1].type=ap::StepType::OpenProgram;a.steps[1].value=exe;
+        QVERIFY(editor.document()==doc);QCOMPARE(steps->currentRow(),1);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionTitle")->text(),a.title);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionIconFile")->text(),link);
+        ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(editor.document()),loaded,error));QVERIFY(loaded==doc);
+    }
+
+    void installedPickerCancelStaleAndMissing()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        QFile gone(temp.filePath("temporary.exe"));QVERIFY(gone.open(QIODevice::WriteOnly));gone.close();
+        auto doc=ap::starterDocument();doc.actions[0].steps={{ap::StepType::OpenProgram,"notepad.exe",{}, {}}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        auto* picker=openApplicationPicker(editor);QVERIFY(picker);
+        auto* save=picker->findChild<QPushButton*>("saveApplication");QVERIFY(save);
+        QTRY_VERIFY_WITH_TIMEOUT(picker->findChild<QPushButton*>("refreshApplications")->isEnabled(),15000);
+        QVERIFY(picker->includeApplication(gone.fileName()));QVERIFY(save->isEnabled());
+        QVERIFY(gone.remove());save->click();QVERIFY(!save->isEnabled());QVERIFY(picker->isVisible());
+        QVERIFY(!picker->selectedApplication());QVERIFY(edits.isEmpty());QVERIFY(editor.document()==doc);
+        QVERIFY(picker->includeApplication(QCoreApplication::applicationFilePath()));
+        picker->findChild<QPushButton*>("cancelApplication")->click();
+        QVERIFY(edits.isEmpty());QVERIFY(editor.document()==doc);
+        auto* later=openApplicationPicker(editor);QVERIFY(later);
+        QTRY_VERIFY_WITH_TIMEOUT(later->findChild<QPushButton*>("refreshApplications")->isEnabled(),15000);
+        QVERIFY(later->includeApplication(QCoreApplication::applicationFilePath()));
+        doc.actions.first().title="changed externally";editor.setDocument(doc);
+        later->accept();QVERIFY(edits.isEmpty());QVERIFY(editor.document()==doc);
+        auto* busy=openApplicationPicker(editor);QVERIFY(busy);
+        QTRY_VERIFY_WITH_TIMEOUT(busy->findChild<QPushButton*>("refreshApplications")->isEnabled(),15000);
+        QVERIFY(busy->includeApplication(QCoreApplication::applicationFilePath()));
+        editor.setBusy(true);busy->accept();editor.setBusy(false);
+        QVERIFY(editor.document()==doc);QVERIFY(edits.isEmpty());
+    }
+
     void editActionAndSteps()
     {
         ap::EditorWindow editor; editor.setDocument(ap::starterDocument()); editor.show();

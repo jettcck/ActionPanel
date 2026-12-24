@@ -8,6 +8,7 @@
 #include <QStyledItemDelegate>
 #include <QApplication>
 #include <QFileDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -76,14 +77,16 @@ protected:
 }
 
 PanelToolsWindow::PanelToolsWindow(Source source, QWidget* parent)
-    : QDialog(parent, Qt::Tool), source_(source)
+    : QDialog(parent, source == Source::Picker ? Qt::Dialog : Qt::Tool), source_(source)
 {
-    const bool apps = source == Source::Applications;
-    setObjectName(apps ? "panelApplications" : "panelToolbox");
+    const bool picker = source == Source::Picker;
+    const bool apps = source != Source::Toolbox;
+    setObjectName(picker ? "applicationPicker" : (apps ? "panelApplications" : "panelToolbox"));
     setWindowTitle(apps ? QStringLiteral("已安装的软件") : QStringLiteral("工具箱"));
-    setWindowModality(Qt::NonModal);
+    setWindowModality(picker ? Qt::WindowModal : Qt::NonModal);
     setSizeGripEnabled(true);
-    resize(330, 465);
+    if (picker) resize(500, 540);
+    else resize(330, 465);
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(10, 10, 10, 10);
     root->setSpacing(7);
@@ -115,13 +118,14 @@ PanelToolsWindow::PanelToolsWindow(Source source, QWidget* parent)
     root->addLayout(row);
     auto* tip = new QLabel(apps ? QStringLiteral("将启动项拖到面板上的动作按钮")
                                 : QStringLiteral("拖到面板添加动作，按住 Ctrl 复制已有动作"), this);
+    if (picker) tip->setText(QStringLiteral("选择应用后保存，或浏览本地程序和快捷方式。"));
     tip->setWordWrap(true);
     root->addWidget(tip);
     list_ = new ToolList(this);
     list_->setObjectName("toolItems");
     list_->setAccessibleName(windowTitle());
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
-    list_->setDragDropMode(QAbstractItemView::DragOnly);
+    list_->setDragDropMode(picker ? QAbstractItemView::NoDragDrop : QAbstractItemView::DragOnly);
     list_->setDefaultDropAction(Qt::CopyAction);
     list_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -136,6 +140,32 @@ PanelToolsWindow::PanelToolsWindow(Source source, QWidget* parent)
     status_->setObjectName("toolStatus");
     status_->setWordWrap(true);
     root->addWidget(status_);
+    if (picker) {
+        selectedPath_ = new QLineEdit(this);
+        selectedPath_->setObjectName("selectedApplicationPath");
+        selectedPath_->setAccessibleName(QStringLiteral("启动项路径"));
+        selectedPath_->setPlaceholderText(QStringLiteral("尚未选择启动项"));
+        selectedPath_->setReadOnly(true);
+        root->addWidget(selectedPath_);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+        save_ = buttons->button(QDialogButtonBox::Save);
+        save_->setText(QStringLiteral("保存"));
+        save_->setObjectName("saveApplication");
+        save_->setDefault(true);
+        save_->setEnabled(false);
+        auto* cancel = buttons->button(QDialogButtonBox::Cancel);
+        cancel->setText(QStringLiteral("取消"));
+        cancel->setObjectName("cancelApplication");
+        cancel->setAutoDefault(false);
+        root->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, this, &PanelToolsWindow::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(list_, &QListWidget::itemSelectionChanged, this, &PanelToolsWindow::updateSelection);
+        connect(list_, &QListWidget::currentItemChanged, this, &PanelToolsWindow::updateSelection);
+        connect(list_, &QListWidget::itemDoubleClicked, this, [this] { accept(); });
+        search_->setFocus();
+        refreshApplications();
+    }
     connect(search_, &QLineEdit::textChanged, this, &PanelToolsWindow::filterResults);
     connect(refresh_, &QPushButton::clicked, this, &PanelToolsWindow::refreshApplications);
 }
@@ -205,7 +235,7 @@ QList<PanelToolEntry> PanelToolsWindow::applicationsIn(const QStringList& roots)
 
 void PanelToolsWindow::refreshApplications()
 {
-    if (loading_ || source_ != Source::Applications) return;
+    if (loading_ || source_ == Source::Toolbox) return;
     loading_ = true;
     static_cast<ApplicationIconDelegate*>(list_->itemDelegate())->clear();
     refresh_->setEnabled(false);
@@ -268,7 +298,7 @@ bool PanelToolsWindow::includeApplication(const QString& path)
 {
     const QFileInfo file(path);
     const auto suffix = file.suffix().toLower();
-    if (source_ != Source::Applications || loading_ || !file.isFile() || !file.isReadable() ||
+    if (source_ == Source::Toolbox || loading_ || !file.isFile() || !file.isReadable() ||
         !QStringList{"exe", "lnk", "appref-ms", "url"}.contains(suffix)) return false;
     const auto absolute = file.absoluteFilePath();
     search_->clear();
@@ -320,6 +350,43 @@ void PanelToolsWindow::filterResults()
     else if (busy_) status_->setText(QStringLiteral("动作运行中，暂时不能拖放"));
     else if (!count) status_->setText(list_->count() ? QStringLiteral("没有匹配的项目") : QStringLiteral("未找到启动项"));
     else status_->setText(QStringLiteral("共 %1 项").arg(count));
+    if (save_) {
+        if (list_->currentItem() && list_->currentItem()->isHidden())
+            list_->setCurrentRow(-1, QItemSelectionModel::Clear);
+        updateSelection();
+    }
+}
+
+std::optional<PanelToolEntry> PanelToolsWindow::selectedApplication() const
+{
+    if (!save_ || loading_ || busy_) return {};
+    const auto* item = list_->currentItem();
+    if (!item || !item->isSelected() || item->isHidden()) return {};
+    const auto entry = entries_.constFind(item->data(DragKey).toByteArray());
+    if (entry == entries_.cend() || entry->kind != PanelToolEntry::Application) return {};
+    const QFileInfo file(entry->key);
+    if (!file.isFile() || !file.isReadable()) return {};
+    return *entry;
+}
+
+void PanelToolsWindow::updateSelection()
+{
+    if (!save_) return;
+    const auto entry = selectedApplication();
+    save_->setEnabled(entry.has_value());
+    selectedPath_->setText(entry ? entry->detail : QString());
+    selectedPath_->setToolTip(selectedPath_->text());
+    selectedPath_->setCursorPosition(0);
+}
+
+void PanelToolsWindow::accept()
+{
+    if (save_ && !selectedApplication()) {
+        updateSelection();
+        status_->setText(QStringLiteral("启动项不可用，请刷新列表或重新选择。"));
+        return;
+    }
+    QDialog::accept();
 }
 
 bool PanelToolsWindow::isToolDrag(const QMimeData* mime)
