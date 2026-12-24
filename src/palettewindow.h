@@ -71,6 +71,8 @@ private:
     void applyGlass();
     void buildRegion(bool global);
     void turnPage(bool global, int delta);
+    void returnToScene();
+    void choosePage(const QString& sceneId, const QString& pageId);
     void slotMenu(const QString& pageId, int slot, const QPoint& position);
     void actionMenu(QMenu& menu,const QString& id);
     void clipboardAction(const QString& pageId,int slot,int operation);
@@ -95,6 +97,7 @@ private:
     QHBoxLayout* contextDots_;
     QLabel* status_;
     QPushButton* contextTitle_;
+    QPushButton* returnToSceneButton_;
     QPushButton* lock_;
     QPushButton* cancel_;
     QPushButton* sceneHint_;
@@ -106,7 +109,7 @@ private:
     QString browserUrl_;
     QString clipboardScope_ = newId();
     QString autoDebugActionId_;
-    QHash<QString, int> pageIndex_;
+    QHash<QString, QString> currentPageIds_;
     QPoint dragOffset_;
     bool dragging_ = false;
     bool busy_ = false;

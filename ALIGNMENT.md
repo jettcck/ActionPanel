@@ -21,14 +21,14 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 四列全局区 + 腰栏 + 四列上下文区 | 部分 | 本地 `PopupWindow` IL 证实 3×4＋4×4；28 槽、默认 308×620、腰栏分页/底栏；分层合成、可调间距/边框/圆角与悬停色已测；来源见 `reference/local-ui-evidence.md` | 图标库、玻璃材质/放大比例和全部尺寸尚未逐项对齐；截图像素不可直接跨 DPI 使用 |
 | 全局/通用/桌面/任务栏场景 | 已测（模型） | `model.cpp` / `profilesMatchAliasesFallbackAndSpecialSurfaces` | 真实桌面和任务栏触发待测 |
 | 前台进程/别名匹配、无场景回退 | 已测（模型），集成待测 | Win32 `QueryFullProcessImageNameW`，200ms 上下文刷新 | 多进程窗口、浏览器 URL 场景、黑名单未齐 |
-| 两区独立分页、圆点、滚轮和方向键 | 部分 | `contextLockAndIndependentPaging` 验证滚轮/隔离；方向键已接入 | 方向键实际操作待测；长页列表布局待完善 |
-| 场景锁定、手动场景选择 | 部分 | 锁定/解除自动测试；右键场景菜单代码 | 右键菜单实际操作待测 |
+| 两区独立分页、圆点、滚轮和方向键 | 部分 | `contextLockAndIndependentPaging`、`paletteLongPageNavigation`、`paletteSceneChoicesAndArrowKeys` 覆盖双区滚轮、方向键、白点和长列表 | 原版长列表布局、手写笔与多 DPI 待实测 |
+| 场景锁定、手动场景选择 | 部分 | 右键场景菜单按 ID 选择并锁定，按主机过滤，解锁恢复网址匹配 | 原版菜单布局及桌面鼠标操作待核对 |
 | 钉住、置顶、失焦隐藏、Esc、拖动面板 | 部分 | `palettewindow.cpp`，钉住状态测试 | 真实置顶、失焦、拖动、多屏 DPI 待测 |
 | 全部动作搜索 | 已测（名称/说明/拼音/步骤目标排序） | `src/pinyinsearch.*` + `palettewindow.cpp`；`CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`、`UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 完整参数全文检索与原版多音字完整词库待按需扩展 |
 | 空槽菜单、新建、编辑、动作复制/剪切/粘贴、位置移除 | 部分 | 八类基础动作快捷创建；面板/场景管理共用系统剪贴板与 Ctrl+C/X/V，完整快照副本、剪切移动、覆盖取消、配置保存和状态隔离已测，见 `reference/action-clipboard.md` | 原版复制命名、热键/状态、占用目标及跨会话策略待实测；跨进程实际剪贴板互通未执行 |
 | 面板/场景管理槽位拖动 | 部分，投放事件与控制器已测 | 普通交换/Ctrl创建独立副本，跨全局/上下文/管理窗口、Ctrl切换、链接页、保存恢复及状态隔离，见 `reference/action-slot-drag.md` | 原版占用目标时的策略、跨进程拖动、拖动翻页与真实桌面组合拖动待核验；管理窗口完整布局未齐 |
 | 场景与动作管理 | 部分 | `src/profilemanager.*`；v0.95.0 为自定义场景增加基于 UIA 的前台窗口进程拾取按钮；v0.96.0 增加附加通用场景动作页，仅列出通用页、去除已附加项并保持在场景自有页之后，支持后续排序但阻止跨越自有页/附加页边界；v0.97.0 为动作页增加可选适用主机名、当前主机填入和编辑控件，过滤不匹配的分页，并在跨主机时拒绝临时页加载；旧 JSON 不含字段时行为保持通用，见 `CoreTests::pageHostBindingsFilterPagesAndContextProfiles`、`UiTests::profileManagerEditsAndPersistsPageHostBinding` 与 `UiTests::paletteDisplaysOnlyPagesAllowedOnCurrentHost` | 实际桌面拾取及完整管理器布局未与原版逐项对齐；辅助触发管理未齐 |
-| 页复制、链接、移动、排序、返回首页 | 部分 | 共享 page ID 实现链接；v1.10.0 支持部分动作复制，v1.11.0 支持保留原动作 ID 的部分动作移动；页列表右键提供信息、复制 ID、生成加载页动作、重命名、复制/移动动作、排序、跨场景移动、移除关联和确认删除页面，菜单和拖放共用迁移规则，排序与兜底保护已测；见 `reference/action-page-copy.md` | 主面板返回首页入口未齐；原版复制、移动、删除联动语义和窗口像素待核对 |
+| 页复制、链接、移动、排序、返回首页 | 部分 | 共享 page ID 实现链接；v1.10.0 支持部分动作复制，v1.11.0 支持保留原动作 ID 的部分动作移动；页列表右键提供信息、复制 ID、生成加载页动作、重命名、复制/移动动作、排序、跨场景移动、移除关联和确认删除页面，菜单和拖放共用迁移规则，排序与兜底保护已测；见 `reference/action-page-copy.md` | 原版临时页返回、复制、移动、删除联动语义和窗口像素待核对 |
 | JSON 版本 1/2/3→4 迁移 | 已测 | 原始字节备份；旧 12 槽补齐至 16 槽，动作/位置保留；v4 第 16 槽往返；全局自动放置保持 12 槽 | 大规模历史配置与页跨区链接后四槽显示策略待对照 |
 | Ctrl+Shift+Space 全局呼出 | 旧版端到端已测，新版待复测 | RegisterHotKey；冲突回退和空 result 回归 | 新版实际快捷键操作待测 |
 | 中键、轻按 Ctrl 触发 | 部分 | `src/paneltrigger.*` 低级钩子；设置可保存 | 真实输入触发待测；侧键/长按/组合鼠标/其他模式未实现 |

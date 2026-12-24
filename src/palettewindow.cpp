@@ -31,6 +31,7 @@
 #include <QSysInfo>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -47,6 +48,27 @@ void clearLayout(QLayout* layout)
         delete item;
     }
 }
+class PageDot final : public QPushButton {
+public:
+    PageDot()
+    {
+        setObjectName("pageDot");
+        setFixedSize(10,10);
+        setAutoDefault(false);
+        setCheckable(true);
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(0,0,0,65),0.7));
+        painter.setBrush(isChecked()?QColor(Qt::white):QColor(130,130,130,175));
+        const qreal radius=underMouse()||hasFocus()?4.0:3.0;
+        painter.drawEllipse(QPointF(width()/2.0,height()/2.0),radius,radius);
+    }
+};
+
 class Tile : public QPushButton {
 public:
     QString symbol, caption, pageId;
@@ -209,8 +231,6 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         QDialog#palette QPushButton[panelTool="true"]:hover { background: #e5eff6; }
         QDialog#palette QPushButton[panelTool="true"]:checked { background: #8fb7d4; }
         QDialog#palette QPushButton#contextTitle { text-align: left; font-size: 11px; }
-        QDialog#palette QPushButton#pageDot { padding: 0; border: 0; background: transparent; color: #aaaaaa; font-size: 7px; }
-        QDialog#palette QPushButton#pageDot:checked { color: #666666; }
         QDialog#palette QPushButton#sceneHint { text-align:left; font-size:11px; }
         QDialog#palette QLabel { color: #35516b; font-size: 11px; }
         QDialog#palette QLineEdit { border: 1px solid #a3bed2; border-radius: 2px; background: #edf5fa; padding: 4px; }
@@ -262,20 +282,45 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     waist_->setFixedHeight(28);
     contextTitle_=tool(QStringLiteral("通用"),QStringLiteral("场景与动作管理"),"contextTitle",waist);
     contextTitle_->setFixedWidth(190); connect(contextTitle_,&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    contextTitle_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(contextTitle_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        pageMenu(false,contextTitle_->mapToGlobal(point));
+    });
     auto* pageIndicators=new QWidget;pageIndicators->setObjectName("pageIndicators");auto* indicatorLayout=new QVBoxLayout(pageIndicators);indicatorLayout->setContentsMargins(0,1,0,1);indicatorLayout->setSpacing(0);
     globalDots_=new QHBoxLayout;globalDots_->setSpacing(1);contextDots_=new QHBoxLayout;contextDots_->setSpacing(1);indicatorLayout->addLayout(globalDots_);indicatorLayout->addLayout(contextDots_);waist->addWidget(pageIndicators,1);
+    // Keep the return control outside the dot layouts cleared on every document refresh.
+    returnToSceneButton_=new QPushButton(pageIndicators);
+    returnToSceneButton_->setObjectName("returnToScene");
+    returnToSceneButton_->setProperty("panelTool",true);
+    returnToSceneButton_->setProperty("region","context");
+    returnToSceneButton_->setAutoDefault(false);
+    returnToSceneButton_->setFixedSize(28,13);
+    returnToSceneButton_->setIcon(style()->standardIcon(QStyle::SP_ArrowBack));
+    returnToSceneButton_->setIconSize(QSize(12,12));
+    returnToSceneButton_->setToolTip(QStringLiteral("返回场景动作页"));
+    returnToSceneButton_->setAccessibleName(returnToSceneButton_->toolTip());
+    returnToSceneButton_->installEventFilter(this);
+    returnToSceneButton_->hide();
+    indicatorLayout->addWidget(returnToSceneButton_,0,Qt::AlignHCenter);
+    connect(returnToSceneButton_,&QPushButton::clicked,this,&PaletteWindow::returnToScene);
     connect(tool(QStringLiteral("⌕"),QStringLiteral("搜索动作"),"searchToggle",waist),&QPushButton::clicked,this,[this] {
         search_->setVisible(!search_->isVisible()); search_->clear(); if(search_->isVisible()) search_->setFocus(); rebuild();
     });
     lock_=tool(QStringLiteral("♧"),QStringLiteral("锁定当前场景；右键选择场景"),"lockContext",waist); lock_->setCheckable(true);
-    connect(lock_,&QPushButton::toggled,this,[this](bool on){ locked_=on; if(!on) setContext(process_,surface_); });
+    connect(lock_,&QPushButton::toggled,this,[this](bool on){ locked_=on; if(!on) setContext(process_,surface_,browserUrl_); });
     lock_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(lock_,&QPushButton::customContextMenuRequested,this,[this](const QPoint& point) {
-        QMenu menu(this);
+        QMenu menu(this);menu.setObjectName("panelSceneMenu");
         for(const auto& profile:document_.profiles) if(profile.id!="global") {
-            auto* a=menu.addAction(profile.title); a->setCheckable(true); a->setChecked(profile.id==contextId_);
+            auto* a=menu.addAction(QString(profile.title).replace("&","&&"));a->setData(profile.id);
+            a->setCheckable(true); a->setChecked(profile.id==contextId_);
             a->setEnabled(!availablePageIds(document_,profile,hostName_).isEmpty());
-            connect(a,&QAction::triggered,this,[this,id=profile.id] { lock_->setChecked(true); selectContext(id); });
+            connect(a,&QAction::triggered,this,[this,id=profile.id] {
+                const auto* scene=findProfile(document_,id);
+                if(!scene||availablePageIds(document_,*scene,hostName_).isEmpty())return;
+                lock_->setChecked(true);
+                selectContext(id);
+            });
         }
         menu.exec(lock_->mapToGlobal(point));
     });
@@ -306,13 +351,18 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
 void PaletteWindow::setDocument(const Document& doc)
 {
     document_=doc; initializeLayout(document_);
+    for(auto i=currentPageIds_.begin();i!=currentPageIds_.end();){
+        const auto* scene=findProfile(document_,i.key());
+        if(!scene||!scene->pageIds.contains(i.value()))i=currentPageIds_.erase(i);
+        else ++i;
+    }
     applyAppearance();
     if(!temporaryPage_.isEmpty()){
         const auto* page=findPage(document_,temporaryPage_);
         if(!page||(!page->hostName.trimmed().isEmpty()&&page->hostName.compare(hostName_,Qt::CaseInsensitive)!=0))temporaryPage_.clear();
     }
     if(!findProfile(document_,contextId_)) contextId_="generic";
-    if(!locked_) contextId_=profileForContext(document_,process_,surface_,{},hostName_);
+    if(!locked_) contextId_=profileForContext(document_,process_,surface_,browserUrl_,hostName_);
     rebuild();
 }
 void PaletteWindow::setHostName(const QString& hostName)
@@ -322,7 +372,7 @@ void PaletteWindow::setHostName(const QString& hostName)
         const auto* page=findPage(document_,temporaryPage_);
         if(!page||(!page->hostName.trimmed().isEmpty()&&page->hostName.compare(hostName_,Qt::CaseInsensitive)!=0))temporaryPage_.clear();
     }
-    if(!locked_)contextId_=profileForContext(document_,process_,surface_,{},hostName_);
+    if(!locked_)contextId_=profileForContext(document_,process_,surface_,browserUrl_,hostName_);
     rebuild();
 }
 void PaletteWindow::setAdornments(const QMap<QString,ActionAdornment>& adornments)
@@ -383,7 +433,10 @@ void PaletteWindow::setContext(const QString& process,const QString& surface,con
 {
     process_=process; surface_=surface; browserUrl_=browserUrl;
     if(!temporaryPage_.isEmpty())return;
-    if(!locked_) selectContext(profileForContext(document_,process,surface,browserUrl,hostName_));
+    if(!locked_){
+        contextId_=profileForContext(document_,process,surface,browserUrl,hostName_);
+        rebuild();
+    }
 }
 void PaletteWindow::selectContext(const QString& id,bool firstPage)
 {
@@ -391,7 +444,7 @@ void PaletteWindow::selectContext(const QString& id,bool firstPage)
     if(id=="global" || !profile
         || (id!="desktop" && id!="taskbar" && availablePageIds(document_,*profile,hostName_).isEmpty())) return;
     temporaryPage_.clear();
-    if(firstPage)pageIndex_[id]=0;
+    if(firstPage)currentPageIds_.remove(id);
     contextId_=id; rebuild();
 }
 bool PaletteWindow::loadPage(const QString& id,QString& error)
@@ -407,9 +460,12 @@ void PaletteWindow::buildRegion(bool global)
     clearLayout(grid); clearLayout(dots);
     const auto id=global ? QStringLiteral("global") : contextId_;
     const auto* profile=findProfile(document_,id); if(!profile) return;
-    const auto ids=(!global && !temporaryPage_.isEmpty()) ? QStringList{temporaryPage_} : availablePageIds(document_,*profile,hostName_);
+    const bool temporary=!global&&!temporaryPage_.isEmpty();
+    const auto ids=temporary?QStringList{temporaryPage_}:availablePageIds(document_,*profile,hostName_);
     const int count=static_cast<int>(ids.size());
-    auto& index=pageIndex_[id]; index=std::clamp(index,0,std::max(0,count-1));
+    // The temporary view has a single page and must not overwrite the scene selection.
+    const int index=temporary?0:std::max(0,int(ids.indexOf(currentPageIds_.value(id))));
+    if(!temporary&&count)currentPageIds_.insert(id,ids[index]);
     const auto* page=count ? findPage(document_,ids[index]) : nullptr;
     for(int i=0;i<(global?GlobalSlots:PageSlots);++i){
         auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(document_.panel.tileWidth,document_.panel.tileHeight);const auto* action=page ? findAction(document_,page->actionIds[i]) : nullptr;
@@ -442,12 +498,24 @@ void PaletteWindow::buildRegion(bool global)
         grid->addWidget(tile,i/4,i%4);
     }
     dots->addStretch();
-    for(int i=0;count>1&&i<count;++i){
-        auto* dot=new QPushButton(QStringLiteral("●")); dot->setObjectName("pageDot"); dot->setFixedSize(10,10); dot->setCheckable(true); dot->setChecked(i==index);
-        dot->setProperty("region",global ? "global" : "context"); dot->installEventFilter(this);
-        dot->setToolTip(findPage(document_,ids[i])->title); dot->setAccessibleName(QStringLiteral("%1第 %2 页").arg(profile->title).arg(i+1));
-        connect(dot,&QPushButton::clicked,this,[this,id,i]{pageIndex_[id]=i;rebuild();}); dots->addWidget(dot);
-        dot->setContextMenuPolicy(Qt::CustomContextMenu); connect(dot,&QPushButton::customContextMenuRequested,this,[this,global,dot](const QPoint& p){pageMenu(global,dot->mapToGlobal(p));});
+    // Leave room for the title, three fixed-width tools and the four waist gaps.
+    const int stripWidth=width()-2*document_.panel.frameWidth-contextTitle_->width()-3*26-4;
+    if(!global)returnToSceneButton_->setVisible(temporary);
+    const int visible=std::min(count,std::max(1,(stripWidth+1)/11));
+    const int begin=std::clamp(index-visible/2,0,count-visible);
+    for(int i=begin;count>1&&i<begin+visible;++i){
+        auto* dot=new PageDot;
+        dot->setChecked(i==index);
+        dot->setProperty("region",global?"global":"context");
+        dot->setProperty("pageId",ids[i]);
+        dot->installEventFilter(this);
+        const auto title=findPage(document_,ids[i])->title;
+        dot->setToolTip(QStringLiteral("%1 / %2 · %3").arg(i+1).arg(count).arg(title));
+        dot->setAccessibleName(QStringLiteral("%1第 %2 页 · %3").arg(profile->title).arg(i+1).arg(title));
+        connect(dot,&QPushButton::clicked,this,[this,id,pageId=ids[i]]{choosePage(id,pageId);});
+        dots->addWidget(dot);
+        dot->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(dot,&QPushButton::customContextMenuRequested,this,[this,global,dot](const QPoint& p){pageMenu(global,dot->mapToGlobal(p));});
     }
     dots->addStretch();
 }
@@ -456,10 +524,12 @@ void PaletteWindow::rebuild()
     buildRegion(true); buildRegion(false);
     if(const auto* profile=findProfile(document_,contextId_)){
         const auto available=availablePageIds(document_,*profile,hostName_);
-        const auto* activePage=available.isEmpty()?nullptr:findPage(document_,available[pageIndex_[contextId_]]);
-        auto title=activePage?activePage->title:QString();
+        const auto* selected=findPage(document_,currentPageIds_.value(contextId_));
+        auto title=selected&&available.contains(selected->id)?selected->title:QString();
         if(const auto* page=findPage(document_,temporaryPage_))title=page->title+QStringLiteral(" · 临时");
-        contextTitle_->setText(title);
+        contextTitle_->setText(QString(title).replace("&","&&"));
+        contextTitle_->setAccessibleName(title);
+        contextTitle_->setToolTip(title+QStringLiteral("\n单击管理场景，右键切换动作页"));
         const auto name=process_.isEmpty()?QStringLiteral("当前程序"):process_;
         const bool offerScene=contextId_=="generic"&&!process_.isEmpty();
         const auto hint=offerScene?QStringLiteral("为“%1”添加场景设置？").arg(name):profile->title;
@@ -493,12 +563,31 @@ void PaletteWindow::activateAction(const QString& id)
 }
 void PaletteWindow::turnPage(bool global,int delta)
 {
-    if(!global && !temporaryPage_.isEmpty()){temporaryPage_.clear();rebuild();return;}
+    if(!global&&!temporaryPage_.isEmpty()){returnToScene();return;}
     const auto id=global ? QStringLiteral("global") : contextId_; const auto* profile=findProfile(document_,id);
     if(!profile)return;
     const auto ids=availablePageIds(document_,*profile,hostName_);
     if(ids.size()<2)return;
-    const int count=static_cast<int>(ids.size()); pageIndex_[id]=(pageIndex_[id]+delta+count)%count; rebuild();
+    const int count=static_cast<int>(ids.size());
+    const int index=std::max(0,int(ids.indexOf(currentPageIds_.value(id))));
+    choosePage(id,ids[(index+delta+count)%count]);
+}
+void PaletteWindow::returnToScene()
+{
+    if(temporaryPage_.isEmpty())return;
+    temporaryPage_.clear();
+    if(!locked_)contextId_=profileForContext(document_,process_,surface_,browserUrl_,hostName_);
+    rebuild();
+}
+void PaletteWindow::choosePage(const QString& sceneId,const QString& pageId)
+{
+    const bool global=sceneId==QStringLiteral("global");
+    if(!global&&sceneId!=contextId_)return;
+    const auto* scene=findProfile(document_,sceneId);
+    if(!scene||!availablePageIds(document_,*scene,hostName_).contains(pageId))return;
+    if(!global)temporaryPage_.clear();
+    currentPageIds_.insert(sceneId,pageId);
+    rebuild();
 }
 void PaletteWindow::actionMenu(QMenu& menu,const QString& id)
 {
@@ -553,13 +642,57 @@ void PaletteWindow::clipboardAction(const QString& pageId,int slot,int operation
 }
 void PaletteWindow::pageMenu(bool global,const QPoint& position)
 {
-    const auto profileId=global ? QStringLiteral("global") : contextId_; QMenu menu(this);
-    menu.addAction(QStringLiteral("新建空白动作页"),this,[this,profileId]{
-        if(document_.pages.size()>=1000) return;
-        auto* profile=findProfile(document_,profileId); if(!profile) return;
+    const auto profileId=global?QStringLiteral("global"):contextId_;
+    const auto* scene=findProfile(document_,profileId);
+    if(!scene)return;
+    const auto ids=availablePageIds(document_,*scene,hostName_);
+    QMenu menu(this);
+    menu.setObjectName("panelPageMenu");
+    if(!global&&!temporaryPage_.isEmpty()){
+        auto* back=menu.addAction(QStringLiteral("返回场景动作页"),this,&PaletteWindow::returnToScene);
+        back->setObjectName("pageReturnToScene");
+    }
+    if(!ids.isEmpty()){
+        auto* home=menu.addAction(QStringLiteral("返回第一页"),this,[this,profileId]{
+            const auto* current=findProfile(document_,profileId);
+            if(current)choosePage(profileId,availablePageIds(document_,*current,hostName_).value(0));
+        });
+        home->setObjectName("pageReturnToFirst");
+        home->setEnabled((!global&&!temporaryPage_.isEmpty())||currentPageIds_.value(profileId)!=ids.first());
+    }
+    if(ids.size()>1){
+        auto* pages=menu.addMenu(QStringLiteral("切换动作页"));
+        pages->setObjectName("panelPageChoices");
+        pages->setStyleSheet(QStringLiteral("QMenu { menu-scrollable: 1; }"));
+        for(int i=0;i<ids.size();++i){
+            const auto id=ids[i];
+            const auto label=QString(findPage(document_,id)->title).replace("&","&&");
+            auto* choice=pages->addAction(QStringLiteral("%1 · %2").arg(i+1).arg(label));
+            choice->setData(id);
+            choice->setCheckable(true);
+            choice->setChecked((global||temporaryPage_.isEmpty())&&currentPageIds_.value(profileId)==id);
+            connect(choice,&QAction::triggered,this,[this,profileId,id]{choosePage(profileId,id);});
+        }
+    }
+    if(!menu.isEmpty())menu.addSeparator();
+    auto* create=menu.addAction(QStringLiteral("新建空白动作页"),this,[this,profileId,global]{
+        if(busy_||document_.pages.size()>=1000||(!global&&profileId!=contextId_))return;
+        auto* profile=findProfile(document_,profileId);
+        if(!profile)return;
         Page page{newId(),QStringLiteral("第 %1 页").arg(profile->pageIds.size()+1)};
-        document_.pages.append(page); profile->pageIds.append(page.id); pageIndex_[profileId]=static_cast<int>(profile->pageIds.size()-1); commit();
+        int insertAt=int(profile->pageIds.size());
+        const auto* generic=findProfile(document_,QStringLiteral("generic"));
+        if(generic&&profileId!=generic->id){
+            for(int i=0;i<insertAt;++i)if(generic->pageIds.contains(profile->pageIds[i])){insertAt=i;break;}
+        }
+        document_.pages.append(page);
+        profile->pageIds.insert(insertAt,page.id);
+        if(!global)temporaryPage_.clear();
+        currentPageIds_.insert(profileId,page.id);
+        commit();
     });
+    create->setObjectName("pageCreateBlank");
+    create->setEnabled(!busy_&&document_.pages.size()<1000);
     menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
 }
 void PaletteWindow::commit(){rebuild();emit documentEdited(document_);}
@@ -578,7 +711,7 @@ void PaletteWindow::toggleContextLock() { lock_->toggle(); }
 void PaletteWindow::present(bool atCursor)
 {
     const auto* screen=QGuiApplication::screenAt(QCursor::pos()); if(!screen) screen=QGuiApplication::primaryScreen();
-    for(const auto& profile:document_.profiles) if(profile.returnToFirst) pageIndex_[profile.id]=0;
+    for(const auto& profile:document_.profiles) if(profile.returnToFirst) currentPageIds_.remove(profile.id);
     search_->clear(); search_->hide(); rebuild();
     if(!isVisible() && screen){
         const auto area=screen->availableGeometry(); auto point=atCursor ? QCursor::pos()-QPoint(width()/2,40) : area.center()-rect().center();

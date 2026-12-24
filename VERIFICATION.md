@@ -1242,3 +1242,16 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ActionPanel-1.15.0-win-x64.zip 公开下载大小为 14,821,248 字节，SHA-256 为 053b3834499c3ccc67895e1d34db65016e3580ae6760dc1aabba6eeda9ad2bb7，与本地逐字节一致。
 - SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 99928e53dc3041091e826c97ca525791eb6ef45f60502052ac6667b669cddd16，与本地逐字节一致。
 - 记录见 artifacts/v1.15.0-remote-verification.json。
+
+## v1.16.0 local verification
+
+- 全局区与各场景按页面 ID 分别记忆。临时加载页可以从腰栏箭头或标题菜单返回，支持上下文区滚轮与左右方向键退出，保留「自动返回第一页」选项。
+- 当前页显示白点。长列表显示当前页附近的圆点，右键可选择主机可用页或返回第一页。
+- 解锁场景和刷新配置时保留网址匹配。
+
+- 全量 CTest 7/7，69.00 秒。界面专项 27 项通过，含初始化和清理。日志见 artifacts/v1.16.0-package.log 和 artifacts/v1.16.0-page-ui.txt。
+- 独立包启动响应正常，程序、文件及产品版本均为 1.16.0。包内 README 与 ALIGNMENT 和工作区逐字节一致。证据见 artifacts/v1.16.0-package-smoke.json。
+- ZIP SHA-256 为 e08c109b0fa7712b7fb4f85ebf3057ba3f4702382b8fde506be84bfb7b277110。EXE SHA-256 为 9c84d6d4b85ac06036a1c9e8be8d1eb0e774b1cb4012e29b257adeaa34ba2e51。
+- 临时页返回入口和长页折叠样式尚未与原版逐像素对照。手写笔及多 DPI 实机操作待测。
+- windeployqt 仍有翻译目录警告。
+- 首轮换序测试未能找到可见的返回按钮，改为在腰栏保留单一按钮后重测通过。Windows 平台专项 7 项通过，含初始化和清理。初次日志见 artifacts/v1.16.0-page-ui-before-fix.txt，Windows 日志见 artifacts/v1.16.0-page-windows.txt。

@@ -2128,6 +2128,213 @@ private slots:
         editor.findChild<QPushButton*>("applyHotkey")->click();
         QCOMPARE(requests.size(), 1); QCOMPARE(requests[0][0].toString(), QString("Alt+K"));
     }
+    void paletteTemporaryPageNavigation_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* name:{"back","wheel","automatic-first","locked","new-url","reorder","host","removed","menu","first"})
+            QTest::newRow(name)<<QString::fromLatin1(name);
+    }
+    void paletteTemporaryPageNavigation()
+    {
+        QFETCH(QString,mode);
+        auto doc=ap::starterDocument();
+        ap::Page a{ap::newId(),"A"},b{ap::newId(),"B"},temp{ap::newId(),"Temp"},web{ap::newId(),"Web"},g{ap::newId(),"G2"};
+        temp.hostName="work";
+        for(const auto& page:{a,b,temp,web,g})doc.pages.append(page);
+        ap::findProfile(doc,"global")->pageIds.append(g.id);
+        doc.profiles.append({"app","Notes","notes",{a.id,b.id},mode=="automatic-first"});
+        ap::Profile site{"website","Web","browser",{web.id},false};
+        site.urlPattern="example.org";doc.profiles.append(site);
+        ap::PaletteWindow palette;palette.setHostName("WORK");palette.setDocument(doc);palette.setContext("notes.exe");
+        palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        QSignalSpy changed(&palette,&ap::PaletteWindow::documentEdited);
+        const auto wheel=[&](const char* region){
+            QWheelEvent event(QPointF(10,10),QPointF(10,10),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(palette.findChild<QWidget*>(region),&event);
+        };
+        wheel("contextRegion");wheel("globalRegion");
+        QVERIFY(slotWidget(palette,b.id,0));QVERIFY(slotWidget(palette,g.id,0));
+        if(mode=="locked")palette.toggleContextLock();
+        QString error;QVERIFY2(palette.loadPage(temp.id,error),qPrintable(error));
+        QVERIFY(slotWidget(palette,temp.id,15));QVERIFY(!palette.loadPage("missing",error));
+        auto* returnButton=palette.findChild<QPushButton*>("returnToScene");
+        QVERIFY(returnButton&&returnButton->isVisibleTo(&palette));
+        auto* strip=palette.findChild<QWidget*>("pageIndicators");QVERIFY(strip);
+        QVERIFY(strip->rect().contains(QRect(returnButton->mapTo(strip,QPoint()),returnButton->size())));
+        if(mode=="back"){
+            const auto file=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/v1.16.0-temporary-"+QGuiApplication::platformName()+".png");
+            QVERIFY(palette.grab().save(file));
+        }
+        if(mode=="locked"||mode=="new-url")palette.setContext("browser.exe",{},QStringLiteral("https://example.org/path"));
+        if(mode=="reorder"){
+            ap::findProfile(doc,"app")->pageIds.swapItemsAt(0,1);palette.setDocument(doc);
+            QCOMPARE(palette.findChild<QPushButton*>("returnToScene"),returnButton);
+            QVERIFY(returnButton->isVisibleTo(&palette));
+        }
+        if(mode=="host")palette.setHostName("home");
+        else if(mode=="removed"){
+            doc.pages.removeIf([&](const ap::Page& page){return page.id==temp.id;});palette.setDocument(doc);
+        }else if(mode=="wheel")wheel("contextRegion");
+        else if(mode=="menu"||mode=="first"){
+            auto* title=palette.findChild<QPushButton*>("contextTitle");QVERIFY(title);
+            bool triggered=false;
+            QTimer::singleShot(0,&palette,[&]{
+                auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+                auto* item=menu->findChild<QAction*>(mode=="menu"?"pageReturnToScene":"pageReturnToFirst");
+                menu->close();
+                if(item&&item->isEnabled()){triggered=true;item->trigger();}
+            });
+            QMetaObject::invokeMethod(title,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,title->rect().center()));
+            QVERIFY(triggered);
+        }else{
+            QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+            auto* back=palette.findChild<QPushButton*>("returnToScene");QVERIFY(back&&back->isVisibleTo(&palette));
+            QTest::mouseClick(back,Qt::LeftButton);
+        }
+        const auto expected=mode=="new-url"?web.id:(mode=="first"||mode=="automatic-first")?a.id:b.id;
+        QVERIFY2(slotWidget(palette,expected,0),qPrintable(mode));
+        QVERIFY(slotWidget(palette,g.id,0));
+        QVERIFY(!slotWidget(palette,temp.id,0));
+        QVERIFY(!returnButton->isVisibleTo(&palette));
+        QCOMPARE(palette.findChild<QPushButton*>("contextTitle")->text(),ap::findPage(doc,expected)->title);
+        if(mode=="locked"){
+            QVERIFY(palette.contextLocked());palette.toggleContextLock();QCOMPARE(palette.contextProfile(),site.id);
+            palette.setDocument(doc);QCOMPARE(palette.contextProfile(),site.id);
+            palette.setHostName("home");QCOMPARE(palette.contextProfile(),site.id);
+        }
+        QVERIFY(changed.isEmpty());
+    }
+
+    void palettePageCreationPreservesSceneOrder()
+    {
+        auto doc=ap::starterDocument();
+        const auto generic=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::Page first{ap::newId(),"First"},hidden{ap::newId(),"Elsewhere"};
+        hidden.hostName="another-host";
+        doc.pages.append(first);doc.pages.append(hidden);
+        doc.profiles.append({"create-pages","Notes","notes",{first.id,hidden.id,generic},false});
+        ap::PaletteWindow panel;panel.setHostName("home");panel.setDocument(doc);panel.setContext("notes.exe");
+        panel.present();panel.findChild<QPushButton*>("pinPanel")->click();
+        QSignalSpy changed(&panel,&ap::PaletteWindow::documentEdited);
+        QString error;QVERIFY(panel.loadPage(generic,error));
+        auto* title=panel.findChild<QPushButton*>("contextTitle");QVERIFY(title);
+        bool invoked=false;
+        QTimer::singleShot(0,&panel,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            auto* create=menu->findChild<QAction*>("pageCreateBlank");
+            menu->close();
+            if(create&&create->isEnabled()){invoked=true;create->trigger();}
+        });
+        QMetaObject::invokeMethod(title,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,title->rect().center()));
+        QVERIFY(invoked);QCOMPARE(changed.size(),1);
+        const auto result=qvariant_cast<ap::Document>(changed.first().first());
+        QCOMPARE(result.pages.size(),doc.pages.size()+1);
+        const auto id=result.pages.last().id;
+        QCOMPARE(ap::findProfile(result,"create-pages")->pageIds,QStringList({first.id,hidden.id,id,generic}));
+        QVERIFY(slotWidget(panel,id,15));QCOMPARE(title->text(),result.pages.last().title);
+        QVERIFY(!panel.findChild<QPushButton*>("returnToScene")->isVisibleTo(&panel));
+        panel.setDocument(result);QVERIFY(slotWidget(panel,id,0));
+        QCOMPARE(changed.size(),1);
+    }
+
+    void paletteLongPageNavigation()
+    {
+        auto doc=ap::starterDocument();
+        ap::Page hidden{ap::newId(),"Hidden"};hidden.hostName="some-other-host";
+        doc.pages.append(hidden);
+        QStringList ids{hidden.id};
+        for(int i=0;i<52;++i){
+            ap::Page p{ap::newId(),QStringLiteral("A & B")};
+            doc.pages.append(p);ids.append(p.id);
+            ap::findProfile(doc,"global")->pageIds.append(p.id);
+        }
+        doc.profiles.append({"large","Long","notes",ids,false});
+        ap::PaletteWindow palette;palette.setDocument(doc);palette.setContext("notes");
+        palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        QCoreApplication::processEvents();
+        auto* strip=palette.findChild<QWidget*>("pageIndicators");QVERIFY(strip);
+        auto* title=palette.findChild<QPushButton*>("contextTitle");QVERIFY(title);
+        QSignalSpy edited(&palette,&ap::PaletteWindow::documentEdited);
+        QSignalSpy manage(&palette,&ap::PaletteWindow::manageRequested);
+        title->click();QCOMPARE(manage.count(),1);
+        const auto checkDots=[&](const QString& contextId){
+            QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();
+            int active=0,visible=0;
+            for(auto* dot:strip->findChildren<QPushButton*>("pageDot")){
+                if(!dot->isVisibleTo(&palette))continue;
+                ++visible;
+                QVERIFY(strip->rect().contains(QRect(dot->mapTo(strip,QPoint(0,0)),dot->size())));
+                QVERIFY(dot->property("pageId").toString()!=hidden.id);
+                if(!dot->isChecked())continue;
+                ++active;
+                if(dot->property("region")=="context")QCOMPARE(dot->property("pageId").toString(),contextId);
+                const auto shot=dot->grab().toImage();
+                QCOMPARE(shot.pixelColor(shot.width()/2,shot.height()/2),QColor(Qt::white));
+            }
+            QCOMPARE(active,2);QVERIFY(visible>=4&&visible<52);
+            for(const auto* name:{"panelTools","lockContext","searchToggle"}){
+                auto* tool=palette.findChild<QPushButton*>(name);QVERIFY(tool);
+                QVERIFY(palette.rect().contains(QRect(tool->mapTo(&palette,QPoint(0,0)),tool->size())));
+            }
+        };
+        checkDots(ids[1]);
+        auto invokeMenu=[&](const QString& choice){
+            bool triggered=false;
+            QTimer::singleShot(0,&palette,[&]{
+                auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+                auto* choices=menu->findChild<QMenu*>("panelPageChoices");
+                menu->close();
+                if(!choices||choices->actions().size()!=52)return;
+                QAction* target=nullptr;
+                for(auto* a:choices->actions())if(a->data()==choice)target=a;
+                if(choice=="home")target=menu->findChild<QAction*>("pageReturnToFirst");
+                if(target&&target->isEnabled()){triggered=true;target->trigger();}
+            });
+            QMetaObject::invokeMethod(title,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,title->rect().center()));
+            return triggered;
+        };
+        QVERIFY(invokeMenu(ids.last()));checkDots(ids.last());
+        QVERIFY(slotWidget(palette,ids.last(),15));QCOMPARE(title->accessibleName(),QStringLiteral("A & B"));
+        const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/v1.16.0-pages-"+QGuiApplication::platformName()+".png");
+        QVERIFY(palette.grab().save(artifact));
+        QVERIFY(invokeMenu("home"));checkDots(ids[1]);
+        QVERIFY(invokeMenu(ids[24]));checkDots(ids[24]);
+        QVERIFY(edited.isEmpty());
+    }
+
+    void paletteSceneChoicesAndArrowKeys()
+    {
+        auto doc=ap::starterDocument();
+        ap::Page first{ap::newId(),"First"},next{ap::newId(),"Next"},unavailable{ap::newId(),"Hidden"},extra{ap::newId(),"Extra"};
+        unavailable.hostName="elsewhere";
+        for(const auto& page:{first,next,unavailable,extra})doc.pages.append(page);
+        doc.profiles.append({"selection","Same","other",{first.id,next.id},false});
+        doc.profiles.append({"unavailable","Same","hidden",{unavailable.id},false});
+        ap::findProfile(doc,"global")->pageIds.append(extra.id);
+        ap::PaletteWindow palette;palette.setHostName("home");palette.setDocument(doc);palette.setContext("unmapped");
+        palette.present();palette.findChild<QPushButton*>("pinPanel")->click();
+        auto* lock=palette.findChild<QPushButton*>("lockContext");QVERIFY(lock);
+        bool invoked=false;
+        QTimer::singleShot(0,&palette,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            menu->close();
+            QAction* wanted=nullptr;bool filtered=false;
+            for(auto* a:menu->actions()){
+                if(a->data()=="selection")wanted=a;
+                if(a->data()=="unavailable")filtered=!a->isEnabled();
+            }
+            if(filtered&&wanted&&wanted->isEnabled()){invoked=true;wanted->trigger();}
+        });
+        QMetaObject::invokeMethod(lock,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,lock->rect().center()));
+        QVERIFY(invoked);QVERIFY(palette.contextLocked());QCOMPARE(palette.contextProfile(),QString("selection"));
+        palette.activateWindow();palette.setFocus();QCoreApplication::processEvents();
+        QVERIFY(slotWidget(palette,first.id,0));
+        QTest::keyClick(&palette,Qt::Key_Right);QVERIFY(slotWidget(palette,next.id,0));
+        QTest::keyClick(&palette,Qt::Key_Down);QVERIFY(slotWidget(palette,extra.id,0));QVERIFY(slotWidget(palette,next.id,0));
+        QTest::keyClick(&palette,Qt::Key_Left);QVERIFY(slotWidget(palette,first.id,0));QVERIFY(slotWidget(palette,extra.id,0));
+        QTest::keyClick(&palette,Qt::Key_Up);QVERIFY(!slotWidget(palette,extra.id,0));
+        palette.toggleContextLock();QCOMPARE(palette.contextProfile(),QString("generic"));
+    }
     void contextLockAndIndependentPaging()
     {
         auto doc=ap::starterDocument();
