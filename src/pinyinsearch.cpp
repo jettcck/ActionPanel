@@ -98,6 +98,8 @@ int scoreActionSearch(const Action& action, const QString& rawQuery)
 
     for (const auto& step : action.steps) {
         if (step.value.contains(query, Qt::CaseInsensitive)
+            || ((step.type == StepType::OpenProgram || step.type == StepType::OpenFile || step.type == StepType::OpenFolder)
+                && step.parameters.value("fallbackPath").contains(query, Qt::CaseInsensitive))
             || step.parameters.value("url").contains(query, Qt::CaseInsensitive)
             || step.parameters.value("path").contains(query, Qt::CaseInsensitive)) {
             return 220;

@@ -192,6 +192,16 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     directory_ = new QLineEdit; directory_->setObjectName("workingDirectory"); directory_->setPlaceholderText(QStringLiteral("可选工作目录"));
     directoryLayout->addWidget(new QLabel(QStringLiteral("工作目录"))); directoryLayout->addWidget(directory_, 1);
     parameters->addRow(directoryRow_);
+    fallbackRow_ = new QWidget;
+    auto* fallbackLayout = new QHBoxLayout(fallbackRow_);
+    fallbackLayout->setContentsMargins(0, 0, 0, 0);
+    fallbackPath_ = new QLineEdit;
+    fallbackPath_->setObjectName("fallbackPath");
+    fallbackPath_->setAccessibleName(QStringLiteral("备用路径"));
+    fallbackPath_->setPlaceholderText(QStringLiteral("主路径不存在时使用，可填写变量"));
+    fallbackLayout->addWidget(new QLabel(QStringLiteral("备用路径")));
+    fallbackLayout->addWidget(fallbackPath_, 1);
+    parameters->addRow(fallbackRow_);
     parameterHint_ = new QLabel; parameterHint_->setObjectName("hint"); parameterHint_->setWordWrap(true);
     parameters->addRow(parameterHint_);
     edit->addWidget(parameterSurface);
@@ -249,6 +259,15 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     connect(value_, &QPlainTextEdit::textChanged, this, stepChanged);
     connect(arguments_, &QLineEdit::textChanged, this, stepChanged);
     connect(directory_, &QLineEdit::textChanged, this, stepChanged);
+    connect(fallbackPath_, &QLineEdit::textChanged, this, [this](const QString& path) {
+        if (loading_) return;
+        auto* step = currentStep();
+        if (!step || (step->type != StepType::OpenProgram && step->type != StepType::OpenFile &&
+                      step->type != StepType::OpenFolder)) return;
+        if (path.isEmpty()) step->parameters.remove("fallbackPath");
+        else step->parameters.insert("fallbackPath", path);
+        commit();
+    });
     auto* pathMenu = new QMenu(browse_);
     pathMenu->setObjectName("stepPathMenu");
     auto* installed = pathMenu->addAction(QStringLiteral("已安装的软件…"), this, &EditorWindow::chooseInstalledApplication);
@@ -359,6 +378,7 @@ void EditorWindow::selectStep()
     type_->setCurrentIndex(step ? type_->findData(static_cast<int>(step->type)) : -1);
     value_->setPlainText(step ? step->value : QString());
     arguments_->setText(step ? step->arguments : QString()); directory_->setText(step ? step->workingDirectory : QString());
+    fallbackPath_->setText(step ? step->parameters.value("fallbackPath") : QString());
     scriptLanguage_->setCurrentIndex(step ? scriptLanguage_->findData(step->arguments) : -1);
     pageTarget_->clear(); pageTarget_->addItem(QStringLiteral("选择动作页"), QString());
     for (const auto& page : document_.pages) pageTarget_->addItem(page.title + " · " + page.id.left(8), page.id);
@@ -375,6 +395,10 @@ void EditorWindow::updateStepFields()
     pageTarget_->setVisible(step && type == StepType::LoadPage);
     value_->setVisible(type != StepType::LoadPage); valueLabel_->setVisible(type != StepType::LoadPage);
     argumentsRow_->setVisible(step && type == StepType::OpenProgram);
+    fallbackRow_->setVisible(step && (type == StepType::OpenProgram || type == StepType::OpenFile || type == StepType::OpenFolder));
+    fallbackPath_->setEnabled(value_->isEnabledTo(editorSurface_));
+    directory_->setPlaceholderText(type == StepType::OpenProgram
+        ? QStringLiteral("留空或填写目录，0 为当前资源管理器目录，1 为程序所在目录") : QStringLiteral("可选工作目录"));
     directoryRow_->setVisible(step && (type == StepType::OpenProgram || type == StepType::RunScript));
     arguments_->setPlaceholderText(type == StepType::RunScript ? QStringLiteral("powershell / cmd / python / javascript / vbscript") : QStringLiteral("程序参数"));
     browse_->setVisible(step && (type == StepType::OpenProgram || type == StepType::OpenFolder || type == StepType::OpenFile));

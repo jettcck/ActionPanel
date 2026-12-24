@@ -1318,3 +1318,11 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ActionPanel-1.19.0-win-x64.zip 公开下载大小为 14,866,419 字节，SHA-256 为 623b5b00edbb2a220e59c59b6c9c017acc34872d05aa95d757e41e7037f01301，与本地逐字节一致。
 - SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 ee54b2e222d1d5167f3a90821630d6cabd77ac2d8aecfc513fcae3bca25d172a，与本地逐字节一致。
 - 记录见 artifacts/v1.19.0-remote-verification.json。
+
+## v1.20.0 启动动作的备用路径与工作目录
+
+- 完整 CTest 7/7 通过，耗时 81.11 秒。Windows 和离屏专项各 15 项通过，含初始化与清理。UI 套件耗时 51.35 秒。见 artifacts/v1.20.0-package.log、artifacts/v1.20.0-recheck-windows.txt 和 artifacts/v1.20.0-recheck-offscreen.txt。
+- 子进程回报实际工作目录，验证变量备用路径、PATH 无后缀程序名、指定目录和程序目录。分别向两个独立资源管理器窗口传入其句柄，子进程工作目录均与对应的含中文和空格的目标目录一致，见 artifacts/v1.20.0-explorer-a.txt、artifacts/v1.20.0-explorer-z.txt。验证主路径优先、错误类型、备用变量无效、打开失败不重试、编辑取消、撤销重做与配置往返。
+- 独立 ZIP 解压后程序、文件和产品版本为 1.20.0，进程响应且配置生成，README 和 ALIGNMENT 与工作树逐字节一致。见 artifacts/v1.20.0-package-smoke.json。windeployqt 提示翻译目录不可用，独立包启动正常。
+- ZIP SHA-256 为 e380b989d14f078c41ca4b54a4365f8631d45c5334f292776ca209cb05d0b2c8。EXE SHA-256 为 b9010fa7eb06d578e4dc56605a25c064efcc14569289a0cc022a44b128741eba。
+- 工作目录 0 在目标窗口没有有效目录时会停止动作，这是本项目的处理方式。Windows 11 同一窗口多标签切换和原版同 DPI 界面仍待核对。

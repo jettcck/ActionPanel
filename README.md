@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.19.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.20.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.20.0 启动动作的备用路径与工作目录
+
+- 在基础编辑器或组合动作中，为“启动程序”“打开文件”“打开文件夹”填写 **备用路径**。主路径不存在时才解析备用路径，支持用变量指定。主路径已存在但打开失败时，动作会报告错误。
+- “启动程序”的 **工作目录** 可留空、填写具体目录，或填写 `0` 使用触发动作的资源管理器目录、`1` 使用实际程序所在目录。选择 `0` 时请从文件夹窗口调用动作。
+- 位于 PATH 的程序可以省略路径和 `.exe` 后缀。搜索动作时也会匹配备用路径。
 
 ### v1.19.0 从动作编辑器选择已安装的软件
 
@@ -99,7 +105,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.19.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.20.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。

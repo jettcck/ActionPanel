@@ -1,5 +1,6 @@
 #include "actionrunner.h"
 #include "datamodules.h"
+#include "explorerselection.h"
 #include "variablestate.h"
 #include "actiondata.h"
 
@@ -22,6 +23,22 @@
 #include <algorithm>
 
 namespace ap {
+
+namespace {
+QString locateProgram(const QString& name)
+{
+    const auto path = name.trimmed();
+    if (path.isEmpty() || path.contains(QChar::Null)) return {};
+    const auto normalized = QDir::fromNativeSeparators(path);
+    if (!normalized.contains('/') && !normalized.contains(':'))
+        return QStandardPaths::findExecutable(path);
+    const QFileInfo file(normalized);
+    if (file.exists()) return file.isFile() ? file.absoluteFilePath() : QString();
+    if (file.suffix().isEmpty() && QFileInfo(normalized + ".exe").isFile())
+        return QFileInfo(normalized + ".exe").absoluteFilePath();
+    return {};
+}
+}
 
 ActionRunner::ActionRunner(QObject* parent) : QObject(parent)
 {
@@ -229,7 +246,10 @@ void ActionRunner::executeNext()
     }
     case StepType::OpenFolder:
     case StepType::OpenFile:
-        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(step.value))) { fail(QStringLiteral("系统未能打开文件夹。")); return; }
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(step.value))) {
+            fail(step.type == StepType::OpenFile ? QStringLiteral("系统未能打开文件。") : QStringLiteral("系统未能打开文件夹。"));
+            return;
+        }
         break;
     case StepType::OpenUrl:
         if (!QDesktopServices::openUrl(QUrl(step.value))) { fail(QStringLiteral("系统未能打开网页。")); return; }
@@ -481,7 +501,41 @@ bool ActionRunner::resolveStep(const Step& source,Step& result,QString& error)
     QVariant value;
     for(auto pair:{qMakePair(&source.value,&result.value),qMakePair(&source.arguments,&result.arguments),qMakePair(&source.workingDirectory,&result.workingDirectory)}){
         if(!context_.resolve(*pair.first,value,error))return false;*pair.second=ExecutionContext::text(value);
-    }return true;
+    }
+    const bool program = result.type == StepType::OpenProgram;
+    if (!program && result.type != StepType::OpenFile && result.type != StepType::OpenFolder) return true;
+    if (result.value.trimmed().isEmpty() || result.value.contains(QChar::Null)) {
+        error = QStringLiteral("启动路径为空或包含无效字符。");
+        return false;
+    }
+    const auto fallback = source.parameters.value("fallbackPath");
+    // Resolve the alternative only when necessary. Never retry after a launch error.
+    if (program) result.value = result.value.trimmed();
+    auto executable = program ? locateProgram(result.value) : QString();
+    if (!fallback.trimmed().isEmpty() && executable.isEmpty() && !QFileInfo::exists(result.value)) {
+        if (!context_.resolve(fallback, value, error)) return false;
+        result.value = ExecutionContext::text(value);
+        if (program) {
+            result.value = result.value.trimmed();
+            executable = locateProgram(result.value);
+        }
+    }
+    if (!program) return true;
+    if (!executable.isEmpty()) result.value = executable;
+    if (result.workingDirectory == "0") {
+        result.workingDirectory = explorerWorkingDirectory(target_);
+        if (result.workingDirectory.isEmpty()) {
+            error = QStringLiteral("无法获取目标资源管理器窗口的当前目录。请在文件夹窗口中执行此动作。");
+            return false;
+        }
+    } else if (result.workingDirectory == "1") {
+        if (executable.isEmpty()) {
+            error = QStringLiteral("找不到程序所在目录：%1").arg(result.value);
+            return false;
+        }
+        result.workingDirectory = QFileInfo(executable).absolutePath();
+    }
+    return true;
 }
 bool ActionRunner::startIteration()
 {

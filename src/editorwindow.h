@@ -67,6 +67,8 @@ private:
     QPlainTextEdit* value_;
     QLineEdit* arguments_;
     QLineEdit* directory_;
+    QLineEdit* fallbackPath_;
+    QWidget* fallbackRow_;
     QLabel* parameterHint_;
     QLabel* count_;
     QLabel* valueLabel_;

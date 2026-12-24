@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUrl>
 #include <memory>
 #include <windows.h>
 #include <comdef.h>
@@ -71,7 +72,64 @@ bool shellError(HRESULT status,QString& error)
 {
     error=QStringLiteral("设置资源管理器选区失败（0x%1）。").arg(static_cast<quint32>(status),8,16,QChar('0'));return false;
 }
+
+// The palette may own the foreground by now. Resolve only the original window.
+ComPtr<IDispatch> explorerBrowser(IShellWindows* windows, HWND root, bool requireVisibleView,
+                                  const std::function<bool()>& cancelled = {})
+{
+    long total = 0;
+    windows->get_Count(&total);
+    for (long index = 0; index < total; ++index) {
+        if (cancelled && cancelled()) return {};
+        VARIANT item;
+        VariantInit(&item);
+        V_VT(&item) = VT_I4;
+        V_I4(&item) = index;
+        ComPtr<IDispatch> dispatch;
+        ComPtr<IWebBrowser2> browser;
+        if (FAILED(windows->Item(item, &dispatch)) || !dispatch || FAILED(dispatch.As(&browser))) continue;
+        SHANDLE_PTR value = 0;
+        if (FAILED(browser->get_HWND(&value)) || reinterpret_cast<HWND>(value) != root) continue;
+        if (requireVisibleView) {
+            // Several Explorer tabs can share an HWND on Windows 11.
+            ComPtr<IServiceProvider> provider;
+            ComPtr<IShellBrowser> shell;
+            ComPtr<IShellView> view;
+            HWND pane = nullptr;
+            if (FAILED(dispatch.As(&provider)) ||
+                FAILED(provider->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&shell))) ||
+                FAILED(shell->QueryActiveShellView(&view)) || !view ||
+                FAILED(view->GetWindow(&pane)) || !IsWindowVisible(pane) ||
+                GetAncestor(pane, GA_ROOT) != root) continue;
+        }
+        return dispatch;
+    }
+    return {};
 }
+}
+QString explorerWorkingDirectory(platform::Window target)
+{
+    const auto root = GetAncestor(reinterpret_cast<HWND>(target), GA_ROOT);
+    wchar_t name[128]{};
+    if (!root || !GetClassNameW(root, name, 128) ||
+        (wcscmp(name, L"CabinetWClass") && wcscmp(name, L"ExploreWClass"))) return {};
+    const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return {};
+    struct Apartment { bool release; ~Apartment() { if (release) CoUninitialize(); } } apartment{SUCCEEDED(initialized)};
+    ComPtr<IShellWindows> windows;
+    if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows)))) return {};
+    auto selected = explorerBrowser(windows.Get(), root, true);
+    ComPtr<IWebBrowser2> browser;
+    if (!selected || FAILED(selected.As(&browser))) return {};
+    BSTR location = nullptr;
+    if (FAILED(browser->get_LocationURL(&location)) || !location) return {};
+    const QUrl url(QString::fromWCharArray(location, SysStringLen(location)));
+    SysFreeString(location);
+    if (!url.isValid() || !url.isLocalFile()) return {};
+    const QFileInfo folder(url.toLocalFile());
+    return folder.isAbsolute() && folder.isDir() ? folder.absoluteFilePath() : QString();
+}
+
 QStringList copiedSelectionPaths(const platform::SelectionCaptureResult& capture,const QString& directory)
 {
     QStringList result;QSet<QString> seen;
@@ -167,15 +225,8 @@ bool setExplorerSelection(platform::Window target,const QString& rules,int& coun
         V_VT(&location)=VT_I4;V_I4(&location)=CSIDL_DESKTOP;long desktop=0;
         windows->FindWindowSW(&location,&unused,SWC_DESKTOP,&desktop,SWFO_NEEDDISPATCH,&selected);
     }else{
-        long total=0;windows->get_Count(&total);
-        for(long index=0;index<total;++index){
-            if(cancelledNow(cancelled,error))return false;
-            VARIANT item;VariantInit(&item);V_VT(&item)=VT_I4;V_I4(&item)=index;
-            ComPtr<IDispatch> dispatch;ComPtr<IWebBrowser2> browser;
-            if(FAILED(windows->Item(item,&dispatch))||!dispatch||FAILED(dispatch.As(&browser)))continue;
-            SHANDLE_PTR value=0;
-            if(SUCCEEDED(browser->get_HWND(&value))&&reinterpret_cast<HWND>(value)==root){selected=dispatch;break;}
-        }
+        selected = explorerBrowser(windows.Get(), root, false, [&] { return cancelledNow(cancelled, error); });
+        if (!error.isEmpty()) return false;
     }
     if(!selected){error=QStringLiteral("目标窗口没有可用的资源管理器视图。");return false;}
     ComPtr<IServiceProvider> provider;ComPtr<IShellBrowser> browser;ComPtr<IShellView> view;ComPtr<IFolderView2> folder;

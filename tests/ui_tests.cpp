@@ -1,6 +1,7 @@
 #include "editorwindow.h"
 #include "palettewindow.h"
 #include "paneltools.h"
+#include "pinyinsearch.h"
 #include "profilemanager.h"
 #include "workflowwindow.h"
 #include "actionrunner.h"
@@ -32,6 +33,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QElapsedTimer>
@@ -2128,10 +2130,225 @@ private slots:
         QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("error"),QStringLiteral("Error"),0}).accepted);
         settings.close();
     }
+    void launchDirectoryProbe()
+    {
+        qInfo().noquote() << "probe-directory" << QDir::currentPath().toUtf8().toHex();
+    }
+
+    void launchFallbackAndProgramDirectory()
+    {
+        QTemporaryDir folder;QVERIFY(folder.isValid());
+        const auto exe=QCoreApplication::applicationFilePath();
+        const auto report=folder.filePath("probe result.txt");
+        ap::Step step{ap::StepType::OpenProgram,folder.filePath("absent.exe"),
+                      QStringLiteral("launchDirectoryProbe -o \"%1\",txt").arg(report),"1"};
+        step.parameters.insert("fallbackPath","{alternate}");
+        ap::Action action{ap::newId(),"launch",{},{},{step}};
+        action.variables={{"alternate",ap::VariableType::Text,exe,{}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+        const auto output=[&] {
+            QFile file(report);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(output().contains("Finished testing"),7000);
+        QVERIFY2(output().contains("probe-directory "+QString::fromLatin1(QFileInfo(exe).absolutePath().toUtf8().toHex())),qPrintable(output()));
+        QCOMPARE(action.steps.first().workingDirectory,QString("1"));
+        QCOMPARE(action.steps.first().parameters.value("fallbackPath"),QString("{alternate}"));
+        done.clear();
+        action.steps.first().parameters["fallbackPath"]=folder.filePath("also-missing.exe");
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(!done.first().first().toBool());
+        action.steps.first().workingDirectory=folder.filePath("no-directory");
+        QVERIFY(!ap::validateAction(action).isEmpty());
+    }
+
+    void launchWithPathNameAndExplicitDirectory()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const QFileInfo exe(QCoreApplication::applicationFilePath());
+        const auto path=qEnvironmentVariable("PATH");
+        const auto restore=qScopeGuard([&]{_wputenv_s(L"PATH",path.toStdWString().c_str());});
+        const auto search=QDir::toNativeSeparators(exe.absolutePath())+';'+path;
+        QCOMPARE(_wputenv_s(L"PATH",search.toStdWString().c_str()),0);
+        QCOMPARE(qEnvironmentVariable("PATH"),search);
+        const auto report=temp.filePath("path report.txt");
+        ap::Step step{ap::StepType::OpenProgram,exe.completeBaseName(),
+                       QStringLiteral("launchDirectoryProbe -o \"%1\",txt").arg(report),"{working}"};
+        step.parameters["fallbackPath"]="{notDefined}";
+        ap::Action action{ap::newId(),"PATH",{},{},{step}};
+        action.variables={{"working",ap::VariableType::Text,temp.path(),{}}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto reportContents=[&]{
+            QFile file(report);
+            return file.open(QIODevice::ReadOnly)?file.readAll():QByteArray();
+        };
+        for (const auto& working : {temp.path(), QString("1")}) {
+            action.variables[0].initial=working;
+            done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+            QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+            QTRY_VERIFY_WITH_TIMEOUT(reportContents().contains("Finished testing"),7000);
+            const auto expected=working=="1"?exe.absolutePath():working;
+            QVERIFY2(reportContents().contains("probe-directory "+expected.toUtf8().toHex()),reportContents().constData());
+            QTRY_VERIFY(!QFileInfo::exists(report) || QFile::remove(report));
+        }
+        // Existing invalid programs must fail instead of invoking a second program.
+        QFile invalid(temp.filePath("invalid.exe"));QVERIFY(invalid.open(QIODevice::WriteOnly));invalid.close();
+        action.steps[0].value=invalid.fileName();action.steps[0].parameters["fallbackPath"]=exe.absoluteFilePath();
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(!done.first().first().toBool());QVERIFY(!QFileInfo::exists(report));
+        action.steps[0].value=exe.absoluteFilePath();action.variables[0].initial=temp.filePath("missing");
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(!done.first().first().toBool());QVERIFY(!QFileInfo::exists(report));
+    }
+
+    void launchExplorerDirectoryRejectsOtherWindows()
+    {
+        QWidget other;other.show();
+        ap::Step step{ap::StepType::OpenProgram,QCoreApplication::applicationFilePath(),"launchDirectoryProbe","0"};
+        ap::Action action{ap::newId(),"Explorer",{},{},{step}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        for (auto handle : {ap::platform::Window(0),ap::platform::Window(other.winId())}) {
+            done.clear();QVERIFY(runner.start(action,handle));QTRY_COMPARE(done.size(),1);
+            QVERIFY(!done.first().first().toBool());QVERIFY(done.first()[1].toString().contains(QStringLiteral("资源管理器")));
+        }
+    }
+
+    void launchLiveExplorerDirectory()
+    {
+        const auto root=qEnvironmentVariable("ACTIONPANEL_TEST_LAUNCH_DIRECTORY");
+        if(root.isEmpty())QSKIP("Isolated Explorer window not configured");
+        const auto hwnd=qEnvironmentVariable("ACTIONPANEL_TEST_LAUNCH_HWND").toULongLong();QVERIFY(hwnd);
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const auto report=temp.filePath("explorer result.txt");
+        ap::Step step{ap::StepType::OpenProgram,QCoreApplication::applicationFilePath(),
+                      QStringLiteral("launchDirectoryProbe -o \"%1\",txt").arg(report),"0"};
+        ap::Action action{ap::newId(),"Explorer",{},{},{step}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(action,hwnd));QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+        const auto output=[&] {
+            QFile file(report);
+            return file.open(QIODevice::ReadOnly)?file.readAll():QByteArray();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(output().contains("Finished testing"),7000);
+        QVERIFY2(output().contains("probe-directory "+QDir::fromNativeSeparators(root).toUtf8().toHex()),output().constData());
+    }
+
+    void launchFileAndFolderFallback()
+    {
+        QTemporaryDir tmp;QVERIFY(tmp.isValid());
+        const auto original=tmp.filePath("original.txt"), alternative=tmp.filePath(QStringLiteral("备用 文件.txt"));
+        QFile file(alternative);QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        ap::Step open{ap::StepType::OpenFile,original,{},{}};
+        open.parameters["fallbackPath"]=alternative;
+        ap::Step folder{ap::StepType::OpenFolder,tmp.filePath("absent"),{},{}};
+        folder.parameters["fallbackPath"]="{directory}";
+        ap::Action action{ap::newId(),"documents",{},{},{open,folder}};
+        action.variables={{"directory",ap::VariableType::Text,tmp.path(),{}}};
+        DebugUrlCapture capture;
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.first().first().toBool());
+        QCOMPARE(capture.urls,QList<QUrl>({QUrl::fromLocalFile(alternative),QUrl::fromLocalFile(tmp.path())}));
+        QVERIFY(ap::scoreActionSearch(action,QStringLiteral("备用 文件"))>0);
+        file.setFileName(original);QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        action.steps[0].parameters["fallbackPath"]="{missingVariable}";
+        action.steps.resize(1);done.clear();capture.urls.clear();
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.first().first().toBool());
+        QCOMPARE(capture.urls,QList<QUrl>{QUrl::fromLocalFile(original)});
+        action.steps[0].value=tmp.path();action.steps[0].parameters["fallbackPath"]=alternative;
+        QVERIFY(!ap::validateAction(action).isEmpty());
+        action.steps[0].value=tmp.filePath("missing.txt");action.steps[0].parameters["fallbackPath"]=tmp.filePath("missing2.txt");
+        QVERIFY(!ap::validateAction(action).isEmpty());
+        action.steps[0].parameters["fallbackPath"]="{notDefined}";
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(!done.first().first().toBool());QCOMPARE(capture.urls.size(),1);
+    }
+
+    void launchOptionsWorkflowEditor()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.steps={{ap::StepType::OpenProgram,"tool.exe","--sample","1"},
+                      {ap::StepType::OpenFile,"doc.txt",{},{}},
+                      {ap::StepType::OpenFolder,"folder",{},{}},
+                      {ap::StepType::CopyText,"text",{},{}}};
+        action.variables={{"alt",ap::VariableType::Text,"alternate.exe",{}}};
+        action.steps[0].parameters["custom"]="preserve";
+        ap::WorkflowWindow designer;designer.setDocument(doc,action.id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");QVERIFY(edit);
+        const auto change=[&](int row,const QString& path,bool accept){
+            tree->setCurrentItem(tree->topLevelItem(row));
+            bool checked=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+                auto* field=dialog->findChild<QLineEdit*>("workflowFallbackPath");
+                auto* dir=dialog->findChild<QLineEdit*>("workflowDirectory");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                const auto before=designer.document().actions.first().steps[row];
+                checked=buttons && dir && dir->isVisibleTo(dialog)==(row==0) &&
+                    (row==3 ? !field : field && field->isVisibleTo(dialog) && field->text()==before.parameters.value("fallbackPath"));
+                if(!checked){dialog->reject();return;}
+                if(field)field->setText(path);
+                if(row==0)dir->setText("0");
+                buttons->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+                if(dialog->isVisible())dialog->reject();
+            });
+            edit->click();return checked;
+        };
+        QVERIFY(change(0,"{alt}",true));
+        const auto saved=designer.document();
+        const auto& first=saved.actions.first().steps.first();
+        QCOMPARE(first.parameters.value("fallbackPath"),QString("{alt}"));QCOMPARE(first.parameters.value("custom"),QString("preserve"));
+        QCOMPARE(first.workingDirectory,QString("0"));QCOMPARE(first.arguments,QString("--sample"));
+        QVERIFY(change(0,"discard",false));QVERIFY(designer.document()==saved);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==saved);
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(saved),restored,error),qPrintable(error));
+        QVERIFY(restored==saved);
+        QVERIFY(change(0,{},true));QVERIFY(!designer.document().actions.first().steps[0].parameters.contains("fallbackPath"));
+        QVERIFY(change(1,"backup.txt",true));QVERIFY(change(2,"other",true));QVERIFY(change(3,{},false));
+        QCOMPARE(designer.document().actions.first().steps[1].parameters.value("fallbackPath"),QString("backup.txt"));
+        QCOMPARE(designer.document().actions.first().steps[2].parameters.value("fallbackPath"),QString("other"));
+    }
+
+    void launchOptionsBasicEditor()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions.first().steps={{ap::StepType::OpenProgram,"notepad.exe",{},{}},
+                                    {ap::StepType::OpenFile,"file.txt",{},{}},
+                                    {ap::StepType::OpenFolder,"folder",{},{}},
+                                    {ap::StepType::CopyText,"text",{},{}}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        auto* field=editor.findChild<QLineEdit*>("fallbackPath");QVERIFY(field&&field->isVisibleTo(&editor));
+        auto* directory=editor.findChild<QLineEdit*>("workingDirectory");QVERIFY(directory);
+        auto* steps=editor.findChild<QListWidget*>("stepsList");QVERIFY(steps);
+        QVERIFY(directory->placeholderText().contains("0") && directory->placeholderText().contains("1"));
+        directory->setText("1");field->setText("fallback.exe");
+        const auto image=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/launch-options-"+QGuiApplication::platformName()+".png");
+        auto* scroll=editor.findChild<QScrollArea*>("actionEditorScroll");QVERIFY(scroll);
+        QCoreApplication::processEvents();scroll->ensureWidgetVisible(field);
+        QCoreApplication::processEvents();
+        QVERIFY(scroll->viewport()->rect().contains(field->mapTo(scroll->viewport(),field->rect().center())));
+        auto* surface=editor.findChild<QWidget*>("stepSurface");QVERIFY(surface);
+        QVERIFY(surface->grab().save(image));
+        steps->setCurrentRow(1);QVERIFY(field->isVisibleTo(&editor)&&field->text().isEmpty());field->setText("fallback.txt");
+        steps->setCurrentRow(2);QVERIFY(field->isVisibleTo(&editor)&&field->text().isEmpty());field->setText("other");
+        steps->setCurrentRow(3);QVERIFY(!field->isVisibleTo(&editor));
+        steps->setCurrentRow(0);QCOMPARE(directory->text(),QString("1"));QCOMPARE(field->text(),QString("fallback.exe"));
+        const auto& result=editor.document().actions.first().steps;
+        QCOMPARE(result[1].parameters.value("fallbackPath"),QString("fallback.txt"));
+        QCOMPARE(result[2].parameters.value("fallbackPath"),QString("other"));QVERIFY(result[3].parameters.isEmpty());
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(editor.document()),restored,error),qPrintable(error));
+        QVERIFY(restored==editor.document());
+        field->clear();QVERIFY(!editor.document().actions.first().steps.first().parameters.contains("fallbackPath"));
+    }
+
     void installedPickerAppliesAndPersists()
     {
         QTemporaryDir tmp;QVERIFY(tmp.isValid());
-        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.panel.autoCheckUpdates=false;doc.hotkey="Ctrl+Alt+Shift+F18";
         auto& action=doc.actions[1];
         action.steps={{ap::StepType::OpenProgram,"notepad.exe","--sample",tmp.path()}};
         const auto path=tmp.filePath("picker.json");
@@ -2462,7 +2679,7 @@ private slots:
         const auto path=temp.filePath(QStringLiteral("快捷 测试.lnk"));
         QVERIFY(QFile::link(file.fileName(),path));
         const auto config=temp.filePath("tools.json");ap::ActionStore store(config);QString error;
-        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.panel.autoCheckUpdates=false;doc.hotkey="Ctrl+Alt+Shift+F18";
         const auto global=ap::findProfile(doc,"global")->pageIds.first();
         QVERIFY(store.save(doc,error));
         DebugUrlCapture files;

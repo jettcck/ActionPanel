@@ -575,13 +575,22 @@ public:
         auto* enabled=new QCheckBox(QStringLiteral("启用此步骤"));enabled->setObjectName("stepEnabled");enabled->setChecked(source.enabled);form->addRow(enabled);
         auto* value=new QPlainTextEdit(source.value);value->setObjectName("workflowValue");value->setMinimumHeight(95);form->addRow(QStringLiteral("输入"),value);
         auto* args=new QLineEdit(source.arguments);args->setObjectName("workflowArguments");form->addRow(QStringLiteral("参数"),args);
+        const auto type=source.type;
         auto* directory=new QLineEdit(source.workingDirectory);directory->setObjectName("workflowDirectory");form->addRow(QStringLiteral("工作目录"),directory);
+        if (type == StepType::OpenProgram)
+            directory->setPlaceholderText(QStringLiteral("留空或填写目录，0 为当前资源管理器目录，1 为程序所在目录"));
+        QLineEdit* fallbackPath = nullptr;
+        if (type == StepType::OpenProgram || type == StepType::OpenFile || type == StepType::OpenFolder) {
+            fallbackPath = new QLineEdit(source.parameters.value("fallbackPath"));
+            fallbackPath->setObjectName("workflowFallbackPath");
+            fallbackPath->setPlaceholderText(QStringLiteral("主路径不存在时使用，可填写变量"));
+            form->addRow(QStringLiteral("备用路径"), fallbackPath);
+        }
         auto* output=new QComboBox;output->setObjectName("workflowOutput");output->addItem(QStringLiteral("不输出"),QString());
         auto* second=new QComboBox;second->setObjectName("workflowIndexOutput");second->addItem(QStringLiteral("不输出"),QString());
         for(const auto& variable:action.variables){output->addItem(variable.name,variable.name);second->addItem(variable.name,variable.name);}
         output->setCurrentIndex(output->findData(source.output));second->setCurrentIndex(second->findData(source.secondaryOutput));form->addRow(QStringLiteral("输出变量"),output);form->addRow(QStringLiteral("序号变量"),second);
         auto* choice=new QComboBox;choice->setObjectName("workflowChoice");form->addRow(QStringLiteral("选择"),choice);
-        const auto type=source.type;
         const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard||type==StepType::Repeat||type==StepType::Each;
         output->setVisible(hasOutput);form->labelForField(output)->setVisible(hasOutput);second->setVisible(type==StepType::Each);form->labelForField(second)->setVisible(type==StepType::Each);
         args->setVisible(type==StepType::OpenProgram||type==StepType::Repeat);form->labelForField(args)->setVisible(args->isVisibleTo(this));
@@ -651,6 +660,10 @@ public:
             result.postDelayMs=postDelay->value();
             result.value=(type==StepType::LoadPage||type==StepType::CallSubprogram)?choice->currentData().toString():value->toPlainText();
             result.arguments=type==StepType::RunScript?choice->currentData().toString():args->text();result.workingDirectory=directory->text();
+            if (fallbackPath) {
+                if (fallbackPath->text().isEmpty()) result.parameters.remove("fallbackPath");
+                else result.parameters.insert("fallbackPath", fallbackPath->text());
+            }
             result.output=hasOutput?output->currentData().toString():QString();result.secondaryOutput=type==StepType::Each?second->currentData().toString():QString();result.enabled=enabled->isChecked();
             if(type==StepType::Return){result.parameters.insert("operation",returnOperation->currentData().toString());result.parameters.insert("markError",returnError->isChecked()?"true":"false");}
             if(type==StepType::Group){result.parameters.insert("ignoreErrors",groupIgnoreErrors->isChecked()?"true":"false");result.parameters.insert("skipDebugOutput",groupSkipDebugOutput->isChecked()?"true":"false");}

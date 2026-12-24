@@ -23,6 +23,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 前台进程/别名匹配、无场景回退 | 已测（模型），集成待测 | Win32 `QueryFullProcessImageNameW`，200ms 上下文刷新 | 多进程窗口、浏览器 URL 场景、黑名单未齐 |
 | 两区独立分页、圆点、滚轮和方向键 | 部分 | `contextLockAndIndependentPaging`、`paletteLongPageNavigation`、`paletteSceneChoicesAndArrowKeys` 覆盖双区滚轮、方向键、白点和长列表 | 原版长列表布局、手写笔与多 DPI 待实测 |
 | 场景锁定、手动场景选择 | 部分 | 右键场景菜单按 ID 选择并锁定，按主机过滤，解锁恢复网址匹配 | 原版菜单布局及桌面鼠标操作待核对 |
+| 启动动作的路径和工作目录 | 部分 | reference/run-or-open.md:159-179。v1.20.0 支持 PATH 程序名、主路径缺失时读取备用路径、工作目录 0 和 1。见 launchWithPathNameAndExplicitDirectory、launchLiveExplorerDirectory、launchOptionsWorkflowEditor | 无有效资源管理器目录时中止是本项目选择。多标签切换、系统命令和原版同 DPI 外观待实测 |
 | 基础动作选择软件 | 部分 | reference/run-or-open.md:180-183。v1.19.0 从“选择…”菜单进入，支持路径预览、筛选、浏览和保存。见 installedPickerAppliesAndPersists、installedPickerShortcutAndMultipleSteps、installedPickerCancelStaleAndMissing | 单步骤回填动作信息、多步骤保留自定义名称和图标是本项目选择。原版外观、真实浏览对话框及商店专用入口待实测 |
 | 腰栏工具窗口菜单 | 部分 | reference/panel-window.md:104-107、reference/run-or-open.md:181-183。v1.18.0 窗口可筛选和拖入全局、上下文槽位，支持启动项路径和图标、动作库网页。见 paletteToolMenuAndFocus、paletteToolboxDropsAndCopies、panelApplicationShortcutPersistsAndRuns | 工具箱模板、已有动作默认复用、占用槽位替换策略为本地实现。无开始菜单入口的商店应用、原版像素、真实鼠标操作待验证 |
 | 钉住、置顶、失焦隐藏、Esc、拖动面板 | 部分 | v1.17.0 的工具栏图标随文字色绘制，钉住时图钉竖直，锁定时显示闭锁。见 `paletteToolbarStateAndRendering` | 原版轮廓、真实置顶、失焦、拖动、多屏 DPI 待测 |

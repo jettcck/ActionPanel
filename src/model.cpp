@@ -1007,15 +1007,24 @@ QString validateStep(const Step& step, bool allowDynamic)
     case StepType::OpenProgram:
         if (step.value.trimmed().isEmpty()) return QStringLiteral("请填写程序路径或程序名。");
         if (step.value.contains(QChar::Null)) return QStringLiteral("程序路径包含无效字符。");
-        if (!step.workingDirectory.isEmpty() && !(allowDynamic&&dynamic(step.workingDirectory)) && !QFileInfo(step.workingDirectory).isDir())
+        if (!step.workingDirectory.isEmpty() && step.workingDirectory != "0" && step.workingDirectory != "1" &&
+            !(allowDynamic && dynamic(step.workingDirectory)) && !QFileInfo(step.workingDirectory).isDir())
             return QStringLiteral("工作目录不存在：%1").arg(step.workingDirectory);
         break;
     case StepType::OpenFolder:
-        if (!QFileInfo(step.value).isDir()) return QStringLiteral("文件夹不存在：%1").arg(step.value);
+    case StepType::OpenFile: {
+        const bool folder = step.type == StepType::OpenFolder;
+        const auto valid = [folder](const QString& path) {
+            return folder ? QFileInfo(path).isDir() : QFileInfo(path).isFile();
+        };
+        if (!valid(step.value)) {
+            const auto fallback = step.parameters.value("fallbackPath");
+            if (allowDynamic && !step.value.trimmed().isEmpty() && !QFileInfo::exists(step.value)
+                && !fallback.trimmed().isEmpty() && (dynamic(fallback) || valid(fallback))) break;
+            return (folder ? QStringLiteral("文件夹不存在：%1") : QStringLiteral("文件不存在：%1")).arg(step.value);
+        }
         break;
-    case StepType::OpenFile:
-        if (!QFileInfo(step.value).isFile()) return QStringLiteral("文件不存在：%1").arg(step.value);
-        break;
+    }
     case StepType::SendKeys: {
         QVector<QVector<quint16>> chords; QString error;
         if (!platform::parseKeys(step.value, chords, error)) return error;
