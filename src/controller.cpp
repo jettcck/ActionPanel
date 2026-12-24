@@ -423,7 +423,7 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&palette_, &PaletteWindow::quitRequested, this, &Controller::shutdown);
     const auto editAction = [this](const QString& id) {
         const auto* action=findAction(document_,id);if(!action)return;
-        bool composite=!action->variables.isEmpty()||!action->subprograms.isEmpty()||action->steps.size()>1;
+        bool composite=!action->variables.isEmpty()||!action->subprograms.isEmpty()||action->steps.size()!=1;
         for(const auto& step:action->steps)if(static_cast<int>(step.type)>static_cast<int>(StepType::LoadPage))composite=true;
         if(composite)showWorkflow(id);else{showEditor();editor_.editAction(id);}
     };

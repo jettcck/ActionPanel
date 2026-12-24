@@ -15,6 +15,7 @@ class QCloseEvent;
 class QShowEvent;
 
 namespace ap {
+class PanelToolsWindow;
 class PaletteWindow : public QDialog {
     Q_OBJECT
 public:
@@ -65,6 +66,12 @@ protected:
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 private:
+    void showTools(bool applications);
+    void refreshTools();
+    void checkPanelFocus();
+    bool toolDrop(QWidget* widget, QEvent* event);
+    PanelToolsWindow* toolbox_ = nullptr;
+    PanelToolsWindow* applications_ = nullptr;
     void rebuild();
     void activateAction(const QString& id);
     void applyAppearance();

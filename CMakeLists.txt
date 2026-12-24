@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.17.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.18.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -10,7 +10,7 @@ if(MSVC)
 endif()
 add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Test Svg)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Test Svg Concurrent)
 
 add_library(actionpanel_core STATIC
     src/model.cpp src/model.h
@@ -28,6 +28,7 @@ add_library(actionpanel_core STATIC
     src/circleeditor.cpp src/circleeditor.h
     src/gesturemodel.cpp src/gesturemodel.h
     src/panelappearance.cpp src/panelappearance.h
+    src/paneltools.cpp src/paneltools.h
     src/actionicon.cpp src/actionicon.h
     src/actionadornment.cpp src/actionadornment.h
     src/actioncontext.h
@@ -70,7 +71,7 @@ add_library(actionpanel_core STATIC
 target_include_directories(actionpanel_core PUBLIC src)
 qt_add_resources(BADGE_RESOURCES assets/badge_icons.qrc)
 target_sources(actionpanel_core PRIVATE ${BADGE_RESOURCES})
-target_link_libraries(actionpanel_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network user32 shell32 advapi32 crypt32 dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject wtsapi32)
+target_link_libraries(actionpanel_core PUBLIC Qt6::Concurrent Qt6::Widgets Qt6::Svg Qt6::Network user32 shell32 advapi32 crypt32 dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject wtsapi32)
 
 qt_add_executable(ActionPanel WIN32
     src/main.cpp

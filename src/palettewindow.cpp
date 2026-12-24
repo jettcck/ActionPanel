@@ -1,5 +1,8 @@
 #include "palettewindow.h"
 #include "panelappearance.h"
+#include "paneltools.h"
+#include <QDesktopServices>
+#include <QUrl>
 #include "actionicon.h"
 #include "platform.h"
 #include "actionslotdrag.h"
@@ -444,7 +447,18 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         }
         menu.exec(lock_->mapToGlobal(point));
     });
-    connect(iconTool(PanelSymbol::Tools,QStringLiteral("场景与动作管理"),"panelTools",waist),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
+    auto* tools = iconTool(PanelSymbol::Tools, QStringLiteral("工具窗口菜单"), "panelTools", waist);
+    auto* toolsMenu = new QMenu(this);
+    toolsMenu->setObjectName("panelToolsMenu");
+    toolsMenu->addAction(QStringLiteral("工具箱"), this, [this]{ showTools(false); })->setObjectName("showToolbox");
+    toolsMenu->addAction(QStringLiteral("已安装的软件"), this, [this]{ showTools(true); })->setObjectName("showApplications");
+    toolsMenu->addAction(QStringLiteral("动作库"), this, [this]{
+        if (!QDesktopServices::openUrl(QUrl(QStringLiteral("https://getquicker.net/Share"))))
+            setStatus(QStringLiteral("打开动作库失败。"));
+    })->setObjectName("openActionLibrary");
+    connect(tools, &QPushButton::clicked, this, [tools, toolsMenu]{
+        toolsMenu->popup(tools->mapToGlobal(QPoint(0, tools->height())));
+    });
     root->addWidget(waist_); region(false);
     auto* scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* searchContent=new QWidget; searchContent->setObjectName("searchContent");
@@ -475,6 +489,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
 void PaletteWindow::setDocument(const Document& doc)
 {
     document_=doc; initializeLayout(document_);
+    refreshTools();
     for(auto i=currentPageIds_.begin();i!=currentPageIds_.end();){
         const auto* scene=findProfile(document_,i.key());
         if(!scene||!scene->pageIds.contains(i.value()))i=currentPageIds_.erase(i);
@@ -538,7 +553,10 @@ void PaletteWindow::showEvent(QShowEvent* event)
 {
     QDialog::showEvent(event);applyGlass();QTimer::singleShot(0,this,[this]{applyGlass();});
 }
-void PaletteWindow::hideEvent(QHideEvent* event){QDialog::hideEvent(event);platform::destroyGlassBackdrop(glassWindow_);glassWindow_=0;setProperty("glassActive",false);setProperty("glassWindowId",0);}
+void PaletteWindow::hideEvent(QHideEvent* event){
+    if(toolbox_)toolbox_->hide();
+    if(applications_)applications_->hide();
+    QDialog::hideEvent(event);platform::destroyGlassBackdrop(glassWindow_);glassWindow_=0;setProperty("glassActive",false);setProperty("glassWindowId",0);}
 void PaletteWindow::moveEvent(QMoveEvent* event){QDialog::moveEvent(event);if(glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));}
 void PaletteWindow::resizeEvent(QResizeEvent* event){QDialog::resizeEvent(event);if(glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));}
 void PaletteWindow::paintEvent(QPaintEvent*)
@@ -595,7 +613,6 @@ void PaletteWindow::buildRegion(bool global)
         auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(document_.panel.tileWidth,document_.panel.tileHeight);const auto* action=page ? findAction(document_,page->actionIds[i]) : nullptr;
         tile->setObjectName(action ? "tile" : "emptySlot"); tile->empty=!action; tile->slot=i; tile->pageId=page ? page->id : QString();
         tile->setProperty("region",global ? "global" : "context"); tile->setProperty("slot",i); tile->setProperty("pageId",tile->pageId);
-        tile->installEventFilter(this);
         if(action){
             tile->symbol=action->icon;tile->image=loadActionIcon(action->iconFile); tile->caption=action->title; tile->setProperty("actionId",action->id);
             tile->setAccessibleName(action->title); tile->setToolTip(action->title+'\n'+action->description);
@@ -619,6 +636,7 @@ void PaletteWindow::buildRegion(bool global)
             if(pageId.isEmpty()) pageMenu(global,tile->mapToGlobal(p)); else slotMenu(pageId,i,tile->mapToGlobal(p));
         });
         ActionSlotDrag::attach(tile,pageId,i,[this]()->const Document&{return document_;},[this](Document next){document_=std::move(next);commit();},true,[this]{return !busy_;});
+        tile->installEventFilter(this);
         grid->addWidget(tile,i/4,i%4);
     }
     dots->addStretch();
@@ -819,10 +837,12 @@ void PaletteWindow::pageMenu(bool global,const QPoint& position)
     create->setEnabled(!busy_&&document_.pages.size()<1000);
     menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
 }
-void PaletteWindow::commit(){rebuild();emit documentEdited(document_);}
+void PaletteWindow::commit(){refreshTools();rebuild();emit documentEdited(document_);}
 void PaletteWindow::setBusy(bool busy)
 {
     busy_=busy; cancel_->setVisible(busy); applyAppearance();
+    if(toolbox_)toolbox_->setBusy(busy);
+    if(applications_)applications_->setBusy(busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
 }
 void PaletteWindow::setStatus(const QString& message){status_->setText(message);footer_->setToolTip(message);setToolTip(message);}
@@ -844,8 +864,127 @@ void PaletteWindow::present(bool atCursor)
     }
     show(); raise(); activateWindow(); setFocus();
 }
+void PaletteWindow::showTools(bool applications)
+{
+    if (!isVisible()) return;
+    if (!search_->isHidden()) {
+        search_->hide();
+        search_->clear();
+        rebuild();
+    }
+    auto*& window = applications ? applications_ : toolbox_;
+    if (auto* previous = applications ? toolbox_ : applications_) previous->hide();
+    if (!window) {
+        const auto source = applications ? PanelToolsWindow::Source::Applications : PanelToolsWindow::Source::Toolbox;
+        window = new PanelToolsWindow(source, this);
+        window->installEventFilter(this);
+    }
+    window->present(document_, busy_);
+}
+
+void PaletteWindow::refreshTools()
+{
+    if (toolbox_ && toolbox_->isVisible()) toolbox_->refreshActions(document_);
+    if (applications_ && applications_->isVisible()) applications_->invalidateDrags();
+}
+
+void PaletteWindow::checkPanelFocus()
+{
+    QTimer::singleShot(0, this, [this] {
+        if (!isVisible() || pinned_ || isActiveWindow() || QApplication::activePopupWidget()
+            || QApplication::activeModalWidget()) return;
+        for (auto* window : {toolbox_, applications_})
+            if (window && window->isVisible() && window->isActiveWindow()) return;
+        hide();
+    });
+}
+
+bool PaletteWindow::toolDrop(QWidget* widget, QEvent* event)
+{
+    auto* tile = dynamic_cast<Tile*>(widget);
+    auto* drop = static_cast<QDropEvent*>(event);
+    const auto* mime = drop->mimeData();
+    if (!tile || !PanelToolsWindow::isToolDrag(mime)) return false;
+    drop->ignore();
+    const bool final = event->type() == QEvent::Drop;
+    tile->externalDropHighlight = false;
+    tile->update();
+    if (busy_ || !tile->isVisible() || !tile->isEnabled() || !drop->possibleActions().testFlag(Qt::CopyAction)
+        || mime->hasFormat("application/x-actionpanel-slot") || mime->hasText() || mime->hasUrls()) return true;
+    const auto pageId = tile->pageId;
+    const int slot = tile->slot;
+    const auto* page = findPage(document_, pageId);
+    if (!page || slot < 0 || slot >= page->actionIds.size() ||
+        page->actionIds[slot] != tile->property("actionId").toString()) return true;
+    std::optional<PanelToolEntry> entry;
+    if (toolbox_) entry = toolbox_->resolve(mime);
+    if (!entry && applications_) entry = applications_->resolve(mime);
+    if (!entry) return true;
+    const bool existing = entry->kind == PanelToolEntry::Existing;
+    const bool link = existing && !(drop->modifiers() & Qt::ControlModifier);
+    const auto* source = existing ? findAction(document_, entry->key) : nullptr;
+    if ((existing && !source) || (link && page->actionIds[slot] == entry->key)) return true;
+    if (!link && document_.actions.size() >= 1000) {
+        setStatus(QStringLiteral("动作数量已达 1000。"));
+        return true;
+    }
+    if (entry->kind == PanelToolEntry::Application && !QFileInfo(entry->key).isFile()) {
+        setStatus(QStringLiteral("启动项已移除，请刷新列表。"));
+        return true;
+    }
+    if (!final) {
+        tile->externalDropHighlight = true;
+        drop->setDropAction(Qt::CopyAction);
+        drop->accept();
+        return true;
+    }
+    auto next = document_;
+    QString id = entry->key;
+    if (!link) {
+        Action action;
+        if (source) {
+            action = *source;
+            action.hotkey.clear();
+            action.additionalHotkeys.clear();
+        } else {
+            action.title = entry->title.left(80);
+            if (entry->kind != PanelToolEntry::Composite) {
+                Step step;
+                step.type = entry->type;
+                if (entry->kind == PanelToolEntry::Application) {
+                    step.value = entry->key;
+                    action.iconFile = entry->key;
+                } else if (step.type == StepType::RunScript) step.arguments = "powershell";
+                action.steps.append(step);
+            }
+        }
+        id = action.id = newId();
+        next.actions.append(std::move(action));
+    }
+    findPage(next, pageId)->actionIds[slot] = id;
+    const auto json = serialize(next);
+    Document checked;
+    QString error;
+    if (!deserialize(json, checked, error)) { setStatus(error); return true; }
+    if (QJsonDocument(json).toJson(QJsonDocument::Indented).size() > 8 * 1024 * 1024) {
+        setStatus(QStringLiteral("配置文件超过 8 MB，未添加动作。"));
+        return true;
+    }
+    drop->setDropAction(Qt::CopyAction);
+    drop->accept();
+    document_ = std::move(next);
+    commit();
+    if (entry->kind == PanelToolEntry::Composite || entry->kind == PanelToolEntry::Basic)
+        emit editActionRequested(id);
+    return true;
+}
+
 bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
 {
+    if ((watched == toolbox_ || watched == applications_) && event->type() == QEvent::WindowDeactivate)
+        checkPanelFocus();
+    if ((event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
+        && toolDrop(qobject_cast<QWidget*>(watched), event)) return true;
     if(event->type()==QEvent::MouseButtonPress&&static_cast<QMouseEvent*>(event)->button()==Qt::MiddleButton){
         // Consume the press on controls too so it cannot bubble into an empty region.
         if(auto* button=qobject_cast<QPushButton*>(watched)){
@@ -884,7 +1023,7 @@ void PaletteWindow::changeEvent(QEvent* event)
 {
     if(event->type()==QEvent::ActivationChange&&isActiveWindow()&&glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));
     if(event->type()==QEvent::ActivationChange && !isActiveWindow() && !pinned_)
-        QTimer::singleShot(0,this,[this]{if(!isActiveWindow() && !pinned_ && !QApplication::activePopupWidget() && !QApplication::activeModalWidget()) hide();});
+        checkPanelFocus();
     QDialog::changeEvent(event);
 }
 void PaletteWindow::closeEvent(QCloseEvent* event){event->ignore();hide();}

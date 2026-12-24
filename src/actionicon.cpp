@@ -1,5 +1,6 @@
 #include "actionicon.h"
 #include <QFileInfo>
+#include <QDir>
 #include <QImageReader>
 #include <QDateTime>
 #include <QCache>
@@ -21,6 +22,16 @@ QImage loadActionIcon(const QString& path,QString* error)
     if(const auto* cached=cache.object(key)){if(error)error->clear();return *cached;}
     const auto success=[&](const QImage& image){if(error)error->clear();cache.insert(key,new QImage(image),std::max(1,int(image.sizeInBytes()/1024)));return image;};
     const auto suffix=file.suffix().toLower();
+    if(suffix=="lnk"||suffix=="url"||suffix=="appref-ms"){
+        SHFILEINFOW shell{};
+        const auto native=QDir::toNativeSeparators(file.absoluteFilePath()).toStdWString();
+        if(!SHGetFileInfoW(native.c_str(),0,&shell,sizeof(shell),SHGFI_ICON|SHGFI_LARGEICON)||!shell.hIcon)
+            return fail(QStringLiteral("无法读取启动项图标。"));
+        const auto image=QImage::fromHICON(shell.hIcon);
+        DestroyIcon(shell.hIcon);
+        if(image.isNull())return fail(QStringLiteral("启动项图标无效。"));
+        return success(image);
+    }
     if(suffix=="exe"||suffix=="dll"||suffix=="icl"){
         const auto native=file.absoluteFilePath().toStdWString();HICON large=nullptr,small=nullptr;
         ExtractIconExW(native.c_str(),0,&large,&small,1);

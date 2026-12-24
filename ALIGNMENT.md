@@ -23,6 +23,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 前台进程/别名匹配、无场景回退 | 已测（模型），集成待测 | Win32 `QueryFullProcessImageNameW`，200ms 上下文刷新 | 多进程窗口、浏览器 URL 场景、黑名单未齐 |
 | 两区独立分页、圆点、滚轮和方向键 | 部分 | `contextLockAndIndependentPaging`、`paletteLongPageNavigation`、`paletteSceneChoicesAndArrowKeys` 覆盖双区滚轮、方向键、白点和长列表 | 原版长列表布局、手写笔与多 DPI 待实测 |
 | 场景锁定、手动场景选择 | 部分 | 右键场景菜单按 ID 选择并锁定，按主机过滤，解锁恢复网址匹配 | 原版菜单布局及桌面鼠标操作待核对 |
+| 腰栏工具窗口菜单 | 部分 | reference/panel-window.md:104-107、reference/run-or-open.md:181-183。v1.18.0 窗口可筛选和拖入全局、上下文槽位，支持启动项路径和图标、动作库网页。见 paletteToolMenuAndFocus、paletteToolboxDropsAndCopies、panelApplicationShortcutPersistsAndRuns | 工具箱模板、已有动作默认复用、占用槽位替换策略为本地实现。无开始菜单入口的商店应用、原版像素、真实鼠标操作待验证 |
 | 钉住、置顶、失焦隐藏、Esc、拖动面板 | 部分 | v1.17.0 的工具栏图标随文字色绘制，钉住时图钉竖直，锁定时显示闭锁。见 `paletteToolbarStateAndRendering` | 原版轮廓、真实置顶、失焦、拖动、多屏 DPI 待测 |
 | 全部动作搜索 | 已测（名称/说明/拼音/步骤目标排序） | `src/pinyinsearch.*` + `palettewindow.cpp`；`CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`、`UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 完整参数全文检索与原版多音字完整词库待按需扩展 |
 | 空槽菜单、新建、编辑、动作复制/剪切/粘贴、位置移除 | 部分 | 八类基础动作快捷创建；面板/场景管理共用系统剪贴板与 Ctrl+C/X/V，完整快照副本、剪切移动、覆盖取消、配置保存和状态隔离已测，见 `reference/action-clipboard.md` | 原版复制命名、热键/状态、占用目标及跨会话策略待实测；跨进程实际剪贴板互通未执行 |

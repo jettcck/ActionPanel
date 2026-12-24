@@ -1,5 +1,6 @@
 #include "editorwindow.h"
 #include "palettewindow.h"
+#include "paneltools.h"
 #include "profilemanager.h"
 #include "workflowwindow.h"
 #include "actionrunner.h"
@@ -96,8 +97,52 @@ public:
 public slots:
     void open(const QUrl& url){urls.append(url);}
 };
+class LibraryUrlCapture final : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+    LibraryUrlCapture(){QDesktopServices::setUrlHandler("https",this,"open");}
+    ~LibraryUrlCapture() override{QDesktopServices::unsetUrlHandler("https");}
+public slots:
+    void open(const QUrl& url){urls.append(url);}
+};
+
 class UiTests : public QObject {
     Q_OBJECT
+    static bool chooseTool(ap::PaletteWindow& panel, const QString& key)
+    {
+        auto* button=panel.findChild<QPushButton*>("panelTools");
+        if(!button)return false;
+        button->click();
+        auto* menu=panel.findChild<QMenu*>("panelToolsMenu");
+        if(!menu||!menu->isVisible())return false;
+        auto* command=menu->findChild<QAction*>(key);
+        if(!command){menu->close();return false;}
+        QTest::mouseClick(menu,Qt::LeftButton,Qt::NoModifier,menu->actionGeometry(command).center());
+        QCoreApplication::processEvents();
+        return !menu->isVisible();
+    }
+
+    static QMimeData* toolData(QListWidget* list,const QString& key)
+    {
+        if(!list)return nullptr;
+        for(int i=0;i<list->count();++i)
+            if(list->item(i)->data(Qt::UserRole).toString()==key)
+                return list->model()->mimeData({list->model()->index(i,0)});
+        return nullptr;
+    }
+
+    static bool placeTool(QWidget* target,const QMimeData* mime,Qt::KeyboardModifiers keys=Qt::NoModifier)
+    {
+        if(!target||!mime)return false;
+        QDragEnterEvent enter(QPoint(10,10),Qt::CopyAction,mime,Qt::LeftButton,keys);
+        QCoreApplication::sendEvent(target,&enter);
+        if(!enter.isAccepted()) return false;
+        QDropEvent drop(QPointF(10,10),Qt::CopyAction,mime,Qt::LeftButton,keys);
+        QCoreApplication::sendEvent(target,&drop);
+        return drop.isAccepted()&&drop.dropAction()==Qt::CopyAction;
+    }
+
     static QWidget* slotWidget(QWidget& window,const QString& page,int slot,const QString& name={})
     {
         QCoreApplication::processEvents();
@@ -2129,6 +2174,215 @@ private slots:
         editor.findChild<QPushButton*>("applyHotkey")->click();
         QCOMPARE(requests.size(), 1); QCOMPARE(requests[0][0].toString(), QString("Alt+K"));
     }
+    void paletteToolMenuAndFocus()
+    {
+        LibraryUrlCapture library;
+        auto doc=ap::starterDocument();
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        QSignalSpy manager(&panel,&ap::PaletteWindow::manageRequested);
+        auto* button=panel.findChild<QPushButton*>("panelTools");QVERIFY(button);
+        QCOMPARE(button->accessibleName(),QStringLiteral("工具窗口菜单"));
+        auto* menu=panel.findChild<QMenu*>("panelToolsMenu");QVERIFY(menu);
+        QStringList labels;
+        for(auto* item:menu->actions())labels.append(item->text());
+        QCOMPARE(labels,QStringList({QStringLiteral("工具箱"),QStringLiteral("已安装的软件"),QStringLiteral("动作库")}));
+        panel.showSearch("none",true);
+        QVERIFY(chooseTool(panel,"showToolbox"));
+        auto* tools=panel.findChild<ap::PanelToolsWindow*>("panelToolbox");QVERIFY(tools);
+        QTRY_VERIFY(tools->isVisible());QVERIFY(panel.isVisible());QVERIFY(!panel.pinned());
+        QVERIFY(panel.findChild<QLineEdit*>("actionSearch")->isHidden());
+        auto* search=tools->findChild<QLineEdit*>("toolSearch");QVERIFY(search);
+        auto* list=tools->findChild<QListWidget*>("toolItems");QVERIFY(list);
+        QCOMPARE(list->count(),11+doc.actions.size());
+        search->setText("___no_hit___");
+        for(int i=0;i<list->count();++i)QVERIFY(list->item(i)->isHidden());
+        search->setText(doc.actions.first().title);QVERIFY(!list->item(11)->isHidden());
+        search->clear();
+        QVERIFY(chooseTool(panel,"showToolbox"));
+        QCOMPARE(panel.findChildren<ap::PanelToolsWindow*>("panelToolbox").size(),1);
+        QVERIFY(tools->isVisible()&&panel.isVisible());
+        if(QGuiApplication::platformName()=="windows") {
+            const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/v1.18.0-toolbox-windows.png");
+            QVERIFY(tools->grab().save(path));
+        }
+        panel.hide();QVERIFY(!tools->isVisible());
+        panel.present();QVERIFY(chooseTool(panel,"openActionLibrary"));
+        QCOMPARE(library.urls,QList<QUrl>({QUrl("https://getquicker.net/Share")}));
+        QVERIFY(manager.isEmpty());
+        panel.findChild<QPushButton*>("footerManage")->click();QCOMPARE(manager.size(),1);
+    }
+
+    void paletteToolboxDropsAndCopies()
+    {
+        auto doc=ap::starterDocument();
+        auto& original=doc.actions[0];original.hotkey="Ctrl+Alt+F11";
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        const auto context=ap::findProfile(doc,"generic")->pageIds.first();
+        const auto previous=ap::findPage(doc,global)->actionIds[1];
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        QSignalSpy run(&panel,&ap::PaletteWindow::runRequested);
+        QSignalSpy external(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        QSignalSpy editor(&panel,&ap::PaletteWindow::editActionRequested);
+        int changes=0;auto current=doc;
+        connect(&panel,&ap::PaletteWindow::documentEdited,&panel,[&](const auto& value){current=value;++changes;});
+        QVERIFY(chooseTool(panel,"showToolbox"));
+        auto* list=panel.findChild<QListWidget*>("toolItems");QVERIFY(list);
+        QScopedPointer<QMimeData> data(toolData(list,original.id));QVERIFY(data);
+        QVERIFY(!data->hasText()&&!data->hasUrls());
+        QVERIFY(placeTool(slotWidget(panel,context,15),data.data()));
+        QCOMPARE(changes,1);QCOMPARE(current.actions.size(),doc.actions.size());
+        QCOMPARE(ap::findPage(current,context)->actionIds[15],original.id);
+        QVERIFY(!placeTool(slotWidget(panel,global,1),data.data(),Qt::ControlModifier));
+        data.reset(toolData(list,original.id));
+        QVERIFY(placeTool(slotWidget(panel,global,1),data.data(),Qt::ControlModifier));
+        QCOMPARE(changes,2);QCOMPARE(current.actions.size(),doc.actions.size()+1);
+        const auto clone=ap::findPage(current,global)->actionIds[1];
+        QVERIFY(clone!=original.id);QVERIFY(ap::findAction(current,previous));
+        QVERIFY(ap::findAction(current,clone)->hotkey.isEmpty());
+        QVERIFY(ap::findAction(current,clone)->steps==original.steps);
+        QVERIFY(editor.isEmpty());QVERIFY(external.isEmpty());QVERIFY(run.isEmpty());
+        data.reset(toolData(list,ap::stepTypeKey(ap::StepType::RunScript)));
+        QVERIFY(placeTool(slotWidget(panel,global,10),data.data()));
+        QCOMPARE(changes,3);QCOMPARE(editor.size(),1);
+        const auto* script=ap::findAction(current,editor.last()[0].toString());QVERIFY(script);
+        QCOMPARE(script->steps.size(),1);QCOMPARE(script->steps.first().arguments,QString("powershell"));
+        data.reset(toolData(list,"composite"));
+        QVERIFY(placeTool(slotWidget(panel,global,11),data.data()));
+        QCOMPARE(changes,4);QCOMPARE(editor.size(),2);
+        QVERIFY(current.actions.last().steps.isEmpty());
+        QCOMPARE(editor.last()[0].toString(),current.actions.last().id);
+        QVERIFY(run.isEmpty()&&external.isEmpty());
+        ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(current),restored,error),qPrintable(error));
+        QVERIFY(current==restored);
+    }
+
+    void paletteToolboxRejectsInvalidSources()
+    {
+        auto doc=ap::starterDocument();const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        QSignalSpy changed(&panel,&ap::PaletteWindow::documentEdited);
+        QSignalSpy external(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        QVERIFY(chooseTool(panel,"showToolbox"));
+        auto* list=panel.findChild<QListWidget*>("toolItems");QVERIFY(list);
+        const auto target=[&]{return slotWidget(panel,global,0);};
+        QMimeData fake;fake.setData("application/x-actionpanel-tool-entry","foreign");fake.setText("ordinary");
+        QVERIFY(!placeTool(target(),&fake));QVERIFY(external.isEmpty());
+        QScopedPointer<QMimeData> data(toolData(list,"composite"));QVERIFY(data);
+        panel.setBusy(true);QVERIFY(!list->isEnabled());QVERIFY(!placeTool(target(),data.data()));
+        panel.setBusy(false);QVERIFY(!placeTool(target(),data.data()));
+        data.reset(toolData(list,doc.actions.first().id));
+        QVERIFY(!placeTool(target(),data.data()));
+        doc.actions.first().title="updated";panel.setDocument(doc);
+        QVERIFY(!placeTool(target(),data.data(),Qt::ControlModifier));
+        while(doc.actions.size()<1000)doc.actions.append(ap::Action{ap::newId(),"test"});
+        panel.setDocument(doc);data.reset(toolData(list,"composite"));QVERIFY(data);
+        QVERIFY(!placeTool(target(),data.data()));
+        QVERIFY(changed.isEmpty());QVERIFY(external.isEmpty());
+        QMimeData text;text.setText("ordinary");QVERIFY(placeTool(target(),&text));
+        QCOMPARE(external.size(),1);QCOMPARE(external.first()[1].toString(),QString("ordinary"));
+    }
+
+    void paletteToolDropRechecksBeforeCommit()
+    {
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        QSignalSpy changed(&panel,&ap::PaletteWindow::documentEdited);
+        QSignalSpy run(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        QVERIFY(chooseTool(panel,"showToolbox"));
+        auto* tools=panel.findChild<ap::PanelToolsWindow*>("panelToolbox");QVERIFY(tools);
+        auto* search=tools->findChild<QLineEdit*>("toolSearch");QVERIFY(search);
+        auto* list=tools->findChild<QListWidget*>("toolItems");QVERIFY(list);
+        for (int scenario=0;scenario<3;++scenario) {
+            QScopedPointer<QMimeData> data(toolData(list,"composite"));QVERIFY(data);
+            auto* tile=slotWidget(panel,global,11);QVERIFY(tile);
+            QDragEnterEvent enter(QPoint(10,10),Qt::CopyAction,data.data(),Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(tile,&enter);QVERIFY(enter.isAccepted());
+            if(scenario==0)search->setText("___no_hit___");
+            if(scenario==1)panel.setBusy(true);
+            if(scenario==2)tools->hide();
+            QDropEvent end(QPointF(10,10),Qt::CopyAction,data.data(),Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(tile,&end);QVERIFY(!end.isAccepted());
+            search->clear();panel.setBusy(false);
+        }
+        QVERIFY(changed.isEmpty());QVERIFY(run.isEmpty());
+    }
+
+    void panelApplicationDiscovery()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());QVERIFY(QDir(temp.path()).mkpath("nested/deep/apps"));
+        for(const auto& name:QStringList{"sample.exe","nested/deep/apps/sample.EXE","ignore.txt","link.url","client.appref-ms"}){
+            QFile file(temp.filePath(name));QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        }
+        const auto found=ap::PanelToolsWindow::applicationsIn({temp.path(),temp.filePath("nested"),temp.path(),QString()});
+        QCOMPARE(found.size(),4);
+        int programs=0;
+        for(const auto& row:found) {
+            QVERIFY(QFileInfo(row.key).isAbsolute());QVERIFY(!row.key.endsWith(".txt"));
+            if(row.type==ap::StepType::OpenProgram)++programs;
+        }
+        QCOMPARE(programs,2);
+        QVERIFY(ap::PanelToolsWindow::applicationsIn({temp.filePath("missing")}).isEmpty());
+    }
+
+    void panelApplicationShortcutPersistsAndRuns()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        QFile file(temp.filePath("sample.txt"));QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        const auto path=temp.filePath(QStringLiteral("快捷 测试.lnk"));
+        QVERIFY(QFile::link(file.fileName(),path));
+        const auto config=temp.filePath("tools.json");ap::ActionStore store(config);QString error;
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        QVERIFY(store.save(doc,error));
+        DebugUrlCapture files;
+        ap::Controller controller(config);QVERIFY(controller.initialize(false,true));
+        auto& panel=controller.palette();panel.present();
+        panel.findChild<QPushButton*>("pinPanel")->click();
+        QVERIFY(chooseTool(panel,"showToolbox"));
+        QVERIFY(chooseTool(panel,"showApplications"));
+        QVERIFY(!panel.findChild<ap::PanelToolsWindow*>("panelToolbox")->isVisible());
+        auto* apps=panel.findChild<ap::PanelToolsWindow*>("panelApplications");QVERIFY(apps);
+        auto* refresh=apps->findChild<QPushButton*>("refreshApplications");QVERIFY(refresh);
+        QTRY_VERIFY_WITH_TIMEOUT(refresh->isEnabled(),15000);
+        auto* list=apps->findChild<QListWidget*>("toolItems");QVERIFY(list);
+        qInfo()<<"Windows application rows"<<list->count();
+        QVERIFY(!apps->includeApplication(file.fileName()));
+        QVERIFY(apps->includeApplication(path));
+        const auto count=list->count();QVERIFY(apps->includeApplication(path));QCOMPARE(list->count(),count);
+        auto* search=apps->findChild<QLineEdit*>("toolSearch");QVERIFY(search);
+        search->setText(QStringLiteral("快捷 测试"));QVERIFY(!list->item(0)->isHidden());
+        QScopedPointer<QMimeData> data(toolData(list,path));QVERIFY(data);
+        QSignalSpy external(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        QSignalSpy changed(&panel,&ap::PaletteWindow::documentEdited);
+        QVERIFY(placeTool(slotWidget(panel,global,0),data.data()));
+        QCOMPARE(changed.size(),1);QVERIFY(files.urls.isEmpty()&&external.isEmpty());
+        ap::Document saved;QTRY_VERIFY(store.load(saved,error)&&saved.actions.size()==doc.actions.size()+1);
+        const auto* added=ap::findAction(saved,ap::findPage(saved,global)->actionIds[0]);QVERIFY(added);
+        QCOMPARE(added->title,QStringLiteral("快捷 测试"));QCOMPARE(added->iconFile,path);
+        QVERIFY2(!ap::loadActionIcon(added->iconFile,&error).isNull(),qPrintable(error));
+        QCOMPARE(added->steps.size(),1);QCOMPARE(added->steps.first().type,ap::StepType::OpenFile);
+        QCOMPARE(added->steps.first().value,path);QVERIFY(ap::findAction(saved,doc.actions.first().id));
+        auto* tile=slotWidget(panel,global,0);QVERIFY(tile);QTest::mouseClick(tile,Qt::LeftButton);
+        QTRY_COMPARE(files.urls.size(),1);QCOMPARE(files.urls.first().toLocalFile(),path);
+        QTRY_VERIFY(list->isEnabled());
+        data.reset(toolData(list,path));QVERIFY(data);QVERIFY(QFile::remove(path));
+        QVERIFY(!placeTool(slotWidget(panel,global,11),data.data()));
+        QCOMPARE(changed.size(),1);QVERIFY(external.isEmpty());
+        const auto exe=QCoreApplication::applicationFilePath();
+        QVERIFY(apps->includeApplication(exe));
+        data.reset(toolData(list,exe));QVERIFY(data);
+        QVERIFY(placeTool(slotWidget(panel,global,11),data.data()));
+        QCOMPARE(changed.size(),2);QVERIFY(external.isEmpty());
+        QTRY_VERIFY(store.load(saved,error)&&saved.actions.size()==doc.actions.size()+2);
+        const auto* program=ap::findAction(saved,ap::findPage(saved,global)->actionIds[11]);QVERIFY(program);
+        QCOMPARE(program->steps.size(),1);
+        QCOMPARE(program->steps.first().type,ap::StepType::OpenProgram);
+        QCOMPARE(program->steps.first().value,exe);QCOMPARE(program->iconFile,exe);
+        refresh->click();QTRY_VERIFY_WITH_TIMEOUT(refresh->isEnabled(),15000);
+        QVERIFY(!toolData(list,path));QVERIFY(!toolData(list,exe));QVERIFY(panel.pinned());
+    }
+
     void paletteMiddleClickDismissal_data()
     {
         QTest::addColumn<QString>("surface");

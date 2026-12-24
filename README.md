@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.17.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.18.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,13 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.18.0 腰栏工具窗口
+
+- 点击面板中部的工具图标，选择 **工具箱**、**已安装的软件** 或 **动作库**。点击页名或底栏管理按钮仍可打开场景管理。
+- 从工具箱把基础动作或组合动作拖到槽位，随后在编辑器里配置。拖入已有动作可复用同一动作，按住 Ctrl 松开可创建独立副本并清除快捷键。
+- 软件列表读取当前用户与公共开始菜单，支持按名称、拼音首字母和路径筛选。可刷新列表，也可用“浏览…”添加本次窗口使用的程序或快捷方式。将启动项拖到面板后，点击新按钮即可启动。
+- 拖到已有按钮会替换该位置的引用，原动作仍在动作列表中。动作库通过默认浏览器打开 [Quicker 动作库](https://getquicker.net/Share)。
 
 ### v1.17.0 主面板工具栏与中键收起
 
@@ -86,7 +93,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.17.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.18.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。

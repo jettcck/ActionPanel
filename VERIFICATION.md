@@ -1280,3 +1280,15 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ActionPanel-1.17.0-win-x64.zip 公开下载大小为 14,831,244 字节，SHA-256 为 8a4ee18ea0fbd4f618926fca9eeed791294c613dc5ef66e4bb9bc7e39a949979，与本地逐字节一致。
 - SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 a3a6d8e07b58141f95449421e156ef952cc298eaa9d6bf90990cf3989e1d4886，与本地逐字节一致。
 - 记录见 artifacts/v1.17.0-remote-verification.json。
+
+## v1.18.0 local verification
+
+- 点击腰栏工具图标打开工具箱、已安装的软件或动作库网页。页名与底栏仍可进入场景管理。
+- 拖入基础动作或组合动作后打开编辑器。已有动作默认复用，按 Ctrl 松开可创建独立副本。替换槽位时保留原动作定义。
+- 软件列表读取当前用户和公共开始菜单，支持筛选、刷新和浏览本地启动项。拖入快捷方式时保留文件路径及图标，投放本身不会启动程序。
+
+- 完整 CTest 7/7 通过，耗时 73.41 秒。Windows 和离屏专项分别通过 24 项，含初始化及清理。日志见 artifacts/v1.18.0-package.log、artifacts/v1.18.0-recheck-windows.txt 和 artifacts/v1.18.0-recheck-offscreen.txt。
+- 通过 Qt 事件验证菜单、拖入空槽和已占槽、普通复用与 Ctrl 独立复制、拖动期间更改筛选或忙碌状态、关闭来源窗口和文件丢失。当前 Windows 列表加载 217 项。使用临时 .lnk 和测试 EXE 校验配置持久化，图标加载成功。网页及快捷方式用 QDesktopServices 测试处理器捕获地址，未启动第三方软件或实际浏览器。
+- 独立解压启动后进程响应正常，程序、文件及产品版本均为 1.18.0，配置创建成功，README 和 ALIGNMENT 逐字节一致。见 artifacts/v1.18.0-package-smoke.json。windeployqt 报告翻译目录无法访问，清除 Qt 环境变量后仍可独立启动。
+- ZIP SHA-256 为 ad61f816bc45344f45a13e9bd4900f9ce6c193f2ed0542869682ec08393f9548。EXE SHA-256 为 33914102fbe3e787f7bae5cb49d878650e9a578a54953a9711a0a03584aed555。
+- 工具箱模板和已占用槽的处理沿用本项目的实现选择。商店应用专用入口、原版同 DPI 外观和物理鼠标拖放尚未核对。
