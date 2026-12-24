@@ -1,0 +1,19 @@
+{
+  "url": "https://github.com/jettcck/ActionPanel/releases/tag/v1.16.0",
+  "tag": "v1.16.0",
+  "commit": "47c16f1db96fa40124e73f4322308a8c2b56f0fb",
+  "assets": [
+    {
+      "name": "ActionPanel-1.16.0-win-x64.zip",
+      "size": 14827397,
+      "sha256": "e08c109b0fa7712b7fb4f85ebf3057ba3f4702382b8fde506be84bfb7b277110",
+      "matchesLocal": true
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "size": 181,
+      "sha256": "4b85db6944af5f4271e0ccbf33fdbf57d8b9ab308044071b4625702dc11590b4",
+      "matchesLocal": true
+    }
+  ]
+}

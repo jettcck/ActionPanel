@@ -1255,3 +1255,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 临时页返回入口和长页折叠样式尚未与原版逐像素对照。手写笔及多 DPI 实机操作待测。
 - windeployqt 仍有翻译目录警告。
 - 首轮换序测试未能找到可见的返回按钮，改为在腰栏保留单一按钮后重测通过。Windows 平台专项 7 项通过，含初始化和清理。初次日志见 artifacts/v1.16.0-page-ui-before-fix.txt，Windows 日志见 artifacts/v1.16.0-page-windows.txt。
+
+## v1.16.0 remote release verification
+
+- 发布提交 47c16f1，GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.16.0。
+- ActionPanel-1.16.0-win-x64.zip 公开下载大小为 14,827,397 字节，SHA-256 为 e08c109b0fa7712b7fb4f85ebf3057ba3f4702382b8fde506be84bfb7b277110，与本地逐字节一致。
+- SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 4b85db6944af5f4271e0ccbf33fdbf57d8b9ab308044071b4625702dc11590b4，与本地逐字节一致。
+- 记录见 artifacts/v1.16.0-remote-verification.json。
