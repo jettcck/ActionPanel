@@ -58,3 +58,10 @@
 本地 Quicker 1.45.5.0 当前可捕获的是重复实例提示，点击确认和 Enter 后窗口枚举未变化。主面板、设置及编辑器尚未重新采集。已有主面板截图仅作为历史证据，不能作为最新全窗口验收。
 最近 Computer Use 恢复后截图仍为相同提示，工具明确报告目标完整性级别高于 helper。未重复要求用户登录或钉住，独立开发继续。
 Qt 部署存在中文 SDK 路径的翻译警告，已发布版本的独立启动通过。原版像素、多 DPI 和完整功能仍未完成对齐。
+
+## v1.11.0 continuation
+
+- v1.11.0 实现动作页部分动作移动到已有页面，保留动作 ID、快捷键和状态。核心覆盖在 `tests/core_tests.cpp`，原版移动对话框 UI 尚未采集和验收。
+- 完整构建与 CTest 7/7 通过，独立解压包版本与隔离配置启动通过。日志和哈希见 `VERIFICATION.md` 与 `artifacts/v1.11.0-package-smoke.json`。
+- 当前发布步骤为提交并推送 main、推送 v1.11.0 标签、创建 GitHub Release、上传 ZIP 与 SHA256SUMS，再下载两个附件核验哈希。
+- 发布后回到 `ALIGNMENT.md`、`PLAN.md` 和功能矩阵继续对齐完整 Quicker 界面与功能，目标保持 active。

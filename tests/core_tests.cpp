@@ -110,6 +110,39 @@ private slots:
         ap::Document restored;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
         QCOMPARE(ap::findPage(restored,sourceId)->hostName,QString());
     }
+    void pageActionMovePreservesIdentityAndMovesOnlySelectedSlots()
+    {
+        auto doc=ap::starterDocument();const auto sourceId=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::Page target{ap::newId(),QStringLiteral("目标")};doc.pages.append(target);
+        auto* source=ap::findPage(doc,sourceId);source->actionIds[1]=doc.actions[0].id;source->actionIds[4]=doc.actions[1].id;
+        doc.actions[0].hotkey="Ctrl+Shift+F11";const auto original=doc.actions[0];QString error;
+        QVERIFY2(ap::movePageActions(doc,sourceId,target.id,{4,1,1},error),qPrintable(error));
+        QCOMPARE(ap::findPage(doc,sourceId)->actionIds[1],QString());QCOMPARE(ap::findPage(doc,sourceId)->actionIds[4],QString());
+        QCOMPARE(ap::findPage(doc,target.id)->actionIds[1],original.id);QCOMPARE(ap::findPage(doc,target.id)->actionIds[4],doc.actions[1].id);
+        QCOMPARE(*ap::findAction(doc,original.id),original);
+        ap::Document restored;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));QCOMPARE(restored,doc);
+    }
+    void pageActionMoveRejectsInvalidInputsAtomically_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for(const auto* mode:{"missingSource","missingTarget","samePage","invalidSlot","hiddenGlobalSlot","occupiedTarget","missingAction"})QTest::newRow(mode)<<QString(mode);
+    }
+    void pageActionMoveRejectsInvalidInputsAtomically()
+    {
+        QFETCH(QString,mode);auto doc=ap::starterDocument();const auto sourceId=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::Page target{ap::newId(),QStringLiteral("目标")};doc.pages.append(target);QVector<int> selectedSlots{0};
+        if(mode=="missingSource"){}else ap::findPage(doc,sourceId)->actionIds[0]=doc.actions[0].id;
+        auto sourcePage=sourceId;auto destinationPage=target.id;
+        if(mode=="missingSource")sourcePage="missing";
+        if(mode=="missingTarget")destinationPage="missing";
+        if(mode=="samePage")destinationPage=sourcePage;
+        if(mode=="invalidSlot")selectedSlots=QVector<int>{-1};
+        if(mode=="hiddenGlobalSlot"){sourcePage=ap::findProfile(doc,"global")->pageIds.first();destinationPage=target.id;ap::findPage(doc,sourcePage)->actionIds[12]=doc.actions[0].id;selectedSlots=QVector<int>{12};}
+        if(mode=="occupiedTarget"){ap::findPage(doc,destinationPage)->actionIds[0]=doc.actions[1].id;}
+        if(mode=="missingAction")ap::findPage(doc,sourceId)->actionIds[0]="missing";
+        const auto before=ap::serialize(doc);QString error;
+        QVERIFY(!ap::movePageActions(doc,sourcePage,destinationPage,selectedSlots,error));QVERIFY(!error.isEmpty());QCOMPARE(ap::serialize(doc),before);
+    }
     void selectionAssistClassifiesContentAndActions()
     {
         QCOMPARE(ap::classifySelectionContent(QStringLiteral("https://example.com/a?q=1")), ap::SelectionContentKind::Url);

@@ -55,4 +55,36 @@ bool copyActionPage(Document& document, const QString& sourcePageId, const QStri
         return fail(QStringLiteral("复制后配置超过 8 MB。"));
     document=std::move(next);createdPageId=page.id;return true;
 }
+
+bool movePageActions(Document& document, const QString& sourcePageId, const QString& targetPageId,
+                     const QVector<int>& selectedSlots, QString& error)
+{
+    error.clear();
+    const auto fail=[&](const QString& message){error=message;return false;};
+    const auto* source=findPage(document,sourcePageId);
+    const auto* target=findPage(document,targetPageId);
+    if(!source||!target)return fail(QStringLiteral("来源动作页或目标动作页不存在。"));
+    if(sourcePageId==targetPageId)return fail(QStringLiteral("来源页和目标页不能相同。"));
+    const auto* global=findProfile(document,QStringLiteral("global"));
+    const int sourceVisible=global&&global->pageIds.contains(sourcePageId)?GlobalSlots:PageSlots;
+    const int targetVisible=global&&global->pageIds.contains(targetPageId)?GlobalSlots:PageSlots;
+    QSet<int> positions;
+    for(const int slot:selectedSlots){
+        if(slot<0||slot>=sourceVisible||slot>=targetVisible||slot>=source->actionIds.size()||slot>=target->actionIds.size())
+            return fail(QStringLiteral("选中位置不在来源页或目标页的可见槽位内。"));
+        positions.insert(slot);
+        const auto& id=source->actionIds[slot];
+        if(!id.isEmpty()&&!findAction(document,id))return fail(QStringLiteral("来源动作页引用的动作不存在。"));
+        if(!id.isEmpty()&&!target->actionIds[slot].isEmpty())
+            return fail(QStringLiteral("目标页对应槽位已有动作，请先清空该槽位。"));
+    }
+    auto next=document;
+    auto* from=findPage(next,sourcePageId);auto* to=findPage(next,targetPageId);
+    for(const int slot:positions){to->actionIds[slot]=from->actionIds[slot];from->actionIds[slot].clear();}
+    const auto json=serialize(next);Document checked;
+    if(!deserialize(json,checked,error))return false;
+    if(QJsonDocument(json).toJson(QJsonDocument::Indented).size()>8*1024*1024)
+        return fail(QStringLiteral("移动后配置超过 8 MB。"));
+    document=std::move(next);return true;
+}
 }

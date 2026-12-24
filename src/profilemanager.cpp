@@ -23,6 +23,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSysInfo>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace ap {
@@ -285,14 +286,16 @@ void ProfileManager::copyPage()
     if(!findProfile(document_,destinationId)||document_.pages.isEmpty())return;
     const auto snapshot=document_;
     QDialog dialog(this);dialog.setObjectName("copyPageDialog");
-    dialog.setWindowTitle(QStringLiteral("复制动作页"));dialog.resize(540,600);
+    dialog.setWindowTitle(QStringLiteral("复制或移动动作"));dialog.resize(560,620);
     auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;
+    auto* operation=new QComboBox;operation->setObjectName("pageActionOperation");operation->addItem(QStringLiteral("复制到新动作页"),0);operation->addItem(QStringLiteral("移动到已有动作页"),1);
     auto* source=new QComboBox;source->setObjectName("copyPageSource");
     for(const auto& page:snapshot.pages)source->addItem(page.title+" · "+page.id.left(8),page.id);
+    auto* target=new QComboBox;target->setObjectName("copyPageTarget");
     auto* title=new QLineEdit;title->setObjectName("copyPageTitle");
     auto* host=new QLineEdit;host->setObjectName("copyPageHost");host->setMaxLength(255);
     host->setPlaceholderText(QStringLiteral("留空表示适用于任何主机"));
-    form->addRow(QStringLiteral("来源动作页"),source);form->addRow(QStringLiteral("新动作页名称"),title);
+    form->addRow(QStringLiteral("操作"),operation);form->addRow(QStringLiteral("来源动作页"),source);form->addRow(QStringLiteral("目标动作页"),target);form->addRow(QStringLiteral("新动作页名称"),title);
     form->addRow(QStringLiteral("适用主机"),host);layout->addLayout(form);
     auto* explanation=new QLabel(QStringLiteral("勾选要复制的动作，保留原槽位。副本可独立编辑，快捷键不随动作复制。"));
     explanation->setWordWrap(true);layout->addWidget(explanation);
@@ -308,20 +311,36 @@ void ProfileManager::copyPage()
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("复制"));
     layout->addWidget(buttons);
+    const auto populateTargets=[&]{
+        const QSignalBlocker blocker(target);
+        const auto previous=target->currentData().toString();target->clear();
+        for(const auto& page:snapshot.pages)if(page.id!=source->currentData().toString())target->addItem(page.title+" · "+page.id.left(8),page.id);
+        const auto index=target->findData(previous);if(index>=0)target->setCurrentIndex(index);
+    };
+    const auto updateMode=[&]{const bool moving=operation->currentData().toInt()==1;target->setVisible(moving);title->setVisible(!moving);host->setVisible(!moving);
+        form->labelForField(target)->setVisible(moving);form->labelForField(title)->setVisible(!moving);form->labelForField(host)->setVisible(!moving);
+        buttons->button(QDialogButtonBox::Ok)->setText(moving?QStringLiteral("移动"):QStringLiteral("复制"));};
     const auto populate=[&]{
         list->clear();const auto* page=findPage(snapshot,source->currentData().toString());if(!page)return;
+        populateTargets();
         title->setText(page->title+QStringLiteral(" 副本"));host->setText(page->hostName);problem->hide();
-        const int count=destinationId=="global"?GlobalSlots:PageSlots;
+        const auto visibleSlots=[&](const QString& id){const auto* global=findProfile(snapshot,QStringLiteral("global"));return global&&global->pageIds.contains(id)?GlobalSlots:PageSlots;};
+        const bool moving=operation->currentData().toInt()==1;
+        const auto* targetPage=moving?findPage(snapshot,target->currentData().toString()):nullptr;
+        const int count=moving&&targetPage?qMin(visibleSlots(page->id),visibleSlots(targetPage->id)):(destinationId=="global"?GlobalSlots:PageSlots);
         for(int slot=0;slot<count;++slot){
             const auto* action=findAction(snapshot,page->actionIds.value(slot));
-            auto* item=new QListWidgetItem(QStringLiteral("%1 · %2").arg(slot+1).arg(action?action->title:QStringLiteral("空槽位")),list);
+            const bool occupied=moving&&targetPage&&!targetPage->actionIds.value(slot).isEmpty();
+            auto* item=new QListWidgetItem(QStringLiteral("%1 · %2%3").arg(slot+1).arg(action?action->title:QStringLiteral("空槽位"),occupied?QStringLiteral(" · 目标已占用"):QString()),list);
             item->setData(Qt::UserRole,slot);
-            if(action){item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(Qt::Checked);
+            if(action&&!occupied){item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(Qt::Checked);
                 item->setIcon(actionIcon(action->iconFile,action->icon));item->setToolTip(action->description);}
             else item->setFlags(Qt::NoItemFlags);
         }
     };
     connect(source,&QComboBox::currentIndexChanged,&dialog,populate);
+    connect(operation,&QComboBox::currentIndexChanged,&dialog,[&]{updateMode();populate();});
+    connect(target,&QComboBox::currentIndexChanged,&dialog,[&]{if(operation->currentData().toInt()==1)populate();});
     connect(all,&QPushButton::clicked,&dialog,[&]{for(int i=0;i<list->count();++i)if(list->item(i)->flags()&Qt::ItemIsUserCheckable)list->item(i)->setCheckState(Qt::Checked);});
     connect(none,&QPushButton::clicked,&dialog,[&]{for(int i=0;i<list->count();++i)if(list->item(i)->flags()&Qt::ItemIsUserCheckable)list->item(i)->setCheckState(Qt::Unchecked);});
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
@@ -336,13 +355,17 @@ void ProfileManager::copyPage()
         }
         QString error;QVector<int> selectedSlots;
         for(int i=0;i<list->count();++i)if(list->item(i)->checkState()==Qt::Checked)selectedSlots.append(list->item(i)->data(Qt::UserRole).toInt());
-        if(changed)error=QStringLiteral("来源页或动作已变化，请关闭后重新打开复制窗口。");
-        else if(copyActionPage(document_,sourceId,destinationId,title->text(),host->text(),selectedSlots,created,error)){
+        const bool moving=operation->currentData().toInt()==1;const auto targetId=target->currentData().toString();
+        const auto* shownTarget=findPage(snapshot,targetId);const auto* currentTarget=findPage(document_,targetId);
+        if(moving&&(!shownTarget||!currentTarget||*shownTarget!=*currentTarget))changed=true;
+        if(changed)error=QStringLiteral("来源页、目标页或动作已变化，请关闭后重新打开窗口。");
+        else if(moving?movePageActions(document_,sourceId,targetId,selectedSlots,error):copyActionPage(document_,sourceId,destinationId,title->text(),host->text(),selectedSlots,created,error)){
+            if(moving)created=targetId;
             dialog.accept();return;
         }
         problem->setText(error);problem->show();
     });
-    const auto index=source->findData(pageId());source->setCurrentIndex(index<0?0:index);populate();
+    const auto index=source->findData(pageId());source->setCurrentIndex(index<0?0:index);populate();updateMode();
     if(dialog.exec()!=QDialog::Accepted)return;
     refreshPages(created);commit();
 }

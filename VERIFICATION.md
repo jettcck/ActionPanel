@@ -1158,3 +1158,17 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 ZIP 大小 14,802,950 字节，下载 SHA-256 为 95624a98bc22def0f2ae63cf4c0e466d450e19345b4e82171dfe32e0067b6de9，与本地一致。
 - SHA256SUMS.txt 大小 181 字节，下载 SHA-256 为 26c1d442d4b9cc68b9fc68da71e10b1d047e7df4fdbd1e6f84b8878e48ec0bb8，与本地一致。两个附件均已下载核验，见 artifacts/v1.10.0-remote-verification.json。
 - 发行说明披露复制策略的原版未验证项及此前选区复制的偶发输入问题，完整目标 active。
+
+## v1.11.0 local verification
+
+- 修正 `src/main.cpp` 内置应用版本为 1.11.0，与 CMake 项目版本一致。
+- `scripts/build.ps1 -Package` 完整构建通过，CTest 7/7 通过，总测试时间 66.94 秒。
+- 独立解压 ZIP 后，`ActionPanel.exe --version` 输出 `ActionPanel 1.11.0`。使用唯一配置路径启动，进程保持运行且配置文件已创建。冒烟证据见 `artifacts/v1.11.0-package-smoke.json`。
+- ZIP SHA-256 为 `396da7ceb305671eada45ef94b557505dcc061d62b909486d2ef30935529b018`。
+- EXE SHA-256 为 `f228b3c74c57cafc1a9993615e289d19258ad340d74c08a7d888e410a88ce345`。
+- 首次默认配置启动因已有 ActionPanel 实例退出。复测改用隔离配置文件，确认是单实例冲突，隔离启动通过。
+- Qt SDK 中文路径导致 windeployqt 翻译目录警告，已打包程序版本查询及隔离启动均通过。
+
+## v1.11.0 remote release verification
+
+发布完成后将提交、标签、Release URL 和两个远端附件下载哈希记录于此。

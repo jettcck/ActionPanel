@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.10.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.11.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -19,9 +19,12 @@
 
 ## ✨ 项目简介
 
-### v1.10.0 变更
+### v1.11.0 变更
 
-- 场景与动作管理中的“复制页…”可选择来源页，逐项勾选全部或部分动作，并填写新页名称及适用主机。
+- “复制页…”窗口支持将选定动作移动到已有动作页，按原槽位迁移并保留动作身份；复制仍支持按槽位选择。
+
+### v1.10.0 复制动作页
+
 - 动作副本使用新 ID，编辑副本不修改来源动作，保留槽位和完整动作定义。快捷键不随动作复制，状态数据保持独立。
 - 同一来源动作在多个选中槽位出现时，副本页内继续引用同一个新动作。全局区仅列出 12 个可见位置。
 - 取消或验证失败不写入副本，链接已有页仍保持共享行为。原版复制窗口布局和重复引用的精确语义待核对，详见 [动作页复制对照](reference/action-page-copy.md)。
