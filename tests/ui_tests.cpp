@@ -48,6 +48,7 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QDragEnterEvent>
+#include <QRubberBand>
 #include <QDropEvent>
 #include <QJsonDocument>
 #include <QWheelEvent>
@@ -2566,6 +2567,110 @@ private slots:
             QVERIFY(finished.first().first().toBool());
             QVERIFY(slotWidget(palette,second.id,15));
         }
+    }
+    void profileManagerDragsPagesToSceneRows_data()
+    {
+        QTest::addColumn<QString>("operation");
+        for(const auto* name:{"move","selection-changed","already-linked","from-generic","to-generic",
+                              "same-scene","empty-space","protected","stale","foreign","wrong-action","cancel","reorder"})
+            QTest::newRow(name)<<QString::fromLatin1(name);
+    }
+    void profileManagerDragsPagesToSceneRows()
+    {
+        QFETCH(QString,operation);
+        auto doc=ap::starterDocument();
+        const auto generic=ap::findProfile(doc,"generic")->pageIds.first();
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::Page first{ap::newId(),"Identical title"},second{ap::newId(),first.title},existing{ap::newId(),"Existing"};
+        second.actionIds[0]=doc.actions.first().id;
+        doc.pages.append(first);doc.pages.append(second);doc.pages.append(existing);
+        doc.profiles.append({"drag-source","Source",{}, {first.id,second.id,generic},false});
+        doc.profiles.append({"drag-target-a","Destination",{}, {},false});
+        doc.profiles.append({"drag-target-b","Destination",{}, {existing.id,generic},false});
+        if(operation=="already-linked")
+            ap::findProfile(doc,"drag-target-b")->pageIds.insert(1,second.id);
+        const auto source=operation=="protected"?QString("global"):
+                          operation=="from-generic"?QString("generic"):QString("drag-source");
+        const auto target=operation=="same-scene"?source:
+                          operation=="to-generic"?QString("generic"):QString("drag-target-b");
+        const auto dragged=operation=="protected"?global:operation=="from-generic"?generic:second.id;
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile(source);manager.show();
+        auto* pages=manager.findChild<QListWidget*>("pagesList");
+        auto* profiles=manager.findChild<QListWidget*>("profilesList");
+        auto* highlight=manager.findChild<QRubberBand*>("sceneDropHighlight");
+        QVERIFY(pages&&profiles&&highlight);
+        const auto rowFor=[](const QListWidget* list,const QString& id){
+            for(int row=0;row<list->count();++row)
+                if(list->item(row)->data(Qt::UserRole)==id)return row;
+            return -1;
+        };
+        const int pageRow=rowFor(pages,dragged);
+        const int targetRow=rowFor(profiles,target);
+        QVERIFY(pageRow>=0&&targetRow>=0);
+        QSignalSpy changed(&manager,&ap::ProfileManager::documentEdited);
+        if(operation=="reorder"){
+            auto* model=pages->model();
+            QVERIFY(model->moveRow(QModelIndex(),pageRow,QModelIndex(),0));
+            QCOMPARE(ap::findProfile(manager.document(),source)->pageIds,QStringList({second.id,first.id,generic}));
+            QCOMPARE(changed.count(),1);
+            return;
+        }
+        QScopedPointer<QMimeData> mime(pages->model()->mimeData({pages->model()->index(pageRow,0)}));
+        QVERIFY(mime&&mime->hasFormat("application/x-actionpanel-page"));
+        if(operation=="selection-changed")manager.selectProfile("desktop");
+        if(operation=="stale")manager.setDocument(doc);
+        if(operation=="foreign"){
+            auto entry=QJsonDocument::fromJson(mime->data("application/x-actionpanel-page")).object();
+            entry["revision"]=ap::newId();
+            mime->setData("application/x-actionpanel-page",QJsonDocument(entry).toJson(QJsonDocument::Compact));
+        }
+        const auto actions=operation=="wrong-action"?Qt::CopyAction:Qt::MoveAction;
+        const auto targetPoint=profiles->visualItemRect(profiles->item(targetRow)).center();
+        const auto blank=QPoint(targetPoint.x(),profiles->viewport()->height()-4);
+        QVERIFY(!profiles->itemAt(blank));
+        const auto point=operation=="empty-space"?blank:targetPoint;
+        QDragEnterEvent enter(blank,actions,mime.data(),Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(profiles->viewport(),&enter);
+        const bool rejectedAtEntry=operation=="stale"||operation=="foreign"||operation=="wrong-action";
+        QCOMPARE(enter.isAccepted(),!rejectedAtEntry);
+        if(rejectedAtEntry){
+            QCOMPARE(changed.count(),0);
+            QVERIFY(manager.document()==doc);
+            return;
+        }
+        const bool allowed=operation!="same-scene"&&operation!="empty-space"&&operation!="protected";
+        QDragMoveEvent hover(point,actions,mime.data(),Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(profiles->viewport(),&hover);
+        QCOMPARE(hover.isAccepted(),allowed);
+        QCOMPARE(highlight->isVisible(),allowed);
+        QCOMPARE(changed.count(),0);
+        if(operation=="cancel"){
+            QDragLeaveEvent leave;QApplication::sendEvent(profiles->viewport(),&leave);
+            QVERIFY(!highlight->isVisible());
+            QVERIFY(manager.document()==doc);
+            return;
+        }
+        QDropEvent drop(QPointF(point),actions,mime.data(),Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(profiles->viewport(),&drop);
+        QCOMPARE(drop.isAccepted(),allowed);
+        QCOMPARE(changed.count(),allowed?1:0);
+        QVERIFY(!highlight->isVisible());
+        const auto& result=manager.document();
+        if(!allowed){
+            QVERIFY(result==doc);
+            return;
+        }
+        QCOMPARE(drop.dropAction(),Qt::MoveAction);
+        QCOMPARE(result.pages,doc.pages);
+        QCOMPARE(result.actions,doc.actions);
+        QVERIFY(!ap::findProfile(result,source)->pageIds.contains(dragged));
+        QVERIFY(ap::findProfile(result,"drag-target-a")->pageIds.isEmpty());
+        const auto expected=operation=="to-generic"?QStringList({generic,second.id}):
+                            operation=="from-generic"?QStringList({existing.id,generic}):QStringList({existing.id,second.id,generic});
+        QCOMPARE(ap::findProfile(result,target)->pageIds,expected);
+        ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(result),restored,error),qPrintable(error));
+        QVERIFY(restored==result);
     }
     void profileManagerPageMoveButtonPreservesAttachedPageOrder_data()
     {

@@ -6,6 +6,11 @@
 #include "uipicker.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QDrag>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QPointer>
+#include <QRubberBand>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QHBoxLayout>
@@ -28,9 +33,45 @@
 #include <QSysInfo>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
+#include <functional>
 
 namespace ap {
 namespace {
+constexpr auto PageDragMime="application/x-actionpanel-page";
+
+class DraggablePageList : public QListWidget {
+public:
+    using Payload = std::function<QByteArray(const QString&)>;
+    explicit DraggablePageList(Payload payload):payload_(std::move(payload)){}
+protected:
+    QMimeData* mimeData(const QList<QListWidgetItem*>& items) const override
+    {
+        if(items.size()!=1)return nullptr;
+        const auto payload=payload_(items.first()->data(Qt::UserRole).toString());
+        if(payload.isEmpty())return nullptr;
+        auto* mime=QListWidget::mimeData(items);
+        if(mime)mime->setData(PageDragMime,payload);
+        return mime;
+    }
+    void startDrag(Qt::DropActions actions) override
+    {
+        if(!actions.testFlag(Qt::MoveAction))return;
+        const auto indexes=selectedIndexes();
+        if(indexes.size()!=1)return;
+        auto* mime=model()->mimeData(indexes);
+        if(!mime)return;
+        QPointer<QDrag> drag=new QDrag(this);
+        drag->setMimeData(mime);
+        const auto row=visualRect(indexes.first()).intersected(viewport()->rect());
+        if(!row.isEmpty())drag->setPixmap(viewport()->grab(row));
+        // The destination commits cross-scene moves. Do not let the view remove the source row again.
+        drag->exec(Qt::MoveAction,Qt::MoveAction);
+        if(drag)drag->deleteLater();
+    }
+private:
+    Payload payload_;
+};
+
 bool builtin(const QString& id){return id=="global" || id=="generic" || id=="desktop" || id=="taskbar";}
 QPushButton* button(const QString& text,const char* name,QBoxLayout* layout){auto* b=new QPushButton(text);b->setObjectName(name);layout->addWidget(b);return b;}
 bool attachedGenericPage(const Document& document,const Profile& profile,const QString& pageId)
@@ -59,6 +100,12 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     auto* root=new QHBoxLayout(this);
     auto* left=new QVBoxLayout; left->addWidget(new QLabel(QStringLiteral("应用场景")));
     profiles_=new QListWidget;profiles_->setObjectName("profilesList");profiles_->setMinimumWidth(180);left->addWidget(profiles_);
+    profiles_->setAcceptDrops(true);
+    profiles_->viewport()->setAcceptDrops(true);
+    profiles_->viewport()->installEventFilter(this);
+    sceneDropHighlight_=new QRubberBand(QRubberBand::Rectangle,profiles_->viewport());
+    sceneDropHighlight_->setObjectName("sceneDropHighlight");
+    sceneDropHighlight_->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto* profileButtons=new QHBoxLayout;
     connect(button(QStringLiteral("＋"),"addProfile",profileButtons),&QPushButton::clicked,this,&ProfileManager::addProfile);
     connect(button(QStringLiteral("删除"),"deleteProfile",profileButtons),&QPushButton::clicked,this,&ProfileManager::deleteProfile);
@@ -99,7 +146,11 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
     removePage_=button(QStringLiteral("移除页"),"removePage",pageButtons);
     connect(removePage_,&QPushButton::clicked,this,&ProfileManager::deletePage);
     right->addLayout(pageButtons);
-    pages_=new QListWidget; pages_->setObjectName("pagesList");pages_->setMaximumHeight(150);
+    pages_=new DraggablePageList([this](const QString& id){
+        if(!findPage(document_,id))return QByteArray();
+        return QJsonDocument(QJsonObject{{"revision",pageDragRevision_},{"profile",profileId()},{"page",id}}).toJson(QJsonDocument::Compact);
+    });
+    pages_->setObjectName("pagesList");pages_->setMaximumHeight(150);
     pages_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(pages_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
         auto* item=pages_->itemAt(point);if(!item)return;
@@ -199,7 +250,9 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
         });
         menu.exec(pages_->viewport()->mapToGlobal(point));
     });
-    pages_->setDragDropMode(QAbstractItemView::InternalMove);pages_->setDefaultDropAction(Qt::MoveAction);right->addWidget(pages_);
+    pages_->setDragDropMode(QAbstractItemView::InternalMove);pages_->setDefaultDropAction(Qt::MoveAction);
+    pages_->viewport()->installEventFilter(this);
+    right->addWidget(pages_);
     auto* pageForm=new QFormLayout;pageTitle_=new QLineEdit;pageTitle_->setObjectName("pageTitle");pageForm->addRow(QStringLiteral("动作页标题"),pageTitle_);
     auto* hostRow=new QWidget;auto* hostLayout=new QHBoxLayout(hostRow);hostLayout->setContentsMargins(0,0,0,0);
     pageHost_=new QLineEdit;pageHost_->setObjectName("pageHost");pageHost_->setMaxLength(255);pageHost_->setPlaceholderText(QStringLiteral("留空表示适用于任何主机"));hostLayout->addWidget(pageHost_,1);
@@ -246,7 +299,12 @@ ProfileManager::ProfileManager(QWidget* parent):QDialog(parent)
 }
 QString ProfileManager::profileId() const{return profiles_->currentItem()?profiles_->currentItem()->data(Qt::UserRole).toString():QString();}
 QString ProfileManager::pageId() const{return pages_->currentItem()?pages_->currentItem()->data(Qt::UserRole).toString():QString();}
-void ProfileManager::setDocument(const Document& doc){const auto id=profileId();const auto page=pageId();document_=doc;refreshProfiles(id);refreshPages(page);}
+void ProfileManager::setDocument(const Document& doc)
+{
+    const auto id=profileId();const auto page=pageId();
+    pageDragRevision_=newId();
+    document_=doc;refreshProfiles(id);refreshPages(page);
+}
 void ProfileManager::selectProfile(const QString& id){for(int i=0;i<profiles_->count();++i)if(profiles_->item(i)->data(Qt::UserRole)==id){profiles_->setCurrentRow(i);return;}}
 bool ProfileManager::addProcessName(const QString& processName)
 {
@@ -349,6 +407,45 @@ void ProfileManager::slotMenu(const QString& pageId,int slot,const QPoint& posit
 }
 bool ProfileManager::eventFilter(QObject* watched,QEvent* event)
 {
+    const auto type=event->type();
+    if(type==QEvent::DragLeave&&watched==profiles_->viewport())sceneDropHighlight_->hide();
+    if(type==QEvent::DragEnter||type==QEvent::DragMove||type==QEvent::Drop){
+        const bool sceneList=watched==profiles_->viewport();
+        const bool pageList=pages_&&watched==pages_->viewport();
+        if(!sceneList&&!pageList)return QDialog::eventFilter(watched,event);
+        auto* drop=static_cast<QDropEvent*>(event);
+        const auto* mime=drop->mimeData();
+        if(sceneList)sceneDropHighlight_->hide();
+        if(!mime||!mime->hasFormat(PageDragMime)){
+            drop->ignore();
+            return true;
+        }
+        const auto bytes=mime->data(PageDragMime);
+        const auto entry=bytes.size()<=16384?QJsonDocument::fromJson(bytes).object():QJsonObject();
+        const auto source=entry.value("profile").toString();
+        const auto page=entry.value("page").toString();
+        const auto* from=findProfile(document_,source);
+        const bool valid=entry.value("revision").toString()==pageDragRevision_&&from&&from->pageIds.contains(page)
+                         &&findPage(document_,page)&&drop->possibleActions().testFlag(Qt::MoveAction);
+        if(pageList&&valid&&source==profileId())return QDialog::eventFilter(watched,event);
+        drop->ignore();
+        if(!sceneList||!valid)return true;
+
+        const auto* item=profiles_->itemAt(drop->position().toPoint());
+        const auto target=item?item->data(Qt::UserRole).toString():QString();
+        // A drag can enter over blank space and continue onto a valid row.
+        if(type==QEvent::DragEnter){
+            drop->setDropAction(Qt::MoveAction);drop->accept();return true;
+        }
+        if(!canMovePageToProfile(source,page,target))return true;
+        if(type==QEvent::Drop){
+            if(!movePageToProfile(source,page,target))return true;
+        }else{
+            sceneDropHighlight_->setGeometry(profiles_->visualItemRect(item).intersected(profiles_->viewport()->rect()));
+            sceneDropHighlight_->show();
+        }
+        drop->setDropAction(Qt::MoveAction);drop->accept();return true;
+    }
     if(event->type()==QEvent::KeyPress&&watched->property("slot").isValid()){
         auto* key=static_cast<QKeyEvent*>(event);const int operation=key->matches(QKeySequence::Copy)?0:key->matches(QKeySequence::Cut)?1:key->matches(QKeySequence::Paste)?2:-1;
         if(operation>=0){clipboardAction(watched->property("pageId").toString(),watched->property("slot").toInt(),operation);return true;}
@@ -480,12 +577,15 @@ void ProfileManager::movePage(int delta)
     if((attached&&next<ownedCount)||(!attached&&next>=ownedCount))return;
     const auto id=pageId();profile->pageIds.move(row,next);refreshPages(id);commit();
 }
-bool ProfileManager::movePageToProfile(const QString& sourceProfileId,const QString& id,const QString& targetProfileId)
+bool ProfileManager::canMovePageToProfile(const QString& sourceProfileId,const QString& id,const QString& targetProfileId) const
 {
     const auto* source=findProfile(document_,sourceProfileId);
-    const auto* target=findProfile(document_,targetProfileId);
-    if(id.isEmpty()||sourceProfileId==targetProfileId||!source||!target||!source->pageIds.contains(id)
-        ||!findPage(document_,id)||protectsGlobalFallback(document_,*source,id))return false;
+    return !id.isEmpty()&&sourceProfileId!=targetProfileId&&source&&findProfile(document_,targetProfileId)
+        &&source->pageIds.contains(id)&&findPage(document_,id)&&!protectsGlobalFallback(document_,*source,id);
+}
+bool ProfileManager::movePageToProfile(const QString& sourceProfileId,const QString& id,const QString& targetProfileId)
+{
+    if(!canMovePageToProfile(sourceProfileId,id,targetProfileId))return false;
     auto next=document_;
     auto* from=findProfile(next,sourceProfileId);auto* to=findProfile(next,targetProfileId);
     from->pageIds.removeAll(id);
@@ -503,5 +603,9 @@ bool ProfileManager::movePageToProfile(const QString& sourceProfileId,const QStr
     }
     document_=std::move(next);refreshPages();commit();return true;
 }
-void ProfileManager::commit(){emit documentEdited(document_);}
+void ProfileManager::commit()
+{
+    pageDragRevision_=newId();
+    emit documentEdited(document_);
+}
 } // namespace ap

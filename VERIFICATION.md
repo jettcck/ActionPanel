@@ -1208,3 +1208,16 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 远端 `ActionPanel-1.13.0-win-x64.zip` 下载大小为 14,812,284 字节，SHA-256 为 `850fd1f3ecc323b97fc2fa6e4ff3e0ff1e5a88db7c96d63d897509c5d301f2fe`，与本地一致。
 - 远端 `SHA256SUMS.txt` 下载大小为 181 字节，SHA-256 为 `bfca55fd49411fd82b8fd733d4036eee0d9447f6d9a0e151daa1f8848f8583b1`，与本地一致。
 - 两个附件的下载核验记录见 `artifacts/v1.13.0-remote-verification.json`。
+
+## v1.14.0 local verification
+
+- 动作页拖放按场景和页面 ID 定位，跨场景与按钮、菜单使用相同迁移校验。列表内重排继续生效。回归覆盖 13 种场景，包括同名场景、已有链接、通用场景进出、空白、同一场景、兜底保护、拖放期间选择变化、陈旧配置、外来格式、错误操作和取消。
+- 完整 CTest 7/7，总计 66.45 秒，UI 36.26 秒。拖放、信息菜单及场景迁移专项 30 passed / 0 failed。
+- 独立 ZIP 使用 Windows PATH 启动通过。程序、文件和产品版本均为 1.14.0。包内 README 和 ALIGNMENT 与工作区逐字节一致。
+- Qt SDK 中文路径仍造成翻译目录警告，独立启动验证已通过。
+- ZIP SHA-256 为 3fd5ab6eb02b3baf64a1416d7768006f06fb178b87fc8a4a4622fff01c720e82。EXE SHA-256 为 74db35749824b685eb041fdf796d5039ff5d2405f10242150899c0dbd78a1674。
+- 日志见 artifacts/v1.14.0-package.log、artifacts/v1.14.0-page-ui.txt 和 artifacts/v1.14.0-package-smoke.json。
+
+## v1.14.0 remote release verification
+
+v1.14.0 远端 Release 核验待记录。

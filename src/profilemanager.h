@@ -6,6 +6,7 @@ class QGridLayout;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QRubberBand;
 namespace ap {
 class ProfileManager : public QDialog {
     Q_OBJECT
@@ -38,11 +39,13 @@ private:
     void copyPage();
     void deletePage();
     void movePage(int delta);
+    bool canMovePageToProfile(const QString& sourceProfileId,const QString& pageId,const QString& targetProfileId) const;
     bool movePageToProfile(const QString& sourceProfileId,const QString& pageId,const QString& targetProfileId);
     void commit();
     Document document_;
     QListWidget* profiles_;
-    QListWidget* pages_;
+    QListWidget* pages_=nullptr;
+    QRubberBand* sceneDropHighlight_;
     QLineEdit* profileTitle_;
     QLineEdit* processes_;
     QPushButton* pickProcess_;
@@ -57,5 +60,6 @@ private:
     QGridLayout* cells_;
     bool loading_ = false;
     QString clipboardScope_ = newId();
+    QString pageDragRevision_ = newId();
 };
 } // namespace ap
