@@ -1292,3 +1292,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 独立解压启动后进程响应正常，程序、文件及产品版本均为 1.18.0，配置创建成功，README 和 ALIGNMENT 逐字节一致。见 artifacts/v1.18.0-package-smoke.json。windeployqt 报告翻译目录无法访问，清除 Qt 环境变量后仍可独立启动。
 - ZIP SHA-256 为 ad61f816bc45344f45a13e9bd4900f9ce6c193f2ed0542869682ec08393f9548。EXE SHA-256 为 33914102fbe3e787f7bae5cb49d878650e9a578a54953a9711a0a03584aed555。
 - 工具箱模板和已占用槽的处理沿用本项目的实现选择。商店应用专用入口、原版同 DPI 外观和物理鼠标拖放尚未核对。
+
+## v1.18.0 remote release verification
+
+- 发布提交 a98bb42，GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.18.0。
+- ActionPanel-1.18.0-win-x64.zip 公开下载大小为 14,862,903 字节，SHA-256 为 ad61f816bc45344f45a13e9bd4900f9ce6c193f2ed0542869682ec08393f9548，与本地逐字节一致。
+- SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 e58c5f106ac314c244187a9b0b04c87ba9f8e2678a3e56ff48ef39677df512a5，与本地逐字节一致。
+- 记录见 artifacts/v1.18.0-remote-verification.json。
