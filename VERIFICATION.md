@@ -1189,4 +1189,7 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 ## v1.12.0 remote release verification
 
-发布完成后补记 Release URL 与远端附件哈希。
+- 发布提交 `c0f939d`，标签 `v1.12.0`。GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.12.0。
+- 远端 `ActionPanel-1.12.0-win-x64.zip` 大小 14,808,178 字节，下载 SHA-256 为 `6661fbf08b479a3e42e9e1fb0cdc014f543f6631c8b1dc56daaf169b141b6889`，与本地一致。
+- 远端 `SHA256SUMS.txt` 大小 181 字节，下载 SHA-256 为 `665536248200b21c4f283f5e2259f9ccf85ac778145a22dd1d1d169128b6320f`，与本地一致。
+- 两个附件的下载核验记录见 `artifacts/v1.12.0-remote-verification.json`。原版动作页菜单项目、层级和像素仍待实测。
