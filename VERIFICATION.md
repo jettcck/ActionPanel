@@ -1345,4 +1345,7 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 ## v1.21.0 remote release verification
 
-- 待标签 `v1.21.0` 推送并创建 GitHub Release 后，下载公开 ZIP 与 `SHA256SUMS.txt`，逐字节核验并补录发布提交和下载摘要。
+- 发布提交 `1735ccc`，GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.21.0。
+- `ActionPanel-1.21.0-win-x64.zip` 公开下载大小为 14,881,435 字节，SHA-256 为 `31249021369b7e409a756629aa9d4a1422032e463c5f35bfa81243cb5b056938`，与本地逐字节一致。
+- `SHA256SUMS.txt` 公开下载大小为 181 字节，SHA-256 为 `0851749ea39621ba56481b3a0efd4f39113f50ab303b2da5c86a1d4f1a8ac31b`，与本地逐字节一致。
+- 记录见 `artifacts/v1.21.0-remote-verification.json`。

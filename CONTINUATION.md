@@ -125,4 +125,4 @@ Qt 部署存在中文 SDK 路径的翻译警告，已发布版本的独立启动
 
 - 已运行程序激活代码和编辑器选项已经完成。全量 CTest 7/7、Windows/离屏 UI 各 218 项通过（各 3 项按条件跳过）、实机窗口恢复/快捷键/取消 3 项以及独立 ZIP 冒烟均通过。详细日志和哈希见 `VERIFICATION.md` 的 v1.21.0 部分。
 - 本地 `.lnk` 识别使用 Windows Shell COM 解析目标。多实例选择、商店应用路径映射、无窗口时原版回退策略和同 DPI 界面仍待核对。
-- 当前待完成 Git 提交、推送 `main` 与 `v1.21.0` 标签、创建 Release 并上传 ZIP 和 SHA256SUMS，再下载两个公开附件核对 SHA-256。完成后继续按 `ALIGNMENT.md`、`PLAN.md` 和 `reference/feature-matrix.md` 推进完整 1:1 对齐，目标保持 active。
+- 已提交 `1735ccc`、推送 `main` 和 `v1.21.0` 标签，GitHub Release 已发布。ZIP 与 SHA256SUMS 公开下载后逐字节核对一致，见 `VERIFICATION.md` 与 `artifacts/v1.21.0-remote-verification.json`。下一轮继续按 `ALIGNMENT.md`、`PLAN.md` 和 `reference/feature-matrix.md` 推进完整 1:1 对齐，目标保持 active。
