@@ -1,4 +1,5 @@
 #include "editorwindow.h"
+#include "launchoptions.h"
 #include "iconeditor.h"
 #include "actionicon.h"
 #include "paneltools.h"
@@ -192,6 +193,15 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     directory_ = new QLineEdit; directory_->setObjectName("workingDirectory"); directory_->setPlaceholderText(QStringLiteral("可选工作目录"));
     directoryLayout->addWidget(new QLabel(QStringLiteral("工作目录"))); directoryLayout->addWidget(directory_, 1);
     parameters->addRow(directoryRow_);
+    launchOptions_ = new LaunchOptions;
+    parameters->addRow(launchOptions_);
+    connect(launchOptions_, &LaunchOptions::changed, this, [this] {
+        if (loading_) return;
+        auto* step = currentStep();
+        if (!step || (step->type != StepType::OpenProgram && step->type != StepType::OpenFile)) return;
+        launchOptions_->save(*step);
+        commit();
+    });
     fallbackRow_ = new QWidget;
     auto* fallbackLayout = new QHBoxLayout(fallbackRow_);
     fallbackLayout->setContentsMargins(0, 0, 0, 0);
@@ -378,6 +388,7 @@ void EditorWindow::selectStep()
     type_->setCurrentIndex(step ? type_->findData(static_cast<int>(step->type)) : -1);
     value_->setPlainText(step ? step->value : QString());
     arguments_->setText(step ? step->arguments : QString()); directory_->setText(step ? step->workingDirectory : QString());
+    if (step) launchOptions_->load(*step);
     fallbackPath_->setText(step ? step->parameters.value("fallbackPath") : QString());
     scriptLanguage_->setCurrentIndex(step ? scriptLanguage_->findData(step->arguments) : -1);
     pageTarget_->clear(); pageTarget_->addItem(QStringLiteral("选择动作页"), QString());
@@ -396,6 +407,8 @@ void EditorWindow::updateStepFields()
     value_->setVisible(type != StepType::LoadPage); valueLabel_->setVisible(type != StepType::LoadPage);
     argumentsRow_->setVisible(step && type == StepType::OpenProgram);
     fallbackRow_->setVisible(step && (type == StepType::OpenProgram || type == StepType::OpenFile || type == StepType::OpenFolder));
+    launchOptions_->setVisible(step && (type == StepType::OpenProgram || type == StepType::OpenFile));
+    launchOptions_->setEnabled(value_->isEnabledTo(editorSurface_));
     fallbackPath_->setEnabled(value_->isEnabledTo(editorSurface_));
     directory_->setPlaceholderText(type == StepType::OpenProgram
         ? QStringLiteral("留空或填写目录，0 为当前资源管理器目录，1 为程序所在目录") : QStringLiteral("可选工作目录"));

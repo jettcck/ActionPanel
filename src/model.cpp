@@ -3,6 +3,7 @@
 #include "circlemodel.h"
 #include "gesturemodel.h"
 #include "hotkey.h"
+#include "launchactivation.h"
 #include <QColor>
 #include "platform.h"
 #include "datamodules.h"
@@ -975,6 +976,15 @@ QString validateStep(const Step& step, bool allowDynamic)
     if(!step.enabled)return {};
     if(isDataModule(step.type))return validateDataModule(step);
     const auto dynamic=[](const QString& value){return value.startsWith("$$")||value.startsWith("$=")||(value.startsWith('{')&&value.endsWith('}'));};
+    if (step.type == StepType::OpenProgram || step.type == StepType::OpenFile) {
+        const auto activate = step.parameters.value("activateExisting", "false");
+        if (activate != "false" && activate != "true") return QStringLiteral("激活已有窗口选项需要 true 或 false。");
+        const auto shortcut = step.parameters.value("activationShortcut").trimmed();
+        HotkeySpec spec;
+        QString error;
+        if (activate == "true" && !shortcut.isEmpty() && !parseActivationShortcut(shortcut, spec, error))
+            return error;
+    }
     if(allowDynamic && dynamic(step.value) && (step.type==StepType::OpenProgram||step.type==StepType::OpenFolder||step.type==StepType::OpenFile||step.type==StepType::OpenUrl||step.type==StepType::Wait||step.type==StepType::SendKeys))return {};
     switch (step.type) {
     case StepType::Assign:

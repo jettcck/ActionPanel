@@ -12,6 +12,7 @@ class QPushButton;
 
 namespace ap {
 class IconEditor;
+class LaunchOptions;
 class EditorWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -69,6 +70,7 @@ private:
     QLineEdit* directory_;
     QLineEdit* fallbackPath_;
     QWidget* fallbackRow_;
+    LaunchOptions* launchOptions_;
     QLabel* parameterHint_;
     QLabel* count_;
     QLabel* valueLabel_;

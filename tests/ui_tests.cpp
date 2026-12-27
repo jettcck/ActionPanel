@@ -5,6 +5,7 @@
 #include "profilemanager.h"
 #include "workflowwindow.h"
 #include "actionrunner.h"
+#include "launchactivation.h"
 #include "theme.h"
 #include "settingswindow.h"
 #include "controller.h"
@@ -2130,6 +2131,161 @@ private slots:
         QVERIFY(controller.executeExternal({"showmessage",QStringLiteral("error"),QStringLiteral("Error"),0}).accepted);
         settings.close();
     }
+    void activationShortcutSyntax()
+    {
+        ap::HotkeySpec spec;QString error;
+        for(const auto& pair:QList<QPair<QString,QString>>{{"^%z","Ctrl+Alt+Z"},{"^%w","Ctrl+Alt+W"},
+                {"%+^x","Ctrl+Alt+Shift+X"},{"^{F12}","Ctrl+F12"},{"Ctrl+Alt+Z","Ctrl+Alt+Z"}}) {
+            QVERIFY2(ap::parseActivationShortcut(pair.first,spec,error),qPrintable(error));
+            QCOMPARE(spec.text,pair.second);
+        }
+        for(const auto& invalid:QStringList{"^","^^z","^%wz","^Ctrl+Z","Ctrl+Alt+","a","^%z,^%w"})
+            QVERIFY(!ap::parseActivationShortcut(invalid,spec,error));
+        ap::Step step{ap::StepType::OpenProgram,"{program}",{},{}};
+        step.parameters={{"activateExisting","true"},{"activationShortcut","^%"}};
+        QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters["activateExisting"]="false";QVERIFY(ap::validateStep(step).isEmpty());
+        step.parameters["activateExisting"]="incorrect";QVERIFY(!ap::validateStep(step).isEmpty());
+    }
+
+    void activationBasicEditor()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        action.steps={{ap::StepType::OpenProgram,"tool.exe","--keep","1"},
+                      {ap::StepType::OpenFile,"program.lnk",{},{}},
+                      {ap::StepType::OpenFolder,"folder",{},{}},
+                      {ap::StepType::CopyText,"text",{},{}}};
+        action.steps[0].parameters["fallbackPath"]="other.exe";
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        auto* active=editor.findChild<QCheckBox*>("activateExisting");
+        auto* key=editor.findChild<QLineEdit*>("activationShortcut");
+        auto* error=editor.findChild<QLabel*>("activationShortcutError");
+        auto* list=editor.findChild<QListWidget*>("stepsList");
+        QVERIFY(active && key && error && list);
+        QVERIFY(active->isVisible()&&!active->isChecked()&&!key->isEnabled()&&error->isHidden());
+        active->click();QVERIFY(key->isEnabled());key->setText("^%");QVERIFY(error->isVisible());
+        key->setText("^%z");QVERIFY(error->isHidden());
+        QCOMPARE(edits.size(),3);
+        const auto result=editor.document();auto expected=doc;
+        expected.actions.first().steps[0].parameters.insert("activateExisting","true");
+        expected.actions.first().steps[0].parameters.insert("activationShortcut","^%z");
+        QVERIFY(result==expected);
+        list->setCurrentRow(1);QVERIFY(active->isVisible()&&!active->isChecked()&&key->text().isEmpty());
+        active->click();key->setText("Ctrl+Alt+W");
+        list->setCurrentRow(2);QVERIFY(!active->isVisible()&&!key->isVisible());
+        list->setCurrentRow(3);QVERIFY(!active->isVisible());
+        list->setCurrentRow(0);QVERIFY(active->isChecked());QCOMPARE(key->text(),QString("^%z"));
+        QCOMPARE(edits.size(),5);
+        editor.setBusy(true);QVERIFY(!active->isEnabled()&&!key->isEnabled());editor.setBusy(false);
+        ap::Document restored;QString message;QVERIFY2(ap::deserialize(ap::serialize(editor.document()),restored,message),qPrintable(message));
+        QVERIFY(restored==editor.document());
+        key->clear();active->click();QVERIFY(!key->isEnabled());
+        QVERIFY(editor.document().actions.first().steps.first()==action.steps.first());
+    }
+
+    void activationStartupAndMatching()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const auto exe=QCoreApplication::applicationFilePath();
+        const auto other=temp.filePath(QFileInfo(exe).fileName());
+        QVERIFY(QFile::copy(exe,other));
+        const auto link=temp.filePath(QStringLiteral("测试 链接.lnk"));
+        QVERIFY(QFile::link(exe,link));
+        const auto report=temp.filePath("started.txt");
+        ap::Step step{ap::StepType::OpenProgram,exe,QStringLiteral("launchDirectoryProbe -o \"%1\",txt").arg(report),"1"};
+        step.parameters["activateExisting"]="true";
+        ap::Action action{ap::newId(),"activate",{},{},{step}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(!ap::runningProgram(exe).running);
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(report).size()>0 && !ap::runningProgram(exe).running,7000);
+        QProcess child;
+        const auto cleanup=qScopeGuard([&]{if(child.state()!=QProcess::NotRunning){child.kill();child.waitForFinished();}});
+        auto env=QProcessEnvironment::systemEnvironment();env.insert("ACTIONPANEL_ACTIVATION_HELPER","hidden");
+        child.setProcessEnvironment(env);
+        child.start(exe,{"activationWindowProbe","-o","-,txt"});
+        QVERIFY(child.waitForStarted());
+        QTRY_VERIFY(ap::runningProgram(exe).running);QVERIFY(!ap::runningProgram(other).running);
+        QVERIFY(ap::runningProgram(link).running);QVERIFY(!ap::runningProgram(report).running);
+        QCOMPARE(ap::runningProgram(exe).window,ap::platform::Window(0));
+        QVERIFY(QFile::remove(report));
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(!done.first().first().toBool());QVERIFY(done.first()[1].toString().contains(QStringLiteral("已在运行")));
+        QVERIFY(!QFileInfo::exists(report));
+        DebugUrlCapture capture;
+        action.steps[0]={ap::StepType::OpenFile,link,{},{}};
+        action.steps[0].parameters["activateExisting"]="true";
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(!done.first().first().toBool());QVERIFY(capture.urls.isEmpty());
+        action.steps[0].parameters.clear();
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(done.first().first().toBool());QCOMPARE(capture.urls.size(),1);
+    }
+
+    void activationWindowProbe()
+    {
+        const auto mode=qEnvironmentVariable("ACTIONPANEL_ACTIVATION_HELPER");
+        if(mode.isEmpty())QSKIP("Child process only");
+        QWidget window;window.setWindowTitle("ActionPanel Activation Test");
+        ap::Hotkey hotkey;
+        if(mode=="window"){
+            const auto report=qEnvironmentVariable("ACTIONPANEL_ACTIVATION_REPORT");
+            QVERIFY(!report.isEmpty());QString error;
+            QVERIFY2(hotkey.apply("Ctrl+Alt+Shift+F24",error),qPrintable(error));
+            connect(&hotkey,&ap::Hotkey::activated,&window,[report]{
+                QFile file(report);
+                if(file.open(QIODevice::WriteOnly|QIODevice::Append))file.write("activated\n");
+            });
+            window.showMinimized();
+        }
+        QTest::qWait(15000);
+    }
+
+    void activationLiveWindowAndHotkey()
+    {
+        if(QGuiApplication::platformName()!="windows"||qEnvironmentVariableIsEmpty("ACTIONPANEL_TEST_LIVE_ACTIVATION"))
+            QSKIP("Requires interactive Windows desktop");
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const auto exe=QCoreApplication::applicationFilePath();
+        const auto report=temp.filePath("hotkey.txt");
+        const auto duplicate=temp.filePath("duplicate.txt");
+        const auto link=temp.filePath("launch.lnk");QVERIFY(QFile::link(exe,link));
+        QProcess child;
+        const auto cleanup=qScopeGuard([&]{if(child.state()!=QProcess::NotRunning){child.kill();child.waitForFinished();}});
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.insert("ACTIONPANEL_ACTIVATION_HELPER","window");env.insert("ACTIONPANEL_ACTIVATION_REPORT",report);
+        child.setProcessEnvironment(env);
+        child.start(exe,{"activationWindowProbe","-o","-,txt"});
+        QVERIFY(child.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(ap::runningProgram(exe).window,4000);
+        const auto window=ap::runningProgram(exe).window;
+        const auto hwnd=reinterpret_cast<HWND>(window);
+        DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);QCOMPARE(static_cast<qint64>(pid),child.processId());
+        QTRY_VERIFY(IsIconic(hwnd));
+        QCOMPARE(ap::runningProgram(link).window,window);
+        ap::Step step{ap::StepType::OpenProgram,temp.filePath("missing.exe"),
+                      QStringLiteral("launchDirectoryProbe -o \"%1\",txt").arg(duplicate),"0"};
+        step.parameters={{"activateExisting","true"},{"fallbackPath",exe}};
+        ap::Action action{ap::newId(),"activate",{},{},{step}};
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+        QTRY_VERIFY(!IsIconic(hwnd));QTRY_VERIFY(ap::platform::isForeground(window));
+        DebugUrlCapture capture;
+        action.steps[0]={ap::StepType::OpenFile,link,{},{}};
+        action.steps[0].parameters={{"activateExisting","true"},{"activationShortcut","^%+{F24}"}};
+        done.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+        QTRY_COMPARE(QFileInfo(report).size(),qint64(10));
+        QVERIFY(capture.urls.isEmpty());QVERIFY(!QFileInfo::exists(duplicate));
+        done.clear();QVERIFY(runner.start(action,0));runner.cancel();
+        QTest::qWait(120);QCOMPARE(done.size(),1);QVERIFY(!done.first().first().toBool());
+        QCOMPARE(QFileInfo(report).size(),qint64(10));
+    }
+
     void launchDirectoryProbe()
     {
         qInfo().noquote() << "probe-directory" << QDir::currentPath().toUtf8().toHex();
@@ -2284,13 +2440,18 @@ private slots:
                 auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
                 auto* field=dialog->findChild<QLineEdit*>("workflowFallbackPath");
                 auto* dir=dialog->findChild<QLineEdit*>("workflowDirectory");
+                auto* activate=dialog->findChild<QCheckBox*>("activateExisting");
+                auto* shortcut=dialog->findChild<QLineEdit*>("activationShortcut");
                 auto* buttons=dialog->findChild<QDialogButtonBox*>();
                 const auto before=designer.document().actions.first().steps[row];
                 checked=buttons && dir && dir->isVisibleTo(dialog)==(row==0) &&
+                    (row<2 ? activate && shortcut && activate->isChecked()==(before.parameters.value("activateExisting")=="true") &&
+                        shortcut->text()==before.parameters.value("activationShortcut") : !activate && !shortcut) &&
                     (row==3 ? !field : field && field->isVisibleTo(dialog) && field->text()==before.parameters.value("fallbackPath"));
                 if(!checked){dialog->reject();return;}
                 if(field)field->setText(path);
                 if(row==0)dir->setText("0");
+                if(activate){activate->setChecked(!path.isEmpty());shortcut->setText(path.isEmpty()?QString():accept?"^%z":"^%w");}
                 buttons->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
                 if(dialog->isVisible())dialog->reject();
             });
@@ -2301,12 +2462,15 @@ private slots:
         const auto& first=saved.actions.first().steps.first();
         QCOMPARE(first.parameters.value("fallbackPath"),QString("{alt}"));QCOMPARE(first.parameters.value("custom"),QString("preserve"));
         QCOMPARE(first.workingDirectory,QString("0"));QCOMPARE(first.arguments,QString("--sample"));
+        QCOMPARE(first.parameters.value("activateExisting"),QString("true"));
+        QCOMPARE(first.parameters.value("activationShortcut"),QString("^%z"));
         QVERIFY(change(0,"discard",false));QVERIFY(designer.document()==saved);
         designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
         designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==saved);
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(saved),restored,error),qPrintable(error));
         QVERIFY(restored==saved);
         QVERIFY(change(0,{},true));QVERIFY(!designer.document().actions.first().steps[0].parameters.contains("fallbackPath"));
+        QCOMPARE(designer.document().actions.first().steps[0].parameters,action.steps[0].parameters);
         QVERIFY(change(1,"backup.txt",true));QVERIFY(change(2,"other",true));QVERIFY(change(3,{},false));
         QCOMPARE(designer.document().actions.first().steps[1].parameters.value("fallbackPath"),QString("backup.txt"));
         QCOMPARE(designer.document().actions.first().steps[2].parameters.value("fallbackPath"),QString("other"));

@@ -1,6 +1,7 @@
 #include "actionrunner.h"
 #include "datamodules.h"
 #include "explorerselection.h"
+#include "launchactivation.h"
 #include "variablestate.h"
 #include "actiondata.h"
 
@@ -235,12 +236,55 @@ void ActionRunner::executeNext()
         auto next=context_;const bool success=executeDataModule(step,next,error,services);if(!busy_||runId_!=run)return;
         if(!success||!commitOutputs(std::move(next),error,calls_.isEmpty())){fail(error);return;}advance();return;
     }
+    if ((step.type == StepType::OpenProgram || step.type == StepType::OpenFile) &&
+        step.parameters.value("activateExisting") == "true") {
+        const auto running = runningProgram(step.value);
+        if (running.running) {
+            const auto key = step.parameters.value("activationShortcut").trimmed();
+            if (!key.isEmpty()) {
+                HotkeySpec shortcut;
+                if (!parseActivationShortcut(key, shortcut, error)) { fail(error); return; }
+                pasteWait_.restart();
+                timer_.disconnect(this);
+                connect(&timer_, &QTimer::timeout, this, [this, shortcut, fail] {
+                    if (!busy_) return;
+                    if (!platform::modifiersReleased() && pasteWait_.elapsed() < 2000) {
+                        timer_.start(25);
+                        return;
+                    }
+                    QString message;
+                    if (!runningProgram(current_.value).running) {
+                        fail(QStringLiteral("程序已退出，未发送激活快捷键。"));
+                        return;
+                    }
+                    if (!sendActivationShortcut(shortcut, message)) { fail(message); return; }
+                    advance();
+                });
+                timer_.start(25);
+                return;
+            }
+            if (!running.window || !platform::restoreWindow(running.window)) {
+                fail(QStringLiteral("程序已在运行，但未能激活窗口。可填写该程序的全局激活快捷键。"));
+                return;
+            }
+            advance();
+            return;
+        }
+    }
     switch (step.type) {
     case StepType::OpenProgram: {
+        auto directory = step.workingDirectory;
+        if (directory == "0") {
+            directory = explorerWorkingDirectory(target_);
+            if (directory.isEmpty()) {
+                fail(QStringLiteral("无法获取目标资源管理器窗口的当前目录。请在文件夹窗口中执行此动作。"));
+                return;
+            }
+        }
         QProcess process;
         process.setProgram(step.value.trimmed());
         process.setArguments(platform::splitArguments(step.arguments));
-        if (!step.workingDirectory.isEmpty()) process.setWorkingDirectory(step.workingDirectory);
+        if (!directory.isEmpty()) process.setWorkingDirectory(directory);
         if (!process.startDetached()) { fail(process.errorString()); return; }
         break;
     }
@@ -522,13 +566,7 @@ bool ActionRunner::resolveStep(const Step& source,Step& result,QString& error)
     }
     if (!program) return true;
     if (!executable.isEmpty()) result.value = executable;
-    if (result.workingDirectory == "0") {
-        result.workingDirectory = explorerWorkingDirectory(target_);
-        if (result.workingDirectory.isEmpty()) {
-            error = QStringLiteral("无法获取目标资源管理器窗口的当前目录。请在文件夹窗口中执行此动作。");
-            return false;
-        }
-    } else if (result.workingDirectory == "1") {
+    if (result.workingDirectory == "1") {
         if (executable.isEmpty()) {
             error = QStringLiteral("找不到程序所在目录：%1").arg(result.value);
             return false;

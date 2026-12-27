@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.20.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.21.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.21.0 激活已运行程序
+
+- 编辑“启动程序”或“打开文件”动作，可开启“如果程序已在运行，则尝试激活已打开的窗口”。按可执行文件完整路径匹配运行实例，也支持解析 `.lnk` 目标。
+- 可直接恢复已运行程序的可见窗口，或填写程序已注册的全局快捷键，例如 `^%z`、`^%w` 和 `Ctrl+Alt+Z`。发送快捷键前等待修饰键释放，动作取消时停止等待。
+- 激活窗口失败时报告错误，不再另外启动一个实例。商店应用映射、多实例偏好及无窗口且未配置快捷键的原版行为仍待核对。
 
 ### v1.20.0 启动动作的备用路径与工作目录
 
@@ -105,7 +111,7 @@
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.20.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.21.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；按 `Ctrl+Alt+Space` 呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。

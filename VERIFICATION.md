@@ -1333,3 +1333,16 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ActionPanel-1.20.0-win-x64.zip 公开下载大小为 14,872,387 字节，SHA-256 为 e380b989d14f078c41ca4b54a4365f8631d45c5334f292776ca209cb05d0b2c8，与本地逐字节一致。
 - SHA256SUMS.txt 公开下载大小为 181 字节，SHA-256 为 87edfd45057439c5301976e50bd735811067bbb737043df28fc36ee62b5f3cdd，与本地逐字节一致。
 - 记录见 artifacts/v1.20.0-remote-verification.json。
+
+## v1.21.0 已运行程序激活
+
+- `scripts/build.ps1 -Package -PackageDirectory dist\ActionPanel-1.21.0-release-final` 完成，完整 CTest 7/7 通过，耗时 88.14 秒。构建日志见 `artifacts/v1.21.0-package.log`。
+- Windows UI 专项 218 项通过、3 项跳过，耗时 118.12 秒。离屏 UI 专项同为 218 项通过、3 项跳过，耗时 53.59 秒。跳过项沿用 UI 套件现有条件跳过，完整日志见 `artifacts/v1.21.0-recheck-windows.txt` 和 `artifacts/v1.21.0-recheck-offscreen.txt`。
+- 实际桌面专项 3/3 通过，耗时 0.916 秒。确认按 EXE 完整路径和 `.lnk` 目标匹配运行实例、恢复最小化窗口、将全局快捷键送达注册接收程序，以及等待快捷键时取消动作。见 `artifacts/v1.21.0-activation-live.txt`。
+- 独立 ZIP 解压冒烟通过。命令行、文件版本和产品版本均为 1.21.0，启动进程响应且配置生成，包内 README 和 ALIGNMENT 与工作区一致。结果见 `artifacts/v1.21.0-package-smoke.json`。windeployqt 仍报告本机中文 SDK 路径下翻译目录不可用，独立包启动已验证。
+- ZIP SHA-256 为 `31249021369b7e409a756629aa9d4a1422032e463c5f35bfa81243cb5b056938`。EXE SHA-256 为 `2ab404597ef3d491d50852c3a56732168ef37cac44383d641df77f4521f0fb3d`。
+- 多实例存在时选择哪个窗口、商店应用到进程路径的映射、无可见窗口且未配置快捷键时的原版行为，尚未核对。本轮以枚举到的首个可用顶层窗口作为实现策略。
+
+## v1.21.0 remote release verification
+
+- 待标签 `v1.21.0` 推送并创建 GitHub Release 后，下载公开 ZIP 与 `SHA256SUMS.txt`，逐字节核验并补录发布提交和下载摘要。

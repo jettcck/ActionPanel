@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "launchactivation.h"
 #include "inputsequence.h"
 #include "quickaction.h"
 
@@ -489,12 +490,8 @@ bool parseKeys(const QString& text, QVector<QVector<quint16>>& chords, QString& 
     }
     chords=result;error.clear();return true;
 }
-bool sendKeys(Window window,const QString& text,QString& error)
+static bool sendChords(const QVector<QVector<quint16>>& chords, QString& error)
 {
-    QVector<QVector<quint16>> chords;if(!parseKeys(text,chords,error))return false;
-    if(!isExternalWindow(window)||!isForeground(window)||!modifiersReleased()){
-        error=QStringLiteral("目标焦点或修饰键状态已变化，未发送按键。");return false;
-    }
     QVector<INPUT> input;
     const auto append=[&input](quint16 key,bool release){input.append(shortcutKeyInput(key,release));};
     for(const auto& chord:chords){for(auto key:chord)append(key,false);for(auto it=chord.crbegin();it!=chord.crend();++it)append(*it,true);}
@@ -505,6 +502,15 @@ bool sendKeys(Window window,const QString& text,QString& error)
         error=QStringLiteral("Windows 未接受完整按键输入（%1/%2）。").arg(sent).arg(input.size());return false;
     }
     error.clear();return true;
+}
+
+bool sendKeys(Window window,const QString& text,QString& error)
+{
+    QVector<QVector<quint16>> chords;if(!parseKeys(text,chords,error))return false;
+    if(!isExternalWindow(window)||!isForeground(window)||!modifiersReleased()){
+        error=QStringLiteral("目标焦点或修饰键状态已变化，未发送按键。");return false;
+    }
+    return sendChords(chords, error);
 }
 
 SelectionCaptureResult captureSelectedContent(Window window, const std::function<void(std::function<void()>)>& scheduleRestore,
@@ -683,3 +689,19 @@ double monitorDpiScaleAt(const QPoint& logicalPoint)
 }
 
 } // namespace ap::platform
+
+bool ap::sendActivationShortcut(const HotkeySpec& spec, QString& error)
+{
+    // This is an application-wide registered shortcut, including tray-only programs.
+    if (!spec.modifiers || !spec.key || !platform::modifiersReleased()) {
+        error = QStringLiteral("请松开修饰键后重试激活窗口。");
+        return false;
+    }
+    QVector<quint16> chord;
+    if (spec.modifiers & MOD_CONTROL) chord.append(VK_CONTROL);
+    if (spec.modifiers & MOD_ALT) chord.append(VK_MENU);
+    if (spec.modifiers & MOD_SHIFT) chord.append(VK_SHIFT);
+    if (spec.modifiers & MOD_WIN) chord.append(VK_LWIN);
+    chord.append(static_cast<quint16>(spec.key));
+    return platform::sendChords({chord}, error);
+}
