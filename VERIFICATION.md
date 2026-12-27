@@ -1356,3 +1356,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 独立部署目录的 `ActionPanel.exe --version` 输出 `ActionPanel 1.22.0`，进程启动后保持响应。包内 README 和 ALIGNMENT 与工作区逐字节一致。结果见 `artifacts/v1.22.0-package-smoke.json`。
 - ZIP SHA-256 为 `ee933d092a5ea655909d24187dffce01962f78a01337cbc75380afff13589148`。EXE SHA-256 为 `5f75a205f10dc66e0be721dbf8180e48fc1c30536371ed7293fe10496bf6fbdf`。
 - `windeployqt` 在本机中文用户路径下报告翻译目录不可用，部署包启动验证通过。真实 UAC 接受/取消流程没有完成桌面交互验证，本轮自动测试验证了请求构造、取消结果和启动错误映射。管理员启动后的实际桌面效果与原版界面尚待核对。
+
+## v1.22.0 remote release verification
+
+- 发布提交 `bfc5655`，GitHub Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.22.0。
+- `ActionPanel-1.22.0-win-x64.zip` 公开下载大小为 14,885,705 字节，SHA-256 为 `ee933d092a5ea655909d24187dffce01962f78a01337cbc75380afff13589148`，与本地逐字节一致。
+- `SHA256SUMS.txt` 公开下载大小为 181 字节，SHA-256 为 `aa4d13dbb54ade0356ff8927a6308f984b364b36557a86665ef36f0d00a0ec8e`，与本地逐字节一致。
+- 记录见 `artifacts/v1.22.0-remote-verification.json`。

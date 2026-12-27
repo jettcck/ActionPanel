@@ -4,8 +4,7 @@
 
 - 完整 CTest 7/7 已通过。Windows 与离屏管理员启动专项各 3 项通过，独立部署目录的版本查询和启动响应冒烟通过。
 - ZIP 与 EXE 的 SHA-256 及本地证据见 `VERIFICATION.md` 和 `artifacts/v1.22.0-package-smoke.json`。
-- 发布尚未执行。GitHub Credential Manager 已提供有推送权限的认证，已通过认证 API 确认 v1.22.0 tag 与 Release 尚不存在。
-- 本地验收已完成，接下来提交并推送 `main`、创建并推送 `v1.22.0` tag、发布 ZIP 与 SHA256SUMS，再下载公开附件逐字节比较。真实 UAC 交互仍待桌面验证。完整对齐目标保持 active。
+- v1.22.0 功能提交 `bfc5655` 已推送，annotated tag 已推送，GitHub Release 已发布。公开 ZIP 和 `SHA256SUMS.txt` 下载后均与本地逐字节一致，见 `VERIFICATION.md` 和 `artifacts/v1.22.0-remote-verification.json`。
 
 ## 历史停点 v1.10.0 已发布并核验远端附件
 
