@@ -5,7 +5,8 @@
 - v1.22.0 已发布并完成远端附件逐字节核验，不要重做。证据见 `VERIFICATION.md` 与 `artifacts/v1.22.0-remote-verification.json`。
 - 本轮新增 URI、Windows Shell 命令和快捷方式启动路径。`ActionRunner` 注入路由测试覆盖 URI、`.msc`、`.url` 参数及管理员分支，Shell 分类与错误映射覆盖自动化用例。
 - 完整 Release 打包脚本和 CTest 7/7 通过，日志见 `artifacts/v1.23.0-package.log`。独立解压包版本、启动响应、README 与 ALIGNMENT 一致性已核验，记录见 `artifacts/v1.23.0-package-smoke.json`。ZIP SHA-256 为 `632a1336e2d9c9238cd117ef29f349408f0885e4e0aaba2785005330c7909d2d`，EXE SHA-256 为 `de8a62142176e8d67c270bdf069dac4bf27c17dbc3f5286025302058996e76fe`。
-- 发布尚待完成。之后下载 GitHub 公开 ZIP 和校验和文件并逐字节核验。真实 URI、系统管理工具窗口及 UAC 桌面交互尚未验证，原版目标分类范围仍待对照。
+- v1.23.0 已提交 `55b5bb5`、推送 `main` 与 annotated tag，并发布到 https://github.com/jettcck/ActionPanel/releases/tag/v1.23.0。公开 ZIP 与 `SHA256SUMS.txt` 已下载并逐字节核对，记录见 `artifacts/v1.23.0-remote-verification.json`。
+- 真实 URI、系统管理工具窗口及 UAC 桌面交互尚未验证，原版目标分类范围仍待对照。下一轮继续按 `ALIGNMENT.md`、`PLAN.md` 和 `reference/feature-matrix.md` 对齐完整功能和界面，目标保持 active。
 
 ## 历史停点 v1.10.0 已发布并核验远端附件
 

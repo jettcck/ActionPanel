@@ -1370,4 +1370,5 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - UI 测试新增 `ActionRunner` Shell 启动注入路由，校验 URI、`.msc`、`.url` 参数传递及管理员分支。目标分类和 Shell 错误映射有测试覆盖，完整 UI 测试包含在 CTest 7/7 中。
 - 独立解压 ZIP 后 `ActionPanel.exe --version` 输出 `ActionPanel 1.23.0`，进程保持响应。包内 README 和 ALIGNMENT 与工作区逐字节一致。记录见 `artifacts/v1.23.0-package-smoke.json`。
 - `ActionPanel-1.23.0-win-x64.zip` 大小为 14,887,632 字节，SHA-256 为 `632a1336e2d9c9238cd117ef29f349408f0885e4e0aaba2785005330c7909d2d`。EXE SHA-256 为 `de8a62142176e8d67c270bdf069dac4bf27c17dbc3f5286025302058996e76fe`。
+- 提交 `55b5bb5`、tag `v1.23.0` 和 GitHub Release 已发布。公开 ZIP 与 `SHA256SUMS.txt` 回下载后逐字节一致，清单 SHA-256 为 `44320e8360ae3403aac38b6f228553a8a7bb8a631e2081b122991b727a773bb9`。结果见 `artifacts/v1.23.0-remote-verification.json`。
 - 真实 URI、MSC/CPL 窗口启动行为、UAC 桌面交互及 Quicker 原版分类范围仍未核验。
