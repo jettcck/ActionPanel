@@ -18,6 +18,7 @@ signals:
 private:
     void refresh();
     QCheckBox* activate_;
+    QCheckBox* administrator_;
     QLineEdit* shortcut_;
     QLabel* error_;
 };

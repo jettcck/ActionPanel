@@ -281,11 +281,18 @@ void ActionRunner::executeNext()
                 return;
             }
         }
-        QProcess process;
-        process.setProgram(step.value.trimmed());
-        process.setArguments(platform::splitArguments(step.arguments));
-        if (!directory.isEmpty()) process.setWorkingDirectory(directory);
-        if (!process.startDetached()) { fail(process.errorString()); return; }
+        if (step.parameters.value("runAsAdmin") == "true") {
+            if (!runProgramAsAdministrator(step.value, platform::splitArguments(step.arguments), directory, error)) {
+                fail(error);
+                return;
+            }
+        } else {
+            QProcess process;
+            process.setProgram(step.value.trimmed());
+            process.setArguments(platform::splitArguments(step.arguments));
+            if (!directory.isEmpty()) process.setWorkingDirectory(directory);
+            if (!process.startDetached()) { fail(process.errorString()); return; }
+        }
         break;
     }
     case StepType::OpenFolder:

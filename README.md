@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.21.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.22.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.22.0 用管理员身份运行
+
+- “启动程序”动作新增“用管理员身份运行”选项，通过 Windows 用户账户控制请求以提升权限启动程序。
+- 参数与工作目录沿用启动动作设置。用户取消 UAC 请求或 Windows 启动失败时，动作返回明确错误。
+- UAC 交互及成功提升启动尚未在本轮实机逐项验证，自动化测试核对了 ShellExecute 请求、命令行参数转义和错误报告。
 
 ### v1.21.0 激活已运行程序
 

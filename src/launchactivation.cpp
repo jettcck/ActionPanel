@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSet>
+#include <shellapi.h>
 #include <windows.h>
 #include <tlhelp32.h>
 #include <dwmapi.h>
@@ -37,6 +38,32 @@ QString imagePath(DWORD pid)
     const auto ok = QueryFullProcessImageNameW(process, 0, buffer, &length);
     CloseHandle(process);
     return ok ? QFileInfo(QString::fromWCharArray(buffer, static_cast<int>(length))).canonicalFilePath() : QString();
+}
+
+std::wstring windowsArgumentString(const QStringList& arguments)
+{
+    std::wstring result;
+    for (const auto& argument : arguments) {
+        if (!result.empty()) result.push_back(L' ');
+        result.push_back(L'\"');
+        size_t backslashes = 0;
+        for (const auto character : argument.toStdWString()) {
+            if (character == L'\\') {
+                ++backslashes;
+            } else if (character == L'\"') {
+                result.append(backslashes * 2 + 1, L'\\');
+                result.push_back(L'\"');
+                backslashes = 0;
+            } else {
+                result.append(backslashes, L'\\');
+                backslashes = 0;
+                result.push_back(character);
+            }
+        }
+        result.append(backslashes * 2, L'\\');
+        result.push_back(L'\"');
+    }
+    return result;
 }
 }
 
@@ -101,5 +128,37 @@ bool parseActivationShortcut(const QString& text, HotkeySpec& spec, QString& err
     if (parseHotkey(parts.join('+'), spec, error)) return true;
     error.prepend(QStringLiteral("激活窗口快捷键无效。"));
     return false;
+}
+
+bool runProgramAsAdministrator(const QString& program, const QStringList& arguments,
+                               const QString& workingDirectory, QString& error,
+                               const ShellExecuteInvoker& invoke)
+{
+    const auto nativeProgram = QDir::toNativeSeparators(program.trimmed()).toStdWString();
+    const auto nativeDirectory = QDir::toNativeSeparators(workingDirectory).toStdWString();
+    const auto nativeArguments = windowsArgumentString(arguments);
+    ShellExecuteRequest request{QString::fromWCharArray(nativeProgram.c_str()),arguments,
+                                QString::fromWCharArray(nativeArguments.c_str()),
+                                QString::fromWCharArray(nativeDirectory.c_str()),true,SW_SHOWNORMAL};
+    SHELLEXECUTEINFOW execute{};
+    execute.cbSize = sizeof(execute);
+    execute.fMask = SEE_MASK_NOCLOSEPROCESS;
+    execute.lpVerb = L"runas";
+    execute.lpFile = nativeProgram.c_str();
+    execute.lpParameters = nativeArguments.empty() ? nullptr : nativeArguments.c_str();
+    execute.lpDirectory = nativeDirectory.empty() ? nullptr : nativeDirectory.c_str();
+    execute.nShow = SW_SHOWNORMAL;
+    DWORD errorCode = ERROR_SUCCESS;
+    const auto succeeded = invoke ? invoke(request, errorCode) : ShellExecuteExW(&execute) != FALSE;
+    if (!succeeded) {
+        if (!invoke) errorCode = GetLastError();
+        if (errorCode == ERROR_CANCELLED)
+            error = QStringLiteral("已取消管理员权限请求，程序未启动。");
+        else
+            error = QStringLiteral("无法以管理员身份启动程序（Windows 错误 %1）。").arg(errorCode);
+        return false;
+    }
+    if (execute.hProcess) CloseHandle(execute.hProcess);
+    return true;
 }
 }

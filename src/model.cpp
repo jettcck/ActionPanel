@@ -985,6 +985,11 @@ QString validateStep(const Step& step, bool allowDynamic)
         if (activate == "true" && !shortcut.isEmpty() && !parseActivationShortcut(shortcut, spec, error))
             return error;
     }
+    if (step.type == StepType::OpenProgram) {
+        const auto administrator = step.parameters.value("runAsAdmin", "false");
+        if (administrator != "false" && administrator != "true")
+            return QStringLiteral("管理员身份运行选项需要 true 或 false。");
+    }
     if(allowDynamic && dynamic(step.value) && (step.type==StepType::OpenProgram||step.type==StepType::OpenFolder||step.type==StepType::OpenFile||step.type==StepType::OpenUrl||step.type==StepType::Wait||step.type==StepType::SendKeys))return {};
     switch (step.type) {
     case StepType::Assign:

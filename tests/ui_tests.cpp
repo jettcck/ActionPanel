@@ -2146,6 +2146,44 @@ private slots:
         QVERIFY(!ap::validateStep(step).isEmpty());
         step.parameters["activateExisting"]="false";QVERIFY(ap::validateStep(step).isEmpty());
         step.parameters["activateExisting"]="incorrect";QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters.clear();step.parameters["runAsAdmin"]="true";QVERIFY(ap::validateStep(step).isEmpty());
+        step.parameters["runAsAdmin"]="incorrect";QVERIFY(!ap::validateStep(step).isEmpty());
+        step.type=ap::StepType::OpenFile;step.parameters["runAsAdmin"]="true";QVERIFY(ap::validateStep(step).isEmpty());
+    }
+
+    void administratorLaunchRequestAndErrors()
+    {
+        const QString program=QStringLiteral("C:/Program Files/工具/app.exe");
+        const QString directory=QStringLiteral("D:/工作 目录");
+        const QStringList arguments={QStringLiteral("--plain"),QString(),QStringLiteral("two words"),
+            QStringLiteral("quote\"inside"),QStringLiteral("trailing\\")};
+        bool invoked=false;
+        QString error;
+        QVERIFY(ap::runProgramAsAdministrator(program,arguments,directory,error,[&](const ap::ShellExecuteRequest& request,DWORD&) {
+            invoked=true;
+            bool valid=request.requestElevated && request.program==QDir::toNativeSeparators(program) &&
+                request.workingDirectory==QDir::toNativeSeparators(directory) && request.showCommand==SW_SHOWNORMAL;
+            if(valid) {
+                const auto command=QStringLiteral("ActionPanelTest.exe ")+request.commandLineArguments;
+                int count=0;
+                auto* parsed=CommandLineToArgvW(reinterpret_cast<LPCWSTR>(command.utf16()),&count);
+                valid=parsed && count==arguments.size()+1;
+                if(parsed) {
+                    for(int index=0;valid && index<arguments.size();++index)
+                        valid=QString::fromWCharArray(parsed[index+1])==arguments[index];
+                    LocalFree(parsed);
+                }
+            }
+            return valid;
+        }));
+        QVERIFY(invoked);QVERIFY(error.isEmpty());
+
+        SetLastError(ERROR_CANCELLED);
+        QVERIFY(!ap::runProgramAsAdministrator(program,{}, {},error,[](const ap::ShellExecuteRequest&,DWORD& code) { code=ERROR_CANCELLED;return false; }));
+        QVERIFY(error.contains(QStringLiteral("取消管理员权限请求")));
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        QVERIFY(!ap::runProgramAsAdministrator(program,{}, {},error,[](const ap::ShellExecuteRequest&,DWORD& code) { code=ERROR_FILE_NOT_FOUND;return false; }));
+        QVERIFY(error.contains(QStringLiteral("Windows 错误 2")));
     }
 
     void activationBasicEditor()
@@ -2160,29 +2198,36 @@ private slots:
         ap::EditorWindow editor;editor.setDocument(doc);editor.show();
         QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
         auto* active=editor.findChild<QCheckBox*>("activateExisting");
+        auto* administrator=editor.findChild<QCheckBox*>("runAsAdministrator");
         auto* key=editor.findChild<QLineEdit*>("activationShortcut");
         auto* error=editor.findChild<QLabel*>("activationShortcutError");
         auto* list=editor.findChild<QListWidget*>("stepsList");
-        QVERIFY(active && key && error && list);
+        QVERIFY(active && administrator && key && error && list);
+        QVERIFY(administrator->isVisible());
+        administrator->click();
         QVERIFY(active->isVisible()&&!active->isChecked()&&!key->isEnabled()&&error->isHidden());
         active->click();QVERIFY(key->isEnabled());key->setText("^%");QVERIFY(error->isVisible());
         key->setText("^%z");QVERIFY(error->isHidden());
-        QCOMPARE(edits.size(),3);
+        QCOMPARE(edits.size(),4);
         const auto result=editor.document();auto expected=doc;
         expected.actions.first().steps[0].parameters.insert("activateExisting","true");
         expected.actions.first().steps[0].parameters.insert("activationShortcut","^%z");
+        expected.actions.first().steps[0].parameters.insert("runAsAdmin","true");
         QVERIFY(result==expected);
         list->setCurrentRow(1);QVERIFY(active->isVisible()&&!active->isChecked()&&key->text().isEmpty());
+        QVERIFY(!administrator->isVisible());
         active->click();key->setText("Ctrl+Alt+W");
         list->setCurrentRow(2);QVERIFY(!active->isVisible()&&!key->isVisible());
+        QVERIFY(!administrator->isVisible());
         list->setCurrentRow(3);QVERIFY(!active->isVisible());
-        list->setCurrentRow(0);QVERIFY(active->isChecked());QCOMPARE(key->text(),QString("^%z"));
-        QCOMPARE(edits.size(),5);
-        editor.setBusy(true);QVERIFY(!active->isEnabled()&&!key->isEnabled());editor.setBusy(false);
+        list->setCurrentRow(0);QVERIFY(active->isChecked());QCOMPARE(key->text(),QString("^%z"));QVERIFY(administrator->isChecked());
+        QCOMPARE(edits.size(),6);
+        editor.setBusy(true);QVERIFY(!active->isEnabled()&&!key->isEnabled()&&!administrator->isEnabled());editor.setBusy(false);
         ap::Document restored;QString message;QVERIFY2(ap::deserialize(ap::serialize(editor.document()),restored,message),qPrintable(message));
         QVERIFY(restored==editor.document());
         key->clear();active->click();QVERIFY(!key->isEnabled());
-        QVERIFY(editor.document().actions.first().steps.first()==action.steps.first());
+        auto expectedAfterToggle=action.steps.first();expectedAfterToggle.parameters.insert("runAsAdmin","true");
+        QVERIFY(editor.document().actions.first().steps.first()==expectedAfterToggle);
     }
 
     void activationStartupAndMatching()
@@ -2319,6 +2364,7 @@ private slots:
         QVERIFY(!ap::validateAction(action).isEmpty());
     }
 
+
     void launchWithPathNameAndExplicitDirectory()
     {
         QTemporaryDir temp;QVERIFY(temp.isValid());
@@ -2441,17 +2487,21 @@ private slots:
                 auto* field=dialog->findChild<QLineEdit*>("workflowFallbackPath");
                 auto* dir=dialog->findChild<QLineEdit*>("workflowDirectory");
                 auto* activate=dialog->findChild<QCheckBox*>("activateExisting");
+                auto* administrator=dialog->findChild<QCheckBox*>("runAsAdministrator");
                 auto* shortcut=dialog->findChild<QLineEdit*>("activationShortcut");
                 auto* buttons=dialog->findChild<QDialogButtonBox*>();
                 const auto before=designer.document().actions.first().steps[row];
                 checked=buttons && dir && dir->isVisibleTo(dialog)==(row==0) &&
                     (row<2 ? activate && shortcut && activate->isChecked()==(before.parameters.value("activateExisting")=="true") &&
-                        shortcut->text()==before.parameters.value("activationShortcut") : !activate && !shortcut) &&
+                        shortcut->text()==before.parameters.value("activationShortcut") &&
+                        administrator && administrator->isVisibleTo(dialog)==(row==0) &&
+                        administrator->isChecked()==(before.parameters.value("runAsAdmin")=="true") : !activate && !shortcut && !administrator) &&
                     (row==3 ? !field : field && field->isVisibleTo(dialog) && field->text()==before.parameters.value("fallbackPath"));
                 if(!checked){dialog->reject();return;}
                 if(field)field->setText(path);
                 if(row==0)dir->setText("0");
                 if(activate){activate->setChecked(!path.isEmpty());shortcut->setText(path.isEmpty()?QString():accept?"^%z":"^%w");}
+                if(administrator)administrator->setChecked(accept && row==0);
                 buttons->button(accept?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
                 if(dialog->isVisible())dialog->reject();
             });
@@ -2464,11 +2514,13 @@ private slots:
         QCOMPARE(first.workingDirectory,QString("0"));QCOMPARE(first.arguments,QString("--sample"));
         QCOMPARE(first.parameters.value("activateExisting"),QString("true"));
         QCOMPARE(first.parameters.value("activationShortcut"),QString("^%z"));
+        QCOMPARE(first.parameters.value("runAsAdmin"),QString("true"));
         QVERIFY(change(0,"discard",false));QVERIFY(designer.document()==saved);
         designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
         designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==saved);
         ap::Document restored;QString error;QVERIFY2(ap::deserialize(ap::serialize(saved),restored,error),qPrintable(error));
         QVERIFY(restored==saved);
+        action.steps[0].parameters.insert("runAsAdmin","true");
         QVERIFY(change(0,{},true));QVERIFY(!designer.document().actions.first().steps[0].parameters.contains("fallbackPath"));
         QCOMPARE(designer.document().actions.first().steps[0].parameters,action.steps[0].parameters);
         QVERIFY(change(1,"backup.txt",true));QVERIFY(change(2,"other",true));QVERIFY(change(3,{},false));

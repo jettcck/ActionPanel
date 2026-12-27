@@ -1,4 +1,8 @@
 #pragma once
+#include <windows.h>
+#include <shellapi.h>
+#include <functional>
+#include <QStringList>
 #include "platform.h"
 #include "hotkey.h"
 
@@ -12,4 +16,16 @@ struct RunningProgram {
 RunningProgram runningProgram(const QString& target);
 bool parseActivationShortcut(const QString& text, HotkeySpec& spec, QString& error);
 bool sendActivationShortcut(const HotkeySpec& spec, QString& error);
+struct ShellExecuteRequest {
+    QString program;
+    QStringList arguments;
+    QString commandLineArguments;
+    QString workingDirectory;
+    bool requestElevated = false;
+    int showCommand = 1;
+};
+using ShellExecuteInvoker = std::function<bool(const ShellExecuteRequest&, DWORD&)>;
+bool runProgramAsAdministrator(const QString& program, const QStringList& arguments,
+                               const QString& workingDirectory, QString& error,
+                               const ShellExecuteInvoker& invoke = {});
 }

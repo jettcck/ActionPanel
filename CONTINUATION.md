@@ -1,6 +1,13 @@
 # 续接记录
 
-## 最新停点 v1.10.0 已发布并核验远端附件
+## v1.22.0 continuation
+
+- 完整 CTest 7/7 已通过。Windows 与离屏管理员启动专项各 3 项通过，独立部署目录的版本查询和启动响应冒烟通过。
+- ZIP 与 EXE 的 SHA-256 及本地证据见 `VERIFICATION.md` 和 `artifacts/v1.22.0-package-smoke.json`。
+- 发布尚未执行。GitHub Credential Manager 已提供有推送权限的认证，已通过认证 API 确认 v1.22.0 tag 与 Release 尚不存在。
+- 本地验收已完成，接下来提交并推送 `main`、创建并推送 `v1.22.0` tag、发布 ZIP 与 SHA256SUMS，再下载公开附件逐字节比较。真实 UAC 交互仍待桌面验证。完整对齐目标保持 active。
+
+## 历史停点 v1.10.0 已发布并核验远端附件
 
 - 本轮补齐来源页及全部/部分动作复制，代码和策略见 reference/action-page-copy.md。专项核心 15 项、界面最终 10 项通过，完整 CTest 7/7 通过，64.44 秒。
 - 初次全量 UI 超时源于旧测试未确认复制弹窗，已修正测试并保留原有断言和 60 秒全量超时。无需重做功能。
