@@ -21,10 +21,15 @@ struct ShellExecuteRequest {
     QStringList arguments;
     QString commandLineArguments;
     QString workingDirectory;
+    QString verb;
     bool requestElevated = false;
     int showCommand = 1;
 };
 using ShellExecuteInvoker = std::function<bool(const ShellExecuteRequest&, DWORD&)>;
+bool isShellLaunchTarget(const QString& program);
+bool runProgramWithShellExecute(const QString& program, const QStringList& arguments,
+                                const QString& workingDirectory, bool elevated, QString& error,
+                                const ShellExecuteInvoker& invoke = {});
 bool runProgramAsAdministrator(const QString& program, const QStringList& arguments,
                                const QString& workingDirectory, QString& error,
                                const ShellExecuteInvoker& invoke = {});

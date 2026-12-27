@@ -2,6 +2,7 @@
 #include "systemmodules.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSet>
 #include <shellapi.h>
 #include <windows.h>
@@ -130,20 +131,33 @@ bool parseActivationShortcut(const QString& text, HotkeySpec& spec, QString& err
     return false;
 }
 
-bool runProgramAsAdministrator(const QString& program, const QStringList& arguments,
-                               const QString& workingDirectory, QString& error,
-                               const ShellExecuteInvoker& invoke)
+bool isShellLaunchTarget(const QString& program)
+{
+    const auto value = program.trimmed();
+    static const QRegularExpression scheme(QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*:"));
+    static const QRegularExpression drivePath(QStringLiteral("^[A-Za-z]:"));
+    if (scheme.match(value).hasMatch() && !drivePath.match(value).hasMatch()) return true;
+    const auto suffix = QFileInfo(value).suffix().toLower();
+    return suffix == QStringLiteral("msc") || suffix == QStringLiteral("cpl") ||
+        suffix == QStringLiteral("lnk") || suffix == QStringLiteral("url");
+}
+
+bool runProgramWithShellExecute(const QString& program, const QStringList& arguments,
+                                const QString& workingDirectory, bool elevated, QString& error,
+                                const ShellExecuteInvoker& invoke)
 {
     const auto nativeProgram = QDir::toNativeSeparators(program.trimmed()).toStdWString();
     const auto nativeDirectory = QDir::toNativeSeparators(workingDirectory).toStdWString();
     const auto nativeArguments = windowsArgumentString(arguments);
     ShellExecuteRequest request{QString::fromWCharArray(nativeProgram.c_str()),arguments,
                                 QString::fromWCharArray(nativeArguments.c_str()),
-                                QString::fromWCharArray(nativeDirectory.c_str()),true,SW_SHOWNORMAL};
+                                QString::fromWCharArray(nativeDirectory.c_str()),
+                                elevated ? QStringLiteral("runas") : QStringLiteral("open"),
+                                elevated,SW_SHOWNORMAL};
     SHELLEXECUTEINFOW execute{};
     execute.cbSize = sizeof(execute);
     execute.fMask = SEE_MASK_NOCLOSEPROCESS;
-    execute.lpVerb = L"runas";
+    execute.lpVerb = elevated ? L"runas" : L"open";
     execute.lpFile = nativeProgram.c_str();
     execute.lpParameters = nativeArguments.empty() ? nullptr : nativeArguments.c_str();
     execute.lpDirectory = nativeDirectory.empty() ? nullptr : nativeDirectory.c_str();
@@ -152,13 +166,22 @@ bool runProgramAsAdministrator(const QString& program, const QStringList& argume
     const auto succeeded = invoke ? invoke(request, errorCode) : ShellExecuteExW(&execute) != FALSE;
     if (!succeeded) {
         if (!invoke) errorCode = GetLastError();
-        if (errorCode == ERROR_CANCELLED)
+        if (elevated && errorCode == ERROR_CANCELLED)
             error = QStringLiteral("已取消管理员权限请求，程序未启动。");
-        else
+        else if (elevated)
             error = QStringLiteral("无法以管理员身份启动程序（Windows 错误 %1）。").arg(errorCode);
+        else
+            error = QStringLiteral("Windows Shell 无法打开目标（Windows 错误 %1）。").arg(errorCode);
         return false;
     }
     if (execute.hProcess) CloseHandle(execute.hProcess);
     return true;
+}
+
+bool runProgramAsAdministrator(const QString& program, const QStringList& arguments,
+                               const QString& workingDirectory, QString& error,
+                               const ShellExecuteInvoker& invoke)
+{
+    return runProgramWithShellExecute(program, arguments, workingDirectory, true, error, invoke);
 }
 }

@@ -2178,12 +2178,85 @@ private slots:
         }));
         QVERIFY(invoked);QVERIFY(error.isEmpty());
 
+        QVERIFY(ap::runProgramWithShellExecute(QStringLiteral("ms-settings:bluetooth"),
+            {QStringLiteral("--flag"),QStringLiteral("two words")},QStringLiteral("C:/work"),false,error,
+            [](const ap::ShellExecuteRequest& request,DWORD&) {
+                return !request.requestElevated && request.verb==QStringLiteral("open") &&
+                    request.program==QStringLiteral("ms-settings:bluetooth") &&
+                    request.commandLineArguments==QStringLiteral("\"--flag\" \"two words\"") &&
+                    request.workingDirectory==QStringLiteral("C:\\work");
+            }));
+        QVERIFY(error.isEmpty());
+        QVERIFY(ap::runProgramWithShellExecute(QStringLiteral("services.msc"),{}, {},false,error,
+            [](const ap::ShellExecuteRequest& request,DWORD&) {
+                return request.verb==QStringLiteral("open") && !request.requestElevated &&
+                    request.program==QStringLiteral("services.msc");
+            }));
+        QVERIFY(!ap::runProgramWithShellExecute(QStringLiteral("ms-settings:bluetooth"),{}, {},false,error,
+            [](const ap::ShellExecuteRequest&,DWORD& code) {code=ERROR_FILE_NOT_FOUND;return false;}));
+        QVERIFY(error.contains(QStringLiteral("Windows Shell")));
+
         SetLastError(ERROR_CANCELLED);
         QVERIFY(!ap::runProgramAsAdministrator(program,{}, {},error,[](const ap::ShellExecuteRequest&,DWORD& code) { code=ERROR_CANCELLED;return false; }));
         QVERIFY(error.contains(QStringLiteral("取消管理员权限请求")));
         SetLastError(ERROR_FILE_NOT_FOUND);
         QVERIFY(!ap::runProgramAsAdministrator(program,{}, {},error,[](const ap::ShellExecuteRequest&,DWORD& code) { code=ERROR_FILE_NOT_FOUND;return false; }));
         QVERIFY(error.contains(QStringLiteral("Windows 错误 2")));
+    }
+
+    void shellLaunchTargetsRouteThroughRunner()
+    {
+        QStringList launchedTargets;
+        for (const auto& target : {QStringLiteral("ms-settings:bluetooth"),
+                                   QStringLiteral("services.msc"),
+                                   QStringLiteral("sample.url")}) {
+            ap::Step step{ap::StepType::OpenProgram,target,QStringLiteral("--sample argument"),{}};
+            ap::Action action{ap::newId(),QStringLiteral("Shell target"),{},{},{step}};
+            ap::ActionRunner runner;
+            runner.setShellLauncher([&launchedTargets, target](const QString& program,
+                const QStringList& arguments, const QString& directory, bool elevated, QString& error) {
+                if (program != target || arguments != QStringList{QStringLiteral("--sample"), QStringLiteral("argument")} ||
+                    !directory.isEmpty() || elevated) {
+                    error = QStringLiteral("Unexpected Shell launch request.");
+                    return false;
+                }
+                launchedTargets.append(program);
+                return true;
+            });
+            QSignalSpy done(&runner,&ap::ActionRunner::finished);
+            QVERIFY(runner.start(action,0));
+            QTRY_COMPARE(done.size(),1);
+            QVERIFY2(done.first().first().toBool(),qPrintable(done.first()[1].toString()));
+        }
+        QCOMPARE(launchedTargets, (QStringList{QStringLiteral("ms-settings:bluetooth"),
+            QStringLiteral("services.msc"), QStringLiteral("sample.url")}));
+
+        ap::Step elevatedStep{ap::StepType::OpenProgram,QStringLiteral("tool.exe"),{}, {}};
+        elevatedStep.parameters.insert(QStringLiteral("runAsAdmin"),QStringLiteral("true"));
+        ap::Action elevatedAction{ap::newId(),QStringLiteral("Elevated target"),{},{},{elevatedStep}};
+        ap::ActionRunner elevatedRunner;
+        elevatedRunner.setShellLauncher([](const QString& program, const QStringList& arguments,
+            const QString& directory, bool elevated, QString&) {
+            return program==QStringLiteral("tool.exe") && arguments.isEmpty() && directory.isEmpty() && elevated;
+        });
+        QSignalSpy elevatedDone(&elevatedRunner,&ap::ActionRunner::finished);
+        QVERIFY(elevatedRunner.start(elevatedAction,0));
+        QTRY_COMPARE(elevatedDone.size(),1);
+        QVERIFY2(elevatedDone.first().first().toBool(),qPrintable(elevatedDone.first()[1].toString()));
+    }
+
+    void shellLaunchTargetClassification()
+    {
+        QVERIFY(ap::isShellLaunchTarget(QStringLiteral("ms-settings:bluetooth")));
+        QVERIFY(ap::isShellLaunchTarget(QStringLiteral("https://example.invalid/path")));
+        QVERIFY(ap::isShellLaunchTarget(QStringLiteral("services.msc")));
+        QVERIFY(ap::isShellLaunchTarget(QStringLiteral("shortcut.lnk")));
+        QVERIFY(ap::isShellLaunchTarget(QStringLiteral("internet.url")));
+        QVERIFY(!ap::isShellLaunchTarget(QStringLiteral("C:/Program Files/tool.exe")));
+        QVERIFY(!ap::isShellLaunchTarget(QStringLiteral("C:relative.exe")));
+        QVERIFY(!ap::isShellLaunchTarget(QStringLiteral("calc")));
+        QVERIFY(!ap::isShellLaunchTarget(QStringLiteral("notepad.exe")));
+        QVERIFY(!ap::isShellLaunchTarget(QStringLiteral("\\\\server\\share\\app.exe")));
     }
 
     void activationBasicEditor()

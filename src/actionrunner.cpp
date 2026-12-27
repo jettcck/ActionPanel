@@ -281,8 +281,15 @@ void ActionRunner::executeNext()
                 return;
             }
         }
-        if (step.parameters.value("runAsAdmin") == "true") {
-            if (!runProgramAsAdministrator(step.value, platform::splitArguments(step.arguments), directory, error)) {
+        const bool elevated = step.parameters.value("runAsAdmin") == "true";
+        if (elevated || isShellLaunchTarget(step.value)) {
+            const auto arguments = platform::splitArguments(step.arguments);
+            const bool launched = shellLauncher_
+                ? shellLauncher_(step.value, arguments, directory, elevated, error)
+                : (elevated
+                    ? runProgramAsAdministrator(step.value, arguments, directory, error)
+                    : runProgramWithShellExecute(step.value, arguments, directory, false, error));
+            if (!launched) {
                 fail(error);
                 return;
             }

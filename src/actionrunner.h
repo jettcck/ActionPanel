@@ -43,6 +43,8 @@ public:
     void runToLocation(const QString& location);
     void cancel();
     void setPageLoader(std::function<bool(const QString&, QString&)> loader) { pageLoader_ = std::move(loader); }
+    using ShellLauncher = std::function<bool(const QString&, const QStringList&, const QString&, bool, QString&)>;
+    void setShellLauncher(ShellLauncher launcher) { shellLauncher_ = std::move(launcher); }
     bool setStateDirectory(const QString& directory);
     bool flushState(QString& error) const { return stateStore_->flush(error); }
     bool flushActionState(const QString& id, QString& error) const { return stateStore_->flushAction(id,error); }
@@ -131,6 +133,7 @@ private:
     std::unique_ptr<QTemporaryDir> scriptDirectory_;
     QByteArray scriptError_;
     std::function<bool(const QString&, QString&)> pageLoader_;
+    ShellLauncher shellLauncher_;
 };
 
 } // namespace ap

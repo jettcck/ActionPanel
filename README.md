@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.22.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.23.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.23.0 运行 Windows 命令与 URI
+
+- “启动程序”现在可通过 Windows Shell 打开 `ms-settings:bluetooth` 等 URI，以及 `.msc`、`.cpl`、`.lnk` 和 `.url` 目标。
+- 参数和工作目录会传给 ShellExecute。管理员选项仍使用 `runas`，普通 EXE 保持原来的直接启动行为。
+- 自动测试覆盖目标分类、Shell 动词、参数转义和错误映射。真实 URI、系统管理工具的窗口表现仍待桌面核验。
 
 ### v1.22.0 用管理员身份运行
 

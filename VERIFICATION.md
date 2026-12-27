@@ -1363,3 +1363,11 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - `ActionPanel-1.22.0-win-x64.zip` 公开下载大小为 14,885,705 字节，SHA-256 为 `ee933d092a5ea655909d24187dffce01962f78a01337cbc75380afff13589148`，与本地逐字节一致。
 - `SHA256SUMS.txt` 公开下载大小为 181 字节，SHA-256 为 `aa4d13dbb54ade0356ff8927a6308f984b364b36557a86665ef36f0d00a0ec8e`，与本地逐字节一致。
 - 记录见 `artifacts/v1.22.0-remote-verification.json`。
+
+## v1.23.0 Windows Shell 启动目标
+
+- `scripts/build.ps1 -Package` 完成 Release 构建、完整 CTest 7/7 与 Windows 部署。日志见 `artifacts/v1.23.0-package.log`。windeployqt 报告本机中文 Qt SDK 路径下翻译目录不可用。
+- UI 测试新增 `ActionRunner` Shell 启动注入路由，校验 URI、`.msc`、`.url` 参数传递及管理员分支。目标分类和 Shell 错误映射有测试覆盖，完整 UI 测试包含在 CTest 7/7 中。
+- 独立解压 ZIP 后 `ActionPanel.exe --version` 输出 `ActionPanel 1.23.0`，进程保持响应。包内 README 和 ALIGNMENT 与工作区逐字节一致。记录见 `artifacts/v1.23.0-package-smoke.json`。
+- `ActionPanel-1.23.0-win-x64.zip` 大小为 14,887,632 字节，SHA-256 为 `632a1336e2d9c9238cd117ef29f349408f0885e4e0aaba2785005330c7909d2d`。EXE SHA-256 为 `de8a62142176e8d67c270bdf069dac4bf27c17dbc3f5286025302058996e76fe`。
+- 真实 URI、MSC/CPL 窗口启动行为、UAC 桌面交互及 Quicker 原版分类范围仍未核验。
