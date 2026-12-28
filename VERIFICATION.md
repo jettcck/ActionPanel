@@ -1577,3 +1577,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - python -B tests/push_relay_tests.py 通过 4 组，覆盖认证、活动顺序、手动切换、旧客户端兼容和断线回退。独立包在本机以两份测试配置运行两个离屏实例，通过 375 像素 Chromium 视口核对设备查询、指定、取消指定、广播和离线回退。见 artifacts/v1.36.0-relay-smoke.json 和 artifacts/v1.36.0-push-devices.png。离屏插件来自构建目录。未测真实手机、跨电脑和多 DPI 实机。
 - 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.36.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,126,456 字节，SHA-256 为 85ab866f4d979a1a3b286a152e7f5f106ca7369d0a77357c7c51dc7052476878。EXE SHA-256 为 19ef1f6700969918d3b4881d589d7c0cd179a2cb8a07ab5691a56bddfa2c4830。
+
+## v1.36.0 GitHub 发布核验
+
+- 发布提交 c1c5a67，已核对远端 main 和 v1.36.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.36.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.36.0-remote-verification.json。
+- ActionPanel-1.36.0-win-x64.zip 共 15,126,456 字节，SHA-256 为 85ab866f4d979a1a3b286a152e7f5f106ca7369d0a77357c7c51dc7052476878。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 cef5b810de261d1eb885e525653f8341a188c765264b220e819ae106ababbd8e。
