@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.33.0 参考 [手机 APP](https://getquicker.net/KC/Manual/Doc/mobile-app) 的手机连接入口，在“手机APP/WebSocket”中显示本项目的浏览器遥控状态、复制地址和设置入口。复用本项目已有的 HTTP 仪表盘，托盘、超级搜索与设置沿用同一端口和令牌。原版独立 APP、扫码配对、多网卡选择与 666 端口协议未实现。
+
 v1.32.0 根据 [WebSocket 服务](https://getquicker.net/KC/Manual/Doc/websocketservice) 和 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 接入 copy、paste 和 pasteimage。手册说明了图片粘贴的用途，未明确传输格式。二进制和 Base64 两种输入、独立权限、验证码要求和大小限制为本项目选择。原版图片互通、其他上行操作和前台应用实际接收结果仍待对照。
 
 v1.31.0 对照 [WebSocket 服务手册](https://getquicker.net/KC/Manual/Doc/websocketservice) 中的 sendfile 两条消息和响应样例，支持按连接接收二进制文件、保存到带时间戳的路径并返回实际结果。独立接收开关、可选目录、两路并发与 60 秒超时为本项目选择。尚未对齐客户端发起的其他操作和原版实机界面。

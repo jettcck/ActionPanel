@@ -46,6 +46,7 @@
 #include <QDir>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QFileInfo>
 #include <QFile>
 #include <QLockFile>
@@ -4783,6 +4784,108 @@ private slots:
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(),QByteArray("websocketclosed"));
         QCOMPARE(replies.size(),2);
+    }
+
+    void phoneDashboardSharesSavedOptionsAndReportsLiveStatus()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QTcpServer reserve;
+        QVERIFY(reserve.listen(QHostAddress::AnyIPv4,0));
+        const auto port=reserve.serverPort();
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.remoteDashboardPort=port;
+        doc.panel.remoteDashboardToken=QStringLiteral("test+/令牌&%=?");
+        const auto config=dir.filePath("dashboard.json");
+        ap::ActionStore store(config);
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller controller(config);
+        QVERIFY(controller.initialize(false,true));
+        auto& settings=controller.settingsWindow();
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.show();
+        QVERIFY(settings.selectPageByIdentifier("websocketservice"));
+        auto* toggle=controller.editor().findChild<QAction*>("trayRemoteToggle");
+        auto* copyAction=controller.editor().findChild<QAction*>("trayRemoteCopy");
+        auto* status=settings.findChild<QLabel*>("settingsRemoteStatus");
+        auto* copy=settings.findChild<QPushButton*>("settingsRemoteCopy");
+        auto* configure=settings.findChild<QPushButton*>("settingsRemoteConfigure");
+        auto* enabled=settings.findChild<QCheckBox*>("settingsRemoteEnabled");
+        auto* token=settings.findChild<QLineEdit*>("settingsRemoteToken");
+        auto* portBox=settings.findChild<QSpinBox*>("settingsRemotePort");
+        QVERIFY(toggle && copyAction && status && copy && configure && enabled && token && portBox);
+        QVERIFY(!toggle->isChecked() && !copyAction->isEnabled() && !copy->isEnabled());
+        QVERIFY(toggle->text().contains(QString::number(port)));
+        QCOMPARE(token->echoMode(),QLineEdit::Password);
+        auto& dashboard=controller.remoteDashboard();
+        toggle->trigger();
+        QVERIFY(!dashboard.isRunning() && !toggle->isChecked() && !copy->isEnabled());
+        QVERIFY(status->text().contains(QStringLiteral("失败")));
+        reserve.close();
+        toggle->trigger();
+        QVERIFY(dashboard.isRunning() && toggle->isChecked() && copyAction->isEnabled() && copy->isEnabled());
+        QCOMPARE(dashboard.port(),port);
+        QCOMPARE(dashboard.authToken(),doc.panel.remoteDashboardToken);
+        QVERIFY(status->text().contains(QString::number(port)) && !status->text().contains(doc.panel.remoteDashboardToken));
+        QVERIFY(!enabled->isChecked());
+        const auto check=[&](const QString& credential, int expected) {
+            QTcpSocket client;
+            client.connectToHost(QHostAddress::LocalHost,port);
+            QTRY_COMPARE(client.state(),QAbstractSocket::ConnectedState);
+            client.write("GET /api/actions?token="+QUrl::toPercentEncoding(credential)+" HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            QTRY_VERIFY(client.bytesAvailable()>0);
+            QVERIFY(client.readLine().contains(QByteArray::number(expected)));
+        };
+        check(doc.panel.remoteDashboardToken,200);
+        check("",401);
+        if (QGuiApplication::platformName()=="offscreen") {
+            copy->click();
+            const QUrl address(QApplication::clipboard()->text());
+            QCOMPARE(address.port(),int(port));
+            QCOMPARE(QUrlQuery(address).queryItemValue("token",QUrl::FullyDecoded),doc.panel.remoteDashboardToken);
+            QApplication::clipboard()->clear();
+            copyAction->trigger();
+            QCOMPARE(QApplication::clipboard()->text(),dashboard.accessUrl());
+            QApplication::clipboard()->clear();
+        }
+        configure->click();
+        QVERIFY(portBox->isVisibleTo(&settings));
+        QCOMPARE(portBox->value(),int(port));
+        enabled->setChecked(true);
+        QVERIFY(settings.apply());
+        QTcpSocket pending;
+        pending.connectToHost(QHostAddress::LocalHost,port);
+        QTRY_COMPARE(pending.state(),QAbstractSocket::ConnectedState);
+        pending.write("GET / HTTP/1.1\r\n");
+        pending.flush();
+        QTest::qWait(40);
+        token->setText("new-test-value");
+        QVERIFY(settings.apply());
+        QTRY_COMPARE(pending.state(),QAbstractSocket::UnconnectedState);
+        QCOMPARE(dashboard.authToken(),QString("new-test-value"));
+        check(doc.panel.remoteDashboardToken,401);
+        check("new-test-value",200);
+        controller.superSearchWindow().commandActivated("remote");
+        QVERIFY(!dashboard.isRunning() && !toggle->isChecked() && !copyAction->isEnabled());
+        QVERIFY(!copy->isEnabled() && enabled->isChecked());
+        auto* wsPort=settings.findChild<QSpinBox*>("settingsWebSocketPort");
+        QVERIFY(wsPort);
+        wsPort->setValue(5670);
+        QVERIFY(settings.apply());
+        QVERIFY(!dashboard.isRunning());
+        controller.superSearchWindow().commandActivated("remote");
+        QVERIFY(dashboard.isRunning() && toggle->isChecked() && copy->isEnabled());
+        ap::Document restored;
+        QVERIFY(store.load(restored,error));
+        QCOMPARE(restored.panel.remoteDashboardToken,QString("new-test-value"));
+        QVERIFY(restored.panel.remoteDashboardEnabled);
+        enabled->setChecked(false);
+        QVERIFY(settings.apply());
+        QVERIFY(!dashboard.isRunning() && !toggle->isChecked() && !copy->isEnabled());
     }
 
     void webSocketControllerBroadcastAndDisable()

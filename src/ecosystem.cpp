@@ -657,8 +657,10 @@ bool RemoteDashboardServer::start(quint16 port, const QString& authToken, QStrin
 
 void RemoteDashboardServer::stop()
 {
-    if (server_.isListening())
-        server_.close();
+    if (server_.isListening()) server_.close();
+    const auto clients = server_.findChildren<QTcpSocket*>(QString(), Qt::FindDirectChildrenOnly);
+    for (auto* client : clients) client->abort();
+    authToken_.clear();
 }
 
 QString RemoteDashboardServer::accessUrl() const
@@ -749,7 +751,7 @@ void RemoteDashboardServer::handleHttpRequest(QTcpSocket* socket, const QByteArr
 
     // Token check if configured
     if (!authToken_.isEmpty()) {
-        QString provided = query.queryItemValue(QStringLiteral("token"));
+        QString provided = query.queryItemValue(QStringLiteral("token"),QUrl::FullyDecoded);
         if (provided.isEmpty()) {
             for (const auto& line : lines) {
                 if (line.toLower().startsWith("x-auth-token:")) {

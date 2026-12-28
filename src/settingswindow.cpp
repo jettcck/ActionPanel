@@ -704,6 +704,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     remoteDashboardPort_=new QSpinBox;remoteDashboardPort_->setObjectName("settingsRemotePort");remoteDashboardPort_->setRange(1024,65535);remoteDashboardPort_->setValue(18688);
     remoteLayout->addWidget(new QLabel(QStringLiteral("端口")));remoteLayout->addWidget(remoteDashboardPort_);
     remoteDashboardToken_=new QLineEdit;remoteDashboardToken_->setObjectName("settingsRemoteToken");remoteDashboardToken_->setPlaceholderText(QStringLiteral("可选访问令牌 Token（留空免鉴权）"));
+    remoteDashboardToken_->setEchoMode(QLineEdit::Password);
     remoteLayout->addWidget(remoteDashboardToken_,1);
     ecoPage->addRow(QStringLiteral("局域网遥控参数"),remoteRow);
     autoCheckUpdates_=new QCheckBox(QStringLiteral("启动时自动检测新版本（发现新版本后提示一键镜像下载并自动更新）"));
@@ -732,10 +733,36 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 
     auto* wsPage = page();
     wsPage->setVerticalSpacing(10);
+    auto* phoneTitle = new QLabel(QStringLiteral("手机浏览器遥控"));
     auto* wsTitle = new QLabel(QStringLiteral("WebSocket 服务"));
     auto wsFont = wsTitle->font();
     wsFont.setPointSize(14);
     wsFont.setBold(true);
+    phoneTitle->setFont(wsFont);
+    wsPage->addRow(phoneTitle);
+    remoteStatus_ = new QLabel(QStringLiteral("遥控服务已停止"));
+    remoteStatus_->setObjectName("settingsRemoteStatus");
+    remoteStatus_->setTextFormat(Qt::PlainText);
+    remoteStatus_->setWordWrap(true);
+    wsPage->addRow(remoteStatus_);
+    auto* phoneActions = new QHBoxLayout;
+    remoteCopy_ = new QPushButton(QStringLiteral("复制连接地址"));
+    remoteCopy_->setObjectName("settingsRemoteCopy");
+    remoteCopy_->setToolTip(QStringLiteral("如已设置访问令牌，复制的链接会包含令牌。"));
+    remoteCopy_->setEnabled(false);
+    connect(remoteCopy_,&QPushButton::clicked,this,&SettingsWindow::copyRemoteAddressRequested);
+    phoneActions->addWidget(remoteCopy_);
+    auto* configure = new QPushButton(QStringLiteral("遥控设置…"));
+    configure->setObjectName("settingsRemoteConfigure");
+    phoneActions->addWidget(configure);
+    phoneActions->addStretch();
+    wsPage->addRow(phoneActions);
+    connect(configure,&QPushButton::clicked,this,[this] {
+        if (!selectPageByIdentifier("ecosystem")) return;
+        remoteDashboardEnabled_->setFocus();
+        if (auto* scroll = qobject_cast<QScrollArea*>(content_->currentWidget()))
+            scroll->ensureWidgetVisible(remoteDashboardPort_);
+    });
     wsTitle->setFont(wsFont);
     wsPage->addRow(wsTitle);
     webSocketEnabled_ = new ServiceSwitch(QStringLiteral("启用 WebSocket 服务"));
@@ -1189,6 +1216,12 @@ bool SettingsWindow::selectActionHotkey(const QString& id)
     }
     return false;
 }
+void SettingsWindow::setRemoteDashboardStatus(const QString& text, bool running)
+{
+    remoteStatus_->setText(text);
+    remoteCopy_->setEnabled(running);
+}
+
 void SettingsWindow::setWebSocketStatus(const QString& message, const QByteArray& certificate)
 {
     webSocketStatus_->setText(message);

@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.32.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.33.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.33.0 手机浏览器遥控
+
+1. 打开“手机APP/WebSocket → 遥控设置…”进入“增强与同步”，设置端口和访问令牌。勾选启用服务并应用后，程序启动时也会开启服务。默认端口 18688，可选 1024 至 65535。令牌留空时同一网络中的客户端无需验证即可访问，请在可信网络中使用。
+2. 在“手机APP/WebSocket”页查看实际监听状态。服务启动后，点击“复制连接地址”，在同一局域网的手机浏览器中打开。链接包含已配置的令牌，通过 HTTP 访问。请勿公开分享链接。
+3. 托盘和超级搜索可以临时切换服务。临时开关沿用已保存的端口与令牌，不修改下次启动偏好。修改遥控配置或重新启动程序后按设置生效。更换令牌后需重新复制地址。端口被占用时服务保持关闭，设置页显示原因。
 
 ### v1.32.0 WebSocket 剪贴板与粘贴
 

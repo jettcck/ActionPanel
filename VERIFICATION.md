@@ -1521,3 +1521,11 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.32.0-remote-verification.json。
 - ActionPanel-1.32.0-win-x64.zip 共 15,088,531 字节，SHA-256 为 f189fdedd40d82706810dfee0dd47238db905aabc3b351d4547a9f7957d76534。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 5084521a39d1a68d2b49179f15c44ef19c1d21b8b9543d98c362cd6e0d8f6db2。
+
+## v1.33.0 手机浏览器遥控
+
+- 参照 [手机 APP 手册](https://getquicker.net/KC/Manual/Doc/mobile-app) 核对连接入口，沿用本项目的手机浏览器仪表盘。托盘与超级搜索只临时开关服务，启动偏好由设置页管理。
+- Release 完整 CTest 7/7 通过，用时 100.90 秒。Windows 与离屏各通过界面 12 项，计数含初始化与清理。见 artifacts/v1.33.0-package.log 和 artifacts/v1.33.0-ui-{windows,offscreen}.txt。
+- tests/ui_tests.cpp:4789 验证端口占用、托盘及搜索切换、令牌更换、旧连接关闭、设置页跳转和启动偏好。只在离屏环境检查链接复制内容。tests/ui_tests.cpp:4968 验证既有设置和保存。Windows 和离屏在 1、1.25、1.5、2 四档模拟缩放下通过。见 artifacts/v1.33.0-ws-settings-windows-*.png。
+- 独立 ZIP 解压、清环境启动、版本、文档、CRC、运行库与清单通过。本机 HTTP 回环无令牌请求返回 401，使用测试令牌访问首页和动作列表均返回 200。OpenSSL 3.0.15 3 Sep 2024 本机 TLSv1.3 测试验证重启指纹、验证码、文件接收与粘贴权限。额外用 offscreen 插件检查剪贴板。见 artifacts/v1.33.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,092,258 字节，SHA-256 为 be37cfb7c001da29dfc29e3936c9863cbca1c46c26cd683d605a516a09607004。EXE SHA-256 为 a5c537e7298f0ef719b43ada7a96852981fb9c5002338fb36e33872ec8317cf7。原版 APP、扫码、多网卡选择、跨设备和实机多 DPI 未验证。

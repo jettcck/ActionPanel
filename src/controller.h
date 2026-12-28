@@ -27,6 +27,7 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QPointer>
+#include <optional>
 
 class QMenu;
 class QProgressDialog;
@@ -106,6 +107,8 @@ private:
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
     void applyEnhancedSettings();
+    void toggleRemoteDashboard();
+    void refreshRemoteDashboard(const QString& error = {});
     QString detectBrowserUrl(platform::Window hwnd) const;
     void refreshMaintenanceViews();
     void status(const QString& message);
@@ -133,6 +136,9 @@ private:
     platform::Window quickCaptureTarget_ = 0;
     QPointer<QMenu> clipboardMenu_;
     QAction* pauseAction_ = nullptr;
+    QAction* remoteAction_ = nullptr;
+    QAction* copyRemoteAction_ = nullptr;
+    std::optional<bool> remoteOverride_;
     QString lastActionId_;
     QString lastActionParameters_;
     QSystemTrayIcon tray_;

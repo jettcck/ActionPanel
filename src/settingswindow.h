@@ -12,6 +12,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPushButton;
 class QSpinBox;
 class QStackedWidget;
 class QFontComboBox;
@@ -39,6 +40,7 @@ public:
     void setApplyHandler(std::function<bool(const PanelSettings&, const QString&, QString&)> handler) { applyHandler_=std::move(handler); }
     void setAutomationConfig(const AutomationTriggerConfig& config);
     void setAutomationStatus(const QString& message);
+    void setRemoteDashboardStatus(const QString& text, bool running);
     void setWebSocketStatus(const QString& message, const QByteArray& certificate = {});
     AutomationTriggerConfig pendingAutomationConfig() const;
     void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
@@ -68,6 +70,7 @@ signals:
     void openVaultRequested();
     void openSuperSearchRequested();
     void checkUpdatesRequested();
+    void copyRemoteAddressRequested();
 protected:
     void closeEvent(QCloseEvent* event) override;
     void reject() override;
@@ -148,6 +151,8 @@ private:
     QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
     QComboBox *updateMirrorMode_;
     QSpinBox *remoteDashboardPort_;
+    QLabel* remoteStatus_;
+    QPushButton* remoteCopy_;
     QCheckBox *webSocketEnabled_, *webSocketLan_, *webSocketSecure_;
     QSpinBox* webSocketPort_;
     QLineEdit *webSocketCode_, *webSocketReceiveFolder_;

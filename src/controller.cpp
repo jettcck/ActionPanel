@@ -1002,14 +1002,13 @@ Controller::Controller(QString configPath, QObject* parent)
             const auto res = syncWithFolder(document_.panel.syncFolder, err);
             status(res.ok ? res.message : err);
         } else if (cmd == QStringLiteral("remote")) {
-            if (remoteDashboard_.isRunning()) { stopRemoteDashboard(); status(QStringLiteral("局域网遥控已停止")); }
-            else {
-                QString err;
-                if (startRemoteDashboard(static_cast<quint16>(document_.panel.remoteDashboardPort), document_.panel.remoteDashboardToken, err))
-                    status(QStringLiteral("局域网遥控已启动：%1").arg(remoteDashboard_.accessUrl()));
-                else status(err);
-            }
+            toggleRemoteDashboard();
         }
+    });
+    connect(&settings_,&SettingsWindow::copyRemoteAddressRequested,this,[this] {
+        if (!remoteDashboard_.isRunning()) return;
+        QApplication::clipboard()->setText(remoteDashboard_.accessUrl());
+        status(QStringLiteral("手机遥控连接地址已复制。"));
     });
     remoteDashboard_.setActionsProvider([this] { return document_.actions; });
     remoteDashboard_.setTriggerCallback([this](const QString& id, const QString& params, QString& err) -> bool {
@@ -1125,23 +1124,13 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     menu->addAction(QStringLiteral("🔐 凭据加密保险箱"), this, &Controller::showCredentialVault);
     auto* selAssistAct = menu->addAction(QStringLiteral("✨ 划词菜单与左键辅助")); selAssistAct->setCheckable(true);
     connect(selAssistAct, &QAction::toggled, &trigger_, &PanelTrigger::setSelectionAssistEnabled);
-    auto* remoteAct = menu->addAction(QStringLiteral("📱 局域网遥控仪表盘 (18688)")); remoteAct->setCheckable(true);
-    connect(remoteAct, &QAction::toggled, this, [this, remoteAct](bool on) {
-        if (on) {
-            QString err;
-            if (!startRemoteDashboard(18688, {}, err)) {
-                remoteAct->setChecked(false);
-                status(err);
-            } else {
-                const QString url = remoteDashboard_.accessUrl();
-                QApplication::clipboard()->setText(url);
-                status(QStringLiteral("遥控仪表盘已启动，地址已复制：%1").arg(url));
-            }
-        } else {
-            stopRemoteDashboard();
-            status(QStringLiteral("局域网遥控仪表盘已停止"));
-        }
-    });
+    remoteAction_ = menu->addAction(QStringLiteral("局域网手机遥控"));
+    remoteAction_->setObjectName("trayRemoteToggle");
+    remoteAction_->setCheckable(true);
+    connect(remoteAction_,&QAction::triggered,this,&Controller::toggleRemoteDashboard);
+    copyRemoteAction_ = menu->addAction(QStringLiteral("复制手机遥控连接地址"));
+    copyRemoteAction_->setObjectName("trayRemoteCopy");
+    connect(copyRemoteAction_,&QAction::triggered,&settings_,&SettingsWindow::copyRemoteAddressRequested);
     menu->addAction(QStringLiteral("🔄 检查更新"), this, &Controller::checkUpdatesNow);
     menu->addAction(QStringLiteral("📖 使用与配置指南"), this, &Controller::showGuide);
     menu->addAction(QStringLiteral("设置"), this, &Controller::showSettings);
@@ -1254,6 +1243,10 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
                 archivedRecycled = true;
         }
     }
+    if (document_.panel.remoteDashboardEnabled != next.panel.remoteDashboardEnabled ||
+        document_.panel.remoteDashboardPort != next.panel.remoteDashboardPort ||
+        document_.panel.remoteDashboardToken != next.panel.remoteDashboardToken)
+        remoteOverride_.reset();
     document_ = next; dirty_ = !bindingsChanged&&!persisted;
     if(!findAction(document_,autoDebugActionId_)){autoDebugActionId_.clear();palette_.setAutoDebugAction({});workflow_.setAutoDebugAction({});}
     hotkeyRelease_.cancel();
@@ -1959,18 +1952,58 @@ void Controller::applyEnhancedSettings()
             log("WEBSOCKET_SERVICE_ERROR " + error);
         }
     }
-    if (document_.panel.remoteDashboardEnabled) {
-        const quint16 desiredPort = static_cast<quint16>(std::clamp(document_.panel.remoteDashboardPort, 1024, 65535));
-        if (!remoteDashboard_.isRunning() || remoteDashboard_.port() != desiredPort) {
-            remoteDashboard_.stop();
-            QString err;
-            if (!remoteDashboard_.start(desiredPort, document_.panel.remoteDashboardToken, err)) {
-                log("REMOTE_DASHBOARD_ERROR " + err);
-            }
+    if (remoteOverride_.value_or(panel.remoteDashboardEnabled)) {
+        const auto port = static_cast<quint16>(std::clamp(panel.remoteDashboardPort,1024,65535));
+        if (!remoteDashboard_.isRunning() || remoteDashboard_.port() != port ||
+            remoteDashboard_.authToken() != panel.remoteDashboardToken.trimmed()) {
+            QString error;
+            if (!startRemoteDashboard(port,panel.remoteDashboardToken,error))
+                log("REMOTE_DASHBOARD_ERROR " + error);
+        } else {
+            refreshRemoteDashboard();
         }
-    } else if (remoteDashboard_.isRunning()) {
-        remoteDashboard_.stop();
+    } else {
+        stopRemoteDashboard();
     }
+}
+
+void Controller::refreshRemoteDashboard(const QString& error)
+{
+    const bool running = remoteDashboard_.isRunning();
+    const auto port = running ? int(remoteDashboard_.port()) : document_.panel.remoteDashboardPort;
+    if (remoteAction_) {
+        remoteAction_->setChecked(running);
+        remoteAction_->setText(QStringLiteral("局域网手机遥控 (%1)").arg(port));
+        copyRemoteAction_->setEnabled(running);
+    }
+    QString state = error;
+    if (state.isEmpty()) {
+        state = running ? QStringLiteral("正在监听端口 %1 · %2").arg(port).arg(
+            remoteDashboard_.authToken().isEmpty() ? QStringLiteral("未设置访问令牌") : QStringLiteral("已设置访问令牌"))
+            : QStringLiteral("遥控服务已停止");
+        if (remoteOverride_.has_value() && *remoteOverride_ != document_.panel.remoteDashboardEnabled)
+            state += QStringLiteral("（临时切换）");
+    }
+    settings_.setRemoteDashboardStatus(state,running);
+}
+
+void Controller::toggleRemoteDashboard()
+{
+    if (remoteDashboard_.isRunning()) {
+        remoteOverride_ = false;
+        stopRemoteDashboard();
+        status(QStringLiteral("局域网遥控已停止"));
+        return;
+    }
+    const auto& panel = document_.panel;
+    QString error;
+    remoteOverride_ = true;
+    if (!startRemoteDashboard(static_cast<quint16>(panel.remoteDashboardPort),panel.remoteDashboardToken,error)) {
+        remoteOverride_.reset();
+        status(error);
+        return;
+    }
+    status(QStringLiteral("局域网遥控已启动，可从托盘复制连接地址。"));
 }
 
 QString Controller::detectBrowserUrl(platform::Window hwnd) const
@@ -1992,12 +2025,15 @@ QString Controller::detectBrowserUrl(platform::Window hwnd) const
 
 bool Controller::startRemoteDashboard(quint16 port, const QString& token, QString& error)
 {
-    return remoteDashboard_.start(port, token, error);
+    const bool started = remoteDashboard_.start(port,token,error);
+    refreshRemoteDashboard(error);
+    return started;
 }
 
 void Controller::stopRemoteDashboard()
 {
     remoteDashboard_.stop();
+    refreshRemoteDashboard();
 }
 
 void Controller::checkUpdatesNow()
