@@ -2220,8 +2220,10 @@ void Controller::showCredentialVault()
 void Controller::showSuperSearch()
 {
     const auto foreground = platform::foregroundWindow();
-    if (platform::isExternalWindow(foreground)) searchTarget_ = foreground;
-    else if (!superSearch_.isVisible()) searchTarget_ = 0;
+    if (platform::isExternalWindow(foreground) || !superSearch_.isVisible()) {
+        searchTarget_ = platform::isExternalWindow(foreground) ? foreground : 0;
+        superSearch_.setFileDialogTarget(platform::captureFileDialog(searchTarget_));
+    }
     superSearch_.setDocument(document_);
     superSearch_.presentCentered();
 }

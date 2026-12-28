@@ -1266,10 +1266,10 @@ void SuperSearchWindow::showHints(bool show)
     if (showingHints_==show) return;
     showingHints_ = show;
     if (realtime_) {
-        footer_->setText(show ? QStringLiteral("Ctrl+C 复制结果  ·  → 结果菜单  ·  中键执行并保留  ·  Esc 返回") : searchStatus_);
+        footer_->setText(show ? QStringLiteral("Ctrl+C 复制结果  ·  Ctrl+G 填写路径  ·  → 菜单  ·  Esc 返回") : searchStatus_);
         return;
     }
-    footer_->setText(show ? QStringLiteral("Alt+← / →  历史搜索词      Ctrl+C  复制内容或路径      Ctrl+Shift+C  复制文件或文件夹")
+    footer_->setText(show ? QStringLiteral("Alt+← / → 历史    Ctrl+C 复制    Ctrl+Shift+C 复制文件    Ctrl+G 填写路径")
                           : defaultFooter_);
 }
 
@@ -1565,6 +1565,20 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
         }
         if (mods==Qt::AltModifier && (key==Qt::Key_Left || key==Qt::Key_Right)) {
             browseHistory(key==Qt::Key_Left ? -1 : 1);
+            return true;
+        }
+        if (key==Qt::Key_G && mods==Qt::ControlModifier) {
+            const int row = results_->currentRow();
+            if (ke->isAutoRepeat() || row<0 || row>=currentResults_.size()) return true;
+            const auto item = currentResults_.at(row);
+            if (!item.isPath()) {
+                setSearchStatus(QStringLiteral("Ctrl+G 需要选中文件或文件夹"));
+                return true;
+            }
+            QString error;
+            if (!platform::fillFileDialog(fileDialog_,winId(),item.payload,error)) setSearchStatus(error);
+            else if (pin_->isChecked()) setSearchStatus(QStringLiteral("已填写路径，请在原对话框确认"));
+            else hide();
             return true;
         }
         if (key==Qt::Key_C && (mods==Qt::ControlModifier || mods==(Qt::ControlModifier|Qt::ShiftModifier))) {

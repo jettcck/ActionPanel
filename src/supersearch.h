@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model.h"
+#include "platform.h"
 #include <QDialog>
 #include <QString>
 #include <QStringList>
@@ -105,6 +106,7 @@ public:
     void presentCentered();
     void setPlacementFile(const QString& fileName);
     void resetPlacement();
+    void setFileDialogTarget(const ap::platform::FileDialogTarget& target) { fileDialog_ = target; }
     void setRealtimeResults(quint64 generation, const QString& value, const QString& error = {});
     SuperSearchEngine& engine() { return engine_; }
 
@@ -134,6 +136,7 @@ private:
     void cancelWindowDrag();
     void applyPlacement();
     bool storePlacement(int width, std::optional<QPoint> position);
+    platform::FileDialogTarget fileDialog_;
     QString placementFile_;
     std::optional<QPoint> savedPosition_;
     int savedWidth_ = 640;

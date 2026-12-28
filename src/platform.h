@@ -45,6 +45,14 @@ SelectionCaptureResult captureSelectedContent(Window window, const std::function
 QString captureSelectedText(Window window, const std::function<void(std::function<void()>)>& scheduleRestore);
 bool selectionCaptureInProgress();
 Window focusedControl(Window window);
+struct FileDialogTarget {
+    Window dialog = 0;
+    Window edit = 0;
+    quint32 process = 0;
+    bool operator==(const FileDialogTarget&) const = default;
+};
+FileDialogTarget captureFileDialog(Window window);
+bool fillFileDialog(const FileDialogTarget& target, Window sender, const QString& path, QString& error);
 enum class TextErase { Backspace, Escape, Cancel };
 TextErase textCommandEraseMode(bool imeBackspace, std::optional<bool> imeOpen);
 bool replaceTypedText(Window window, Window focus, int eraseLength, const QString& text, bool imeBackspace,

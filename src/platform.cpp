@@ -220,6 +220,71 @@ Window focusedControl(Window window)
     return thread && GetGUIThreadInfo(thread, &info) ? reinterpret_cast<Window>(info.hwndFocus) : 0;
 }
 
+FileDialogTarget captureFileDialog(Window window)
+{
+    if (!isExternalWindow(window)) return {};
+    const auto dialog = reinterpret_cast<HWND>(window);
+    const auto hasClass = [](HWND h, const wchar_t* name) {
+        wchar_t value[80]{};
+        return h && GetClassNameW(h,value,80) && _wcsicmp(value,name)==0;
+    };
+    if (!hasClass(dialog,L"#32770") || !IsWindowVisible(dialog) || !IsWindowEnabled(dialog) ||
+        IsIconic(dialog) || !GetDlgItem(dialog,IDOK) || !GetDlgItem(dialog,IDCANCEL)) return {};
+
+    // Only accept the filename combo, never the breadcrumb or the search edit.
+    HWND edit = nullptr;
+    const auto comboEx = GetDlgItem(dialog,0x47c); // cmb13
+    if (hasClass(comboEx,L"ComboBoxEx32")) {
+        const auto combo = FindWindowExW(comboEx,nullptr,L"ComboBox",nullptr);
+        if (combo) edit = FindWindowExW(combo,nullptr,L"Edit",nullptr);
+    } else {
+        const auto view = FindWindowExW(dialog,nullptr,L"DUIViewWndClassName",nullptr);
+        const auto ui = view ? FindWindowExW(view,nullptr,L"DirectUIHWND",nullptr) : nullptr;
+        if (!ui) return {};
+        HWND sink = nullptr;
+        while ((sink=FindWindowExW(ui,sink,L"FloatNotifySink",nullptr))) {
+            const auto combo = FindWindowExW(sink,nullptr,L"ComboBox",nullptr);
+            const auto field = combo ? GetDlgItem(combo,1001) : nullptr;
+            if (!hasClass(field,L"Edit") || !IsWindowVisible(field)) continue;
+            if (edit) return {};
+            edit = field;
+        }
+    }
+    DWORD pid = 0, owner = 0;
+    const auto thread = GetWindowThreadProcessId(dialog,&pid);
+    if (!edit || !IsWindowVisible(edit) || !IsWindowEnabled(edit) || !IsChild(dialog,edit) ||
+        (GetWindowLongPtrW(edit,GWL_STYLE) & (ES_READONLY|ES_PASSWORD)) ||
+        !thread || GetWindowThreadProcessId(edit,&owner)!=thread || owner!=pid) return {};
+    return {window,reinterpret_cast<Window>(edit),pid};
+}
+
+bool fillFileDialog(const FileDialogTarget& target, Window sender, const QString& path, QString& error)
+{
+    if (!target.edit || captureFileDialog(target.dialog)!=target) {
+        error = QStringLiteral("请从打开或另存为对话框呼出搜索框");
+        return false;
+    }
+    const QFileInfo info(path);
+    if (!info.isAbsolute() || path.contains(QChar::Null) || (!info.isFile() && !info.isDir())) {
+        error = QStringLiteral("文件或文件夹已失效");
+        return false;
+    }
+    const auto native = QDir::toNativeSeparators(info.absoluteFilePath()).toStdWString();
+    if (captureFileDialog(target.dialog)!=target || !isForeground(sender)) {
+        error = QStringLiteral("窗口已切换，请重新呼出搜索框");
+        return false;
+    }
+    DWORD_PTR result = 0;
+    if (!SendMessageTimeoutW(reinterpret_cast<HWND>(target.edit),WM_SETTEXT,0,
+            reinterpret_cast<LPARAM>(native.c_str()),SMTO_BLOCK|SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT,350,&result) || !result) {
+        error = QStringLiteral("文件名栏未响应，请检查对话框");
+        return false;
+    }
+    error.clear();
+    if (isForeground(sender) && captureFileDialog(target.dialog)==target) restoreWindow(target.dialog);
+    return true;
+}
+
 namespace {
 INPUT shortcutKeyInput(quint16 key, bool release)
 {

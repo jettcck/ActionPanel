@@ -4141,6 +4141,35 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchFileDialogJump()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QFile file(temp.filePath(QStringLiteral("测试 path.txt")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && footer);
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        search.show();
+        input->setText("=4+6");
+        QTest::keyClick(input,Qt::Key_G,Qt::ControlModifier);
+        QVERIFY(footer->text().contains(QStringLiteral("选中")));
+        for (const auto& path : {temp.path(),file.fileName()}) {
+            input->setText(path);
+            QTest::keyClick(list,Qt::Key_G,Qt::ControlModifier);
+            QVERIFY(footer->text().contains(QStringLiteral("另存为")));
+            QCOMPARE(input->text(),path);
+        }
+        QVERIFY(open.isEmpty());
+        QVERIFY(search.isVisible());
+        QVERIFY(!ap::platform::captureFileDialog(search.winId()).edit);
+        QVERIFY(!ap::platform::captureFileDialog(0).edit);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
