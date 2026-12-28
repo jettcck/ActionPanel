@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.64.0 Windows 应用程序索引
+
+- 已发布并回下载核验，提交 a55fe6e。https://github.com/jettcck/ActionPanel/releases/tag/v1.64.0 无需重做。
+- 自 v1.60.0 后按标签计 4 轮，距 80 轮检查点还有 76 轮。下一项对照搜索框默认输入法状态与文件指定目录索引。Everything、浏览器标签与历史、使用时间加权、像素布局、多屏 DPI、跨应用焦点和云端仍待核验。
+
 ## v1.63.0 搜索扩展设置
 
 - 已发布并回下载核验，提交 1acc1c2。https://github.com/jettcck/ActionPanel/releases/tag/v1.63.0 无需重做。
