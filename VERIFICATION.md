@@ -1663,3 +1663,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.41.0-remote-verification.json。
 - ActionPanel-1.41.0-win-x64.zip 共 15,134,671 字节，SHA-256 为 544ab0aa190d2f83a1390f4ef4080887acd400a2fd5ed904119df84494d16648。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 bb59752896c68ed8d651a2ef6732de36fcfe9c780c7c73c229873775b4ea5ffa。
+
+## v1.42.0 主菜单与动作清单导出
+
+- 按 [主面板公开手册](https://getquicker.net/KC/Manual/Doc/panel-window) 的分组及子菜单调整标题栏主菜单，见 src/palettewindow.cpp:536 和 src/settingswindow.cpp:2134。tests/ui_tests.cpp:3071 通过键盘展开两层菜单并检查图标、命令顺序及信号，反馈链接使用测试处理器接收。见 artifacts/v1.42.0-ws-main-menu-windows-1.png、main-tools 和 main-sync 同名截图。
+- tests/ui_tests.cpp:3131 覆盖设置页可见性与焦点、空同步目录、临时文件夹同步、回收站、关于、教程、数据目录、取消和保存 CSV。3210 验证 src/maintenance.cpp:67 的 CSV 字符转义、未放置动作、多位置、快捷键及写入失败。两平台样本通过 Python csv.reader 严格解析。见 artifacts/v1.42.0-csv.json。
+- 完整 CTest 7/7 通过，用时 105.63 秒。Windows 与离屏各 27 项，1、1.25、1.5、2 模拟缩放各 10 项通过，含初始化和清理。见 artifacts/v1.42.0-package.log 和 artifacts/v1.42.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.42.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,147,651 字节，SHA-256 为 9983a1027e3e66bae2b2ba0bf9c3f89227b82950d2cd7b0f35360fc1a3cf0169。EXE SHA-256 为 ccf918bc254b61f0232d28e78278025aaddde2a2df3dc96843f2798e4188d531。

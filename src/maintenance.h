@@ -52,6 +52,8 @@ public:
     static bool purgeAll(const QString& recycleDir, QString& error);
 };
 
+bool exportActionListCsv(const Document& document, const QString& filePath, QString& error);
+
 class ActionPackageManager {
 public:
     static bool exportPackage(const QVector<Action>& actions, const QString& packagePath,

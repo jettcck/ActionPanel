@@ -264,6 +264,103 @@ QIcon userIcon(UserGlyph glyph, const QColor& color = QColor("#252525"))
     return result;
 }
 
+enum class MenuGlyph { Apps, Keyboard, Text, Sync, Tools, Folder, Recycle, Export, Guide,
+                       Feedback, Update, About, Exit, Edit, Settings, Circle, Gesture };
+
+QIcon menuIcon(MenuGlyph glyph)
+{
+    QPixmap image(64,64);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(3.2,3.2);
+    const QColor color=glyph==MenuGlyph::Exit ? QColor("#dc8000") : QColor("#222222");
+    p.setPen(QPen(color,1.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    switch (glyph) {
+    case MenuGlyph::Apps:
+        for (int y:{2,8,14}) for (int x:{2,8,14}) p.fillRect(x,y,4,4,color);
+        break;
+    case MenuGlyph::Keyboard:
+        p.drawRoundedRect(QRectF(1,4,18,12),1,1);
+        for (int y:{7,10}) for (int x:{4,7,10,13,16}) p.drawPoint(x,y);
+        p.drawLine(6,13,14,13);
+        break;
+    case MenuGlyph::Text:
+        p.drawRoundedRect(QRectF(1,3,18,14),1,1);
+        p.drawPolyline(QPolygonF{{4,14},{7,6},{10,14}});
+        p.drawLine(5,11,9,11);
+        p.drawEllipse(QPointF(14,11.5),2,2);
+        p.drawLine(16,9,16,14);
+        break;
+    case MenuGlyph::Sync:
+        p.drawArc(QRectF(2,2,16,16),15*16,150*16);
+        p.drawArc(QRectF(2,2,16,16),195*16,150*16);
+        p.drawPolyline(QPolygonF{{18,3},{18,8},{13,8}});
+        p.drawPolyline(QPolygonF{{2,17},{2,12},{7,12}});
+        break;
+    case MenuGlyph::Tools:
+        p.drawPolygon(QPolygonF{{2,16},{11,7},{13,9},{4,18}});
+        p.drawPolyline(QPolygonF{{11,7},{8,4},{11,1},{19,9},{16,12},{13,9}});
+        break;
+    case MenuGlyph::Folder:
+        p.drawPolyline(QPolygonF{{2,16},{2,4},{8,4},{10,6},{17,6}});
+        p.drawPolygon(QPolygonF{{2,16},{5,8},{19,8},{16,16}});
+        break;
+    case MenuGlyph::Recycle:
+        p.drawPolyline(QPolygonF{{5,6},{6,18},{14,18},{15,6}});
+        p.drawPolyline(QPolygonF{{7,4},{8,2},{12,2},{13,4}});
+        p.drawLine(3,5,17,5); p.drawLine(9,8,9,15); p.drawLine(11,8,11,15);
+        break;
+    case MenuGlyph::Export:
+        p.drawPolyline(QPolygonF{{13,6},{9,2},{3,2},{3,18},{13,18},{13,15}});
+        p.drawLine(8,11,19,11);
+        p.drawPolyline(QPolygonF{{16,8},{19,11},{16,14}});
+        break;
+    case MenuGlyph::Guide:
+        p.drawRect(2,3,8,14); p.drawLine(6,4,6,16); p.drawLine(2,7,10,7);
+        p.drawPolygon(QPolygonF{{10,4},{14,3},{18,16},{14,17}});
+        break;
+    case MenuGlyph::Feedback:
+        p.drawPolygon(QPolygonF{{2,2},{18,2},{18,14},{9,14},{5,18},{5,14},{2,14}});
+        break;
+    case MenuGlyph::Update:
+        p.drawPolyline(QPolygonF{{3,13},{3,18},{17,18},{17,13}});
+        p.drawLine(10,2,10,13);
+        p.drawPolyline(QPolygonF{{5,8},{10,13},{15,8}});
+        break;
+    case MenuGlyph::About:
+        p.drawEllipse(QPointF(10,4),1.6,1.6);
+        p.drawPolyline(QPolygonF{{8,8},{10,8},{10,17}});
+        p.drawLine(7,17,13,17);
+        break;
+    case MenuGlyph::Exit:
+        p.drawPolyline(QPolygonF{{10,3},{3,3},{3,17},{10,17}});
+        p.drawLine(8,10,19,10); p.drawPolyline(QPolygonF{{15,6},{19,10},{15,14}});
+        break;
+    case MenuGlyph::Edit:
+        p.drawPolygon(QPolygonF{{2,18},{3,14},{15,2},{18,5},{6,17}});
+        p.drawLine(4,13,7,16);
+        break;
+    case MenuGlyph::Settings:
+    case MenuGlyph::Circle:
+        p.drawEllipse(QPointF(10,10),7,7);
+        p.drawEllipse(QPointF(10,10),2.5,2.5);
+        p.translate(10,10);
+        for(int i=0;i<8;++i) {
+            if (glyph==MenuGlyph::Circle) p.drawLine(0,3,0,7);
+            else p.drawLine(0,7,0,9);
+            p.rotate(45);
+        }
+        break;
+    case MenuGlyph::Gesture:
+        p.drawPolyline(QPolygonF{{2,4},{8,15},{13,7},{18,17}});
+        p.drawEllipse(QPointF(13,7),2,2);
+        break;
+    }
+    p.end();
+    return QIcon(image);
+}
+
 class PanelIconButton final : public QPushButton {
 public:
     explicit PanelIconButton(PanelSymbol symbol,QWidget* parent=nullptr):QPushButton(parent),symbol_(symbol)
@@ -435,17 +532,50 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     connect(phoneButton_,&QPushButton::clicked,this,&PaletteWindow::phoneConnectionRequested);
     connect(iconTool(PanelSymbol::Guide,QStringLiteral("使用与配置教程"),"panelGuide",header), &QPushButton::clicked, this, &PaletteWindow::guideRequested);
     auto* more = iconTool(PanelSymbol::Menu,QStringLiteral("主菜单"),"panelMenu",header);
-    connect(more, &QPushButton::clicked, this, [this,more] {
-        QMenu menu(this);
-        menu.addAction(QStringLiteral("📖 使用与配置指南"),this,&PaletteWindow::guideRequested);
-        menu.addSeparator();
-        menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested);
-        menu.addAction(QStringLiteral("动作编辑器"),this,&PaletteWindow::editRequested);
-        menu.addAction(QStringLiteral("设置"),this,&PaletteWindow::settingsRequested);
-        menu.addAction(QStringLiteral("连接手机APP"),this,&PaletteWindow::phoneConnectionRequested)
-            ->setObjectName("panelPhoneConnection");
-        menu.addSeparator(); menu.addAction(QStringLiteral("退出 ActionPanel"),this,&PaletteWindow::quitRequested);
-        menu.exec(more->mapToGlobal(QPoint(0,more->height())));
+    auto* mainMenu=new QMenu(this);
+    mainMenu->setObjectName("panelMainMenu");
+    mainMenu->setStyleSheet(QStringLiteral(
+        "QMenu {background:#f6f6f6;color:#191919;border:1px solid #a9a9a9;padding:3px 0;}"
+        "QMenu::item {padding:5px 31px 5px 36px;min-width:142px;}"
+        "QMenu::icon {padding-left:8px;}"
+        "QMenu::separator {height:1px;background:#dcdcdc;margin:3px 5px 3px 31px;}"
+        "QMenu::item:selected {background:#d8eefb;color:#142c41;}"
+        "QMenu::item:disabled {color:#777;}"));
+    const auto entry=[this](QMenu* menu,MenuGlyph icon,const QString& title,const char* name,auto handler) {
+        menu->addAction(menuIcon(icon),title,this,handler)->setObjectName(name);
+    };
+    entry(mainMenu,MenuGlyph::Apps,QStringLiteral("应用程序设置"),"panelApplications",&PaletteWindow::manageRequested);
+    entry(mainMenu,MenuGlyph::Keyboard,QStringLiteral("扩展热键"),"panelHotkeys",&PaletteWindow::extendedHotkeysRequested);
+    entry(mainMenu,MenuGlyph::Text,QStringLiteral("文本指令"),"panelTextCommands",&PaletteWindow::textCommandsRequested);
+    mainMenu->addSeparator();
+    auto* sync=mainMenu->addMenu(menuIcon(MenuGlyph::Sync),QStringLiteral("数据同步"));
+    sync->setObjectName("panelDataSyncMenu");
+    entry(sync,MenuGlyph::Sync,QStringLiteral("立即同步"),"panelSyncNow",&PaletteWindow::syncNowRequested);
+    entry(sync,MenuGlyph::Settings,QStringLiteral("同步设置"),"panelSyncSettings",&PaletteWindow::syncSettingsRequested);
+    auto* utilities=mainMenu->addMenu(menuIcon(MenuGlyph::Tools),QStringLiteral("工具"));
+    utilities->setObjectName("panelUtilitiesMenu");
+    entry(utilities,MenuGlyph::Folder,QStringLiteral("应用数据文件夹"),"panelDataFolder",&PaletteWindow::dataFolderRequested);
+    entry(utilities,MenuGlyph::Recycle,QStringLiteral("动作回收站"),"panelRecycleBin",&PaletteWindow::recycleBinRequested);
+    entry(utilities,MenuGlyph::Export,QStringLiteral("导出动作列表(CSV)"),"panelExportCsv",&PaletteWindow::exportActionListRequested);
+    utilities->addSeparator();
+    entry(utilities,MenuGlyph::Edit,QStringLiteral("动作编辑器"),"panelActionEditor",&PaletteWindow::editRequested);
+    entry(utilities,MenuGlyph::Circle,QStringLiteral("轮盘动作管理"),"panelCircleManager",&PaletteWindow::circleManagerRequested);
+    entry(utilities,MenuGlyph::Gesture,QStringLiteral("鼠标手势管理"),"panelGestureManager",&PaletteWindow::gestureManagerRequested);
+    entry(utilities,MenuGlyph::Settings,QStringLiteral("设置"),"panelOpenSettings",&PaletteWindow::settingsRequested);
+    utilities->addAction(userIcon(UserGlyph::Phone),QStringLiteral("连接手机APP"),this,&PaletteWindow::phoneConnectionRequested)
+        ->setObjectName("panelPhoneConnection");
+    mainMenu->addSeparator();
+    entry(mainMenu,MenuGlyph::Guide,QStringLiteral("教程"),"panelTutorial",&PaletteWindow::guideRequested);
+    entry(mainMenu,MenuGlyph::Feedback,QStringLiteral("反馈"),"panelFeedback",[this] {
+        if (!QDesktopServices::openUrl(QUrl("https://github.com/jettcck/ActionPanel/issues")))
+            setStatus(QStringLiteral("打开项目反馈页失败。"));
+    });
+    entry(mainMenu,MenuGlyph::Update,QStringLiteral("检查软件更新"),"panelCheckUpdates",&PaletteWindow::checkUpdatesRequested);
+    entry(mainMenu,MenuGlyph::About,QStringLiteral("关于"),"panelAbout",&PaletteWindow::aboutRequested);
+    mainMenu->addSeparator();
+    entry(mainMenu,MenuGlyph::Exit,QStringLiteral("关闭"),"panelQuit",&PaletteWindow::quitRequested);
+    connect(more,&QPushButton::clicked,this,[more,mainMenu] {
+        mainMenu->popup(more->mapToGlobal(QPoint(0,more->height())));
     });
     header->addStretch();
     userButton_=iconTool(PanelSymbol::User,QStringLiteral("用户中心与推送服务"),"panelUser",header);

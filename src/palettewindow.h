@@ -57,6 +57,17 @@ signals:
     void manageRequested();
     void settingsRequested();
     void guideRequested();
+    void extendedHotkeysRequested();
+    void textCommandsRequested();
+    void syncSettingsRequested();
+    void syncNowRequested();
+    void dataFolderRequested();
+    void recycleBinRequested();
+    void exportActionListRequested();
+    void checkUpdatesRequested();
+    void aboutRequested();
+    void circleManagerRequested();
+    void gestureManagerRequested();
     void phoneConnectionRequested();
     void userCenterRequested();
     void pushToggleRequested();

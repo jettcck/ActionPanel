@@ -51,6 +51,8 @@ public:
     void setMaintenanceStatus(const QString& text);
     void setDataFolderPath(const QString& path);
     void showGuidePage();
+    enum class Section { ExtendedHotkeys, TextCommands, SyncFolder, RecycleBin, About };
+    bool openSection(Section section);
     bool selectPageByIdentifier(const QString& identifier, QString* error = nullptr);
     bool apply();
 signals:

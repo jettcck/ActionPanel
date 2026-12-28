@@ -550,6 +550,48 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&palette_, &PaletteWindow::manageRequested, this, &Controller::showManager);
     connect(&palette_, &PaletteWindow::settingsRequested, this, &Controller::showSettings);
     connect(&palette_, &PaletteWindow::guideRequested, this, &Controller::showGuide);
+    using Section=SettingsWindow::Section;
+    const auto openSection=[this](Section section) {
+        showSettings();
+        return settings_.openSection(section);
+    };
+    connect(&palette_,&PaletteWindow::extendedHotkeysRequested,this,[openSection]{ openSection(Section::ExtendedHotkeys); });
+    connect(&palette_,&PaletteWindow::textCommandsRequested,this,[openSection]{ openSection(Section::TextCommands); });
+    connect(&palette_,&PaletteWindow::syncSettingsRequested,this,[openSection]{ openSection(Section::SyncFolder); });
+    connect(&palette_,&PaletteWindow::recycleBinRequested,this,[openSection]{ openSection(Section::RecycleBin); });
+    connect(&palette_,&PaletteWindow::aboutRequested,this,[openSection]{ openSection(Section::About); });
+    connect(&palette_,&PaletteWindow::dataFolderRequested,&settings_,&SettingsWindow::openDataRequested);
+    connect(&palette_,&PaletteWindow::checkUpdatesRequested,this,&Controller::checkUpdatesNow);
+    connect(&palette_,&PaletteWindow::circleManagerRequested,this,&Controller::showCircleManager);
+    connect(&palette_,&PaletteWindow::gestureManagerRequested,this,&Controller::showGestureManager);
+    connect(&palette_,&PaletteWindow::syncNowRequested,this,[this,openSection] {
+        if (!openSection(Section::SyncFolder)) return;
+        if (document_.panel.syncFolder.trimmed().isEmpty()) {
+            settings_.setMaintenanceStatus(QStringLiteral("请先选择同步目录。"));
+            return;
+        }
+        emit settings_.syncFolderNowRequested(document_.panel.syncFolder);
+    });
+    connect(&palette_,&PaletteWindow::exportActionListRequested,this,[this] {
+        if (!palette_.pinned()) palette_.hide();
+        auto* picker=new QFileDialog(&editor_,QStringLiteral("导出动作列表"));
+        picker->setObjectName("panelCsvDialog");
+        picker->setAttribute(Qt::WA_DeleteOnClose);
+        picker->setAcceptMode(QFileDialog::AcceptSave);
+        picker->setNameFilter(QStringLiteral("CSV 文件 (*.csv)"));
+        picker->setDefaultSuffix("csv");
+        picker->selectFile(QStringLiteral("ActionPanel-动作列表.csv"));
+        connect(picker,&QFileDialog::fileSelected,this,[this](const QString& path) {
+            QString error;
+            if (!path.endsWith(".csv",Qt::CaseInsensitive)) error=QStringLiteral("请选择扩展名为 .csv 的文件。");
+            else if (exportActionListCsv(document_,path,error)) {
+                status(QStringLiteral("已导出 %1 个动作至 %2").arg(document_.actions.size()).arg(path));
+                return;
+            }
+            QMessageBox::warning(&editor_,QStringLiteral("导出动作列表失败"),error);
+        });
+        picker->open();
+    });
     connect(&palette_, &PaletteWindow::actionHotkeyRequested, this,[this](const QString& id){showSettings();settings_.selectActionHotkey(id);});
     connect(&palette_, &PaletteWindow::actionDataRequested,this,&Controller::manageActionData);
     connect(&palette_, &PaletteWindow::quitRequested, this, &Controller::shutdown);

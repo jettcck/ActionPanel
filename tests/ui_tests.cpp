@@ -3068,6 +3068,197 @@ private slots:
         QVERIFY(!QApplication::activePopupWidget());
     }
 
+    void paletteMainMenuGroupsCommands()
+    {
+        ap::PaletteWindow panel;
+        panel.setDocument(ap::starterDocument());
+        panel.present();
+        auto* more=panel.findChild<QPushButton*>("panelMenu");
+        auto* menu=panel.findChild<QMenu*>("panelMainMenu");
+        auto* tools=panel.findChild<QMenu*>("panelUtilitiesMenu");
+        auto* sync=panel.findChild<QMenu*>("panelDataSyncMenu");
+        QVERIFY(more && menu && tools && sync);
+        const auto entries=[](QMenu* current) {
+            QStringList labels;
+            for (auto* item:current->actions()) labels.append(item->isSeparator()?"|":item->text());
+            return labels.join(',');
+        };
+        QCOMPARE(entries(menu),QStringLiteral("应用程序设置,扩展热键,文本指令,|,数据同步,工具,|,教程,反馈,检查软件更新,关于,|,关闭"));
+        QCOMPARE(entries(sync),QStringLiteral("立即同步,同步设置"));
+        QCOMPARE(entries(tools),QStringLiteral("应用数据文件夹,动作回收站,导出动作列表(CSV),|,动作编辑器,轮盘动作管理,鼠标手势管理,设置,连接手机APP"));
+        for (auto* current:{menu,tools,sync}) {
+            for (auto* item:current->actions()) {
+                if (item->isSeparator()) continue;
+                QVERIFY(!item->icon().isNull());
+            }
+        }
+        const auto capture=[](QWidget* widget,const QString& name) {
+            return widget->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        more->click();
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(capture(menu,"main-menu"));
+        for (auto* sub:{sync,tools}) {
+            menu->setActiveAction(sub->menuAction());
+            QTest::keyClick(menu,Qt::Key_Right);
+            QTRY_VERIFY(sub->isVisible());
+            QVERIFY(capture(sub,sub==sync?"main-sync":"main-tools"));
+            QTest::keyClick(sub,Qt::Key_Escape);
+            QTRY_VERIFY(!sub->isVisible());
+        }
+        menu->hide();
+        QSignalSpy manage(&panel,&ap::PaletteWindow::manageRequested);
+        QSignalSpy circle(&panel,&ap::PaletteWindow::circleManagerRequested);
+        QSignalSpy gesture(&panel,&ap::PaletteWindow::gestureManagerRequested);
+        QSignalSpy update(&panel,&ap::PaletteWindow::checkUpdatesRequested);
+        QSignalSpy quit(&panel,&ap::PaletteWindow::quitRequested);
+        for (auto* name:{"panelApplications","panelCircleManager","panelGestureManager","panelCheckUpdates","panelQuit"}) {
+            auto* item=menu->findChild<QAction*>(name);
+            QVERIFY2(item,name);
+            item->trigger();
+        }
+        QCOMPARE(manage.size(),1);
+        QCOMPARE(circle.size(),1);
+        QCOMPARE(gesture.size(),1);
+        QCOMPARE(update.size(),1);
+        QCOMPARE(quit.size(),1);
+        LibraryUrlCapture feedback;
+        menu->findChild<QAction*>("panelFeedback")->trigger();
+        QCOMPARE(feedback.urls,QList<QUrl>{QUrl("https://github.com/jettcck/ActionPanel/issues")});
+    }
+
+    void paletteMainMenuTargetsSettingsAndExports()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("actions.json");
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.syncFolder.clear();
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        auto& settings=controller.settingsWindow();
+        auto& panel=controller.palette();
+        auto* menu=panel.findChild<QMenu*>("panelMainMenu");
+        QVERIFY(menu);
+        const auto trigger=[menu](const char* name) {
+            auto* action=menu->findChild<QAction*>(name);
+            if (!action) return false;
+            action->trigger();
+            return true;
+        };
+        const auto locate=[&](const char* name,const char* control) {
+            QVERIFY2(trigger(name),name);
+            auto* target=settings.findChild<QWidget*>(control);
+            QVERIFY2(target,control);
+            QTRY_VERIFY(target->isVisible());
+            QTRY_COMPARE(settings.focusWidget(),target);
+            auto* pages=settings.findChild<QStackedWidget*>("settingsContent");
+            QVERIFY(pages);
+            auto* scroll=qobject_cast<QScrollArea*>(pages->currentWidget());
+            QVERIFY(scroll);
+            QTRY_VERIFY(scroll->viewport()->rect().intersects(QRect(target->mapTo(scroll->viewport(),QPoint()),target->size())));
+        };
+        locate("panelHotkeys","settingsExtendedHotkeys");
+        locate("panelTextCommands","settingsTextCommandSearch");
+        locate("panelRecycleBin","settingsRecycleList");
+        locate("panelSyncSettings","settingsSyncFolder");
+        QSignalSpy sync(&settings,&ap::SettingsWindow::syncFolderNowRequested);
+        QVERIFY(trigger("panelSyncNow"));
+        QCOMPARE(sync.size(),0);
+        auto* folder=settings.findChild<QLineEdit*>("settingsSyncFolder");
+        QVERIFY(folder);
+        folder->setText(dir.filePath("sync"));
+        QVERIFY(trigger("panelSyncNow"));
+        QCOMPARE(sync.size(),1);
+        QVERIFY(QFileInfo::exists(dir.filePath("sync/actions.sync.json")));
+        QVERIFY(trigger("panelAbout"));
+        QCOMPARE(settings.findChild<QLabel*>("heroTitle")->text(),QStringLiteral("关于 ActionPanel"));
+        QVERIFY(trigger("panelTutorial"));
+        QTRY_VERIFY(settings.findChild<QTextBrowser*>("settingsGuideBrowser")->isVisible());
+        DebugUrlCapture opened;
+        QVERIFY(trigger("panelDataFolder"));
+        QCOMPARE(opened.urls.size(),1);
+        QCOMPARE(QFileInfo(opened.urls.first().toLocalFile()).canonicalFilePath(),QFileInfo(dir.path()).canonicalFilePath());
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        QVERIFY(trigger("panelExportCsv"));
+        QPointer<QFileDialog> picker=controller.editor().findChild<QFileDialog*>("panelCsvDialog");
+        QVERIFY(picker && picker->isVisible());
+        QCOMPARE(picker->acceptMode(),QFileDialog::AcceptSave);
+        picker->reject();
+        QTRY_VERIFY(picker.isNull());
+        QVERIFY(trigger("panelExportCsv"));
+        picker=controller.editor().findChild<QFileDialog*>("panelCsvDialog");
+        QVERIFY(picker);
+        picker->setDirectory(dir.path());
+        picker->selectFile("清单.csv");
+        QVERIFY(QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection));
+        QTRY_VERIFY(picker.isNull());
+        QFile exported(dir.filePath("清单.csv"));
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const auto data=exported.readAll();
+        for (const auto& action:doc.actions) QVERIFY(data.contains(action.id.toUtf8()));
+    }
+
+    void actionCsvIncludesUnplacedAndRepeatedLocations()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::Document doc;
+        ap::Action first;
+        first.id="a";
+        first.title=QStringLiteral("甲,\"乙\"");
+        first.description=QStringLiteral("换行\n第二行");
+        first.hotkey="Ctrl+1";
+        first.hotkeyParameters="private-parameter";
+        ap::ActionHotkey second;
+        second.binding.combination="Ctrl+2";
+        second.binding.parameters="private-secondary";
+        first.additionalHotkeys.append(second);
+        ap::Action other;
+        other.id="b";
+        other.title="  =1+2";
+        other.description="@example";
+        doc.actions={first,other};
+        ap::Page page;
+        page.id="page";
+        page.title="P";
+        page.actionIds[0]="a";
+        page.actionIds[2]="a";
+        doc.pages.append(page);
+        ap::Profile profile;
+        profile.id="global";
+        profile.title="G";
+        profile.pageIds.append(page.id);
+        doc.profiles.append(profile);
+        const auto path=dir.filePath("清单.csv");
+        QString error;
+        QVERIFY(!ap::exportActionListCsv(doc,dir.path(),error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(ap::exportActionListCsv(doc,path,error));
+        QVERIFY(error.isEmpty());
+        QFile output(path);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const auto bytes=output.readAll();
+        QVERIFY(bytes.startsWith(QByteArray::fromHex("efbbbf")));
+        QCOMPARE(QString::fromUtf8(bytes.mid(3)),QStringLiteral(
+            "动作名称,说明,动作ID,快捷键,面板位置,步骤数\r\n"
+            "\"甲,\"\"乙\"\"\",\"换行\n第二行\",\"a\",\"Ctrl+1; Ctrl+2\",\"G / P #1; G / P #3\",0\r\n"
+            "\"'  =1+2\",\"'@example\",\"b\",\"\",\"\",0\r\n"));
+        const auto sample=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/action-list-"+QGuiApplication::platformName()+".csv");
+        QFile snapshot(sample);
+        QVERIFY(snapshot.open(QIODevice::WriteOnly));
+        QCOMPARE(snapshot.write(bytes),bytes.size());
+    }
+
     void paletteUserMenuReflectsPushAndRoutesPhone()
     {
         ap::PaletteWindow panel;

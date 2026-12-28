@@ -2131,6 +2131,26 @@ void SettingsWindow::setDataFolderPath(const QString& path)
     dataFolderPath_=path;
     if(guideBrowser_)guideBrowser_->setHtml(configGuideHtml(dataFolderPath_));
 }
+bool SettingsWindow::openSection(Section section)
+{
+    QString page;
+    QWidget* target=nullptr;
+    switch (section) {
+    case Section::ExtendedHotkeys: page="textcommand"; target=extendedHotkeysTable_; break;
+    case Section::TextCommands: page="textcommand"; target=textCommandSearch_; break;
+    case Section::SyncFolder: page="ecosystem"; target=syncFolder_; break;
+    case Section::RecycleBin: page="backup"; target=recycleList_; break;
+    case Section::About: page="define-quicker"; break;
+    }
+    if (!selectPageByIdentifier(page)) return false;
+    if (target) {
+        target->setFocus(Qt::ShortcutFocusReason);
+        if (auto* scroll=qobject_cast<QScrollArea*>(content_->currentWidget()))
+            scroll->ensureWidgetVisible(target,12,36);
+    }
+    return true;
+}
+
 void SettingsWindow::showGuidePage()
 {
     search_->clear();

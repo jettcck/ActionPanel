@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QMap>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -62,6 +63,54 @@ bool deserializeSingleAction(const QJsonObject& actionObj, Action& outAction, QS
 }
 
 } // namespace
+
+bool exportActionListCsv(const Document& document, const QString& filePath, QString& error)
+{
+    error.clear();
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        error=file.errorString();
+        return false;
+    }
+    const auto write=[&](const QByteArray& bytes) {
+        if (file.write(bytes)==bytes.size()) return true;
+        error=file.errorString();
+        return false;
+    };
+    // Keep one record per action, including unplaced actions and repeated slots.
+    QMap<QString,QStringList> scenes, locations;
+    for (const auto& profile:document.profiles)
+        for (const auto& pageId:profile.pageIds) scenes[pageId].append(profile.title);
+    for (const auto& page:document.pages) {
+        const auto parents=scenes.value(page.id).join(QStringLiteral(" / "));
+        for (int i=0;i<page.actionIds.size();++i) {
+            const auto& id=page.actionIds[i];
+            if (!id.isEmpty())
+                locations[id].append((parents.isEmpty()?QString():parents+" / ")+page.title+" #"+QString::number(i+1));
+        }
+    }
+    if (!write(QByteArray::fromHex("efbbbf")+QStringLiteral("动作名称,说明,动作ID,快捷键,面板位置,步骤数\r\n").toUtf8()))
+        return false;
+    const auto quoted=[](QString value) {
+        // A CSV quote alone does not prevent a spreadsheet from evaluating a cell.
+        const auto trimmed=value.trimmed();
+        if (!trimmed.isEmpty() && QStringLiteral("=+-@").contains(trimmed.front())) value.prepend('\'');
+        return '"'+value.replace("\"","\"\"")+'"';
+    };
+    for (const auto& action:document.actions) {
+        QStringList keys;
+        if (!action.hotkey.isEmpty()) keys.append(action.hotkey);
+        for (const auto& extra:action.additionalHotkeys)
+            if (!extra.binding.combination.isEmpty()) keys.append(extra.binding.combination);
+        const QStringList fields{quoted(action.title),quoted(action.description),quoted(action.id),
+                                 quoted(keys.join("; ")),quoted(locations.value(action.id).join("; ")),
+                                 QString::number(action.steps.size())};
+        if (!write((fields.join(',')+"\r\n").toUtf8())) return false;
+    }
+    if (file.commit()) return true;
+    error=file.errorString();
+    return false;
+}
 
 // ============================================================================
 // BackupManager

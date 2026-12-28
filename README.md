@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.41.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.42.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.42.0 主菜单与动作清单导出
+
+- 点击面板顶部的“…”打开主菜单。“应用程序设置”进入当前场景的动作管理。“扩展热键”定位到热键表，“文本指令”定位到搜索框。“数据同步”提供同步目录设置与立即双向同步。首次使用请先设置目录。
+- “工具”提供应用数据文件夹、动作回收站、导出动作列表、动作编辑器、轮盘、手势、设置和连接手机入口。点击“反馈”打开本项目的 GitHub Issues 页面。“关闭”会退出软件，标题栏的叉号只隐藏面板。
+- 导出 CSV 时每个动作占一条记录，包括未放到面板的动作。字段为动作名称、说明、动作 ID、主副快捷键、面板位置和顶层步骤数。同一动作的多个位置用分号分隔，槽位从 1 开始。清单采用带 BOM 的 UTF-8，保留字段中的逗号、引号与换行。以公式标记开头的文本会加单引号。清单不包含工作流脚本与快捷键参数。
 
 ### v1.41.0 标题栏扫码与推送状态
 
