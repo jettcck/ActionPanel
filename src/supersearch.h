@@ -76,6 +76,8 @@ public:
     static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
 
     static QVector<SearchResultItem> parseRealtimeResults(const QString& result, QString& error);
+    void setRecentActions(const QStringList& edited, const QStringList& added)
+    { editedIds_ = edited; addedIds_ = added; }
     void setSettingsPages(const QVector<SearchSettingsEntry>& pages) { settingsPages_ = pages; }
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
@@ -86,6 +88,8 @@ public:
     QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = 16) const;
 
 private:
+    QStringList editedIds_;
+    QStringList addedIds_;
     QVector<SearchSettingsEntry> settingsPages_;
     QVector<BookmarkEntry> bookmarks_;
     QVector<LocalFileEntry> localFiles_;

@@ -4141,6 +4141,94 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchRecentActions()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("profile.json");
+        auto doc = ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            auto& search = ctrl.superSearchWindow();
+            search.show();
+            auto* input = search.findChild<QLineEdit*>("superSearchInput");
+            auto* list = search.findChild<QListWidget*>("superSearchResults");
+            auto* menu = search.findChild<QMenu*>("superSearchWindowMenu");
+            QVERIFY(input && list && menu);
+            auto* edits = menu->findChild<QAction*>("searchLastEdited");
+            auto* additions = menu->findChild<QAction*>("searchLastInstalled");
+            QVERIFY(edits && additions);
+            edits->trigger();
+            QCOMPARE(input->text(),QString("le:"));
+            QCOMPARE(list->count(),0);
+            additions->trigger();
+            QCOMPARE(input->text(),QString("li:"));
+            QCOMPARE(list->count(),0);
+            auto extra=doc.actions.first();
+            extra.id=ap::newId();
+            extra.title="zzNewAlpha";
+            extra.steps={{ap::StepType::Return,"private payload"}};
+            extra.hotkey.clear();
+            extra.additionalHotkeys.clear();
+            doc.actions.append(extra);
+            ctrl.editor().documentEdited(doc);
+            QCOMPARE(list->count(),1);
+            QVERIFY(list->item(0)->text().contains(extra.title));
+            extra.id=ap::newId();
+            extra.title="zzNewBeta";
+            doc.actions.append(extra);
+            ctrl.editor().documentEdited(doc);
+            QCOMPARE(list->count(),2);
+            QVERIFY(list->item(0)->text().contains(extra.title));
+            edits->trigger();
+            QCOMPARE(list->count(),0);
+            doc.actions[0].title="zzEditAlpha";
+            ctrl.editor().documentEdited(doc);
+            doc.actions[1].title="zzEditBeta";
+            ctrl.editor().documentEdited(doc);
+            QCOMPARE(list->count(),2);
+            QVERIFY(list->item(0)->text().contains("zzEditBeta"));
+            doc.actions[0].description="updated";
+            ctrl.editor().documentEdited(doc);
+            QCOMPARE(list->count(),2);
+            QVERIFY(list->item(0)->text().contains("zzEditAlpha"));
+            input->setText("LE: zzEditBeta");
+            QCOMPARE(list->count(),1);
+            QVERIFY(list->item(0)->text().contains("zzEditBeta"));
+            QTest::keyClick(input,Qt::Key_Tab);
+            input->setText("private argument");
+            additions->trigger();
+            QCOMPARE(input->text(),QString("li:"));
+            QCOMPARE(list->count(),2);
+            doc.actions.removeLast();
+            ctrl.editor().documentEdited(doc);
+            QCOMPARE(list->count(),1);
+            QVERIFY(list->item(0)->text().contains("zzNewAlpha"));
+            ctrl.shutdown();
+        }
+        QFile saved(path+".recent.json");
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto bytes=saved.readAll();
+        QVERIFY(!bytes.contains("private") && !bytes.contains("zzEdit") && !bytes.contains("zzNew"));
+        saved.close();
+        ap::Controller again(path);
+        QVERIFY(again.initialize(false,true));
+        const auto& engine=again.superSearchWindow().engine();
+        const auto recent=engine.search(doc,"le:");
+        QCOMPARE(recent.size(),2);
+        QCOMPARE(recent[0].payload,doc.actions[0].id);
+        const auto added=engine.search(doc,"li:");
+        QCOMPARE(added.size(),1);
+        QCOMPARE(added[0].title,QString("zzNewAlpha"));
+        again.shutdown();
+    }
+
     void superSearchScopeTriggers()
     {
         QTemporaryDir temp;

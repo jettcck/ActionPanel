@@ -1311,6 +1311,7 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
         vault_.loadFromFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/vault.dpapi.json"), vaultErr);
         CredentialVault::setActiveVault(&vault_);
     }
+    loadActionHistory();
     superSearch_.setDocument(document_);
     applyEnhancedSettings();
     const auto pushPath=store_.filePath()+".push.dpapi";
@@ -1409,7 +1410,9 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
         document_.panel.remoteDashboardPort != next.panel.remoteDashboardPort ||
         document_.panel.remoteDashboardToken != next.panel.remoteDashboardToken)
         remoteOverride_.reset();
+    updateActionHistory(next);
     document_ = next; dirty_ = !bindingsChanged&&!persisted;
+    if (!dirty_) saveActionHistory();
     syncPending_ = !document_.panel.syncFolder.trimmed().isEmpty();
     refreshSyncStatus();
     if(!findAction(document_,autoDebugActionId_)){autoDebugActionId_.clear();palette_.setAutoDebugAction({});workflow_.setAutoDebugAction({});}
@@ -1807,8 +1810,70 @@ bool Controller::save()
         return false;
     }
     dirty_ = false;
+    saveActionHistory();
     editor_.setStatus(QStringLiteral("已保存 · %1").arg(store_.filePath()));
     return true;
+}
+
+void Controller::loadActionHistory()
+{
+    QFile file(store_.filePath()+".recent.json");
+    if (!file.open(QIODevice::ReadOnly) || file.size()>1024*1024) return;
+    const auto obj = QJsonDocument::fromJson(file.readAll()).object();
+    const auto load = [this](const QJsonArray& array) {
+        QStringList ids;
+        for (const auto& value : array) {
+            const auto id = value.toString();
+            if (!id.isEmpty() && !ids.contains(id) && findAction(document_,id)) ids.append(id);
+            if (ids.size()>=100) break;
+        }
+        return ids;
+    };
+    recentEdits_ = load(obj.value("edited").toArray());
+    recentAdditions_ = load(obj.value("added").toArray());
+    superSearch_.engine().setRecentActions(recentEdits_,recentAdditions_);
+}
+
+void Controller::updateActionHistory(const Document& next)
+{
+    if (document_.actions==next.actions) return;
+    auto edited = recentEdits_;
+    auto added = recentAdditions_;
+    QHash<QString,const Action*> previous;
+    for (const auto& a : document_.actions) previous.insert(a.id,&a);
+    const auto record = [](QStringList& ids,const QString& id) {
+        ids.removeAll(id);
+        ids.prepend(id);
+        if (ids.size()>100) ids.removeLast();
+    };
+    for (const auto& a : next.actions) {
+        const auto* old = previous.take(a.id);
+        if (!old) record(added,a.id);
+        else if (*old!=a) record(edited,a.id);
+    }
+    for (auto it=previous.cbegin();it!=previous.cend();++it) {
+        edited.removeAll(it.key());
+        added.removeAll(it.key());
+    }
+    if (edited==recentEdits_ && added==recentAdditions_) return;
+    historyDirty_ = true;
+    recentEdits_ = edited;
+    recentAdditions_ = added;
+    superSearch_.engine().setRecentActions(edited,added);
+}
+
+void Controller::saveActionHistory()
+{
+    if (!historyDirty_) return;
+    const QJsonObject obj{{"edited",QJsonArray::fromStringList(recentEdits_)},
+                          {"added",QJsonArray::fromStringList(recentAdditions_)}};
+    const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    QSaveFile file(store_.filePath()+".recent.json");
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit()) {
+        log("SEARCH_HISTORY_SAVE_FAILED "+file.errorString());
+        return;
+    }
+    historyDirty_ = false;
 }
 
 void Controller::changeHotkey(const QString& text)

@@ -93,6 +93,12 @@ private:
     void toggleAutoDebug(const QString& id);
     void manageActionData(const QString& id,bool openFile);
     void updateDocument(const Document& document, QObject* source, bool persisted = false);
+    void loadActionHistory();
+    void updateActionHistory(const Document& next);
+    void saveActionHistory();
+    QStringList recentEdits_;
+    QStringList recentAdditions_;
+    bool historyDirty_ = false;
     void triggerPanel(bool mouse, platform::Window target, const QString& surface = {});
     void run(const QString& id);
     bool save();

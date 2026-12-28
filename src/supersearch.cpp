@@ -417,7 +417,7 @@ void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int max
 }
 
 namespace {
-enum class SearchScope { Global, Files, Folders, Documents, Word, Excel, Pdf, Programs, Bookmarks, Settings };
+enum class SearchScope { Global, Edited, Added, Files, Folders, Documents, Word, Excel, Pdf, Programs, Bookmarks, Settings };
 struct ScopedQuery {
     SearchScope scope;
     QString term;
@@ -436,6 +436,8 @@ ScopedQuery parseScope(const QString& input)
         return ScopedQuery{scopes.value(key),term.trimmed(),key=="ff" || key=="ffw"};
     };
     const auto query = input.trimmed();
+    if (query.startsWith("le:",Qt::CaseInsensitive)) return {SearchScope::Edited,query.mid(3).trimmed()};
+    if (query.startsWith("li:",Qt::CaseInsensitive)) return {SearchScope::Added,query.mid(3).trimmed()};
     // Keep explicit paths, commands and URLs intact, even when they end in a trigger.
     if (query.startsWith('>') || query.startsWith("https://",Qt::CaseInsensitive) ||
         query.startsWith("http://",Qt::CaseInsensitive) || QDir::isAbsolutePath(query))
@@ -493,7 +495,18 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             }
             return true;
         };
-        if (query.scope==SearchScope::Settings) {
+        if (query.scope==SearchScope::Edited || query.scope==SearchScope::Added) {
+            const bool edited = query.scope==SearchScope::Edited;
+            const auto& ids = edited ? editedIds_ : addedIds_;
+            for (const auto& id : ids) {
+                const auto* action = findAction(doc,id);
+                if (!action || !scoreActionSearch(*action,q)) continue;
+                auto label = edited ? QStringLiteral("最近编辑") : QStringLiteral("最近安装");
+                if (action->supportsRealtimeSearch) label += QStringLiteral(" · Tab");
+                results.append({SearchResultKind::Action,action->title,action->description,id,label,100});
+                if (results.size()>=maxResults) break;
+            }
+        } else if (query.scope==SearchScope::Settings) {
             for (const auto& page : settingsPages_) {
                 const int rank = matches(page.title) ? 900 : matches(pinyinInitials(page.title)) ? 800 :
                     matches(page.description) || matches(page.identifier) ? 600 : 0;
@@ -797,6 +810,17 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     windowMenu_ = new QMenu(this);
     windowMenu_->setObjectName("superSearchWindowMenu");
     windowMenu_->setStyleSheet(resultMenu_->styleSheet());
+    const auto recent = [this](const QString& prefix) {
+        leaveParameters();
+        input_->setText(prefix);
+        input_->setFocus();
+        input_->setCursorPosition(prefix.size());
+    };
+    windowMenu_->addAction(QStringLiteral("最后编辑的动作"),this,[recent] { recent("le:"); })
+        ->setObjectName("searchLastEdited");
+    windowMenu_->addAction(QStringLiteral("最后安装的动作"),this,[recent] { recent("li:"); })
+        ->setObjectName("searchLastInstalled");
+    windowMenu_->addSeparator();
     auto* scopes = windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
     scopes->setObjectName("searchWindowScopes");
     const QVector<QPair<QString,QString>> shortcuts{
@@ -1092,8 +1116,14 @@ void SuperSearchWindow::updateResults()
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
-    if (!showingHints_) footer_->setText(currentResults_.isEmpty() && parseScope(input_->text()).scope!=SearchScope::Global
-        ? QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引") : defaultFooter_);
+    if (!showingHints_) {
+        const auto scope = parseScope(input_->text()).scope;
+        if (currentResults_.isEmpty() && (scope==SearchScope::Edited || scope==SearchScope::Added))
+            footer_->setText(QStringLiteral("没有匹配的动作记录  ·  仅记录本机启用此功能后的变化"));
+        else if (currentResults_.isEmpty() && scope!=SearchScope::Global)
+            footer_->setText(QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引"));
+        else footer_->setText(defaultFooter_);
+    }
     renderResults();
 }
 
