@@ -1561,3 +1561,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - python -B tests/push_relay_tests.py 通过 3 组，覆盖认证、设备分发、同名、超时、断线和回执匹配。独立包的 Python 中继、Chromium 375 像素视口、Qt 离屏 EXE 回环验证错误验证码、无设备、未授权拒绝、允许后写入和过长提示。离屏平台插件取自构建目录。见 artifacts/v1.35.0-relay-smoke.json。未做跨设备和真实多 DPI 实测。
 - 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.35.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,123,920 字节，SHA-256 为 d59970602fa451d2520d6292b0f26e4031c1c6bf074dcddc18827e787eefd17b。EXE SHA-256 为 dc149a20ea52bd1afbebee6d038c789951d40c994822bfd216db113c942c6c7f。
+
+## v1.35.0 GitHub 发布核验
+
+- 发布提交 cc51916，已核对远端 main 和 v1.35.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.35.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.35.0-remote-verification.json。
+- ActionPanel-1.35.0-win-x64.zip 共 15,123,920 字节，SHA-256 为 d59970602fa451d2520d6292b0f26e4031c1c6bf074dcddc18827e787eefd17b。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 efb238b989015e49a46e1f9f494860eb862d90001ffa539c1f19110268610322。
