@@ -150,6 +150,7 @@ private:
     QRect startRect_;
     QPoint startPointer_;
     QMenu* windowMenu_ = nullptr;
+    void refreshSearchScopes();
     void updateResults();
     void activateCurrent(bool keepOpen = false);
     void showResultMenu(int row, const QPoint& globalPoint);

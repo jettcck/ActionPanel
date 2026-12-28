@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.63.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)接入本地动作、设置页、Windows 应用和设置、窗口、计算器、书签与文件的独立开关、全局范围、权重、最少字符数和多触发词。匹配最长前缀，支持后置词和共享触发词。沿用本地文件和书签的全局检索。优先级 0.01 到 100，最少字符 0 到 64，每项最多 32 个触发词为本项目选择。按匹配分值乘权重排序，最近使用时间加权、Everything 和原版像素仍待对照。
+
 v1.62.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，在全局搜索无实际命中时显示默认处理预览。开头的一个半角空格强制触发，显式范围和动作参数模式独立处理。命令模板一次替换原文和 URL 编码占位符。动作名称保存为稳定 ID，删除后停用，保留 Bing 为普通搜索的备选结果。实际命令交给 Windows 打开，第三方协议和原版布局待核。
 
 v1.61.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)增加动作直达词，复用 Tab 参数模式和实时查询。按 ID 绑定，忽略大小写，避开内置范围，支持一次粘贴和快速操作预置词。每个配置最多 256 项，单词最多 32 个字符为本项目选择。

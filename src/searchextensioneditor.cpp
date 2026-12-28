@@ -1,0 +1,277 @@
+#include "searchextensioneditor.h"
+#include <QCheckBox>
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPushButton>
+#include <QScreen>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QVBoxLayout>
+
+namespace ap {
+namespace {
+class SearchSwitch final : public QCheckBox {
+public:
+    SearchSwitch() { setFixedSize(38,24); setCursor(Qt::PointingHandCursor); }
+protected:
+    bool hitButton(const QPoint& pos) const override { return rect().contains(pos); }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(hasFocus() ? QPen(QColor("#223b81"),1.5) : QPen(Qt::NoPen));
+        painter.setBrush(QColor(isChecked() ? "#3269ee" : "#a7b5c8"));
+        painter.drawRoundedRect(QRectF(2,3,34,18),9,9);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::white);
+        painter.drawEllipse(QPointF(isChecked() ? 27 : 11,12),7,7);
+    }
+};
+
+QDoubleSpinBox* weightBox(int value)
+{
+    auto* box=new QDoubleSpinBox;
+    box->setRange(0.01,100);
+    box->setDecimals(2);
+    box->setSingleStep(0.1);
+    box->setValue(value/100.0);
+    box->setMinimumWidth(94);
+    return box;
+}
+
+bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settings)
+{
+    QDialog dialog(owner);
+    dialog.setObjectName("searchExtensionDialog");
+    dialog.setStyleSheet(QStringLiteral(
+        "QDialog#searchExtensionDialog{background:white;}"
+        "QGroupBox{border:1px solid #d4deec;border-radius:4px;margin-top:10px;padding-top:12px;}"
+        "QGroupBox::title{subcontrol-origin:margin;left:9px;padding:0px 5px;}"
+        "QDoubleSpinBox,QSpinBox,QLineEdit{border:1px solid #cbd5e1;border-radius:5px;padding:5px 8px;}"
+        "QTableWidget{border:1px solid #d4deec;background:white;}"
+        "QTableWidget QLineEdit,QTableWidget QDoubleSpinBox,QTableWidget QPushButton{margin:3px;}"
+        "QHeaderView::section{background:white;color:#25364d;font-weight:normal;border:0;border-bottom:1px solid #e6ebf2;}"
+        "QPushButton#extensionSave{color:white;background:#3269ee;border:1px solid #3269ee;}"));
+    dialog.setWindowTitle(source.title+QStringLiteral(" - 搜索插件设置"));
+    dialog.resize(610,qMin(680,owner->screen()->availableGeometry().height()-80));
+    auto* layout=new QVBoxLayout(&dialog);
+    layout->setSpacing(10);
+    auto* group=new QGroupBox(QStringLiteral("包含在全局搜索中"));
+    group->setObjectName("extensionGlobal");
+    group->setCheckable(true);
+    auto* form=new QFormLayout(group);
+    auto* weight=weightBox(settings.priority);
+    weight->setObjectName("extensionPriority");
+    auto* minimum=new QSpinBox;
+    minimum->setObjectName("extensionMinimum");
+    minimum->setRange(0,64);
+    auto* condition=new QLineEdit;
+    condition->setObjectName("extensionCondition");
+    condition->setPlaceholderText(QStringLiteral("可留空，如 ext:docx;pdf"));
+    auto addNumber=[&](const QString& label,QWidget* box,const QString& description) {
+        auto* line=new QHBoxLayout;
+        box->setFixedWidth(96);
+        line->addWidget(box);
+        auto* tip=new QLabel(description);
+        tip->setStyleSheet("color:#708097;font-size:12px;");
+        tip->setWordWrap(true);
+        line->addWidget(tip,1);
+        form->addRow(label,line);
+    };
+    addNumber(QStringLiteral("排序优先级"),weight,QStringLiteral("1.00 为标准值，数值越大排序越靠前。"));
+    addNumber(QStringLiteral("最少字符数"),minimum,QStringLiteral("输入达到此长度后才参与全局搜索。"));
+    const bool files=source.key=="files";
+    form->addRow(QStringLiteral("条件参数"),condition);
+    form->setRowVisible(condition,files);
+    layout->addWidget(group);
+    auto* info=new QLabel(QStringLiteral("触发词    ⎵ 表示空格。同一触发词可以启用多个扩展，优先级越大，排名越靠前。"));
+    info->setWordWrap(true);
+    layout->addWidget(info);
+    auto* table=new QTableWidget(0,4);
+    table->setObjectName("extensionTriggers");
+    table->setHorizontalHeaderLabels({QStringLiteral("触发词"),QStringLiteral("条件参数"),QStringLiteral("排序优先级"),QStringLiteral("操作")});
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(36);
+    table->horizontalHeader()->setSectionResizeMode(0,files ? QHeaderView::Interactive : QHeaderView::Stretch);
+    table->setColumnWidth(0,118);
+    table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
+    table->setColumnHidden(1,!files);
+    table->setColumnWidth(2,110);
+    table->setColumnWidth(3,76);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setShowGrid(false);
+    table->setMinimumHeight(100);
+    layout->addWidget(table,1);
+    auto addRow=[&](const SearchTrigger& rule) {
+        const auto row=table->rowCount();
+        table->insertRow(row);
+        auto* prefix=new QLineEdit(visibleTrigger(rule.prefix));
+        prefix->setObjectName("extensionPrefix");
+        QObject::connect(prefix,&QLineEdit::textEdited,prefix,[prefix](const QString& text) {
+            if (!text.contains(' ')) return;
+            const auto pos=prefix->cursorPosition();
+            prefix->setText(visibleTrigger(text));
+            prefix->setCursorPosition(pos);
+        });
+        table->setCellWidget(row,0,prefix);
+        table->setCellWidget(row,1,new QLineEdit(rule.condition));
+        table->setCellWidget(row,2,weightBox(rule.priority));
+        auto* remove=new QPushButton(QStringLiteral("删除"));
+        remove->setObjectName("extensionRemove");
+        remove->setAutoDefault(false);
+        remove->setStyleSheet("color:#bd3636;");
+        table->setCellWidget(row,3,remove);
+        QObject::connect(remove,&QPushButton::clicked,table,[table,remove] {
+            for (int i=0;i<table->rowCount();++i)
+                if (table->cellWidget(i,3)==remove) {table->removeRow(i);break;}
+        });
+    };
+    auto* add=new QPushButton(QStringLiteral("添加触发词"));
+    add->setObjectName("extensionAdd");
+    add->setAutoDefault(false);
+    layout->addWidget(add,0,Qt::AlignLeft);
+    if (files) {
+        auto* hint=new QLabel(QStringLiteral("folder 仅目录，file 仅文件，ext:docx;pdf 指定类型。前面加 pinyin 和空格可匹配拼音首字母。"));
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+    }
+    auto* error=new QLabel;
+    error->setObjectName("extensionError");
+    error->setStyleSheet("color:#bd3636;");
+    error->setWordWrap(true);
+    layout->addWidget(error);
+    auto* buttons=new QHBoxLayout;
+    auto* reset=new QPushButton(QStringLiteral("恢复默认值(&R)"));
+    auto* save=new QPushButton(QStringLiteral("保存(&S)"));
+    auto* cancel=new QPushButton(QStringLiteral("取消(&C)"));
+    reset->setObjectName("extensionReset");
+    save->setObjectName("extensionSave");
+    cancel->setObjectName("extensionCancel");
+    save->setProperty("accentRole","primary");
+    save->setDefault(true);
+    buttons->addWidget(reset);
+    buttons->addStretch();
+    buttons->addWidget(save);
+    buttons->addWidget(cancel);
+    layout->addLayout(buttons);
+    bool enabled=settings.enabled;
+    const auto populate=[&](const SearchExtension& config) {
+        enabled=config.enabled;
+        group->setChecked(config.global);
+        weight->setValue(config.priority/100.0);
+        minimum->setValue(config.minimum);
+        condition->setText(config.condition);
+        table->setRowCount(0);
+        for (const auto& rule:config.triggers) addRow(rule);
+        error->clear();
+    };
+    populate(settings);
+    QObject::connect(add,&QPushButton::clicked,&dialog,[&] {
+        if (table->rowCount()>=32) {error->setText(QStringLiteral("触发词最多 32 个。"));return;}
+        addRow({});
+        table->scrollToBottom();
+        table->cellWidget(table->rowCount()-1,0)->setFocus();
+    });
+    QObject::connect(reset,&QPushButton::clicked,&dialog,[&] {populate(source.defaults);});
+    QObject::connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
+    QObject::connect(save,&QPushButton::clicked,&dialog,[&] {
+        SearchExtension next{enabled,group->isChecked(),qRound(weight->value()*100),minimum->value(),condition->text().trimmed()};
+        for (int i=0;i<table->rowCount();++i) {
+            const auto prefix=static_cast<QLineEdit*>(table->cellWidget(i,0))->text().replace(QChar(0x23B5),' ');
+            const auto filter=static_cast<QLineEdit*>(table->cellWidget(i,1))->text().trimmed();
+            const int priority=qRound(static_cast<QDoubleSpinBox*>(table->cellWidget(i,2))->value()*100);
+            next.triggers.append({prefix,filter,priority});
+        }
+        QString problem;
+        if (!validSearchExtension(source.key,next,problem)) {error->setText(problem);return;}
+        settings=next;
+        dialog.accept();
+    });
+    return dialog.exec()==QDialog::Accepted;
+}
+} // namespace
+
+SearchExtensionEditor::SearchExtensionEditor(QWidget* parent):QWidget(parent)
+{
+    auto* layout=new QVBoxLayout(this);
+    layout->setContentsMargins(0,0,0,0);
+    layout->setSpacing(0);
+    for (const auto& source:searchSources()) {
+        auto* row=new QWidget;
+        row->setObjectName("extensionRow");
+        row->setStyleSheet("QWidget#extensionRow{background:white;border-bottom:1px solid #e4eaf2;}");
+        auto* line=new QHBoxLayout(row);
+        line->setContentsMargins(10,5,8,5);
+        auto* names=new QVBoxLayout;
+        names->setSpacing(2);
+        auto* top=new QHBoxLayout;
+        top->setSpacing(9);
+        auto* title=new QLabel(source.title);
+        auto* summary=new QLabel;
+        summary->setTextFormat(Qt::PlainText);
+        summary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        summary->setStyleSheet("color:#3563c1;font-size:12px;");
+        summaries_.insert(source.key,summary);
+        top->addWidget(title);
+        top->addWidget(summary,1);
+        names->addLayout(top);
+        auto* info=new QLabel(source.description);
+        info->setStyleSheet("color:#66758b;font-size:12px;");
+        names->addWidget(info);
+        line->addLayout(names,1);
+        auto* toggle=new SearchSwitch;
+        toggle->setAccessibleName(QStringLiteral("启用")+source.title);
+        toggle->setObjectName("extensionEnabled_"+source.key);
+        toggles_.insert(source.key,toggle);
+        auto* edit=new QPushButton(QStringLiteral("…"));
+        edit->setObjectName("extensionEdit_"+source.key);
+        edit->setToolTip(source.title+QStringLiteral("设置"));
+        edit->setAccessibleName(edit->toolTip());
+        edit->setFixedWidth(38);
+        edit->setStyleSheet("QPushButton{color:#5c687b;border:none;background:transparent;font-weight:bold;}"
+                            "QPushButton:hover{background:#eaf1fc;}");
+        edit->setAutoDefault(false);
+        line->addWidget(toggle);
+        line->addWidget(edit);
+        layout->addWidget(row);
+        connect(toggle,&QCheckBox::toggled,this,[this,source](bool enabled){
+            settings_[source.key].enabled=enabled;
+            refresh(source);
+        });
+        connect(edit,&QPushButton::clicked,this,[this,source] {
+            auto current=settings_.value(source.key);
+            if (!configure(this,source,current)) return;
+            settings_[source.key]=current;
+            refresh(source);
+        });
+        refresh(source);
+    }
+}
+
+void SearchExtensionEditor::setSettings(const SearchExtensions& settings)
+{
+    settings_=settings;
+    for (const auto& source:searchSources()) refresh(source);
+}
+
+void SearchExtensionEditor::refresh(const SearchSource& source)
+{
+    const auto config=settings_.value(source.key);
+    auto* toggle=toggles_.value(source.key);
+    const QSignalBlocker block(toggle);
+    toggle->setChecked(config.enabled);
+    auto* label=summaries_.value(source.key);
+    QStringList tags;
+    if (config.global) tags.append(QStringLiteral("全局 %1").arg(config.priority/100.0));
+    for (const auto& trigger:config.triggers) tags.append(visibleTrigger(trigger.prefix));
+    label->setText(config.enabled ? tags.join("   ") : QStringLiteral("已停用"));
+    label->setToolTip(tags.join("   ").toHtmlEscaped());
+}
+} // namespace ap

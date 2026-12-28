@@ -21,6 +21,7 @@ class QTableWidget;
 class QTextBrowser;
 class QPlainTextEdit;
 namespace ap {
+class SearchExtensionEditor;
 class CircleSettingsEditor;
 class GestureSettingsEditor;
 class SettingsWindow : public QDialog {
@@ -164,6 +165,7 @@ private:
     QPushButton* syncNow_;
     QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
     QComboBox *updateMirrorMode_;
+    SearchExtensionEditor* extensions_;
     QComboBox* searchHintKey_;
     QSpinBox* searchVisibleRows_;
     QComboBox *searchDefaultMode_, *searchDefaultAction_;

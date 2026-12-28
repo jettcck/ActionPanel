@@ -8,6 +8,7 @@
 #include <QMap>
 #include <QPointF>
 #include "hotkey.h"
+#include "searchextensions.h"
 #include "quickaction.h"
 #include <optional>
 
@@ -277,6 +278,7 @@ struct PanelSettings {
     int webSocketPort = 668;
     QString webSocketCode;
     QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");
+    SearchExtensions searchExtensions=defaultSearchExtensions();
     QString superSearchHotkey;
     int searchHintKey = 1; // F1..F12, 0 disables the hint
     int searchVisibleRows = 7;

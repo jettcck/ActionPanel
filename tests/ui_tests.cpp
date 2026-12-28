@@ -76,6 +76,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QSpinBox>
+#include <QGroupBox>
+#include <QDoubleSpinBox>
 #include <QStackedWidget>
 #include <QScrollArea>
 #include <QSysInfo>
@@ -4645,6 +4647,168 @@ private slots:
         submit(" #keyword");
         QCOMPARE(opened.size(),1);
         QVERIFY(!search.isVisible());
+    }
+
+    void superSearchExtensions()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzShared";
+        ap::SuperSearchEngine engine;
+        engine.setSettingsPages({{"zzShared","demo","demo page"}});
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        for (const auto& name:QStringList{"zzShared.pdf","zzShared.txt","zzShared.exe"}) {
+            QFile f(temp.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        engine.reloadLocalFiles({temp.path()});
+        const auto hits=[&](const QString& input){return engine.search(doc,input);};
+        auto& ext=doc.panel.searchExtensions;
+        ext["actions"].triggers={{"go ",{},200}};
+        ext["actions"].global=false;
+        ext["settings"].triggers={{"go ",{},100}};
+        ext["settings"].minimum=8;
+        ext["files"].global=false;
+        QCOMPARE(hits("zzShare").first().kind,ap::SearchResultKind::DefaultCommand);
+        QCOMPARE(hits("zzShared").first().payload,QString("settings/demo"));
+        QCOMPARE(hits("GO zzShare").size(),2);
+        QCOMPARE(hits("zzShared @go").first().payload,doc.actions[0].id);
+        ext["settings"].triggers[0].priority=300;
+        QCOMPARE(hits("go zzShared").first().payload,QString("settings/demo"));
+        ext["settings"].enabled=false;
+        QCOMPARE(hits("go zzShared").size(),1);
+        ext["actions"].enabled=false;
+        QVERIFY(hits("go zzShared").isEmpty());
+        ext["files"].triggers={{"go ", "ext:.PDF;txt;"},{"go to ","ext:txt"},{"#","ext:exe"}};
+        QCOMPARE(hits("go zzShared").size(),2);
+        QCOMPARE(hits("go to zzShared").size(),1);
+        QVERIFY(hits("go to zzShared").first().title.endsWith(".txt"));
+        QCOMPARE(hits("#zzShared").size(),1);
+        ext["files"].global=true;
+        ext["files"].condition="ext:pdf";
+        QCOMPARE(hits("zzShared").first().title,QString("zzShared.pdf"));
+        ext["actions"].enabled=true;
+        ext["actions"].global=true;
+        ext["actions"].priority=400;
+        QCOMPARE(hits("zzShared").first().payload,doc.actions[0].id);
+        ext["actions"].priority=1;
+        QCOMPARE(hits("zzShared").first().title,QString("zzShared.pdf"));
+        ext["calculator"].enabled=false;
+        QVERIFY(hits("=2+3").isEmpty());
+        auto json=ap::serialize(doc);
+        ap::Document loaded;
+        QString error;
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QVERIFY(loaded.panel.searchExtensions==ext);
+        auto panel=json["panel"].toObject();
+        auto data=panel["searchExtensions"].toObject();
+        auto files=data["files"].toObject();
+        const auto invalid=[&](const QString& field,QJsonValue value){
+            auto changed=files;
+            changed.insert(field,value);
+            data["files"]=changed;
+            panel["searchExtensions"]=data;
+            json["panel"]=panel;
+            return !ap::deserialize(json,loaded,error) && loaded.panel.searchExtensions==ext;
+        };
+        QVERIFY(invalid("minimum",-1));
+        QVERIFY(invalid("priority",2.5));
+        QVERIFY(invalid("priority",0));
+        QVERIFY(invalid("condition","ext:"));
+        QVERIFY(invalid("enabled","false"));
+        const auto first=files["triggers"].toArray().first().toObject();
+        QVERIFY(invalid("triggers",QJsonArray{first,first}));
+        panel.remove("searchExtensions");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,loaded,error));
+        QVERIFY(loaded.panel.searchExtensions==ap::defaultSearchExtensions());
+    }
+
+    void superSearchExtensionEditor()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        QCoreApplication::processEvents();
+        auto* toggle=settings.findChild<QCheckBox*>("extensionEnabled_system");
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_files");
+        QVERIFY(toggle && edit && toggle->isChecked());
+        const auto capture=[](QWidget* view,const QString& name) {
+            return view->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(capture(&settings,"extensions"));
+        toggle->click();
+        for (int pass=0;pass<3;++pass) {
+            bool handled=false;
+            QTimer::singleShot(0,&settings,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                const auto cleanup=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+                auto* group=dialog->findChild<QGroupBox*>("extensionGlobal");
+                auto* weight=dialog->findChild<QDoubleSpinBox*>("extensionPriority");
+                auto* minimum=dialog->findChild<QSpinBox*>("extensionMinimum");
+                auto* table=dialog->findChild<QTableWidget*>("extensionTriggers");
+                auto* save=dialog->findChild<QPushButton*>("extensionSave");
+                auto* add=dialog->findChild<QPushButton*>("extensionAdd");
+                auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+                auto* cancel=dialog->findChild<QPushButton*>("extensionCancel");
+                QVERIFY(group && weight && minimum && table && save && add && reset && cancel);
+                if (pass==0) {
+                    QVERIFY(capture(dialog,"extension-dialog"));
+                    group->setChecked(true);
+                    weight->setValue(1.75);
+                    minimum->setValue(3);
+                    const auto count=table->rowCount();
+                    add->click();
+                    QCOMPARE(table->rowCount(),count+1);
+                    save->click();
+                    QVERIFY(dialog->isVisible());
+                    auto* word=qobject_cast<QLineEdit*>(table->cellWidget(count,0));
+                    auto* condition=qobject_cast<QLineEdit*>(table->cellWidget(count,1));
+                    QVERIFY(word && condition);
+                    QTest::keyClicks(word,"pdf ");
+                    QVERIFY(word->text().endsWith(QChar(0x23B5)));
+                    condition->setText("ext:pdf");
+                    save->click();
+                } else {
+                    QCOMPARE(weight->value(),1.75);
+                    QCOMPARE(minimum->value(),3);
+                    auto* remove=qobject_cast<QPushButton*>(table->cellWidget(0,3));
+                    QVERIFY(remove);
+                    const int count=table->rowCount();
+                    remove->click();
+                    QCOMPARE(table->rowCount(),count-1);
+                    reset->click();
+                    QCOMPARE(weight->value(),1.0);
+                    if (pass==1) cancel->click();
+                    else save->click();
+                }
+                handled=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(handled && settings.apply());
+            const auto& ext=doc.panel.searchExtensions;
+            QVERIFY(!ext.value("system").enabled);
+            if (pass<2) {
+                QCOMPARE(ext.value("files").priority,175);
+                QCOMPARE(ext.value("files").triggers.last().prefix,QString("pdf "));
+                ap::SuperSearchWindow search;
+                search.setDocument(doc);
+                auto* hint=search.findChild<QLabel*>("searchHintPanel");
+                auto* menu=search.findChild<QMenu*>("searchWindowScopes");
+                QVERIFY(hint && menu && hint->text().contains("pdf"));
+                const auto entries=menu->actions();
+                QVERIFY(std::any_of(entries.cbegin(),entries.cend(),[](QAction* a){return a->data()=="pdf ";}));
+            } else QVERIFY(ext.value("files")==ap::defaultSearchExtensions().value("files"));
+            settings.setSettings(doc.panel,doc.hotkey);
+        }
     }
 
     void superSearchRecentActions()

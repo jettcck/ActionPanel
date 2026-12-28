@@ -1,4 +1,5 @@
 #include "settingswindow.h"
+#include "searchextensioneditor.h"
 #include "websocketidentity.h"
 #include "websocketservice.h"
 #include <QDir>
@@ -210,7 +211,7 @@ const PageInfo pageInfo[]={
     {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、剪贴板隐私与局域网遥控"},
     {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"},
     {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
-    {"搜索框",0,"settings-searchsettings","快捷键、显示行数、动作直达词与默认处理"}};
+    {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"}};
 }
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
@@ -947,34 +948,11 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     syncPage->addRow(syncHistory_);
 
     auto* searchPage = page();
-    auto* basics = new QLabel(QStringLiteral("基础设置"));
-    basics->setFont(wsFont);
-    searchPage->addRow(basics);
-    superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
-    superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
-    auto* searchRow = new QHBoxLayout;
-    searchRow->addWidget(superSearchHotkey_,1);
-    auto* resetSearch = new QPushButton(QStringLiteral("重置搜索框位置"));
-    resetSearch->setObjectName("settingsResetSuperSearch");
-    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
-    searchRow->addWidget(resetSearch);
-    searchPage->addRow(QStringLiteral("全局快捷键"),searchRow);
-    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
-    searchHintKey_ = new QComboBox;
-    searchHintKey_->setObjectName("settingsSearchHintKey");
-    searchHintKey_->addItem(QStringLiteral("禁用"),0);
-    for (int key=1;key<=12;++key) searchHintKey_->addItem(QString("F%1").arg(key),key);
-    searchPage->addRow(QStringLiteral("提示触发键"),searchHintKey_);
-    searchVisibleRows_ = new QSpinBox;
-    searchVisibleRows_->setObjectName("settingsSearchVisibleRows");
-    searchVisibleRows_->setRange(1,16);
-    searchVisibleRows_->setSuffix(QStringLiteral(" 行"));
-    searchPage->addRow(QStringLiteral("最大结果显示行数"),searchVisibleRows_);
-    auto* sample = new QPushButton(QStringLiteral("打开搜索框"));
-    sample->setObjectName("settingsSearchPreview");
-    sample->setProperty("accentRole","primary");
-    connect(sample,&QPushButton::clicked,this,[this]{if (apply()) emit openSuperSearchRequested();});
-    searchPage->addRow(sample);
+    auto* extensionTitle=new QLabel(QStringLiteral("搜索扩展"));
+    extensionTitle->setFont(wsFont);
+    searchPage->addRow(extensionTitle);
+    extensions_=new SearchExtensionEditor;
+    searchPage->addRow(extensions_);
     auto* wordTitle = new QLabel(QStringLiteral("动作直达词"));
     wordTitle->setFont(wsFont);
     searchPage->addRow(wordTitle);
@@ -1068,14 +1046,35 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     };
     connect(searchDefaultMode_,&QComboBox::currentIndexChanged,this,updateDefault);
     updateDefault();
-    auto* triggers = new QLabel(QStringLiteral("搜索触发词"));
-    triggers->setFont(wsFont);
-    searchPage->addRow(triggers);
-    searchPage->addRow(QStringLiteral("动作与设置"),new QLabel(QStringLiteral("le:  最近编辑     li:  最近安装     sz␣  设置页")));
-    searchPage->addRow(QStringLiteral("文件"),new QLabel(QStringLiteral("f␣  全部     fi␣  文件     fd␣  文件夹     ff␣  拼音")));
-    searchPage->addRow(QStringLiteral("文档"),new QLabel(QStringLiteral("fw␣  Word     fx␣  Excel     fpdf␣  PDF")));
-    searchPage->addRow(QStringLiteral("其他"),new QLabel(QStringLiteral("#  程序和系统设置     <  窗口     @  书签     =  计算器")));
-    auto* tip = new QLabel(QStringLiteral("␣ 表示空格。按住提示触发键查看快捷键，松开后返回结果。更多结果可用方向键或滚轮查看。"));
+    auto* basics = new QLabel(QStringLiteral("基础设置"));
+    basics->setFont(wsFont);
+    searchPage->addRow(basics);
+    superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
+    superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
+    auto* searchRow = new QHBoxLayout;
+    searchRow->addWidget(superSearchHotkey_,1);
+    auto* resetSearch = new QPushButton(QStringLiteral("重置搜索框位置"));
+    resetSearch->setObjectName("settingsResetSuperSearch");
+    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
+    searchRow->addWidget(resetSearch);
+    searchPage->addRow(QStringLiteral("全局快捷键"),searchRow);
+    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
+    searchHintKey_ = new QComboBox;
+    searchHintKey_->setObjectName("settingsSearchHintKey");
+    searchHintKey_->addItem(QStringLiteral("禁用"),0);
+    for (int key=1;key<=12;++key) searchHintKey_->addItem(QString("F%1").arg(key),key);
+    searchPage->addRow(QStringLiteral("提示触发键"),searchHintKey_);
+    searchVisibleRows_ = new QSpinBox;
+    searchVisibleRows_->setObjectName("settingsSearchVisibleRows");
+    searchVisibleRows_->setRange(1,16);
+    searchVisibleRows_->setSuffix(QStringLiteral(" 行"));
+    searchPage->addRow(QStringLiteral("最大结果显示行数"),searchVisibleRows_);
+    auto* sample = new QPushButton(QStringLiteral("打开搜索框"));
+    sample->setObjectName("settingsSearchPreview");
+    sample->setProperty("accentRole","primary");
+    connect(sample,&QPushButton::clicked,this,[this]{if (apply()) emit openSuperSearchRequested();});
+    searchPage->addRow(sample);
+    auto* tip=new QLabel(QStringLiteral("⎵ 表示空格。按住提示触发键查看当前启用的触发词，松开后返回结果。"));
     tip->setWordWrap(true);
     searchPage->addRow(tip);
 
@@ -1129,6 +1128,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
+    extensions_->setSettings(displayPanel.searchExtensions);
     searchVisibleRows_->setValue(displayPanel.searchVisibleRows);
     searchDefaultMode_->setCurrentIndex(searchDefaultMode_->findData(displayPanel.searchDefaultMode));
     searchDefaultTemplate_->setText(displayPanel.searchDefaultTemplate);
@@ -1340,6 +1340,7 @@ PanelSettings SettingsWindow::pending()const
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
+    panel.searchExtensions=extensions_->settings();
     panel.searchVisibleRows=searchVisibleRows_->value();
     panel.searchDefaultMode=searchDefaultMode_->currentData().toString();
     panel.searchDefaultAction=panel.searchDefaultMode=="action" ? defaultActionSelector() : QString();
@@ -1491,6 +1492,10 @@ bool SettingsWindow::apply()
     if(loading_)return true;auto next=pending();HotkeySpec hotkey;QString error;
     Document searchDoc;
     searchDoc.actions=leftButtonAssistActions_;
+    if (searchWordConflict(next.searchExtensions,next.searchActionWords,error)) {
+        status_->setText(error);
+        return false;
+    }
     if (!validateSearchDefault(next,searchDoc,error)) {
         status_->setText(error);
         if (next.searchDefaultMode=="action") searchDefaultAction_->setFocus();
@@ -2440,7 +2445,8 @@ bool SettingsWindow::openSection(Section section)
     case Section::SyncHistory: page="data-sync"; target=syncHistory_; break;
     case Section::RecycleBin: page="backup"; target=recycleList_; break;
     case Section::About: page="define-quicker"; break;
-    case Section::SuperSearch: page="settings-searchsettings"; target=superSearchHotkey_; break;
+    case Section::SuperSearch: page="settings-searchsettings";
+        target=extensions_->findChild<QCheckBox*>("extensionEnabled_actions"); break;
     }
     if (!selectPageByIdentifier(page)) return false;
     if (target) {
