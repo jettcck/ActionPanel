@@ -58,10 +58,17 @@ struct BookmarkEntry {
     QString source; // Chrome / Edge / Custom
 };
 
+struct SearchSettingsEntry {
+    QString title;
+    QString identifier;
+    QString description;
+};
+
 struct LocalFileEntry {
     QString name;
     QString path;
     bool isDir = false;
+    QString initials;
 };
 
 class SuperSearchEngine {
@@ -69,6 +76,7 @@ public:
     static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
 
     static QVector<SearchResultItem> parseRealtimeResults(const QString& result, QString& error);
+    void setSettingsPages(const QVector<SearchSettingsEntry>& pages) { settingsPages_ = pages; }
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
 
@@ -78,6 +86,7 @@ public:
     QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = 16) const;
 
 private:
+    QVector<SearchSettingsEntry> settingsPages_;
     QVector<BookmarkEntry> bookmarks_;
     QVector<LocalFileEntry> localFiles_;
 };
@@ -97,6 +106,7 @@ public:
 
 signals:
     void searchSettingsRequested();
+    void settingsPageRequested(const QString& identifier);
     void placementSaveFailed(const QString& reason);
     void actionActivated(const QString& actionId);
     void realtimeSearchRequested(const QString& actionId, const QString& query, quint64 generation);

@@ -403,7 +403,7 @@ void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int max
         const auto entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const auto& fi : entries) {
             if (localFiles_.size() >= maxEntries) return;
-            localFiles_.append({fi.fileName(), QDir::toNativeSeparators(fi.absoluteFilePath()), fi.isDir()});
+            localFiles_.append({fi.fileName(), QDir::toNativeSeparators(fi.absoluteFilePath()), fi.isDir(), pinyinInitials(fi.fileName())});
             if (fi.isDir() && depth < 2) {
                 scan(fi.absoluteFilePath(), depth + 1);
             }
@@ -416,10 +416,110 @@ void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int max
     }
 }
 
+namespace {
+enum class SearchScope { Global, Files, Folders, Documents, Word, Excel, Pdf, Programs, Bookmarks, Settings };
+struct ScopedQuery {
+    SearchScope scope;
+    QString term;
+    bool useInitials = false;
+};
+
+ScopedQuery parseScope(const QString& input)
+{
+    static const QMap<QString,SearchScope> scopes{
+        {"f",SearchScope::Files},{"ff",SearchScope::Files},{"fd",SearchScope::Folders},
+        {"fi",SearchScope::Documents},{"fw",SearchScope::Word},{"ffw",SearchScope::Word},
+        {"fx",SearchScope::Excel},{"fpdf",SearchScope::Pdf},{"sz",SearchScope::Settings},
+        {"##",SearchScope::Bookmarks},{"@",SearchScope::Bookmarks},{"#",SearchScope::Programs}
+    };
+    const auto scoped = [](const QString& key,const QString& term) {
+        return ScopedQuery{scopes.value(key),term.trimmed(),key=="ff" || key=="ffw"};
+    };
+    const auto query = input.trimmed();
+    // Keep explicit paths, commands and URLs intact, even when they end in a trigger.
+    if (query.startsWith('>') || query.startsWith("https://",Qt::CaseInsensitive) ||
+        query.startsWith("http://",Qt::CaseInsensitive) || QDir::isAbsolutePath(query))
+        return {SearchScope::Global,query};
+    for (const auto& symbol : {QString("##"),QString("#"),QString("@")})
+        if (query.startsWith(symbol)) return scoped(symbol,query.mid(symbol.size()));
+    const auto space = input.indexOf(' ');
+    if (space>0) {
+        const auto key = input.left(space).toLower();
+        if (scopes.contains(key)) return scoped(key,input.mid(space+1));
+    }
+    const auto suffix = query.lastIndexOf(" @");
+    if (suffix>0) {
+        const auto key = query.mid(suffix+2).toLower();
+        if (scopes.contains(key)) return scoped(key,query.left(suffix));
+    }
+    return {SearchScope::Global,query};
+}
+
+bool acceptsFile(SearchScope scope, const LocalFileEntry& file)
+{
+    if (scope==SearchScope::Files) return true;
+    if (scope==SearchScope::Folders) return file.isDir;
+    if (file.isDir) return false;
+    const auto suffix = QFileInfo(file.name).suffix().toLower();
+    switch (scope) {
+    case SearchScope::Documents: return true;
+    case SearchScope::Word: return suffix=="doc" || suffix=="docx" || suffix=="docm" || suffix=="dotx";
+    case SearchScope::Excel: return suffix=="xls" || suffix=="xlsx" || suffix=="xlsm" || suffix=="xlsb";
+    case SearchScope::Pdf: return suffix=="pdf";
+    case SearchScope::Programs: return suffix=="lnk" || suffix=="exe" || suffix=="appref-ms";
+    default: return false;
+    }
+}
+}
+
 QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const QString& rawQuery, int maxResults) const
 {
     QVector<SearchResultItem> results;
-    const QString q = rawQuery.trimmed();
+    if (maxResults<=0) return results;
+    const auto query = parseScope(rawQuery);
+    const auto& q = query.term;
+    const auto limitResults = [&] {
+        std::stable_sort(results.begin(),results.end(),[](const auto& a,const auto& b){return a.score>b.score;});
+        if (results.size()>maxResults) results.resize(maxResults);
+    };
+    if (query.scope!=SearchScope::Global) {
+        const auto terms = q.split(' ',Qt::SkipEmptyParts);
+        const auto matches = [&](const QString& text) {
+            qsizetype pos=0;
+            for (const auto& term : terms) {
+                pos = text.indexOf(term,pos,Qt::CaseInsensitive);
+                if (pos<0) return false;
+                pos += term.size();
+            }
+            return true;
+        };
+        if (query.scope==SearchScope::Settings) {
+            for (const auto& page : settingsPages_) {
+                const int rank = matches(page.title) ? 900 : matches(pinyinInitials(page.title)) ? 800 :
+                    matches(page.description) || matches(page.identifier) ? 600 : 0;
+                if (rank) results.append({SearchResultKind::SystemCommand,page.title,page.description,
+                                          "settings/"+page.identifier,QStringLiteral("设置"),rank});
+            }
+        } else if (query.scope==SearchScope::Bookmarks) {
+            for (const auto& bm : bookmarks_) {
+                const int rank = matches(bm.name) ? 800 : matches(bm.url) ? 600 : 0;
+                if (rank) results.append({SearchResultKind::Bookmark,bm.name,bm.url,bm.url,bm.source,rank});
+            }
+        } else {
+            for (const auto& file : localFiles_) {
+                if (!acceptsFile(query.scope,file)) continue;
+                const int rank = file.name.compare(q,Qt::CaseInsensitive)==0 ? 950 :
+                    file.name.startsWith(q,Qt::CaseInsensitive) ? 850 : matches(file.name) ? 750 :
+                    query.useInitials && matches(file.initials) ? 650 : matches(file.path) ? 550 : 0;
+                if (!rank) continue;
+                const auto badge = file.isDir ? QStringLiteral("目录") :
+                    query.scope==SearchScope::Programs ? QStringLiteral("程序") : QStringLiteral("文件");
+                results.append({SearchResultKind::LocalFile,file.name,file.path,file.path,badge,rank});
+            }
+        }
+        limitResults();
+        return results;
+    }
 
     if (q.isEmpty()) {
         // Show top actions + quick system commands
@@ -433,6 +533,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                             QStringLiteral(">%1").arg(QString::fromLatin1(kSystemCommands[i].key)),
                             QString::fromLatin1(kSystemCommands[i].key), QStringLiteral("命令"), 50 - i});
         }
+        limitResults();
         return results;
     }
 
@@ -504,10 +605,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         results.append({SearchResultKind::WebSearch, QStringLiteral("使用网络搜索 “%1”").arg(q), searchUrl, searchUrl, QStringLiteral("搜索"), 100});
     }
 
-    std::stable_sort(results.begin(), results.end(), [](const SearchResultItem& a, const SearchResultItem& b) {
-        return a.score > b.score;
-    });
-    if (results.size() > maxResults) results.resize(maxResults);
+    limitResults();
     return results;
 }
 
@@ -699,6 +797,28 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     windowMenu_ = new QMenu(this);
     windowMenu_->setObjectName("superSearchWindowMenu");
     windowMenu_->setStyleSheet(resultMenu_->styleSheet());
+    auto* scopes = windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
+    scopes->setObjectName("searchWindowScopes");
+    const QVector<QPair<QString,QString>> shortcuts{
+        {QStringLiteral("设置页"),"sz "},{QStringLiteral("书签"),"##"},{QStringLiteral("本地程序"),"#"},
+        {QStringLiteral("本地文件和文件夹"),"f "},{QStringLiteral("仅文件夹"),"fd "},{QStringLiteral("仅文件"),"fi "},
+        {QStringLiteral("Word 文档"),"fw "},{QStringLiteral("Excel 文档"),"fx "},{QStringLiteral("PDF 文档"),"fpdf "},
+        {QStringLiteral("文件名或拼音首字母"),"ff "},{QStringLiteral("Word 文件名或拼音首字母"),"ffw "}
+    };
+    for (const auto& [name,prefix] : shortcuts) {
+        auto* entry = scopes->addAction(name+"\t"+prefix.trimmed());
+        entry->setData(prefix);
+        connect(entry,&QAction::triggered,this,[this,key=prefix] {
+            if (!parameterAction_.isEmpty()) leaveParameters();
+            input_->setText(key+parseScope(input_->text()).term);
+            input_->setFocus();
+        });
+    }
+    windowMenu_->addAction(QStringLiteral("刷新本地索引"),this,[this] {
+        refreshIndexes();
+        if (parameterAction_.isEmpty()) updateResults();
+    })->setObjectName("searchRefreshIndexes");
+    windowMenu_->addSeparator();
     windowMenu_->addAction(QStringLiteral("搜索设置"),this,[this] {
         if (!pin_->isChecked()) hide();
         emit searchSettingsRequested();
@@ -972,6 +1092,8 @@ void SuperSearchWindow::updateResults()
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
+    if (!showingHints_) footer_->setText(currentResults_.isEmpty() && parseScope(input_->text()).scope!=SearchScope::Global
+        ? QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引") : defaultFooter_);
     renderResults();
 }
 
@@ -1046,7 +1168,8 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         emit copyResultRequested(item.payload);
         break;
     case SearchResultKind::SystemCommand:
-        emit commandActivated(item.payload);
+        if (item.payload.startsWith("settings/")) emit settingsPageRequested(item.payload.mid(9));
+        else emit commandActivated(item.payload);
         break;
     case SearchResultKind::Bookmark:
     case SearchResultKind::LocalFile:

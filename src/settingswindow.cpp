@@ -2220,6 +2220,14 @@ void SettingsWindow::setDataFolderPath(const QString& path)
     dataFolderPath_=path;
     if(guideBrowser_)guideBrowser_->setHtml(configGuideHtml(dataFolderPath_));
 }
+QVector<SearchSettingsEntry> SettingsWindow::searchablePages()
+{
+    QVector<SearchSettingsEntry> pages;
+    for (const auto& info : pageInfo)
+        pages.append({QString::fromUtf8(info.title),QString::fromUtf8(info.help),QString::fromUtf8(info.subtitle)});
+    return pages;
+}
+
 bool SettingsWindow::openSection(Section section)
 {
     QString page;

@@ -4141,6 +4141,101 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchScopeTriggers()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = temp.filePath("files");
+        QVERIFY(QDir().mkpath(root+"/Budget2026"));
+        for (const auto& name : QStringList{"Budget2026.PDF","Budget2026.xlsx","Budget2026.docx","Budget2026.txt",
+                                            QStringLiteral("测试报告.doc")}) {
+            QFile sample(root+"/"+name);
+            QVERIFY(sample.open(QIODevice::WriteOnly));
+        }
+        QVERIFY(QFile::link(QCoreApplication::applicationFilePath(),root+"/Budget2026.lnk"));
+        QFile bookmarks(temp.filePath("Bookmarks"));
+        QVERIFY(bookmarks.open(QIODevice::WriteOnly));
+        bookmarks.write("{\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"Budget 2026\",\"url\":\"https://example.com/budget\"}]}}}");
+        bookmarks.close();
+        ap::SuperSearchEngine engine;
+        engine.reloadLocalFiles({root});
+        engine.reloadBookmarks({bookmarks.fileName()});
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="Budget2026";
+        const auto hits=[&](const QString& q){return engine.search(doc,q);};
+        QCOMPARE(hits("f Budget").size(),6);
+        QCOMPARE(hits("fd Budget").size(),1);
+        QCOMPARE(hits("fi Budget").size(),5);
+        QCOMPARE(hits("f ").size(),7);
+        QCOMPARE(hits("FFW csbg").size(),1);
+        QCOMPARE(hits("csbg @ff").size(),1);
+        QCOMPARE(hits("f csbg").size(),0);
+        QCOMPARE(hits("something_unknown @fpdf").size(),0);
+        QCOMPARE(engine.search(doc,"f ",2).size(),2);
+        QCOMPARE(engine.search(doc,"f ",0).size(),0);
+        QCOMPARE(engine.search(doc,"",-1).size(),0);
+        for (const auto& q : QStringList{"fw Budget","Budget @fw","fx budget","Budget @FX","fpdf Bud 26",
+                                          "#Budget","Budget @#","##Bud 26","@budget","Budget @##"}) {
+            const auto rows=hits(q);
+            QCOMPARE(rows.size(),1);
+            if (q.contains("##") || q.startsWith('@')) {
+                QCOMPARE(rows[0].kind,ap::SearchResultKind::Bookmark);
+                QCOMPARE(rows[0].payload,QString("https://example.com/budget"));
+            } else {
+                QCOMPARE(rows[0].kind,ap::SearchResultKind::LocalFile);
+                if (q.contains("fx",Qt::CaseInsensitive)) QVERIFY(rows.first().title.endsWith(".xlsx"));
+                if (q.contains("fw")) QVERIFY(rows.first().title.endsWith(".docx"));
+                if (q.contains('#')) QVERIFY(rows.first().title.endsWith(".lnk"));
+            }
+        }
+        QCOMPARE(hits("https://example.com/#Budget").first().kind,ap::SearchResultKind::Url);
+        QCOMPARE(hits("Budget2026").first().kind,ap::SearchResultKind::Action);
+        QCOMPARE(hits("Budget @unknown").last().kind,ap::SearchResultKind::WebSearch);
+    }
+
+    void superSearchSettingsNavigation()
+    {
+        QTemporaryDir temp;
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        const auto profile=temp.filePath("profile.json");
+        QString error;
+        QVERIFY2(ap::ActionStore(profile).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(profile);
+        QVERIFY(ctrl.initialize(false,true));
+        auto& search=ctrl.superSearchWindow();
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* scopes=search.findChild<QMenu*>("searchWindowScopes");
+        auto* heading=ctrl.settingsWindow().findChild<QLabel*>("heroTitle");
+        QVERIFY(input && list && scopes && heading);
+        QSignalSpy page(&search,&ap::SuperSearchWindow::settingsPageRequested);
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        search.show();
+        input->setText(QStringLiteral("鼠标手势 @sz"));
+        QVERIFY(list->count()>0);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("鼠标手势")));
+        input->setText("sz ");
+        QCOMPARE(list->count(),ap::SettingsWindow::searchablePages().size());
+        input->setText("fd sbss");
+        for (auto* entry : scopes->actions())
+            if (entry->data().toString()=="sz ") entry->trigger();
+        QCOMPARE(input->text(),QString("sz sbss"));
+        QVERIFY(list->count()>0);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("鼠标手势")));
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-scopes-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(page.size(),1);
+        QCOMPARE(page.first()[0].toString(),QString("gestures"));
+        QVERIFY(open.isEmpty());
+        QVERIFY(ctrl.settingsWindow().isVisible());
+        QCOMPARE(heading->text(),QStringLiteral("鼠标手势"));
+        ctrl.shutdown();
+    }
+
     void superSearchPlacementAndReset()
     {
         QTemporaryDir tmp;

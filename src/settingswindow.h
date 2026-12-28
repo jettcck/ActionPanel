@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include "supersearch.h"
 #include "hotkey.h"
 #include "automationtriggers.h"
 #include "floatingwindow.h"
@@ -57,6 +58,7 @@ public:
     void setDataFolderPath(const QString& path);
     void showGuidePage();
     enum class Section { ExtendedHotkeys, TextCommands, SyncFolder, SyncHistory, RecycleBin, About, SuperSearch };
+    static QVector<SearchSettingsEntry> searchablePages();
     bool openSection(Section section);
     bool selectPageByIdentifier(const QString& identifier, QString* error = nullptr);
     bool apply();

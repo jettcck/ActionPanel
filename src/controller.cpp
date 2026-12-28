@@ -1038,6 +1038,12 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&settings_, &SettingsWindow::syncFolderNowRequested, this, &Controller::startFolderSync);
     connect(&settings_, &SettingsWindow::openVaultRequested, this, &Controller::showCredentialVault);
+    superSearch_.engine().setSettingsPages(SettingsWindow::searchablePages());
+    connect(&superSearch_,&SuperSearchWindow::settingsPageRequested,this,[this](const QString& id) {
+        showSettings();
+        QString error;
+        if (!settings_.selectPageByIdentifier(id,&error)) status(error);
+    });
     superSearch_.setPlacementFile(QFileInfo(store_.filePath()).absolutePath()+"/search-window.json");
     connect(&settings_,&SettingsWindow::resetSuperSearchRequested,&superSearch_,&SuperSearchWindow::resetPlacement);
     connect(&superSearch_,&SuperSearchWindow::searchSettingsRequested,this,[this] {
