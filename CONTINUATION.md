@@ -1,5 +1,21 @@
 # 续接记录
 
+## 第 80 轮压缩续接摘要 · v1.60.0
+
+- 本周期从 v0.80.0 之后计数，已提交并核对 80 个版本标签。下一周期从 v1.60.0 之后计数，满 80 轮再生成摘要。完成度仍以各项验收为准。
+- 本机 C++20 / Qt 6.8.3 / MSVC 2022 项目位于 C:\Users\王锦楠\Documents\ActionPanel。仓库 jettcck/ActionPanel，分支 main。先读本文件顶部和 VERIFICATION.md 末尾，核对工作树、GitHub Release、远端标签与 main。版本标签指向功能提交，随后有核验文档提交。
+- 本周期前 75 轮已有发布记录。本地数据、动作编辑、触发、菜单、手机、同步及搜索等差异按 ALIGNMENT.md、PLAN.md、reference/feature-matrix.md 追踪。v1.52.0 至 v1.55.0 已覆盖实时结果、窗口定位、触发词与最近动作。
+- 第 76 至 80 轮分别交付 Ctrl+G 填写文件名、快速操作预置词、独立搜索设置和提示键、53 个 Windows 设置入口、打开窗口搜索。每轮 CTest 7/7、独立包和两种平台专项通过，发布附件回下载比对通过。证据在 VERIFICATION.md 和 artifacts/v版本号-*。
+- 下一项为搜索设置中的动作直达词，按 [设置手册](https://getquicker.net/KC/Manual/Doc/settings-searchsettings) 支持“触发字符加空格”进入指定动作参数或实时搜索。复用 src/supersearch.cpp 中的 beginParameters 和 leaveParameters。继续核对扩展配置、默认处理、Everything、浏览器标签和历史、拼音、云端、多屏 DPI、外部应用焦点及各页面布局。
+- Ctrl+G 在外部打开对话框已实测。另存为已识别文件名控件，完整写入与焦点返回仍需验证。系统设置按微软清单核对，未逐页启动。窗口切换受系统前台权限限制。windeployqt 提示翻译路径警告，中文界面和独立启动已单独核对。
+- 每轮更新版本和功能说明，使用 scripts/build.ps1 -Package -PackageDirectory 指定新目录。运行独立包、Windows 和离屏搜索专项，检查 Git 差异。可参考本机 artifacts/publish-verified-160.py 的发布和回下载流程，先检查版本和修改清单。不要重发已有版本。
+
+
+## v1.60.0 搜索和切换已打开的窗口
+
+- 已发布并回下载核验，提交 9b5568e。https://github.com/jettcck/ActionPanel/releases/tag/v1.60.0 无需重做。
+- 自 v0.80.0 后按标签计 80 轮，本周期已达 80 轮。下轮从 v1.61.0 动作直达词开始，见检查点。
+
 ## v1.59.0 搜索 Windows 系统设置
 
 - 已发布并回下载核验，提交 1e957f5。https://github.com/jettcck/ActionPanel/releases/tag/v1.59.0 无需重做。
