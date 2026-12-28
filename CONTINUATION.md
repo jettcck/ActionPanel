@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.54.0 搜索范围与设置页直达
+
+- 已发布并回下载核验，提交 e02e085。https://github.com/jettcck/ActionPanel/releases/tag/v1.54.0 无需重做。
+- 自 v0.80.0 后按标签计 74 轮，距 80 轮检查点还有 6 轮。下一轮补搜索框历史动作 le: / li: 及 Ctrl+G 对话框联动。Everything、浏览器扩展、第三方输入焦点、云端及物理多屏尚未验收。
+
 ## v1.53.0 搜索框位置与宽度
 
 - 已发布并回下载核验，提交 fe6a969。https://github.com/jettcck/ActionPanel/releases/tag/v1.53.0 无需重做。
