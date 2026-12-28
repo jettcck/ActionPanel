@@ -620,11 +620,11 @@ void drawFunctionPatterns(Matrix& m, int version)
 void drawFormatBits(Matrix& m, uint16_t bits)
 {
     const int n = m.size;
-    for (int i = 0; i <= 5; ++i) m.setFunc(8, i, ((bits >> i) & 1u) != 0);
-    m.setFunc(8, 7, ((bits >> 6) & 1u) != 0);
+    for (int i = 0; i <= 5; ++i) m.setFunc(i, 8, ((bits >> i) & 1u) != 0);
+    m.setFunc(7, 8, ((bits >> 6) & 1u) != 0);
     m.setFunc(8, 8, ((bits >> 7) & 1u) != 0);
-    m.setFunc(7, 8, ((bits >> 8) & 1u) != 0);
-    for (int i = 9; i < 15; ++i) m.setFunc(14 - i, 8, ((bits >> i) & 1u) != 0);
+    m.setFunc(8, 7, ((bits >> 8) & 1u) != 0);
+    for (int i = 9; i < 15; ++i) m.setFunc(8, 14 - i, ((bits >> i) & 1u) != 0);
 
     for (int i = 0; i < 8; ++i) m.setFunc(8, n - 1 - i, ((bits >> i) & 1u) != 0);
     for (int i = 8; i < 15; ++i) m.setFunc(n - 15 + i, 8, ((bits >> i) & 1u) != 0);
@@ -867,11 +867,11 @@ bool decodeMatrix(const Matrix& raw, QString& outText, int& outVersion, QString&
 
     // Read both format copies
     uint16_t fmt1 = 0;
-    for (int i = 0; i <= 5; ++i) fmt1 |= static_cast<uint16_t>((raw.get(8, i) ? 1 : 0) << i);
-    fmt1 |= static_cast<uint16_t>((raw.get(8, 7) ? 1 : 0) << 6);
+    for (int i = 0; i <= 5; ++i) fmt1 |= static_cast<uint16_t>((raw.get(i, 8) ? 1 : 0) << i);
+    fmt1 |= static_cast<uint16_t>((raw.get(7, 8) ? 1 : 0) << 6);
     fmt1 |= static_cast<uint16_t>((raw.get(8, 8) ? 1 : 0) << 7);
-    fmt1 |= static_cast<uint16_t>((raw.get(7, 8) ? 1 : 0) << 8);
-    for (int i = 9; i < 15; ++i) fmt1 |= static_cast<uint16_t>((raw.get(14 - i, 8) ? 1 : 0) << i);
+    fmt1 |= static_cast<uint16_t>((raw.get(8, 7) ? 1 : 0) << 8);
+    for (int i = 9; i < 15; ++i) fmt1 |= static_cast<uint16_t>((raw.get(8, 14 - i) ? 1 : 0) << i);
 
     uint16_t fmt2 = 0;
     for (int i = 0; i < 8; ++i) fmt2 |= static_cast<uint16_t>((raw.get(8, n - 1 - i) ? 1 : 0) << i);
@@ -1433,6 +1433,18 @@ bool colorWithinTolerance(QRgb pixel, const QColor& target, int tolerance)
 }
 
 } // namespace
+
+QImage connectionQrImage(const QByteArray& url, int maxPixels)
+{
+    if (url.isEmpty() || url.size()>271 || maxPixels<29 || maxPixels>4096) return {};
+    qr::Matrix matrix(21);
+    int version=0;
+    QString error;
+    if (!qr::encodeQr(url,1,matrix,version,error) && !qr::encodeQr(url,0,matrix,version,error)) return {};
+    const int side=matrix.size+8;
+    if (maxPixels<side) return {};
+    return qr::renderQrMatrix(matrix,(maxPixels/side)*side,4,Qt::black,Qt::white);
+}
 
 bool isVisionModule(StepType type)
 {

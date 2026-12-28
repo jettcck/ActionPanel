@@ -34,6 +34,7 @@ class QProgressDialog;
 
 namespace ap {
 class TransferWindow;
+class PhoneConnectionDialog;
 class Controller : public QObject {
     Q_OBJECT
 public:
@@ -108,6 +109,7 @@ private:
     void updateFloatingVisibility(const QString& activeProcess);
     void applyEnhancedSettings();
     void toggleRemoteDashboard();
+    void showPhoneConnection();
     void refreshRemoteDashboard(const QString& error = {});
     QString detectBrowserUrl(platform::Window hwnd) const;
     void refreshMaintenanceViews();
@@ -138,6 +140,7 @@ private:
     QAction* pauseAction_ = nullptr;
     QAction* remoteAction_ = nullptr;
     QAction* copyRemoteAction_ = nullptr;
+    QPointer<PhoneConnectionDialog> phoneConnection_;
     std::optional<bool> remoteOverride_;
     QString lastActionId_;
     QString lastActionParameters_;

@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "phoneconnection.h"
 #include "theme.h"
 #include "actiondata.h"
 #include "datamodules.h"
@@ -1005,6 +1006,8 @@ Controller::Controller(QString configPath, QObject* parent)
             toggleRemoteDashboard();
         }
     });
+    connect(&palette_,&PaletteWindow::phoneConnectionRequested,this,&Controller::showPhoneConnection);
+    connect(&settings_,&SettingsWindow::phoneConnectionRequested,this,&Controller::showPhoneConnection);
     connect(&settings_,&SettingsWindow::copyRemoteAddressRequested,this,[this] {
         if (!remoteDashboard_.isRunning()) return;
         QApplication::clipboard()->setText(remoteDashboard_.accessUrl());
@@ -1128,6 +1131,8 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     remoteAction_->setObjectName("trayRemoteToggle");
     remoteAction_->setCheckable(true);
     connect(remoteAction_,&QAction::triggered,this,&Controller::toggleRemoteDashboard);
+    menu->addAction(QStringLiteral("连接手机APP"),this,&Controller::showPhoneConnection)
+        ->setObjectName("trayPhoneConnection");
     copyRemoteAction_ = menu->addAction(QStringLiteral("复制手机遥控连接地址"));
     copyRemoteAction_->setObjectName("trayRemoteCopy");
     connect(copyRemoteAction_,&QAction::triggered,&settings_,&SettingsWindow::copyRemoteAddressRequested);
@@ -1987,6 +1992,50 @@ void Controller::refreshRemoteDashboard(const QString& error)
     settings_.setRemoteDashboardStatus(state,running);
 }
 
+void Controller::showPhoneConnection()
+{
+    if (!palette_.pinned()) palette_.hide();
+    if (!remoteDashboard_.isRunning()) {
+        showSettings();
+        settings_.selectPageByIdentifier("ecosystem");
+        return;
+    }
+    if (!phoneConnection_) {
+        auto* dialog = new PhoneConnectionDialog(&editor_);
+        phoneConnection_ = dialog;
+        dialog->setWindowIcon(appIcon());
+        const auto refresh = [this,dialog] {
+            dialog->setAddresses(remoteDashboard_.phoneAddresses(),remoteDashboard_.selectedPhoneAddress(),true);
+        };
+        connect(dialog,&PhoneConnectionDialog::refreshRequested,this,refresh);
+        connect(dialog,&PhoneConnectionDialog::addressChosen,this,[this,dialog,refresh](const QString& address) {
+            if (!remoteDashboard_.selectPhoneAddress(address)) {
+                refresh();
+                return;
+            }
+            const auto url = remoteDashboard_.accessUrl();
+            if (QUrl(url).host()!=address) {
+                refresh();
+                return;
+            }
+            dialog->showConnection(address,remoteDashboard_.port(),url,!remoteDashboard_.authToken().isEmpty());
+        });
+        connect(dialog,&PhoneConnectionDialog::copyRequested,this,[this,dialog,refresh] {
+            const auto url = remoteDashboard_.accessUrl();
+            if (dialog->displayedAddress().isEmpty() || QUrl(url).host()!=dialog->displayedAddress()) {
+                refresh();
+                return;
+            }
+            QApplication::clipboard()->setText(url);
+            status(QStringLiteral("手机遥控连接地址已复制。"));
+        });
+    }
+    phoneConnection_->setAddresses(remoteDashboard_.phoneAddresses(),remoteDashboard_.selectedPhoneAddress());
+    phoneConnection_->show();
+    phoneConnection_->raise();
+    phoneConnection_->activateWindow();
+}
+
 void Controller::toggleRemoteDashboard()
 {
     if (remoteDashboard_.isRunning()) {
@@ -2025,6 +2074,7 @@ QString Controller::detectBrowserUrl(platform::Window hwnd) const
 
 bool Controller::startRemoteDashboard(quint16 port, const QString& token, QString& error)
 {
+    if (phoneConnection_) phoneConnection_->close();
     const bool started = remoteDashboard_.start(port,token,error);
     refreshRemoteDashboard(error);
     return started;
@@ -2032,6 +2082,7 @@ bool Controller::startRemoteDashboard(quint16 port, const QString& token, QStrin
 
 void Controller::stopRemoteDashboard()
 {
+    if (phoneConnection_) phoneConnection_->close();
     remoteDashboard_.stop();
     refreshRemoteDashboard();
 }

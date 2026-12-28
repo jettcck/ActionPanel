@@ -661,24 +661,44 @@ void RemoteDashboardServer::stop()
     const auto clients = server_.findChildren<QTcpSocket*>(QString(), Qt::FindDirectChildrenOnly);
     for (auto* client : clients) client->abort();
     authToken_.clear();
+    phoneAddress_.clear();
+}
+
+QStringList RemoteDashboardServer::phoneAddresses() const
+{
+    if (!server_.isListening()) return {};
+    const auto bound = server_.serverAddress();
+    if (bound.isLoopback()) return {};
+    QStringList hosts;
+    for (const auto& iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning)
+            || (flags & QNetworkInterface::IsLoopBack)) continue;
+        for (const auto& entry : iface.addressEntries()) {
+            const auto ip = entry.ip();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol || ip.isLoopback() ||
+                ip.isLinkLocal() || ip.isMulticast() || !ip.toIPv4Address()) continue;
+            if (bound == QHostAddress::AnyIPv4 || bound == QHostAddress::Any || bound == ip)
+                hosts.append(ip.toString());
+        }
+    }
+    hosts.removeDuplicates();
+    return hosts;
+}
+
+bool RemoteDashboardServer::selectPhoneAddress(const QString& address)
+{
+    if (!phoneAddresses().contains(address)) return false;
+    phoneAddress_ = address;
+    return true;
 }
 
 QString RemoteDashboardServer::accessUrl() const
 {
-    if (!server_.isListening())
-        return {};
-    QString host = QStringLiteral("127.0.0.1");
-    for (const auto& iface : QNetworkInterface::allInterfaces()) {
-        if (!(iface.flags() & QNetworkInterface::IsUp) || (iface.flags() & QNetworkInterface::IsLoopBack))
-            continue;
-        for (const auto& entry : iface.addressEntries()) {
-            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
-                host = entry.ip().toString();
-                break;
-            }
-        }
-        if (host != QStringLiteral("127.0.0.1")) break;
-    }
+    if (!server_.isListening()) return {};
+    const auto hosts = phoneAddresses();
+    const auto host = hosts.contains(phoneAddress_) ? phoneAddress_ :
+        (hosts.isEmpty() ? QStringLiteral("127.0.0.1") : hosts.first());
     QString url = QStringLiteral("http://%1:%2/").arg(host).arg(server_.serverPort());
     if (!authToken_.isEmpty())
         url += QStringLiteral("?token=%1").arg(QString::fromLatin1(QUrl::toPercentEncoding(authToken_)));

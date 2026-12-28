@@ -372,6 +372,8 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested);
         menu.addAction(QStringLiteral("动作编辑器"),this,&PaletteWindow::editRequested);
         menu.addAction(QStringLiteral("设置"),this,&PaletteWindow::settingsRequested);
+        menu.addAction(QStringLiteral("连接手机APP"),this,&PaletteWindow::phoneConnectionRequested)
+            ->setObjectName("panelPhoneConnection");
         menu.addSeparator(); menu.addAction(QStringLiteral("退出 ActionPanel"),this,&PaletteWindow::quitRequested);
         menu.exec(more->mapToGlobal(QPoint(0,more->height())));
     });

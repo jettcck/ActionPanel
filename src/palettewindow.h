@@ -53,6 +53,7 @@ signals:
     void manageRequested();
     void settingsRequested();
     void guideRequested();
+    void phoneConnectionRequested();
     void quitRequested();
     void documentEdited(const ap::Document& document);
     void cancelRequested();

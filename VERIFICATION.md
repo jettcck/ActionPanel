@@ -1536,3 +1536,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.33.0-remote-verification.json。
 - ActionPanel-1.33.0-win-x64.zip 共 15,092,258 字节，SHA-256 为 be37cfb7c001da29dfc29e3936c9863cbca1c46c26cd683d605a516a09607004。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 1b2c8440b109bb959b27bd5f852c674e24c0b8e55b1aa337f2d085da736fa4a6。
+
+## v1.34.0 手机扫码与地址切换
+
+- 对照 [手机 APP 手册](https://getquicker.net/KC/Manual/Doc/mobile-app) 的入口、IP 列表和扫码页。本项目二维码编码浏览器链接，参数页遮挡令牌，采用主面板菜单、托盘和设置页入口。
+- Release 完整 CTest 7/7 通过，用时 96.70 秒。Windows 与离屏各通过界面 14 项，计数含初始化和清理。见 artifacts/v1.34.0-package.log 和 artifacts/v1.34.0-ui-{windows,offscreen}.txt。
+- tests/ui_tests.cpp:4791 覆盖无地址、单地址、多地址、单击、方向键、数字键、重新选择、超长链接和清除二维码。tests/ui_tests.cpp:4865 验证两份格式信息与回环地址过滤。tests/ui_tests.cpp:4902 核对托盘、设置、复制和更改令牌后的旧窗口关闭。
+- Windows 和离屏在 1、1.25、1.5、2 模拟缩放下均通过。ZXing-C++ 3.2.2 独立解码 10 份 33 至 271 字节的测试链接和 8 张扫码页截图，逐字节匹配。见 artifacts/v1.34.0-qr-verification.json。Windows 快速切换仍报告窗口尺寸调整警告，重选后列表高度及说明无重叠断言通过。离屏环境缺少中文字形，文字检查以 Windows 截图为准。
+- 独立 ZIP 解压、清环境启动、版本、文档、CRC、运行库与清单通过。本机 HTTP 回环检查令牌和动作列表，OpenSSL 3.0.15 3 Sep 2024 本机 TLSv1.3 验证重启证书、验证码、文件接收与粘贴权限。见 artifacts/v1.34.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,102,941 字节，SHA-256 为 5e047dc4409cf6fb3468d9e84b2e19418daf1fbd15b6d01986113a725a30040a。EXE SHA-256 为 cb3b5768d62f9e900807336137ab8f96113a4377ee936d09cfce8ac0bbe5ba14。原版独立 APP、手机跨设备和真实多 DPI 未验证。

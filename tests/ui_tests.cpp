@@ -9,6 +9,8 @@
 #include "theme.h"
 #include "settingswindow.h"
 #include "controller.h"
+#include "phoneconnection.h"
+#include "visionmodules.h"
 #include "actionstore.h"
 #include "hotkey.h"
 #include "panelappearance.h"
@@ -4786,6 +4788,117 @@ private slots:
         QCOMPARE(replies.size(),2);
     }
 
+    void phoneConnectionChoosesChangesAndClearsQr()
+    {
+        ap::PhoneConnectionDialog dialog;
+        const QStringList hosts{"192.0.2.19","198.51.100.42","203.0.113.91"};
+        const auto link=[](const QString& ip) {
+            return "http://"+ip+":18688/?token="+QString::fromLatin1(
+                QUrl::toPercentEncoding(QStringLiteral("sample+/令牌&%=?")));
+        };
+        QStringList available=hosts;
+        connect(&dialog,&ap::PhoneConnectionDialog::addressChosen,&dialog,[&](const QString& ip) {
+            dialog.showConnection(ip,18688,link(ip),true);
+        });
+        connect(&dialog,&ap::PhoneConnectionDialog::refreshRequested,&dialog,[&] {
+            dialog.setAddresses(available,dialog.displayedAddress(),true);
+        });
+        const auto path=[](const QString& name) {
+            return QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-"+name+"-"+QGuiApplication::platformName()+".png");
+        };
+        auto* list=dialog.findChild<QListWidget*>("phoneAddresses");
+        auto* confirm=dialog.findChild<QPushButton*>("phoneConfirm");
+        auto* refresh=dialog.findChild<QPushButton*>("phoneRefresh");
+        auto* change=dialog.findChild<QPushButton*>("phoneChange");
+        auto* qr=dialog.findChild<QLabel*>("phoneQr");
+        auto* copy=dialog.findChild<QPushButton*>("phoneCopy");
+        QVERIFY(list && confirm && refresh && change && qr && copy);
+        dialog.setAddresses({},{});
+        dialog.show();
+        QVERIFY(!confirm->isEnabled() && qr->pixmap().isNull());
+        refresh->click();
+        QTRY_COMPARE(list->count(),3);
+        QVERIFY(confirm->isEnabled());
+        QCOMPARE(list->currentRow(),0);
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        QVERIFY(dialog.grab().save(path("phone-picker")));
+        QTest::keyClick(list,Qt::Key_Down);
+        QCOMPARE(list->currentRow(),1);
+        QTest::keyClick(list,Qt::Key_Return);
+        QTRY_COMPARE(dialog.displayedAddress(),hosts.at(1));
+        QTRY_VERIFY(qr->isVisible() && !qr->pixmap().isNull());
+        const auto first=qr->pixmap().toImage();
+        QVERIFY(first==ap::connectionQrImage(link(hosts.at(1)).toUtf8(),248).convertToFormat(first.format()));
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        auto* hint=dialog.findChild<QLabel*>("phoneQrHint");
+        QVERIFY(hint && hint->geometry().top()>qr->geometry().bottom());
+        QVERIFY(qr->height()>=qr->pixmap().height());
+        QVERIFY(dialog.grab().save(path("phone-qr")));
+        for (const auto* label : dialog.findChildren<QLabel*>()) QVERIFY(!label->text().contains("sample"));
+        change->click();
+        QCOMPARE(list->currentRow(),1);
+        QVERIFY(dialog.height()<400);
+        QVERIFY(qr->pixmap().isNull());
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(2)).center());
+        QCOMPARE(dialog.displayedAddress(),hosts.at(2));
+        QVERIFY(qr->pixmap().toImage()!=first);
+        available={hosts.first()};
+        change->click();
+        QCOMPARE(list->count(),1);
+        QVERIFY(list->isVisible());
+        confirm->click();
+        QCOMPARE(dialog.displayedAddress(),hosts.first());
+        dialog.setAddresses({hosts.last()},{});
+        QCOMPARE(dialog.displayedAddress(),hosts.last());
+        dialog.showConnection(hosts.first(),18688,QString(272,'x'),true);
+        QVERIFY(qr->pixmap().isNull() && !qr->text().isEmpty());
+        QVERIFY(copy->isEnabled());
+        dialog.setAddresses(hosts,hosts.last());
+        QCOMPARE(list->currentRow(),2);
+        QTest::keyClick(list,Qt::Key_1);
+        QTRY_COMPARE(dialog.displayedAddress(),hosts.first());
+        dialog.close();
+        QVERIFY(qr->pixmap().isNull() && dialog.displayedAddress().isEmpty());
+    }
+
+    void phoneConnectionQrUsesBothStandardFormatWords()
+    {
+        const QByteArray prefix="http://192.0.2.19:18688/?token=";
+        for(int n : {33,45,65,90,120,145,168,207,240,271}) {
+            const auto payload=prefix+QByteArray(n-prefix.size(),'x');
+            const auto image=ap::connectionQrImage(payload,512);
+            QVERIFY(!image.isNull() && image.width()<=512);
+            const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                QString("../artifacts/phone-qr-%1.png").arg(n));
+            QVERIFY(image.save(path));
+            int margin=0;
+            while (margin<image.width() && image.pixelColor(margin,margin)==QColor(Qt::white)) ++margin;
+            QCOMPARE(margin%4,0);
+            const auto scale=margin/4;
+            QVERIFY(scale>0);
+            const auto side=image.width()/scale-8;
+            const auto bit=[&](int row,int col) {
+                return image.pixelColor((col+4)*scale,(row+4)*scale)==QColor(Qt::black);
+            };
+            for(int i=0;i<15;++i) {
+                const bool first=i<6 ? bit(i,8) : i<8 ? bit(i+1,8) : i==8 ? bit(8,7) : bit(8,14-i);
+                const bool second=i<8 ? bit(8,side-1-i) : bit(side-15+i,8);
+                QCOMPARE(first,second);
+            }
+        }
+        QVERIFY(ap::connectionQrImage(QByteArray(272,'x'),512).isNull());
+        QVERIFY(ap::connectionQrImage({},512).isNull());
+        ap::RemoteDashboardServer local;
+        QString error;
+        QVERIFY(local.start(0,"demo",error,QHostAddress::LocalHost));
+        QVERIFY(local.phoneAddresses().isEmpty());
+        QVERIFY(!local.selectPhoneAddress("192.0.2.19"));
+        QCOMPARE(QUrl(local.accessUrl()).host(),QString("127.0.0.1"));
+        local.stop();
+        QVERIFY(local.accessUrl().isEmpty());
+    }
+
     void phoneDashboardSharesSavedOptionsAndReportsLiveStatus()
     {
         QTemporaryDir dir;
@@ -4809,6 +4922,9 @@ private slots:
         settings.setSettings(doc.panel,doc.hotkey);
         settings.show();
         QVERIFY(settings.selectPageByIdentifier("websocketservice"));
+        auto* pair=controller.editor().findChild<QAction*>("trayPhoneConnection");
+        auto* scan=settings.findChild<QPushButton*>("settingsRemoteConnect");
+        QVERIFY(pair && scan && !scan->isEnabled());
         auto* toggle=controller.editor().findChild<QAction*>("trayRemoteToggle");
         auto* copyAction=controller.editor().findChild<QAction*>("trayRemoteCopy");
         auto* status=settings.findChild<QLabel*>("settingsRemoteStatus");
@@ -4840,6 +4956,34 @@ private slots:
             QTRY_VERIFY(client.bytesAvailable()>0);
             QVERIFY(client.readLine().contains(QByteArray::number(expected)));
         };
+        QVERIFY(scan->isEnabled());
+        scan->click();
+        auto* connection=controller.editor().findChild<ap::PhoneConnectionDialog*>();
+        QVERIFY(connection && connection->isVisible());
+        auto* addresses=connection->findChild<QListWidget*>("phoneAddresses");
+        QVERIFY(addresses);
+        const auto hosts=dashboard.phoneAddresses();
+        QCOMPARE(addresses->count(),hosts.size());
+        if(!hosts.isEmpty()) {
+            if(hosts.size()>1) {
+                addresses->setCurrentRow(hosts.size()-1);
+                connection->findChild<QPushButton*>("phoneConfirm")->click();
+            }
+            QCOMPARE(connection->displayedAddress(),hosts.last());
+            QCOMPARE(QUrl(dashboard.accessUrl()).host(),hosts.last());
+            QVERIFY(!dashboard.selectPhoneAddress("127.0.0.1"));
+            QCOMPARE(dashboard.selectedPhoneAddress(),hosts.last());
+            if(QGuiApplication::platformName()=="offscreen") {
+                connection->findChild<QPushButton*>("phoneCopy")->click();
+                QCOMPARE(QApplication::clipboard()->text(),dashboard.accessUrl());
+                QApplication::clipboard()->clear();
+            }
+        }
+        connection->close();
+        pair->trigger();
+        QVERIFY(connection->isVisible());
+        controller.palette().phoneConnectionRequested();
+        QCOMPARE(controller.editor().findChildren<ap::PhoneConnectionDialog*>().size(),1);
         check(doc.panel.remoteDashboardToken,200);
         check("",401);
         if (QGuiApplication::platformName()=="offscreen") {
@@ -4867,6 +5011,8 @@ private slots:
         QVERIFY(settings.apply());
         QTRY_COMPARE(pending.state(),QAbstractSocket::UnconnectedState);
         QCOMPARE(dashboard.authToken(),QString("new-test-value"));
+        QVERIFY(!connection->isVisible());
+        QVERIFY(dashboard.selectedPhoneAddress().isEmpty());
         check(doc.panel.remoteDashboardToken,401);
         check("new-test-value",200);
         controller.superSearchWindow().commandActivated("remote");

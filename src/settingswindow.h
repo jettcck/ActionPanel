@@ -71,6 +71,7 @@ signals:
     void openSuperSearchRequested();
     void checkUpdatesRequested();
     void copyRemoteAddressRequested();
+    void phoneConnectionRequested();
 protected:
     void closeEvent(QCloseEvent* event) override;
     void reject() override;
@@ -152,7 +153,7 @@ private:
     QComboBox *updateMirrorMode_;
     QSpinBox *remoteDashboardPort_;
     QLabel* remoteStatus_;
-    QPushButton* remoteCopy_;
+    QPushButton *remoteCopy_, *remoteConnect_;
     QCheckBox *webSocketEnabled_, *webSocketLan_, *webSocketSecure_;
     QSpinBox* webSocketPort_;
     QLineEdit *webSocketCode_, *webSocketReceiveFolder_;

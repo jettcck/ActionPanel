@@ -746,6 +746,11 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     remoteStatus_->setWordWrap(true);
     wsPage->addRow(remoteStatus_);
     auto* phoneActions = new QHBoxLayout;
+    remoteConnect_ = new QPushButton(QStringLiteral("扫码连接"));
+    remoteConnect_->setObjectName("settingsRemoteConnect");
+    remoteConnect_->setEnabled(false);
+    connect(remoteConnect_,&QPushButton::clicked,this,&SettingsWindow::phoneConnectionRequested);
+    phoneActions->addWidget(remoteConnect_);
     remoteCopy_ = new QPushButton(QStringLiteral("复制连接地址"));
     remoteCopy_->setObjectName("settingsRemoteCopy");
     remoteCopy_->setToolTip(QStringLiteral("如已设置访问令牌，复制的链接会包含令牌。"));
@@ -1220,6 +1225,7 @@ void SettingsWindow::setRemoteDashboardStatus(const QString& text, bool running)
 {
     remoteStatus_->setText(text);
     remoteCopy_->setEnabled(running);
+    remoteConnect_->setEnabled(running);
 }
 
 void SettingsWindow::setWebSocketStatus(const QString& message, const QByteArray& certificate)

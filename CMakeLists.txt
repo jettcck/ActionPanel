@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.33.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.34.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -56,6 +56,7 @@ add_library(actionpanel_core STATIC
     src/supersearch.cpp src/supersearch.h
     src/selectionassist.cpp src/selectionassist.h
     src/ecosystem.cpp src/ecosystem.h
+    src/phoneconnection.cpp src/phoneconnection.h
     src/clipboardhistory.cpp src/clipboardhistory.h
     src/pinyinsearch.cpp src/pinyinsearch.h
     src/floatingwindow.cpp src/floatingwindow.h

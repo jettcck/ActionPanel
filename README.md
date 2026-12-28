@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.33.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.34.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.34.0 手机扫码与地址切换
+
+1. 在“增强与同步”设置手机遥控端口与访问令牌，启用局域网手机遥控并应用。点主面板菜单或托盘的“连接手机APP”，也可以从“手机APP/WebSocket”页点“扫码连接”。服务未启动时，菜单会打开设置。
+2. 电脑有多个可用 IPv4 地址时，选择与手机同一局域网的 IP。支持单击、数字键 1 至 9、方向键和回车。只有一个地址时直接显示二维码。点“更改…”可重新选择或刷新。选中的地址也用于复制链接，服务重启后重新选择。
+3. 使用手机相机扫码，在浏览器中打开 ActionPanel 的 HTTP 遥控面板。二维码和复制的链接均包含已设置的令牌，请勿公开分享。编码后的链接超过 271 字节时改用“复制连接地址”。关闭窗口会清除二维码。此入口尚未对接 Quicker 独立手机 APP。
 
 ### v1.33.0 手机浏览器遥控
 

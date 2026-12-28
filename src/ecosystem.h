@@ -106,6 +106,9 @@ public:
     bool isRunning() const { return server_.isListening(); }
     quint16 port() const { return server_.serverPort(); }
     QString authToken() const { return authToken_; }
+    QStringList phoneAddresses() const;
+    bool selectPhoneAddress(const QString& address);
+    QString selectedPhoneAddress() const { return phoneAddress_; }
     QString accessUrl() const;
 
     void setActionsProvider(std::function<QVector<Action>()> provider) { actionsProvider_ = std::move(provider); }
@@ -122,6 +125,7 @@ private:
 
     QTcpServer server_;
     QString authToken_;
+    QString phoneAddress_;
     std::function<QVector<Action>()> actionsProvider_;
     std::function<bool(const QString&, const QString&, QString&)> triggerCallback_;
 };
