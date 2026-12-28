@@ -2091,26 +2091,30 @@ void SettingsWindow::setFloatingConfigs(const QVector<FloatingWidgetConfig>& con
     QSignalBlocker b(floatingTable_);
     savedFloatingConfigs_.clear();
     floatingTable_->setRowCount(0);
-    for(const auto& f:configs){
-        const QString id=f.id.isEmpty()?newId():f.id;
-        auto copy=f;copy.id=id;savedFloatingConfigs_.insert(id,copy);
-        const int r=floatingTable_->rowCount();floatingTable_->insertRow(r);
-        const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote")
-            :(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb")
-            :(f.kind==FloatingKind::ActionGrid?QStringLiteral("actionGrid"):QStringLiteral("actionButton")));
-        const QString actionSpec = (f.kind==FloatingKind::ActionGrid)
-            ? (f.actionIds.join(QLatin1Char(';')) + (f.columns > 0 ? QStringLiteral("|%1").arg(f.columns) : QString()))
-            : f.actionId;
-        floatingTable_->setItem(r,0,new QTableWidgetItem(f.title));
-        floatingTable_->setItem(r,1,new QTableWidgetItem(kind));
-        floatingTable_->setItem(r,2,new QTableWidgetItem(actionSpec));
-        floatingTable_->setItem(r,3,new QTableWidgetItem(f.boundProcess));
-        floatingTable_->setItem(r,4,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.position.x()).arg(f.position.y())));
-        floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.size.width()).arg(f.size.height())));
-        floatingTable_->setItem(r,6,new QTableWidgetItem(QString::number(f.opacity)));
-        auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(f.topmost?Qt::Checked:Qt::Unchecked);floatingTable_->setItem(r,7,top);
-        floatingTable_->item(r,0)->setData(Qt::UserRole,id);
-    }
+    for(const auto& f:configs) appendFloatingConfig(f);
+}
+
+void SettingsWindow::appendFloatingConfig(const FloatingWidgetConfig& f)
+{
+    QSignalBlocker block(floatingTable_);
+    const QString id=f.id.isEmpty()?newId():f.id;
+    auto copy=f;copy.id=id;savedFloatingConfigs_.insert(id,copy);
+    const int r=floatingTable_->rowCount();floatingTable_->insertRow(r);
+    const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote")
+        :(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb")
+        :(f.kind==FloatingKind::ActionGrid?QStringLiteral("actionGrid"):QStringLiteral("actionButton")));
+    const QString actionSpec = (f.kind==FloatingKind::ActionGrid)
+        ? (f.actionIds.join(QLatin1Char(';')) + (f.columns > 0 ? QStringLiteral("|%1").arg(f.columns) : QString()))
+        : f.actionId;
+    floatingTable_->setItem(r,0,new QTableWidgetItem(f.title));
+    floatingTable_->setItem(r,1,new QTableWidgetItem(kind));
+    floatingTable_->setItem(r,2,new QTableWidgetItem(actionSpec));
+    floatingTable_->setItem(r,3,new QTableWidgetItem(f.boundProcess));
+    floatingTable_->setItem(r,4,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.position.x()).arg(f.position.y())));
+    floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.size.width()).arg(f.size.height())));
+    floatingTable_->setItem(r,6,new QTableWidgetItem(QString::number(f.opacity)));
+    auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(f.topmost?Qt::Checked:Qt::Unchecked);floatingTable_->setItem(r,7,top);
+    floatingTable_->item(r,0)->setData(Qt::UserRole,id);
 }
 void SettingsWindow::refreshNotePositions(const QVector<FloatingWidgetConfig>& configs)
 {

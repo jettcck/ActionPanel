@@ -1777,3 +1777,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.48.0-remote-verification.json。
 - ActionPanel-1.48.0-win-x64.zip 共 15,179,382 字节，SHA-256 为 65e2495a1ea6b163e6436d3894d44e8f9c3c50d868d4b79f8ccc499ad243f68b。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 8d6ebad5507eba5fc46b425fb60c9528a9cfd428b4e0b1fb31abca4d960dabff。
+
+## v1.49.0 搜索拖放与复制为动作
+
+- 对照 reference/searching.md:232-239。src/supersearch.cpp:510 按结果类型生成复制数据，791 提供复制为动作的菜单项，860 请求生成悬浮按钮。src/controller.cpp:1044 校验动作和屏幕并保存，src/settingswindow.cpp:2097 单独追加设置行。
+- tests/ui_tests.cpp:4143 覆盖网址、计算、命令、本地目标、失效路径、仅复制和离屏粘贴回读，4218 覆盖拖动预览、取消、落点、设置草稿、过期动作 ID 和重启。见 artifacts/v1.49.0-ws-search-drag-windows-1.png。未执行真实第三方拖放或 Windows 剪贴板写入。
+- 完整 CTest 7/7 通过，用时 109.06 秒。Windows 与离屏各 40 项，1、1.25、1.5、2 模拟缩放各 17 项通过，含初始化和清理。见 artifacts/v1.49.0-package.log 和 artifacts/v1.49.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.49.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,185,363 字节，SHA-256 为 985267339123fcc47e4ad5afcea5b9a2c4607d6cf22efa781d1a4e741d4bf377。EXE SHA-256 为 b42bb51ba1c2cc7eca26a68f120c60f1bec861d8258ca7f12ea800b7fe4f5c39。

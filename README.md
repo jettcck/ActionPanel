@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.48.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.49.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.49.0 搜索拖放与复制为动作
+
+按住搜索结果中的动作拖出窗口，松开即可在桌面生成悬浮按钮。按 Esc 或拖回框内可取消。文件、文件夹、网址和计算结果可以拖到接受对应内容的应用。右击本地程序、文件或目录，选择“复制为动作”，再到面板空位粘贴。
 
 ### v1.48.0 搜索结果菜单与分组导航
 

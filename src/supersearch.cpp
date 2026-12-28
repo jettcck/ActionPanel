@@ -1,4 +1,5 @@
 #include "supersearch.h"
+#include "actionclipboard.h"
 #include "pinyinsearch.h"
 #include "platform.h"
 #include <QApplication>
@@ -20,6 +21,8 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QMenu>
+#include <QMimeData>
+#include <QToolTip>
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -437,7 +440,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     // 2. Direct URL or local path
     if (q.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
         || q.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
-        results.append({SearchResultKind::LocalFile, QStringLiteral("打开网址：%1").arg(q), QStringLiteral("使用默认浏览器访问"), q, QStringLiteral("网址"), 950});
+        results.append({SearchResultKind::Url, QStringLiteral("打开网址：%1").arg(q), QStringLiteral("使用默认浏览器访问"), q, QStringLiteral("网址"), 950});
     } else if ((q.size() >= 3 && q[1] == QLatin1Char(':') && (q[2] == QLatin1Char('\\') || q[2] == QLatin1Char('/')))
                && QFileInfo::exists(q)) {
         results.append({SearchResultKind::LocalFile, QFileInfo(q).fileName().isEmpty() ? q : QFileInfo(q).fileName(), q, q, QStringLiteral("路径"), 940});
@@ -504,6 +507,46 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
 }
 
 namespace {
+class SearchResultList final : public QListWidget {
+public:
+    explicit SearchResultList(const QVector<SearchResultItem>& rows) : rows_(rows)
+    {
+        setDragDropMode(QAbstractItemView::DragOnly);
+        setDefaultDropAction(Qt::CopyAction);
+    }
+
+protected:
+    Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
+
+    QMimeData* mimeData(const QList<QListWidgetItem*>& items) const override
+    {
+        if (items.size() != 1) return nullptr;
+        const int index = row(items.first());
+        if (index < 0 || index >= rows_.size()) return nullptr;
+        const auto& result = rows_.at(index);
+        if (result.kind == SearchResultKind::Action) return nullptr;
+        auto* mime = new QMimeData;
+        if (result.kind == SearchResultKind::LocalFile) {
+            if (!QFileInfo::exists(result.payload)) { delete mime; return nullptr; }
+            mime->setUrls({QUrl::fromLocalFile(result.payload)});
+            mime->setText(QDir::toNativeSeparators(result.payload));
+        } else if (result.kind == SearchResultKind::SystemCommand) {
+            mime->setText(result.title);
+        } else {
+            if (result.kind != SearchResultKind::Calculator) {
+                const QUrl url(result.payload);
+                if (url.isValid() && (url.scheme() == "https" || url.scheme() == "http"))
+                    mime->setUrls({url});
+            }
+            mime->setText(result.payload);
+        }
+        return mime;
+    }
+
+private:
+    const QVector<SearchResultItem>& rows_;
+};
+
 QIcon searchPinIcon(bool pinned)
 {
     QPixmap image(60,60);
@@ -565,7 +608,12 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     top->addWidget(pin_);
     layout->addLayout(top);
 
-    results_ = new QListWidget;
+    dragPreview_ = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
+    dragPreview_->setObjectName("superSearchDragPreview");
+    dragPreview_->setAttribute(Qt::WA_ShowWithoutActivating);
+    dragPreview_->setTextFormat(Qt::PlainText);
+    dragPreview_->setStyleSheet("background:#2b3240; color:white; border-radius:6px; padding:8px 12px;");
+    results_ = new SearchResultList(currentResults_);
     results_->setObjectName(QStringLiteral("superSearchResults"));
     results_->setMinimumHeight(240);
     results_->setMaximumHeight(420);
@@ -636,6 +684,7 @@ void SuperSearchWindow::presentCentered()
 
 void SuperSearchWindow::updateResults()
 {
+    cancelActionDrag();
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
@@ -647,7 +696,10 @@ void SuperSearchWindow::updateResults()
         const int number = results_->count() + 1;
         const QString prefix = number <= 9 ? QString::number(number) + "   " : QStringLiteral("     ");
         auto* lw = new QListWidgetItem(prefix + line, results_);
-        lw->setToolTip(item.subtitle);
+        if (item.kind == SearchResultKind::Action) {
+            lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
+            lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+        } else lw->setToolTip(item.subtitle);
     }
     if (results_->count() > 0) results_->setCurrentRow(0);
 }
@@ -673,6 +725,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     case SearchResultKind::Bookmark:
     case SearchResultKind::LocalFile:
     case SearchResultKind::WebSearch:
+    case SearchResultKind::Url:
         emit openTargetRequested(item.payload);
         break;
     }
@@ -719,6 +772,24 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     resultMenu_->addAction(QStringLiteral("复制标题"),this,[title=item.title] {
         QApplication::clipboard()->setText(title);
     })->setObjectName("searchMenuTitle");
+    if (item.kind == SearchResultKind::LocalFile) {
+        resultMenu_->addAction(QStringLiteral("复制为动作"),this,[this,item] {
+            const QFileInfo info(item.payload);
+            const auto report = [this](const QString& message) {
+                QToolTip::showText(input_->mapToGlobal(input_->rect().bottomLeft()),message,input_);
+            };
+            if (!info.exists()) { report(QStringLiteral("目标已不存在")); return; }
+            const auto type = info.isDir() ? StepType::OpenFolder :
+                info.suffix().compare("exe",Qt::CaseInsensitive)==0 ? StepType::OpenProgram : StepType::OpenFile;
+            Action action;
+            action.id = newId();
+            action.title = item.title;
+            action.steps = {{type, QDir::toNativeSeparators(info.absoluteFilePath()), {}, {}}};
+            QString error = validateAction(action);
+            if (!error.isEmpty() || !ActionClipboard::copy(action,error)) { report(error); return; }
+            report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
+        })->setObjectName("searchMenuCopyAction");
+    }
     if (item.kind != SearchResultKind::Calculator) {
         const auto copy = item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
@@ -732,11 +803,68 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     resultMenu_->setActiveAction(primary);
 }
 
+void SuperSearchWindow::cancelActionDrag()
+{
+    actionPressRow_ = -1;
+    if (dragPreview_) dragPreview_->hide();
+}
+
+void SuperSearchWindow::hideEvent(QHideEvent* event)
+{
+    cancelActionDrag();
+    QDialog::hideEvent(event);
+}
+
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (actionPressRow_ >= 0 && event->type() == QEvent::KeyPress) {
+        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            cancelActionDrag();
+            return true;
+        }
+    }
+    if (results_ && watched == results_->viewport() && event->type() == QEvent::MouseMove && actionPressRow_ >= 0) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (!(mouse->buttons() & Qt::LeftButton)) { cancelActionDrag(); return true; }
+        const auto point = mouse->globalPosition().toPoint();
+        if ((point-actionPressPoint_).manhattanLength() >= QApplication::startDragDistance() || dragPreview_->isVisible()) {
+            const auto& item = currentResults_.at(actionPressRow_);
+            dragPreview_->setText(dragPreview_->fontMetrics().elidedText(item.title,Qt::ElideRight,220));
+            dragPreview_->adjustSize();
+            dragPreview_->move(point + QPoint(14,16));
+            dragPreview_->show();
+        }
+        return true;
+    }
     if (results_ && watched == results_->viewport() && (event->type()==QEvent::MouseButtonPress ||
         event->type()==QEvent::MouseButtonRelease || event->type()==QEvent::MouseButtonDblClick)) {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button()==Qt::LeftButton) {
+            const int row = results_->indexAt(mouse->position().toPoint()).row();
+            if (event->type()==QEvent::MouseButtonPress && row>=0 && row<currentResults_.size()
+                && currentResults_[row].kind==SearchResultKind::Action) {
+                actionPressRow_ = row;
+                actionPressPoint_ = mouse->globalPosition().toPoint();
+                results_->setCurrentRow(row);
+                return true;
+            }
+            if (event->type()==QEvent::MouseButtonRelease && actionPressRow_>=0) {
+                const int pressed = actionPressRow_;
+                const auto point = mouse->globalPosition().toPoint();
+                const bool dragged = dragPreview_->isVisible() ||
+                    (point-actionPressPoint_).manhattanLength() >= QApplication::startDragDistance();
+                cancelActionDrag();
+                if (dragged && !frameGeometry().contains(point)) {
+                    const auto id = currentResults_[pressed].payload;
+                    if (!pin_->isChecked()) hide();
+                    emit floatActionRequested(id,point);
+                } else if (!dragged && row==pressed) {
+                    results_->setCurrentRow(row);
+                    activateCurrent();
+                }
+                return true;
+            }
+        }
         if (mouse->button()==Qt::MiddleButton) {
             const int row = results_->indexAt(mouse->position().toPoint()).row();
             if (event->type()==QEvent::MouseButtonPress) middleRow_=row;

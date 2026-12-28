@@ -45,6 +45,7 @@ public:
     void setWebSocketStatus(const QString& message, const QByteArray& certificate = {});
     AutomationTriggerConfig pendingAutomationConfig() const;
     void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
+    void appendFloatingConfig(const FloatingWidgetConfig& config);
     void refreshNotePositions(const QVector<FloatingWidgetConfig>& configs);
     QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
     void setAutoStartChecked(bool enabled);

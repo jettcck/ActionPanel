@@ -4140,6 +4140,156 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchDragAndCopy()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath(QStringLiteral("测试 file #1.txt"));
+        QFile sample(path);
+        QVERIFY(sample.open(QIODevice::WriteOnly));
+        sample.close();
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        search.setDocument(doc);
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        QVERIFY(input && menu && list);
+        search.show();
+        input->setText("https://example.org/test?q=1");
+        QCoreApplication::processEvents();
+        const auto data=[&]{return list->model()->mimeData({list->model()->index(0,0)});};
+        QCOMPARE(list->dragDropMode(),QAbstractItemView::DragOnly);
+        QCOMPARE(list->model()->supportedDragActions(),Qt::DropActions(Qt::CopyAction));
+        QScopedPointer<QMimeData> mime(data());
+        QVERIFY(mime && mime->hasUrls());
+        QCOMPARE(mime->urls(),QList<QUrl>{QUrl(input->text())});
+        QCOMPARE(mime->text(),input->text());
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制网址"));
+        for(auto* item:menu->actions())QVERIFY(item->objectName()!="searchMenuCopyAction");
+        QTest::keyClick(menu,Qt::Key_Escape);
+        input->setText("=2+3");
+        mime.reset(data());
+        QVERIFY(mime && !mime->hasUrls());
+        QCOMPARE(mime->text(),QString("5"));
+        input->setText(">sync");
+        mime.reset(data());
+        QVERIFY(mime && !mime->hasUrls() && !mime->text().isEmpty());
+        const QList<QPair<QString,ap::StepType>> targets={
+            {path,ap::StepType::OpenFile},{temp.path(),ap::StepType::OpenFolder},
+            {QCoreApplication::applicationFilePath(),ap::StepType::OpenProgram}};
+        for(const auto& [target,type]:targets){
+            input->setText(target);
+            mime.reset(data());
+            QVERIFY(mime && mime->hasUrls());
+            QCOMPARE(mime->urls(),QList<QUrl>{QUrl::fromLocalFile(target)});
+            QCOMPARE(mime->text(),QDir::toNativeSeparators(target));
+            QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(menu->isVisible());
+            QAction* copy=nullptr;
+            for(auto* a:menu->actions())if(a->objectName()=="searchMenuCopyAction")copy=a;
+            QVERIFY(copy);
+            if(type==ap::StepType::OpenFile)
+                QVERIFY(menu->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-search-drag-"+QGuiApplication::platformName()+".png")));
+            if(QGuiApplication::platformName()=="offscreen"){
+                copy->trigger();
+                QString error;
+                const auto before=doc.actions.size();
+                const auto pageId=doc.pages.first().id;
+                QVERIFY2(ap::ActionClipboard::paste(doc,"search",pageId,1,error),qPrintable(error));
+                QCOMPARE(doc.actions.size(),before+1);
+                const auto& added=doc.actions.last();
+                QCOMPARE(added.steps.size(),1);
+                QCOMPARE(added.steps.first().type,type);
+                QCOMPARE(added.steps.first().value,QDir::toNativeSeparators(target));
+                QVERIFY(added.hotkey.isEmpty());
+            }
+            menu->hide();
+        }
+        input->setText(path);
+        QVERIFY(sample.remove());
+        mime.reset(data());
+        QVERIFY(!mime || !mime->hasUrls());
+    }
+
+    void superSearchFloatPersists()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.actions.first().title="zzDragExample";
+        const auto path=temp.filePath("profile.json");
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        const auto area=QGuiApplication::primaryScreen()->availableGeometry();
+        ap::FloatingWidgetConfig saved;
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            auto& search=ctrl.superSearchWindow();
+            auto* list=search.findChild<QListWidget*>("superSearchResults");
+            auto* input=search.findChild<QLineEdit*>("superSearchInput");
+            auto* preview=search.findChild<QLabel*>("superSearchDragPreview");
+            auto* table=ctrl.settingsWindow().findChild<QTableWidget*>("settingsFloatingWidgets");
+            QVERIFY(list && input && table && preview);
+            ap::FloatingWidgetConfig note;
+            note.id="sample-note";
+            note.kind=ap::FloatingKind::TextNote;
+            ctrl.settingsWindow().floatingConfigsChanged({note});
+            QCOMPARE(table->rowCount(),1);
+            table->item(0,0)->setText("unsaved");
+            QSignalSpy run(&search,&ap::SuperSearchWindow::actionActivated);
+            QSignalSpy floated(&search,&ap::SuperSearchWindow::floatActionRequested);
+            search.move(area.topLeft()+QPoint(12,12));
+            search.show();
+            input->setText("zzDragExample");
+            QCoreApplication::processEvents();
+            auto* viewport=list->viewport();
+            const auto start=list->visualItemRect(list->item(0)).center();
+            const auto outside=area.bottomRight()-QPoint(2,2);
+            QVERIFY(!search.frameGeometry().contains(outside));
+            const auto drag=[&](const QPoint& end,bool cancel){
+                QTest::mousePress(viewport,Qt::LeftButton,{},start);
+                const auto target=viewport->mapFromGlobal(end);
+                QMouseEvent move(QEvent::MouseMove,QPointF(target),QPointF(end),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(viewport,&move);
+                QVERIFY(preview->isVisible());
+                if(cancel)QTest::keyClick(input,Qt::Key_Escape);
+                QMouseEvent release(QEvent::MouseButtonRelease,QPointF(target),QPointF(end),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(viewport,&release);
+                QVERIFY(!preview->isVisible());
+            };
+            drag(viewport->mapToGlobal(start+QPoint(55,0)),false);
+            drag(outside,true);
+            QVERIFY(floated.isEmpty() && run.isEmpty() && search.isVisible());
+            drag(outside,false);
+            QCOMPARE(floated.size(),1);
+            QVERIFY(run.isEmpty() && !search.isVisible());
+            QCOMPARE(table->rowCount(),2);
+            QCOMPARE(table->item(0,0)->text(),QString("unsaved"));
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            saved=ctrl.floatingWindows().last()->config();
+            QCOMPARE(saved.actionId,doc.actions.first().id);
+            QCOMPARE(saved.title,doc.actions.first().title);
+            QVERIFY(area.contains(QRect(saved.position,saved.size)));
+            search.floatActionRequested("unknown",outside);
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            ctrl.shutdown();
+        }
+        ap::Controller restored(path);
+        QVERIFY(restored.initialize(false,true));
+        QCOMPARE(restored.floatingWindows().size(),2);
+        QCOMPARE(restored.floatingWindows().last()->config(),saved);
+        QCOMPARE(restored.floatingWindows().first()->config().title,QString());
+        restored.shutdown();
+    }
+
     void superSearchKeyboardAndContextMenus()
     {
         ap::SuperSearchWindow search;

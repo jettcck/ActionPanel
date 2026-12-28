@@ -1041,6 +1041,24 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&settings_, &SettingsWindow::openSuperSearchRequested, this, &Controller::showSuperSearch);
     connect(&settings_, &SettingsWindow::checkUpdatesRequested, this, &Controller::checkUpdatesNow);
     connect(&superSearch_, &SuperSearchWindow::actionActivated, this, &Controller::run);
+    connect(&superSearch_, &SuperSearchWindow::floatActionRequested, this, [this](const QString& id, const QPoint& point) {
+        const auto* action = findAction(document_,id);
+        auto* screen = QGuiApplication::screenAt(point);
+        if (quitting_ || !action || !screen) return;
+        FloatingWidgetConfig cfg;
+        cfg.id = newId();
+        cfg.title = action->title;
+        cfg.actionId = id;
+        cfg.size.setWidth(std::clamp(superSearch_.fontMetrics().horizontalAdvance(cfg.title)+28,96,280));
+        cfg.position = platform::clampWindowToScreen(point-QPoint(cfg.size.width()/2,cfg.size.height()/2),
+                                                     cfg.size,screen->availableGeometry());
+        auto next = floatingConfigs_;
+        next.append(cfg);
+        if (!saveFloatingConfigs(next)) return;
+        floatingConfigs_ = next;
+        settings_.appendFloatingConfig(cfg);
+        rebuildFloatingWindows();
+    });
     connect(&superSearch_, &SuperSearchWindow::copyResultRequested, this, [this](const QString& val) {
         status(QStringLiteral("已复制计算结果：%1").arg(val));
     });

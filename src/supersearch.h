@@ -20,7 +20,8 @@ enum class SearchResultKind {
     Bookmark,
     LocalFile,
     SystemCommand,
-    WebSearch
+    WebSearch,
+    Url
 };
 
 struct SearchResultItem {
@@ -73,6 +74,7 @@ public:
 
 signals:
     void actionActivated(const QString& actionId);
+    void floatActionRequested(const QString& actionId, const QPoint& globalPoint);
     void commandActivated(const QString& commandKey);
     void copyResultRequested(const QString& value);
     void openTargetRequested(const QString& target);
@@ -80,6 +82,7 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 private:
     void updateResults();
@@ -90,6 +93,10 @@ private:
     QPushButton* pin_ = nullptr;
     bool keepAfterMiddleClick_ = false;
     int middleRow_ = -1;
+    void cancelActionDrag();
+    int actionPressRow_ = -1;
+    QPoint actionPressPoint_;
+    QLabel* dragPreview_ = nullptr;
 
     Document document_;
     SuperSearchEngine engine_;
