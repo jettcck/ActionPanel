@@ -590,6 +590,17 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     input_->setPlaceholderText(QStringLiteral("🔎 搜索动作（支持拼音）、计算（=2^10 / 100 c to f）、书签、文件或输入 >命令…"));
     auto* top = new QHBoxLayout;
     top->setContentsMargins(0,0,8,0);
+    defaultPlaceholder_ = input_->placeholderText();
+    parameterTag_ = new QPushButton;
+    parameterTag_->setObjectName("superSearchParameters");
+    parameterTag_->setAutoDefault(false);
+    parameterTag_->setFocusPolicy(Qt::NoFocus);
+    parameterTag_->setToolTip(QStringLiteral("返回搜索结果 (Esc)"));
+    parameterTag_->setStyleSheet("QPushButton {background:#e5f0ff; color:#1857ae; border:0; border-radius:5px; padding:6px 10px; margin-left:10px;}"
+                                 "QPushButton:hover {background:#cfe4ff;}");
+    parameterTag_->hide();
+    connect(parameterTag_,&QPushButton::clicked,this,&SuperSearchWindow::leaveParameters);
+    top->addWidget(parameterTag_);
     top->addWidget(input_,1);
     pin_ = new QPushButton;
     pin_->setObjectName("superSearchPin");
@@ -630,8 +641,9 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         "QMenu::item { color:#202938; padding:6px 24px 6px 16px; }"
         "QMenu::item:selected { background:#e3efff; color:#1d4ed8; }"
         "QMenu::separator { height:1px; background:#dce2ea; margin:3px; }"));
-    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Alt+序号 定位 · Ctrl+Tab 切组 · → 菜单 · 中键保留 · Esc 关闭"));
+    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Tab 传参 · Alt+序号 定位 · Ctrl+Tab 切组 · → 菜单 · 中键保留 · Esc 关闭"));
     footer_->setObjectName(QStringLiteral("superSearchFooter"));
+    defaultFooter_ = footer_->text();
     layout->addWidget(footer_);
 
     connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
@@ -644,6 +656,13 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 void SuperSearchWindow::setDocument(const Document& doc)
 {
     document_ = doc;
+    if (!parameterAction_.isEmpty()) {
+        const auto* selected = findAction(document_,parameterAction_);
+        if (!selected) leaveParameters();
+        else parameterTag_->setText(parameterTag_->fontMetrics().elidedText(selected->title,Qt::ElideRight,155)
+                                    .replace("&","&&") + QStringLiteral("   ×"));
+        return;
+    }
     if (isVisible()) updateResults();
 }
 
@@ -664,6 +683,7 @@ void SuperSearchWindow::presentCentered()
         input_->selectAll();
         return;
     }
+    leaveParameters();
     keepAfterMiddleClick_ = false;
     input_->clear();
     updateResults();
@@ -682,8 +702,52 @@ void SuperSearchWindow::presentCentered()
     input_->setFocus();
 }
 
+void SuperSearchWindow::beginParameters(int row)
+{
+    if (row<0 || row>=currentResults_.size() || currentResults_[row].kind!=SearchResultKind::Action) return;
+    const auto item = currentResults_.at(row);
+    cancelActionDrag();
+    if (resultMenu_->isVisible()) resultMenu_->hide();
+    previousQuery_ = input_->text();
+    parameterAction_ = item.payload;
+    parameterTag_->setText(parameterTag_->fontMetrics().elidedText(item.title,Qt::ElideRight,155)
+                           .replace("&","&&") + QStringLiteral("   ×"));
+    parameterTag_->show();
+    results_->hide();
+    results_->clear();
+    currentResults_.clear();
+    input_->clear();
+    input_->setPlaceholderText(QStringLiteral("输入动作参数，按回车运行"));
+    footer_->setText(QStringLiteral("Enter 运行动作  ·  Esc 返回搜索结果"));
+    input_->setFocus();
+    adjustSize();
+}
+
+void SuperSearchWindow::leaveParameters()
+{
+    if (parameterAction_.isEmpty()) return;
+    const auto id = parameterAction_;
+    parameterAction_.clear();
+    parameterTag_->hide();
+    input_->setPlaceholderText(defaultPlaceholder_);
+    footer_->setText(defaultFooter_);
+    results_->show();
+    if (input_->text()==previousQuery_) updateResults();
+    else input_->setText(previousQuery_);
+    previousQuery_.clear();
+    for (int i=0;i<currentResults_.size();++i) {
+        if (currentResults_[i].kind==SearchResultKind::Action && currentResults_[i].payload==id) {
+            results_->setCurrentRow(i);
+            break;
+        }
+    }
+    input_->setFocus();
+    adjustSize();
+}
+
 void SuperSearchWindow::updateResults()
 {
+    if (!parameterAction_.isEmpty()) return;
     cancelActionDrag();
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
@@ -886,6 +950,30 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
     }
     if ((watched == input_ || watched == results_) && event->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(event);
+        if (!parameterAction_.isEmpty()) {
+            if (ke->key()==Qt::Key_Escape || (ke->key()==Qt::Key_Backspace && input_->text().isEmpty())) {
+                leaveParameters();
+                return true;
+            }
+            if (ke->key()==Qt::Key_Return || ke->key()==Qt::Key_Enter) {
+                if (ke->isAutoRepeat()) return true;
+                const auto id = parameterAction_;
+                const auto value = input_->text();
+                if (!findAction(document_,id)) { leaveParameters(); return true; }
+                if (pin_->isChecked()) input_->selectAll();
+                else { hide(); leaveParameters(); }
+                emit actionParametersRequested(id,value);
+                return true;
+            }
+            return QDialog::eventFilter(watched,event);
+        }
+        if (ke->key()==Qt::Key_Tab && ke->modifiers()==Qt::NoModifier) {
+            const int row = results_->currentRow();
+            if (row>=0 && row<currentResults_.size() && currentResults_[row].kind==SearchResultKind::Action) {
+                beginParameters(row);
+                return true;
+            }
+        }
         if (ke->key() == Qt::Key_Escape) {
             hide();
             return true;

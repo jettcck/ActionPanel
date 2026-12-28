@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.49.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.50.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.50.0 搜索框传递动作参数
+
+在搜索结果中选中动作，按 Tab 输入参数，按回车运行。动作通过 `{quicker_in_param}` 接收输入的原文。按 Esc 或在空输入框按退格键可返回先前的搜索和选中项。钉住搜索框后可以连续提交不同参数。
 
 ### v1.49.0 搜索拖放与复制为动作
 

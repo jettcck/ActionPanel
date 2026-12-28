@@ -4140,6 +4140,103 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchActionParameters()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.actions[0].title="zzParamsA";
+        doc.actions[1].title="zzParamsB";
+        const auto output=temp.filePath("submitted.txt");
+        ap::Step write;
+        write.type=ap::StepType::WriteTextFile;
+        write.parameters={{"path",output},{"content","{quicker_in_param}"}};
+        doc.actions[1].steps={write};
+        const auto path=temp.filePath("profile.json");
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto& search=ctrl.superSearchWindow();
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && tag && list && pin);
+        QSignalSpy run(&search,&ap::SuperSearchWindow::actionActivated);
+        QSignalSpy submitted(&search,&ap::SuperSearchWindow::actionParametersRequested);
+        search.show();
+        input->setText("zzParams");
+        QTest::keyClick(input,Qt::Key_Down);
+        QCOMPARE(list->currentRow(),1);
+        QTest::keyClick(input,Qt::Key_Tab);
+        QTRY_VERIFY(tag->isVisible());
+        QCOMPARE(tag->text(),QStringLiteral("zzParamsB   ×"));
+        QVERIFY(input->text().isEmpty());
+        QVERIFY(!list->isVisible());
+        input->setText("=3+4");
+        QTest::keyClick(input,Qt::Key_Home);
+        QCOMPARE(input->cursorPosition(),0);
+        QTest::keyClick(input,Qt::Key_Escape);
+        QVERIFY(search.isVisible() && !tag->isVisible() && list->isVisible());
+        QCOMPARE(list->currentRow(),1);
+        QCOMPARE(input->text(),QString("zzParams"));
+        QTest::keyClick(list,Qt::Key_Tab);
+        QTest::keyClick(input,Qt::Key_Backspace);
+        QVERIFY(!tag->isVisible());
+        QTest::keyClick(input,Qt::Key_Tab);
+        input->setText("discard");
+        auto changed=doc;
+        changed.actions.removeAt(1);
+        search.setDocument(changed);
+        QVERIFY(!tag->isVisible() && !QFileInfo::exists(output));
+        search.setDocument(doc);
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QTest::keyClick(input,Qt::Key_Tab);
+        const QString value=QStringLiteral("  中文 & + %20 =42  ");
+        input->setText(value);
+        search.setDocument(doc);
+        QVERIFY(tag->isVisible() && submitted.isEmpty() && !QFileInfo::exists(output));
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-params-"+QGuiApplication::platformName()+".png")));
+        pin->click();
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(submitted.size(),1);
+        QCOMPARE(submitted.first()[0].toString(),doc.actions[1].id);
+        QCOMPARE(submitted.first()[1].toString(),value);
+        const auto finished=[&] {
+            QFile log(temp.filePath("activity.log"));
+            return log.open(QIODevice::ReadOnly) && log.readAll().contains(" OK ");
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(finished(),3000);
+        QVERIFY(QFileInfo::exists(output));
+        QFile file(output);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()),value);
+        file.close();
+        QVERIFY(run.isEmpty() && search.isVisible() && tag->isVisible());
+        QCOMPARE(input->selectedText(),value);
+        tag->click();
+        QCOMPARE(input->text(),QString("zzParams"));
+        QVERIFY(!tag->isVisible());
+        ctrl.shutdown();
+
+        ap::SuperSearchWindow plain;
+        plain.setDocument(doc);
+        plain.show();
+        auto* box=plain.findChild<QLineEdit*>("superSearchInput");
+        QSignalSpy empty(&plain,&ap::SuperSearchWindow::actionParametersRequested);
+        box->setText("zzParams");
+        QTest::keyClick(box,Qt::Key_Tab);
+        QTest::keyClick(box,Qt::Key_Enter);
+        QCOMPARE(empty.size(),1);
+        QCOMPARE(empty.first()[1].toString(),QString());
+        QVERIFY(!plain.isVisible());
+    }
+
     void superSearchDragAndCopy()
     {
         QTemporaryDir temp;

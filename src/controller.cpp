@@ -1041,6 +1041,10 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&settings_, &SettingsWindow::openSuperSearchRequested, this, &Controller::showSuperSearch);
     connect(&settings_, &SettingsWindow::checkUpdatesRequested, this, &Controller::checkUpdatesNow);
     connect(&superSearch_, &SuperSearchWindow::actionActivated, this, &Controller::run);
+    connect(&superSearch_, &SuperSearchWindow::actionParametersRequested, this,
+            [this](const QString& id, const QString& parameters) {
+        if (!quitting_ && findAction(document_,id)) runWithParameters(id,parameters,false,false);
+    });
     connect(&superSearch_, &SuperSearchWindow::floatActionRequested, this, [this](const QString& id, const QPoint& point) {
         const auto* action = findAction(document_,id);
         auto* screen = QGuiApplication::screenAt(point);

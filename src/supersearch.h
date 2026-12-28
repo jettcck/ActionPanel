@@ -74,6 +74,7 @@ public:
 
 signals:
     void actionActivated(const QString& actionId);
+    void actionParametersRequested(const QString& actionId, const QString& parameters);
     void floatActionRequested(const QString& actionId, const QPoint& globalPoint);
     void commandActivated(const QString& commandKey);
     void copyResultRequested(const QString& value);
@@ -94,6 +95,13 @@ private:
     bool keepAfterMiddleClick_ = false;
     int middleRow_ = -1;
     void cancelActionDrag();
+    void beginParameters(int row);
+    void leaveParameters();
+    QPushButton* parameterTag_ = nullptr;
+    QString parameterAction_;
+    QString previousQuery_;
+    QString defaultPlaceholder_;
+    QString defaultFooter_;
     int actionPressRow_ = -1;
     QPoint actionPressPoint_;
     QLabel* dragPreview_ = nullptr;
