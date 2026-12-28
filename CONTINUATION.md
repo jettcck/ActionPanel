@@ -2,6 +2,7 @@
 
 ## v1.24.0 网络传输进度
 
+- v1.24.0 已发布，提交 9e589d6。公开 ZIP 与 SHA256SUMS.txt 已重新下载并逐字节核对，远端 EXE 与独立启动版本哈希一致。https://github.com/jettcck/ActionPanel/releases/tag/v1.24.0 无需重做。
 - v1.23.0 已发布。v1.24.0 补齐 HTTP 和文件传输的可选进度条、取消与并行分行。完整构建、CTest 7/7、Windows 与离屏专项及独立包启动验证通过。最终包和截图证据见 VERIFICATION.md。
 - 后续继续按 HTTP 公开手册对齐“结果类型”的文本、图片和临时文件，以及 SSE 逐行子程序。保留 WebSocket 长连接、原版窗口与多 DPI、启动交互等未完成项，完整目标继续进行。
 

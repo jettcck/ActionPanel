@@ -1382,3 +1382,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 独立 ZIP 清环境解压后版本、文件和产品版本为 1.24.0，进程响应，配置生成，README、ALIGNMENT 与工作区逐字节一致，URI 注册恢复。ZIP 内部 CRC 与清单核验通过。见 artifacts/v1.24.0-package-smoke.json。部署工具仍报告 Qt 翻译目录警告。
 - 最终 ZIP 为 14,897,856 字节，SHA-256 为 25ef7a132cb3bc0d578d01ec8013c424959083ee0fadcde2d9d528e18a462f45。EXE SHA-256 为 89d8dbb50dc0d45ccb610804d7590ec43139140ed551a1183d9912213a35ff30。界面复核前的旧包未发布。
 - 原版默认值、取消行为、窗口像素与多 DPI、真实公网代理尚未核验。v1.23.0 原冒烟记录中的哈希与最终包不同，当前本地 v1.23.0 ZIP、打包日志、GitHub 附件摘要和回下载记录一致，旧冒烟记录不能证明最终包的启动测试。
+
+## v1.24.0 GitHub 发布核验
+
+- 发布提交 9e589d6，远端 main 与 v1.24.0 解引用后的提交一致。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.24.0。
+- 两个附件已从公开地址重新下载，文件大小和 SHA-256 与 GitHub API 一致，内容与本地逐字节一致。远端 ZIP 中的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.24.0-remote-verification.json。
+- ActionPanel-1.24.0-win-x64.zip 共 14,897,856 字节，SHA-256 为 25ef7a132cb3bc0d578d01ec8013c424959083ee0fadcde2d9d528e18a462f45。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 ef1fe1cbd46d23d6607eb9247872e3ea20a88f231802960d76f969b4c8726c25。
