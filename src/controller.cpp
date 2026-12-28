@@ -476,7 +476,7 @@ Controller::Controller(QString configPath, QObject* parent)
         status(QStringLiteral("WebSocket 连接 %1 已关闭，消息处理失败：%2").arg(id, message));
     });
     connect(&runner_,&ActionRunner::stateFlushFailed,this,[this](const QString& error){status(QStringLiteral("状态保存失败：%1").arg(error));log("STATE_FLUSH_ERROR "+error);});
-    connect(qApp,&QCoreApplication::aboutToQuit,this,[this]{cancelExecution();QString error;if(!runner_.flushState(error))log("STATE_EXIT_FLUSH_ERROR "+error);});
+    connect(qApp,&QCoreApplication::aboutToQuit,this,[this]{superSearch_.hide();cancelExecution();QString error;if(!runner_.flushState(error))log("STATE_EXIT_FLUSH_ERROR "+error);});
     editor_.setWindowIcon(appIcon()); palette_.setWindowIcon(appIcon()); manager_.setWindowIcon(appIcon()); workflow_.setWindowIcon(appIcon());settings_.setWindowIcon(appIcon());
     connect(&quickCapture_,&QuickCaptureWindow::captured,this,&Controller::finishQuickCapture);
     connect(&quickCapture_,&QuickCaptureWindow::canceled,this,[this]{status(QStringLiteral("快速截图已取消。"));});
@@ -1040,6 +1040,46 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&settings_, &SettingsWindow::openVaultRequested, this, &Controller::showCredentialVault);
     connect(&settings_, &SettingsWindow::openSuperSearchRequested, this, &Controller::showSuperSearch);
     connect(&settings_, &SettingsWindow::checkUpdatesRequested, this, &Controller::checkUpdatesNow);
+    connect(&superSearch_,&SuperSearchWindow::realtimeSearchCancelled,this,[this] {
+        searchRequest_ = 0;
+        searchRunner_.cancel();
+    });
+    connect(&searchRunner_,&ActionRunner::finished,this,[this](bool ok,const QString& message) {
+        const auto token = std::exchange(searchRequest_,quint64(0));
+        if (token && !quitting_)
+            superSearch_.setRealtimeResults(token,searchRunner_.returnValue(),ok ? QString() : message);
+    });
+    connect(&superSearch_,&SuperSearchWindow::realtimeSearchRequested,this,
+            [this](const QString& id,const QString& query,quint64 token) {
+        const auto* action = findAction(document_,id);
+        if (quitting_ || !action || !action->supportsRealtimeSearch) {
+            superSearch_.setRealtimeResults(token,{},QStringLiteral("动作已失效"));
+            return;
+        }
+        searchRequest_ = token;
+        if (!searchRunner_.startSearch(*action,searchTarget_,query,runner_) && searchRequest_==token) {
+            searchRequest_ = 0;
+            superSearch_.setRealtimeResults(token,{},QStringLiteral("搜索动作未启动"));
+        }
+    });
+    connect(&superSearch_,&SuperSearchWindow::realtimeCallbackRequested,this,
+            [this](const QString& id,const QString& data) {
+        const auto* action = findAction(document_,id);
+        if (quitting_ || !action || !action->supportsRealtimeSearch) return;
+        ActionExtraContextData context;
+        context.trigger = ActionTrigger::SearchResult;
+        QString error;
+        if (!startAction(id,data,false,error,false,false,context)) status(error);
+    });
+    connect(&superSearch_,&SuperSearchWindow::realtimeInputRequested,this,
+            [this](QuickActionType type,const QString& data) {
+        if (quitting_ || busy()) return;
+        QString error;
+        if (!platform::isExternalWindow(searchTarget_)) error = QStringLiteral("未找到原输入窗口。");
+        else if (quickRunner_.startSearchInput(type,data,searchTarget_,error)) { setBusy(true); return; }
+        status(error);
+        QToolTip::showText(QCursor::pos(),error);
+    });
     connect(&superSearch_, &SuperSearchWindow::actionActivated, this, &Controller::run);
     connect(&superSearch_, &SuperSearchWindow::actionParametersRequested, this,
             [this](const QString& id, const QString& parameters) {
@@ -1302,11 +1342,11 @@ void Controller::manageActionData(const QString& id,bool openFile)
         if(!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))status(QStringLiteral("打开动作状态文件失败。"));
         return;
     }
-    if(runner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
+    if(runner_.busy() || searchRunner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
     const auto title=action->title;
     if(QMessageBox::question(&palette_,QStringLiteral("删除动作数据"),QStringLiteral("删除“%1”的本地状态和徽标？").arg(title),
         QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-    if(runner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
+    if(runner_.busy() || searchRunner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
     QString error;
     if(runner_.clearActionData(id,error)){palette_.setAdornment(id,{});status(QStringLiteral("“%1”的动作数据已删除").arg(title));log("ACTION_DATA_CLEAR "+id);}
     else{
@@ -1600,14 +1640,14 @@ bool Controller::startAction(const QString& id,const QString& parameters,bool de
         if (action.id != id) continue;
         error = validateAction(action);if(!error.isEmpty())return false;
         ExecutionContext context;
-        if(!context.initialize(action.variables,error)||!context.applyActionParameters(parameters,error))return false;
+        if(!context.initialize(action.variables,error)||!context.applyActionParameters(parameters,error,extraContext.trigger!=ActionTrigger::SearchResult))return false;
         if (dirty_ && !save()) {error=QStringLiteral("配置保存失败，动作未启动。");return false;}
         if (!palette_.pinned()) palette_.hide();
         editor_.hide(); manager_.hide();
         setBusy(true);
         runner_.setDebugMode(debug||autoDebugActionId_==id,debug&&pauseBeforeFirst);
         log(QStringLiteral("RUN %1 (%2 steps)").arg(action.id).arg(action.steps.size()));
-        if(!runner_.start(action,target_,parameters,extraContext)){setBusy(busy());error=QStringLiteral("执行器未能启动动作。");return false;}
+        if(!runner_.start(action,extraContext.trigger==ActionTrigger::SearchResult ? searchTarget_ : target_,parameters,extraContext)){setBusy(busy());error=QStringLiteral("执行器未能启动动作。");return false;}
         lastActionId_=id;lastActionParameters_=parameters;
         error.clear();return true;
     }
@@ -1782,6 +1822,7 @@ void Controller::shutdown()
     if (quitting_) return;
     if (settings_.isVisible() && !settings_.apply()) { settings_.raise(); settings_.activateWindow(); return; }
     if (dirty_ && !save()) { showEditor(); return; }
+    superSearch_.hide();
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     selectionAssist_.hide();
@@ -2096,6 +2137,9 @@ void Controller::showCredentialVault()
 
 void Controller::showSuperSearch()
 {
+    const auto foreground = platform::foregroundWindow();
+    if (platform::isExternalWindow(foreground)) searchTarget_ = foreground;
+    else if (!superSearch_.isVisible()) searchTarget_ = 0;
     superSearch_.setDocument(document_);
     superSearch_.presentCentered();
 }

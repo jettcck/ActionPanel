@@ -17,6 +17,7 @@ public:
     ~QuickActionRunner() override;
     bool busy() const { return busy_; }
     bool start(const QuickAction& action, platform::Window target, QString& error);
+    bool startSearchInput(QuickActionType type, const QString& data, platform::Window target, QString& error);
     bool startTextCommand(const QuickAction& action, platform::Window target, platform::Window focus,
                           int eraseLength, bool imeBackspace, QString& error);
     void cancel();

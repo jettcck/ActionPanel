@@ -1825,3 +1825,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.51.0-remote-verification.json。
 - ActionPanel-1.51.0-win-x64.zip 共 15,189,754 字节，SHA-256 为 fe6c5631996970713cb6eeb0dee987e49f38f8d73451b387edc7e9b054e12048。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 036f65ce71d945c90ad87f6ef6bb162f192ec4eb95f2cb96733aa88112c0b77e。
+
+## v1.52.0 动作实时搜索
+
+- 完整 CTest 7/7 通过，耗时 117.06 秒。Windows 和离屏搜索专项各 12 项通过，含初始化与清理。日志见 artifacts/v1.52.0-package.log、artifacts/v1.52.0-search-windows.txt 和 artifacts/v1.52.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.52.0-package-smoke.json。未执行物理多屏和第三方应用焦点测试。
+- ActionPanel-1.52.0-win-x64.zip 共 15,219,688 字节，SHA-256 为 8a5f3e69b69961b43e7a7d656e7e1a2148eebf26ca8e1251b2b72aeb62cb0906。EXE SHA-256 为 a0c48f411382729027370f9f286285d87e658a9b16132dfb58fc15dd2ff31c60。

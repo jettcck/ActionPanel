@@ -2,6 +2,7 @@
 #include "model.h"
 #include <QMainWindow>
 class QCloseEvent;
+class QCheckBox;
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -59,6 +60,7 @@ private:
     QFrame* editorSurface_;
     QLineEdit* title_;
     QLineEdit* description_;
+    QCheckBox* realtimeSearch_;
     IconEditor* icon_;
     QLineEdit* hotkey_;
     QLineEdit* actionHotkey_;

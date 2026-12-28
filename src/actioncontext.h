@@ -7,7 +7,8 @@ namespace ap {
 
 enum class ActionTrigger {
     Unknown,
-    QuickScreenShot
+    QuickScreenShot,
+    SearchResult
 };
 
 struct ActionExtraContextData {

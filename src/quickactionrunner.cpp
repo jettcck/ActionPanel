@@ -344,6 +344,29 @@ bool QuickActionRunner::start(const QuickAction& action,platform::Window target,
     return begin(action, target, 0, 0, true, error);
 }
 
+bool QuickActionRunner::startSearchInput(QuickActionType type, const QString& data,
+                                         platform::Window target, QString& error)
+{
+    if (busy_) { error = QStringLiteral("已有快速操作正在运行。"); return false; }
+    // Search data is already resolved. Do not expand FILE: or clipboard placeholders.
+    QVector<InputCommand> commands;
+    if (type==QuickActionType::SendKeys) {
+        if (!compileSendKeys(data,commands,error)) return false;
+    } else if (type==QuickActionType::PasteText) commands.append({InputCommandType::PasteText,data});
+    else if (type==QuickActionType::InputText) commands.append({InputCommandType::Text,data});
+    else { error = QStringLiteral("输入类型不支持。"); return false; }
+    action_ = {type,data,{}};
+    target_ = target;
+    requiredFocus_ = 0;
+    capturing_ = false;
+    capturedContent_ = false;
+    ++generation_;
+    busy_ = true;
+    if (input_.start(std::move(commands),target,error)) return true;
+    busy_ = false;
+    return false;
+}
+
 bool QuickActionRunner::startTextCommand(const QuickAction& action, platform::Window target,
                                           platform::Window focus, int eraseLength, bool imeBackspace,
                                           QString& error)

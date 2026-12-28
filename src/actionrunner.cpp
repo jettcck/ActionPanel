@@ -74,7 +74,21 @@ bool ActionRunner::clearActionData(const QString& id,QString& error)
 
 bool ActionRunner::start(const Action& action, platform::Window target,const QString& parameters,
                          const ActionExtraContextData& extraContext)
-{return startPrepared(action,target,{},{},parameters,true,true,extraContext);}
+{
+    return startPrepared(action,target,{},{},parameters,extraContext.trigger != ActionTrigger::SearchResult,true,extraContext);
+}
+
+bool ActionRunner::startSearch(const Action& action, platform::Window target, const QString& query,
+                               const ActionRunner& owner)
+{
+    if (busy_ || !action.supportsRealtimeSearch) return false;
+    // Use the same deferred state cache as the ordinary runner, with a separate execution stack.
+    stateStore_ = owner.stateStore_;
+    stateDirectory_ = owner.stateDirectory_;
+    pageLoader_ = owner.pageLoader_;
+    webSocketService_ = owner.webSocketService_;
+    return startPrepared(action,target,{},{},QStringLiteral("search:")+query,false,true,{});
+}
 
 bool ActionRunner::startSelection(const Action& action,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,platform::Window target)
 {

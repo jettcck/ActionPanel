@@ -96,6 +96,7 @@ struct Action {
     bool hotkeyWaitForRelease = false;
     QString hotkeyParameters;
     QVector<ActionHotkey> additionalHotkeys;
+    bool supportsRealtimeSearch = false;
     bool operator==(const Action&) const = default;
 };
 

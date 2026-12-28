@@ -182,6 +182,9 @@ private:
     QPointer<ClipboardHistoryWindow> clipboardHistoryWindow_;
     CredentialVault vault_;
     QPointer<CredentialVaultDialog> vaultDialog_;
+    ActionRunner searchRunner_;
+    quint64 searchRequest_ = 0;
+    platform::Window searchTarget_ = 0;
     SuperSearchWindow superSearch_;
     RemoteDashboardServer remoteDashboard_;
     UpdateChecker updateChecker_;

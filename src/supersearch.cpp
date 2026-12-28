@@ -1,5 +1,8 @@
 #include "supersearch.h"
 #include "actionclipboard.h"
+#include "actionicon.h"
+#include <QSignalBlocker>
+#include <functional>
 #include "pinyinsearch.h"
 #include "platform.h"
 #include <QApplication>
@@ -421,7 +424,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         int count = 0;
         for (const auto& a : doc.actions) {
             if (count++ >= 8) break;
-            results.append({SearchResultKind::Action, a.title, a.description.isEmpty() ? a.hotkey : a.description, a.id, QStringLiteral("动作"), 100 - count});
+            results.append({SearchResultKind::Action, a.title, a.description.isEmpty() ? a.hotkey : a.description, a.id, a.supportsRealtimeSearch ? QStringLiteral("实时 · Tab") : QStringLiteral("动作"), 100 - count});
         }
         for (int i = 0; i < 4; ++i) {
             results.append({SearchResultKind::SystemCommand, QString::fromUtf8(kSystemCommands[i].title),
@@ -468,7 +471,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             if (!a) continue;
             QString sub = a->description;
             if (!a->hotkey.isEmpty()) sub = sub.isEmpty() ? a->hotkey : (sub + QStringLiteral(" · ") + a->hotkey);
-            results.append({SearchResultKind::Action, a->title, sub, a->id, QStringLiteral("动作"), actionScore});
+            results.append({SearchResultKind::Action, a->title, sub, a->id, a->supportsRealtimeSearch ? QStringLiteral("实时 · Tab") : QStringLiteral("动作"), actionScore});
             actionScore = std::max(500, actionScore - 10);
         }
 
@@ -526,7 +529,7 @@ protected:
         const auto& result = rows_.at(index);
         if (result.kind == SearchResultKind::Action) return nullptr;
         auto* mime = new QMimeData;
-        if (result.kind == SearchResultKind::LocalFile) {
+        if (result.isPath()) {
             if (!QFileInfo::exists(result.payload)) { delete mime; return nullptr; }
             mime->setUrls({QUrl::fromLocalFile(result.payload)});
             mime->setText(QDir::toNativeSeparators(result.payload));
@@ -546,6 +549,36 @@ protected:
 private:
     const QVector<SearchResultItem>& rows_;
 };
+
+QIcon searchSymbol(const QString& name)
+{
+    if (name.isEmpty()) return {};
+    // Use local glyphs for common symbolic names. Result strings are never image download URLs.
+    if (name.startsWith("fa:",Qt::CaseInsensitive)) {
+        static const QMap<QString,QString> symbols{
+            {"cog","⚙"},{"history","◷"},{"copy","⧉"},{"search","⌕"},{"star","★"},
+            {"flag","⚑"},{"check","✓"},{"folder","▣"},{"file","▤"},{"link","↗"}
+        };
+        return actionIcon({},symbols.value(name.section(':',1,1).section('_',-1).toLower(),"◆"));
+    }
+    if (name.size()<=4) return actionIcon({},name);
+    return {};
+}
+
+QIcon searchResultIcon(const SearchResultItem& item)
+{
+    auto icon = searchSymbol(item.icon);
+    const auto badge = searchSymbol(item.secondaryIcon);
+    if (badge.isNull()) return icon;
+    QPixmap canvas(32,32);
+    canvas.fill(Qt::transparent);
+    QPainter painter(&canvas);
+    icon.paint(&painter,QRect(0,0,26,26));
+    painter.fillRect(16,16,16,16,Qt::white);
+    badge.paint(&painter,QRect(16,16,16,16));
+    painter.end();
+    return QIcon(canvas);
+}
 
 QIcon searchPinIcon(bool pinned)
 {
@@ -644,6 +677,22 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Tab 传参 · Alt+序号 定位 · Ctrl+Tab 切组 · → 菜单 · 中键保留 · Esc 关闭"));
     footer_->setObjectName(QStringLiteral("superSearchFooter"));
     defaultFooter_ = footer_->text();
+    footer_->setTextFormat(Qt::PlainText);
+    footer_->setMinimumWidth(0);
+    footer_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    debounce_.setSingleShot(true);
+    debounce_.setInterval(150);
+    deadline_.setSingleShot(true);
+    deadline_.setInterval(5000);
+    connect(&debounce_,&QTimer::timeout,this,[this] {
+        if (!isVisible() || !realtime_) return;
+        deadline_.start();
+        emit realtimeSearchRequested(parameterAction_,input_->text(),generation_);
+    });
+    connect(&deadline_,&QTimer::timeout,this,[this] {
+        invalidateRealtime();
+        setSearchStatus(QStringLiteral("搜索超时，修改关键词重试  ·  Esc 返回"));
+    });
     layout->addWidget(footer_);
 
     connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
@@ -656,10 +705,13 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
 void SuperSearchWindow::setDocument(const Document& doc)
 {
+    const auto* before = findAction(document_,parameterAction_);
+    const auto* after = findAction(doc,parameterAction_);
+    const bool changed = realtime_ && (!before || !after || !(*before==*after));
     document_ = doc;
     if (!parameterAction_.isEmpty()) {
         const auto* selected = findAction(document_,parameterAction_);
-        if (!selected) leaveParameters();
+        if (!selected || changed || selected->supportsRealtimeSearch!=realtime_) leaveParameters();
         else parameterTag_->setText(parameterTag_->fontMetrics().elidedText(selected->title,Qt::ElideRight,155)
                                     .replace("&","&&") + QStringLiteral("   ×"));
         return;
@@ -712,16 +764,27 @@ void SuperSearchWindow::beginParameters(int row)
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
     previousQuery_ = input_->text();
+    const auto* action = findAction(document_,item.payload);
+    if (!action) return;
+    realtime_ = action->supportsRealtimeSearch;
     parameterAction_ = item.payload;
     parameterTag_->setText(parameterTag_->fontMetrics().elidedText(item.title,Qt::ElideRight,155)
                            .replace("&","&&") + QStringLiteral("   ×"));
     parameterTag_->show();
-    results_->hide();
+    results_->setVisible(realtime_);
     results_->clear();
     currentResults_.clear();
-    input_->clear();
-    input_->setPlaceholderText(QStringLiteral("输入动作参数，按回车运行"));
-    footer_->setText(QStringLiteral("Enter 运行动作  ·  Esc 返回搜索结果"));
+    {
+        QSignalBlocker block(input_);
+        input_->clear();
+    }
+    if (realtime_) {
+        input_->setPlaceholderText(QStringLiteral("输入关键词实时搜索"));
+        updateResults();
+    } else {
+        input_->setPlaceholderText(QStringLiteral("输入动作参数，按回车运行"));
+        footer_->setText(QStringLiteral("Enter 运行动作  ·  Esc 返回搜索结果"));
+    }
     input_->setFocus();
     adjustSize();
 }
@@ -730,6 +793,9 @@ void SuperSearchWindow::leaveParameters()
 {
     if (parameterAction_.isEmpty()) return;
     const auto id = parameterAction_;
+    if (realtime_) invalidateRealtime();
+    realtime_ = false;
+    showHints(false);
     parameterAction_.clear();
     parameterTag_->hide();
     input_->setPlaceholderText(defaultPlaceholder_);
@@ -750,11 +816,52 @@ void SuperSearchWindow::leaveParameters()
 
 void SuperSearchWindow::updateResults()
 {
+    if (realtime_) {
+        invalidateRealtime();
+        setSearchStatus(QStringLiteral("正在搜索…  ·  Esc 返回"));
+        if (isVisible()) debounce_.start();
+        return;
+    }
     if (!parameterAction_.isEmpty()) return;
     cancelActionDrag();
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
+    renderResults();
+}
+
+void SuperSearchWindow::invalidateRealtime()
+{
+    ++generation_;
+    debounce_.stop();
+    deadline_.stop();
+    middleRow_ = -1;
+    resultMenu_->hide();
+    results_->clear();
+    currentResults_.clear();
+    emit realtimeSearchCancelled();
+}
+
+void SuperSearchWindow::setSearchStatus(const QString& text)
+{
+    searchStatus_ = footer_->fontMetrics().elidedText(text.simplified(),Qt::ElideRight,width()-36);
+    if (!showingHints_) footer_->setText(searchStatus_);
+}
+
+void SuperSearchWindow::setRealtimeResults(quint64 generation, const QString& value, const QString& error)
+{
+    if (!realtime_ || !isVisible() || generation!=generation_ || !deadline_.isActive()) return;
+    deadline_.stop();
+    QString problem = error;
+    if (problem.isEmpty()) currentResults_ = SuperSearchEngine::parseRealtimeResults(value,problem);
+    renderResults();
+    if (!problem.isEmpty()) setSearchStatus(QStringLiteral("搜索失败 · ")+problem);
+    else if (currentResults_.isEmpty()) setSearchStatus(QStringLiteral("没有匹配结果  ·  Esc 返回"));
+    else setSearchStatus(QStringLiteral("%1 项结果  ·  ↑↓ 选择  ·  Enter 执行  ·  → 菜单  ·  Esc 返回").arg(currentResults_.size()));
+}
+
+void SuperSearchWindow::renderResults()
+{
     results_->clear();
     for (const auto& item : currentResults_) {
         const QString line = item.subtitle.isEmpty()
@@ -763,6 +870,7 @@ void SuperSearchWindow::updateResults()
         const int number = results_->count() + 1;
         const QString prefix = number <= 9 ? QString::number(number) + "   " : QStringLiteral("     ");
         auto* lw = new QListWidgetItem(prefix + line, results_);
+        if (item.kind==SearchResultKind::Realtime) lw->setIcon(searchResultIcon(item));
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
             lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
@@ -776,10 +884,15 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     const int row = results_->currentRow();
     if (row < 0 || row >= currentResults_.size()) return;
     const auto item = currentResults_[row];
+    if (item.kind==SearchResultKind::Realtime) {
+        activateRealtime(item,keepOpen);
+        return;
+    }
     rememberQuery(input_->text());
     keepAfterMiddleClick_ = keepOpen;
     if (!pin_->isChecked() && !keepOpen) hide();
     switch (item.kind) {
+    case SearchResultKind::Realtime: break;
     case SearchResultKind::Action:
         emit actionActivated(item.payload);
         break;
@@ -839,14 +952,14 @@ void SuperSearchWindow::copySelection(bool file)
     if (row<0 || row>=currentResults_.size()) return;
     const auto item = currentResults_[row];
     if (file) {
-        if (item.kind!=SearchResultKind::LocalFile || !QFileInfo::exists(item.payload)) return;
+        if (!item.isPath() || !QFileInfo::exists(item.payload)) return;
         auto* mime = new QMimeData;
         mime->setUrls({QUrl::fromLocalFile(item.payload)});
         QApplication::clipboard()->setMimeData(mime);
         return;
     }
     const auto text = item.kind==SearchResultKind::Action || item.kind==SearchResultKind::SystemCommand
-        ? item.title : item.kind==SearchResultKind::LocalFile ? QDir::toNativeSeparators(item.payload) : item.payload;
+        ? item.title : item.isPath() ? QDir::toNativeSeparators(item.payload) : item.payload;
     QApplication::clipboard()->setText(text);
 }
 
@@ -854,6 +967,10 @@ void SuperSearchWindow::showHints(bool show)
 {
     if (showingHints_==show) return;
     showingHints_ = show;
+    if (realtime_) {
+        footer_->setText(show ? QStringLiteral("Ctrl+C 复制结果  ·  → 结果菜单  ·  中键执行并保留  ·  Esc 返回") : searchStatus_);
+        return;
+    }
     footer_->setText(show ? QStringLiteral("Alt+← / →  历史搜索词      Ctrl+C  复制内容或路径      Ctrl+Shift+C  复制文件或文件夹")
                           : defaultFooter_);
 }
@@ -882,6 +999,10 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     results_->setCurrentRow(row);
     const auto item = currentResults_[row];
     resultMenu_->clear();
+    if (item.kind==SearchResultKind::Realtime) {
+        showRealtimeMenu(item,globalPoint);
+        return;
+    }
     const auto execute = item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
@@ -930,6 +1051,82 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     resultMenu_->setActiveAction(primary);
 }
 
+void SuperSearchWindow::activateRealtime(const SearchResultItem& item, bool keepOpen)
+{
+    const auto id = parameterAction_;
+    if (!realtime_ || !findAction(document_,id)) return;
+    const auto& op = item.operation;
+    static const QMap<QString,QuickActionType> inputs{
+        {"paste",QuickActionType::PasteText},{"sendkeys",QuickActionType::SendKeys},{"inputtext",QuickActionType::InputText}
+    };
+    if (!inputs.contains(op) && op!="copy" && op!="run" && op!="callback") {
+        setSearchStatus(QStringLiteral("未指定或不支持的结果操作  ·  可按 Ctrl+C 复制内容"));
+        return;
+    }
+    rememberQuery(previousQuery_);
+    keepAfterMiddleClick_ = keepOpen || item.noHide;
+    if (!pin_->isChecked() && !keepAfterMiddleClick_) hide();
+    if (op=="copy") QApplication::clipboard()->setText(item.payload);
+    else if (op=="run") emit openTargetRequested(item.payload);
+    else if (op=="callback") emit realtimeCallbackRequested(id,item.payload);
+    else emit realtimeInputRequested(inputs.value(op),item.payload);
+}
+
+void SuperSearchWindow::showRealtimeMenu(const SearchResultItem& item, const QPoint& point)
+{
+    const auto token = generation_;
+    const auto add = [this,token,item](QMenu* menu, const QString& label, const QString& name,
+                                      const QString& op, const QString& payload) {
+        auto* command = menu->addAction(label);
+        command->setObjectName(name);
+        connect(command,&QAction::triggered,this,[this,token,item,op,payload] {
+            if (!realtime_ || generation_!=token || !isVisible()) return;
+            auto selected = item;
+            selected.operation = op;
+            selected.payload = payload;
+            activateRealtime(selected,false);
+        });
+        return command;
+    };
+    const auto append = [&](auto&& self,QMenu* menu,const QVector<SearchMenuItem>& entries) -> void {
+        for (const auto& entry : entries) {
+            if (entry.separator) { menu->addSeparator(); continue; }
+            const auto title = QString(entry.title).replace("&","&&");
+            QAction* action = nullptr;
+            if (!entry.children.isEmpty()) {
+                auto* group = menu->addMenu(title);
+                self(self,group,entry.children);
+                action = group->menuAction();
+            } else {
+                action = add(menu,title,"searchCustomMenu","callback","menu:"+entry.data+":"+item.payload);
+            }
+            action->setToolTip(entry.description);
+            action->setIcon(searchSymbol(entry.icon));
+        }
+        menu->setToolTipsVisible(true);
+    };
+    append(append,resultMenu_,item.contextMenu);
+    if (item.dataType!="custom") {
+        if (!resultMenu_->isEmpty()) resultMenu_->addSeparator();
+        if (item.isPath()) {
+            const QFileInfo file(item.payload);
+            add(resultMenu_,QStringLiteral("打开"),"searchOpenPath","run",item.payload)->setEnabled(file.exists());
+            add(resultMenu_,QStringLiteral("打开所在文件夹"),"searchParent","run",file.absolutePath())->setEnabled(file.exists());
+            add(resultMenu_,QStringLiteral("复制完整路径"),"searchCopyPath","copy",QDir::toNativeSeparators(item.payload));
+            add(resultMenu_,QStringLiteral("复制文件名"),"searchCopyName","copy",file.fileName());
+        } else {
+            add(resultMenu_,QStringLiteral("复制文本"),"searchCopyText","copy",item.payload);
+            add(resultMenu_,QStringLiteral("粘贴文本"),"searchPasteText","paste",item.payload);
+            add(resultMenu_,QStringLiteral("输入文本"),"searchInputText","inputtext",item.payload);
+        }
+    }
+    if (resultMenu_->isEmpty()) return;
+    resultMenu_->popup(point);
+    for (auto* action : resultMenu_->actions()) {
+        if (action->isEnabled() && !action->isSeparator()) { resultMenu_->setActiveAction(action); break; }
+    }
+}
+
 void SuperSearchWindow::cancelActionDrag()
 {
     actionPressRow_ = -1;
@@ -940,6 +1137,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
 {
     cancelActionDrag();
     showHints(false);
+    if (realtime_) leaveParameters();
     QDialog::hideEvent(event);
 }
 
@@ -1026,7 +1224,11 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
                 leaveParameters();
                 return true;
             }
-            if (ke->key()==Qt::Key_Return || ke->key()==Qt::Key_Enter) {
+            if (realtime_) {
+                if (ke->key()==Qt::Key_Tab || ke->key()==Qt::Key_Backtab ||
+                    (ke->modifiers()==Qt::AltModifier && (ke->key()==Qt::Key_Left || ke->key()==Qt::Key_Right)) ||
+                    (ke->isAutoRepeat() && (ke->key()==Qt::Key_Return || ke->key()==Qt::Key_Enter))) return true;
+            } else if (ke->key()==Qt::Key_Return || ke->key()==Qt::Key_Enter) {
                 if (ke->isAutoRepeat()) return true;
                 const auto id = parameterAction_;
                 const auto value = input_->text();
@@ -1037,7 +1239,7 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
                 emit actionParametersRequested(id,value);
                 return true;
             }
-            return QDialog::eventFilter(watched,event);
+            if (!realtime_) return QDialog::eventFilter(watched,event);
         }
         if (ke->key()==Qt::Key_Tab && ke->modifiers()==Qt::NoModifier) {
             const int row = results_->currentRow();

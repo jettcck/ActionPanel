@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <functional>
 class QCloseEvent;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -126,6 +127,7 @@ private:
     QLineEdit* title_;
     IconEditor* icon_;
     QLineEdit* description_;
+    QCheckBox* realtimeSearch_;
     QLineEdit* actionHotkey_;
     QPushButton* applyActionHotkey_;
     QTableWidget* variables_;

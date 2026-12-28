@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include "hotkey.h"
 
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QFileDialog>
@@ -133,6 +134,10 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     metadata->addRow(QStringLiteral("名称"), titleRow);
     metadata->addRow(QStringLiteral("图标"),icon_);
     metadata->addRow(QStringLiteral("一句话说明"), description_);
+    realtimeSearch_ = new QCheckBox(QStringLiteral("支持实时搜索（输入时传入 search: 查询词）"));
+    realtimeSearch_->setObjectName("actionRealtimeSearch");
+    realtimeSearch_->setToolTip(QStringLiteral("动作需要返回多行结果或 CustomSearchResult JSON。"));
+    metadata->addRow(QStringLiteral("搜索"), realtimeSearch_);
     auto* hotkeyRow=new QWidget;auto* hotkeyLayout=new QHBoxLayout(hotkeyRow);hotkeyLayout->setContentsMargins(0,0,0,0);
     actionHotkey_=new QLineEdit;actionHotkey_->setObjectName("actionHotkey");actionHotkey_->setMaxLength(128);actionHotkey_->setPlaceholderText(QStringLiteral("例如 Ctrl+Alt+F8；留空取消"));hotkeyLayout->addWidget(actionHotkey_);
     auto* applyActionHotkey=button(QStringLiteral("应用"),"applyActionHotkey",hotkeyLayout);
@@ -239,6 +244,13 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     };
     connect(title_, &QLineEdit::textChanged, this, metadataChanged);
     connect(description_, &QLineEdit::textChanged, this, metadataChanged);
+    connect(realtimeSearch_, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (loading_) return;
+        if (auto* action=currentAction(); action && action->supportsRealtimeSearch!=enabled) {
+            action->supportsRealtimeSearch=enabled;
+            commit();
+        }
+    });
     connect(icon_, &IconEditor::changed, this, metadataChanged);
     connect(type_, &QComboBox::currentIndexChanged, this, [this] {
         if (loading_) return;
@@ -360,6 +372,7 @@ void EditorWindow::selectAction()
     editorSurface_->setEnabled(action != nullptr);
     title_->setText(action ? action->title : QString());
     description_->setText(action ? action->description : QString());
+    realtimeSearch_->setChecked(action && action->supportsRealtimeSearch);
     actionHotkey_->setText(action ? action->hotkey : QString());
     icon_->setIcon(action ? action->icon : QString(),action ? action->iconFile : QString());
     QString program;if(action)for(const auto& step:action->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);

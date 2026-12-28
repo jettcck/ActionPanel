@@ -6,9 +6,11 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.52.0 按[动作搜索说明](https://getquicker.net/KC/Help/Doc/search-adv)、[自定义菜单](https://getquicker.net/KC/Help/Doc/action-custom-context-menu)与[操作类型讨论](https://getquicker.net/Common/Topics/ViewTopic/41535)接入实时搜索。支持多行与 JSON、评分、保留窗口、文字与路径菜单、嵌套回调，未知操作只提示。150 毫秒防抖、5 秒超时、最多 256 行、菜单最多 8 层为本项目实现。图标使用本地符号，完整图标库、所有文本菜单项、直接从动作进入实时搜索及跨应用输入焦点待核验。
+
 v1.51.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 补充 Alt+方向键浏览历史、Ctrl+C、Ctrl+Shift+C 与按住 F1 显示提示。历史按执行顺序在内存保存，重复查询只保留最新一次，退出即清空。自定义提示键和 Ctrl+G 文件对话框联动待补。
 
-v1.50.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 和[动作开发说明](https://getquicker.net/KC/Help/Doc/search-adv) 加入 Tab 选定动作与回车传参。普通动作仅在提交时启动。实时搜索请求和动作返回结果菜单待补。
+v1.50.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 和[动作开发说明](https://getquicker.net/KC/Help/Doc/search-adv) 加入 Tab 选定动作与回车传参。普通动作仅在提交时启动。实时搜索请求和结果菜单见 v1.52.0。
 
 v1.49.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 增加动作拖出悬浮、文件与文本拖放和本地结果复制为动作。落点按可用工作区限制，拖动优先复制，直接输入的网址归入网址组。第三方拖放目标、原版拖动预览与跨屏 DPI 仍待实测。
 

@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVector>
 
 class QLabel;
@@ -21,7 +22,17 @@ enum class SearchResultKind {
     LocalFile,
     SystemCommand,
     WebSearch,
-    Url
+    Url,
+    Realtime
+};
+
+struct SearchMenuItem {
+    QString title;
+    QString description;
+    QString data;
+    QString icon;
+    bool separator = false;
+    QVector<SearchMenuItem> children;
 };
 
 struct SearchResultItem {
@@ -31,6 +42,14 @@ struct SearchResultItem {
     QString payload;
     QString badge;
     int score = 0;
+    QString operation;
+    QString dataType;
+    QString icon;
+    QString secondaryIcon;
+    bool noHide = false;
+    QVector<SearchMenuItem> contextMenu;
+    bool isPath() const { return kind == SearchResultKind::LocalFile ||
+        (kind == SearchResultKind::Realtime && dataType == "path"); }
 };
 
 struct BookmarkEntry {
@@ -49,6 +68,7 @@ class SuperSearchEngine {
 public:
     static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
 
+    static QVector<SearchResultItem> parseRealtimeResults(const QString& result, QString& error);
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
 
@@ -70,10 +90,15 @@ public:
     void setDocument(const Document& doc);
     void refreshIndexes();
     void presentCentered();
+    void setRealtimeResults(quint64 generation, const QString& value, const QString& error = {});
     SuperSearchEngine& engine() { return engine_; }
 
 signals:
     void actionActivated(const QString& actionId);
+    void realtimeSearchRequested(const QString& actionId, const QString& query, quint64 generation);
+    void realtimeSearchCancelled();
+    void realtimeCallbackRequested(const QString& actionId, const QString& data);
+    void realtimeInputRequested(ap::QuickActionType type, const QString& data);
     void actionParametersRequested(const QString& actionId, const QString& parameters);
     void floatActionRequested(const QString& actionId, const QPoint& globalPoint);
     void commandActivated(const QString& commandKey);
@@ -99,10 +124,20 @@ private:
     void browseHistory(int direction);
     void copySelection(bool file);
     void showHints(bool show);
+    void renderResults();
+    void invalidateRealtime();
+    void setSearchStatus(const QString& text);
+    void showRealtimeMenu(const SearchResultItem& item, const QPoint& point);
+    void activateRealtime(const SearchResultItem& item, bool keepOpen);
     QStringList history_;
     QString historyDraft_;
     int historyIndex_ = -1;
     bool showingHints_ = false;
+    bool realtime_ = false;
+    quint64 generation_ = 0;
+    QTimer debounce_;
+    QTimer deadline_;
+    QString searchStatus_;
     void beginParameters(int row);
     void leaveParameters();
     QPushButton* parameterTag_ = nullptr;

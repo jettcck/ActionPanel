@@ -28,6 +28,8 @@ public:
     bool busy() const { return busy_; }
     bool start(const Action& action, platform::Window target, const QString& parameters = {},
                const ActionExtraContextData& extraContext = {});
+    bool startSearch(const Action& action, platform::Window target, const QString& query,
+                     const ActionRunner& owner);
     bool startSelection(const Action& action, const QVector<Step>& steps, const QString& scope,
                         const QVariantMap& values, platform::Window target);
     const QVariantMap& variables() const { return context_.values(); }

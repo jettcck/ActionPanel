@@ -1142,6 +1142,10 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     auto* right=new QWidget;auto* side=new QVBoxLayout(right);side->setContentsMargins(5,0,0,0);side->addWidget(new QLabel(QStringLiteral("动作外观")));
     auto* form=new QFormLayout;title_=new QLineEdit;title_->setObjectName("workflowTitle");icon_=new IconEditor("workflow");description_=new QLineEdit;description_->setObjectName("workflowDescription");
     form->addRow(QStringLiteral("名称"),title_);form->addRow(QStringLiteral("图标"),icon_);form->addRow(QStringLiteral("说明"),description_);
+    realtimeSearch_=new QCheckBox(QStringLiteral("支持实时搜索（输入时传入 search: 查询词）"));
+    realtimeSearch_->setObjectName("workflowRealtimeSearch");
+    realtimeSearch_->setToolTip(QStringLiteral("动作需要返回多行结果或 CustomSearchResult JSON。"));
+    form->addRow(QStringLiteral("搜索"),realtimeSearch_);
     auto* hotkeyRow=new QWidget;auto* hotkeyLayout=new QHBoxLayout(hotkeyRow);hotkeyLayout->setContentsMargins(0,0,0,0);
     actionHotkey_=new QLineEdit;actionHotkey_->setObjectName("workflowHotkey");actionHotkey_->setMaxLength(128);actionHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+F8；留空取消"));hotkeyLayout->addWidget(actionHotkey_);
     applyActionHotkey_=button(QStringLiteral("应用"),"applyWorkflowHotkey",hotkeyLayout);form->addRow(QStringLiteral("快捷键"),hotkeyRow);side->addLayout(form);
@@ -1240,6 +1244,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(deleteVariable,&QPushButton::clicked,this,[this]{if(busy_)return;if(auto* vars=activeVariables()){const int row=variables_->currentRow();if(row>=0&&row<vars->size()){vars->removeAt(row);refreshVariables();commit();}}});
     const auto metadata=[this]{if(!loading_&&!busy_)if(auto* a=action()){a->title=title_->text();a->icon=icon_->symbol();a->iconFile=icon_->file();a->description=description_->text();commit();}};
     connect(title_,&QLineEdit::textEdited,this,metadata);connect(icon_,&IconEditor::changed,this,metadata);connect(description_,&QLineEdit::textEdited,this,metadata);
+    connect(realtimeSearch_,&QCheckBox::toggled,this,[this](bool enabled){if(!loading_&&!busy_)if(auto* a=action()){a->supportsRealtimeSearch=enabled;commit();}});
     preparationTimer_.setSingleShot(true);preparationTimer_.setTimerType(Qt::PreciseTimer);
     connect(run_,&QPushButton::clicked,this,[this]{const auto modifiers=QApplication::keyboardModifiers();prepareRun(modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::ControlModifier)?0:3000);});
     run_->setToolTip(QStringLiteral("运行：最小化并等待 3 秒；Shift：调试；Ctrl：立即执行"));
@@ -1309,6 +1314,8 @@ void WorkflowWindow::refresh()
 {
     loading_=true;const auto selected=scope_->currentData().toString();scope_->clear();scope_->addItem(QStringLiteral("主程序"),QString());
     if(const auto* a=action()){title_->setText(a->title);icon_->setIcon(a->icon,a->iconFile);QString program;for(const auto& step:a->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);description_->setText(a->description);for(const auto& sub:a->subprograms)scope_->addItem(sub.name,sub.name);}
+    realtimeSearch_->setEnabled(!busy_ && action());
+    realtimeSearch_->setChecked(action() && action()->supportsRealtimeSearch);
     actionHotkey_->setText(action()?action()->hotkey:QString());
     scope_->setCurrentIndex(std::max(0,scope_->findData(selected)));loading_=false;refreshSubprograms();refreshTree();refreshVariables();
 }
@@ -1742,6 +1749,7 @@ void WorkflowWindow::setBusy(bool busy)
     if(preparingRun_){preparingRun_=false;preparationTimer_.stop();}
     const bool wasBusy=busy_;if(busy&&!wasBusy)restoreTreeFocus_=tree_->hasFocus();
     busy_=busy;tree_->setEnabled(!busy);modules_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
+    realtimeSearch_->setEnabled(!busy && action());
     variables_->setDragEnabled(!busy);
     sortVariables_->setEnabled(!busy&&activeVariables()&&activeVariables()->size()>1);
     addVariable_->setEnabled(!busy&&activeVariables());cleanVariables_->setEnabled(!busy&&activeVariables()&&!activeVariables()->isEmpty());

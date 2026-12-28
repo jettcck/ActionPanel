@@ -4140,6 +4140,229 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchRealtimeConfiguration()
+    {
+        auto doc=ap::starterDocument();
+        ap::EditorWindow editor;
+        editor.setDocument(doc);
+        editor.editAction(doc.actions[0].id);
+        auto* option=editor.findChild<QCheckBox*>("actionRealtimeSearch");
+        QVERIFY(option && !option->isChecked());
+        option->click();
+        QVERIFY(editor.document().actions[0].supportsRealtimeSearch);
+        ap::WorkflowWindow workflow;
+        workflow.setDocument(editor.document(),doc.actions[0].id);
+        auto* other=workflow.findChild<QCheckBox*>("workflowRealtimeSearch");
+        QVERIFY(other && other->isChecked());
+        workflow.setBusy(true);
+        QVERIFY(!other->isEnabled());
+        workflow.setBusy(false);
+        other->click();
+        QVERIFY(!workflow.document().actions[0].supportsRealtimeSearch);
+        auto json=ap::serialize(editor.document());
+        QString error;
+        ap::Document restored;
+        QVERIFY2(ap::deserialize(json,restored,error),qPrintable(error));
+        QVERIFY(restored.actions[0].supportsRealtimeSearch);
+        auto items=json["actions"].toArray();
+        auto first=items.at(0).toObject();
+        first.remove("supportsRealtimeSearch");
+        items[0]=first;
+        json["actions"]=items;
+        QVERIFY(ap::deserialize(json,restored,error));
+        QVERIFY(!restored.actions[0].supportsRealtimeSearch);
+        first["supportsRealtimeSearch"]="false";
+        items[0]=first;
+        json["actions"]=items;
+        QVERIFY(!ap::deserialize(json,restored,error));
+    }
+
+    void superSearchRealtimeProtocol()
+    {
+        QString error;
+        const QString menu=QStringLiteral("//// comment\n设置\n  [★]选项(说明) | key1\n  ----\n  更多|key2");
+        const auto rows=ap::SuperSearchEngine::parseRealtimeResults(
+            QStringLiteral("[★]第一项(说明)|operation=CoPy&data=%E4%B8%AD+%2B%25%26%3D%2520&datatype=text&menu=")
+            +QString::fromLatin1(QUrl::toPercentEncoding(menu))+"\r\nSecond|operation=callback&data=other",error);
+        QVERIFY2(error.isEmpty(),qPrintable(error));
+        QCOMPARE(rows.size(),2);
+        QCOMPARE(rows[0].title,QStringLiteral("第一项"));
+        QCOMPARE(rows[0].icon,QStringLiteral("★"));
+        QCOMPARE(rows[0].subtitle,QStringLiteral("说明"));
+        QCOMPARE(rows[0].payload,QStringLiteral("中 +%&=%20"));
+        QCOMPARE(rows[0].operation,QString("copy"));
+        QCOMPARE(rows[0].contextMenu.size(),1);
+        const auto children=rows[0].contextMenu.first().children;
+        QCOMPARE(children.size(),3);
+        QCOMPARE(children[0].description,QStringLiteral("说明"));
+        QCOMPARE(children[0].data,QString("key1"));
+        QVERIFY(children[1].separator);
+        const auto json=ap::SuperSearchEngine::parseRealtimeResults(
+            R"({"Items":[{"Title":"low","Score":2},{"Title":"high","Score":8,"NoHide":true,"Icon":"fa:Light_Cog","SecondaryIcon":"fa:Solid_History","Data":"a+b%20","Children":[{"Title":"One","Data":"key"}]},{"Title":"tie","Score":8}]})",error);
+        QCOMPARE(json.size(),3);
+        QCOMPARE(json[0].title,QString("high"));
+        QCOMPARE(json[1].title,QString("tie"));
+        QCOMPARE(json[0].payload,QString("a+b%20"));
+        QVERIFY(json[0].noHide);
+        QCOMPARE(json[0].contextMenu.size(),1);
+        QVERIFY(ap::SuperSearchEngine::parseRealtimeResults("{bad",error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        QVERIFY(ap::SuperSearchEngine::parseRealtimeResults("{\"Items\":[]}",error).isEmpty());
+        QVERIFY(error.isEmpty());
+        QCOMPARE(ap::SuperSearchEngine::parseRealtimeResults(QString("row|data=foo\n").repeated(300),error).size(),256);
+    }
+
+    void superSearchRealtimeSearch()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        auto& action=doc.actions[0];
+        action.title="zzRealtimeProvider";
+        action.supportsRealtimeSearch=true;
+        action.variables={{"guard",ap::VariableType::Text,"original",{}}};
+        const auto path=temp.filePath("profile.json");
+        const auto out=temp.filePath("callback.txt");
+        const auto normal=temp.filePath("normal.txt");
+        ap::Step write{ap::StepType::WriteTextFile};
+        write.parameters={{"path",out},{"content","$= guard + ':' + quicker_in_param"}};
+        ap::Step query{ap::StepType::If,"$= {quicker_in_param}.StartsWith('search:')"};
+        query.children={{ap::StepType::Wait,"200"},
+            {ap::StepType::Return,"$= guard + '|' + 'operation=callback&datatype=text&data=' + quicker_in_param.Substring(7).UrlEncode() + '\\nSecond|operation=copy&data=second'"}};
+        query.otherwise={write};
+        action.steps={query};
+        write.parameters={{"path",normal},{"content","done"}};
+        doc.actions[1].steps={{ap::StepType::Wait,"1100"},write};
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto& search=ctrl.superSearchWindow();
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        QVERIFY(input && list && tag && pin);
+        QSignalSpy request(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy callback(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        search.show();
+        pin->click();
+        input->setText("zzRealtime");
+        QVERIFY(list->item(0) && list->item(0)->text().contains("Tab"));
+        search.actionActivated(doc.actions[1].id);
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(tag->isVisible() && list->isVisible());
+        input->setText("old");
+        QTRY_COMPARE(request.size(),1);
+        const auto token=request.first().at(2).toULongLong();
+        const auto value=QStringLiteral(" 中+%20&write_to_vars=true&guard=changed ");
+        input->setText(value);
+        search.setRealtimeResults(token,"stale|operation=copy&data=never");
+        QCOMPARE(list->count(),0);
+        QTest::keyClick(input,Qt::Key_Return);
+        QVERIFY(callback.isEmpty());
+        QTRY_COMPARE(list->count(),2);
+        QCOMPARE(request.size(),2);
+        QCOMPARE(request.last()[1].toString(),value);
+        QVERIFY(list->item(0)->text().contains("original"));
+        QTRY_VERIFY(QFileInfo::exists(normal));
+        QTest::qWait(80);
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-realtime-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(callback.size(),1);
+        QCOMPARE(callback.last()[1].toString(),value);
+        QTRY_VERIFY(QFileInfo::exists(out));
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()),"original:"+value);
+        input->setText("cancel");
+        QTRY_COMPARE(request.size(),3);
+        QTest::keyClick(input,Qt::Key_Escape);
+        QCOMPARE(input->text(),QString("zzRealtime"));
+        QVERIFY(!tag->isVisible());
+        QTest::qWait(300);
+        QVERIFY(list->item(0) && list->item(0)->text().contains("zzRealtimeProvider"));
+        QTest::keyClick(input,Qt::Key_Tab);
+        input->setText("removed");
+        QTRY_COMPARE(request.size(),4);
+        doc.actions.removeAt(0);
+        search.setDocument(doc);
+        QVERIFY(!tag->isVisible());
+        QCOMPARE(input->text(),QString("zzRealtime"));
+        ctrl.shutdown();
+    }
+
+    void superSearchRealtimeMenusAndTimeout()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzMenuProvider";
+        doc.actions[0].supportsRealtimeSearch=true;
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && menu && footer);
+        QSignalSpy request(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy callback(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QSignalSpy cancel(&search,&ap::SuperSearchWindow::realtimeSearchCancelled);
+        search.show();
+        input->setText("zzMenuProvider");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QTRY_COMPARE(request.size(),1);
+        search.setRealtimeResults(request.last()[2].toULongLong(),
+            R"({"Items":[{"Title":"Open","Operation":"run","DataType":"path","NoHide":true,"Data":"test.txt","Icon":"fa:Light_Cog","SecondaryIcon":"fa:Solid_History"},{"Title":"Custom","Data":"x:y","DataType":"custom","NoHide":true,"Children":[{"Title":"Edit","Data":"edit"}]},{"Title":"Text","Operation":"copy","Data":"literal","DataType":"text","NoHide":true},{"Title":"Unknown","Operation":"unsupported"}]})");
+        QCOMPARE(list->count(),4);
+        QVERIFY(!list->item(0)->icon().isNull());
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(open.size(),1);
+        QCOMPARE(open.first()[0].toString(),QString("test.txt"));
+        QVERIFY(search.isVisible());
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(menu->findChild<QAction*>("searchCopyPath"));
+        menu->hide();
+        QTest::keyClick(input,Qt::Key_Down);
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().size(),1);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_COMPARE(callback.size(),1);
+        QCOMPARE(callback.first()[1].toString(),QString("menu:edit:x:y"));
+        list->setCurrentRow(2);
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(menu->findChild<QAction*>("searchCopyText"));
+        menu->hide();
+        if (QGuiApplication::platformName()=="offscreen") {
+            QTest::keyClick(input,Qt::Key_Return);
+            QCOMPARE(QApplication::clipboard()->text(),QString("literal"));
+        }
+        list->setCurrentRow(3);
+        QTest::keyClick(input,Qt::Key_Return);
+        QVERIFY(footer->text().contains(QStringLiteral("不支持")));
+        QCOMPARE(open.size(),1);
+        QCOMPARE(callback.size(),1);
+        input->setText("timeout");
+        QTRY_COMPARE(request.size(),2);
+        const auto token=request.last()[2].toULongLong();
+        const auto cancels=cancel.size();
+        QTRY_VERIFY_WITH_TIMEOUT(footer->text().contains(QStringLiteral("超时")),6500);
+        QVERIFY(cancel.size()>cancels);
+        search.setRealtimeResults(token,"late|operation=copy&data=never");
+        QCOMPARE(list->count(),0);
+        input->setText("hide");
+        search.hide();
+        QTest::qWait(250);
+        QCOMPARE(request.size(),2);
+    }
+
     void superSearchHistoryAndShortcuts()
     {
         auto doc=ap::starterDocument();
