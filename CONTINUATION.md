@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.62.0 搜索默认处理
+
+- 已发布并回下载核验，提交 22aa337。https://github.com/jettcck/ActionPanel/releases/tag/v1.62.0 无需重做。
+- 自 v1.60.0 后按标签计 2 轮，距 80 轮检查点还有 78 轮。下一项继续核对搜索扩展的启用、全局范围、优先级和自定义触发词。Everything、浏览器标签和历史、默认输入法、物理多屏与跨应用焦点待对照。
+
 ## v1.61.0 动作直达词
 
 - 已发布并回下载核验，提交 8c39611。https://github.com/jettcck/ActionPanel/releases/tag/v1.61.0 无需重做。
