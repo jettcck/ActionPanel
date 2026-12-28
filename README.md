@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.45.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.46.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.46.0 标题栏图钉开关
+
+“设置 → 外观 → 面板窗口外观”新增“在标题栏显示‘钉住面板’按钮”。关闭时会解除面板置顶并隐藏图钉。重新开启或恢复默认外观可找回按钮，点击图钉后才会置顶。旧配置继续显示图钉。
 
 ### v1.45.0 键盘状态检测与热键复位
 

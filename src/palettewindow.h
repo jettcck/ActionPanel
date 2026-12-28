@@ -128,7 +128,7 @@ private:
     QHBoxLayout* globalDots_;
     QHBoxLayout* contextDots_;
     QLabel* status_;
-    QPushButton *userButton_, *phoneButton_, *syncButton_;
+    QPushButton *userButton_, *phoneButton_, *syncButton_, *pinButton_;
     QTimer* syncAnimation_;
     QAction* syncNow_;
     QAction *userCenter_, *pushStatus_, *pushToggle_, *pushActivate_;

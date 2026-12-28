@@ -1728,3 +1728,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.45.0-remote-verification.json。
 - ActionPanel-1.45.0-win-x64.zip 共 15,173,804 字节，SHA-256 为 e4da8122aa6a2701b5cd2642b77aa5a449b3f3d404ac5c3015c3326a4e981634。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 5f144dde5011963ac2e9e2143d9001bcd7bb75d1744dbdaa848a8a793753c728。
+
+## v1.46.0 标题栏图钉开关
+
+- 参照 reference/panel-window.md:132-145。src/settingswindow.cpp:248 增加外观选项，src/model.cpp:703、908 读写 showPinButton，src/palettewindow.cpp:671、791 在关闭图钉时解除置顶，保留现有翻页、Ctrl 和拖动逻辑。
+- tests/ui_tests.cpp:4143 覆盖旧配置、非布尔值、临时文件保存与恢复、隐藏禁用、解除置顶、恢复默认以及已钉住时重载配置。截图见 artifacts/v1.46.0-ws-pin-settings-windows-1.png、pin-on 和 pin-off。CSV 经 Python csv.reader 核验，浏览器回环使用本机 Edge 无头模式。
+- 完整 CTest 7/7 通过，用时 101.74 秒。Windows 与离屏各 36 项，1、1.25、1.5、2 模拟缩放各 13 项通过，含初始化和清理。见 artifacts/v1.46.0-package.log 和 artifacts/v1.46.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.46.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,174,587 字节，SHA-256 为 7c64a8adce6b1a76ff032e902045138ffc419f36c5679e769d1e46757efbb0ed。EXE SHA-256 为 300f3ece7c1ed20c8e3a83081b159de3eaf728eeb9fc51e46bbbb2e7ddd4e86c。

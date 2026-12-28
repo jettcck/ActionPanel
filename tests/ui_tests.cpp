@@ -4140,6 +4140,82 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void palettePinPreferenceRoundTripsAndUnpins()
+    {
+        auto doc=ap::starterDocument();
+        auto json=ap::serialize(doc);
+        auto panel=json.value("panel").toObject();
+        panel.remove("showPinButton");
+        json.insert("panel",panel);
+        QString error;
+        ap::Document decoded;
+        QVERIFY2(ap::deserialize(json,decoded,error),qPrintable(error));
+        QVERIFY(decoded.panel.showPinButton);
+        panel.insert("showPinButton","false");
+        json.insert("panel",panel);
+        QVERIFY(!ap::deserialize(json,decoded,error));
+        QVERIFY(error.contains("showPinButton"));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::ActionStore store(dir.filePath("pin.json"));
+        ap::PaletteWindow palette;
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& next,const QString&,QString& message) {
+            auto copy=doc;
+            copy.panel=next;
+            if (!store.save(copy,message)) return false;
+            doc=copy;
+            palette.setDocument(copy);
+            return true;
+        });
+        palette.setDocument(doc);
+        palette.present();
+        auto* pin=palette.findChild<QPushButton*>("pinPanel");
+        auto* header=palette.findChild<QWidget*>("panelHeader");
+        auto* toggle=settings.findChild<QCheckBox*>("settingsShowPinButton");
+        auto* defaults=settings.findChild<QPushButton*>("settingsResetAppearance");
+        QVERIFY(pin && header && toggle && defaults);
+        QVERIFY(settings.selectPageByIdentifier("settings-uisettingspage"));
+        QVERIFY(toggle->isVisibleTo(&settings) && toggle->isChecked());
+        pin->click();
+        QVERIFY(palette.pinned());
+        QVERIFY(palette.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        toggle->setChecked(false);
+        QVERIFY(settings.apply());
+        QVERIFY(!palette.pinned() && !pin->isChecked() && pin->isHidden());
+        QVERIFY(!palette.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        pin->click();
+        QVERIFY(!palette.pinned());
+        QVERIFY(store.load(decoded,error));
+        QVERIFY(!decoded.panel.showPinButton);
+        palette.hide();
+        palette.setDocument(decoded);
+        palette.present();
+        QCoreApplication::processEvents();
+        QVERIFY(pin->isHidden());
+        const auto capture=[](QWidget* widget,const QString& name) {
+            return widget->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(capture(header,"pin-off"));
+        settings.show();
+        QVERIFY(capture(&settings,"pin-settings"));
+        defaults->click();
+        QVERIFY(toggle->isChecked());
+        QVERIFY(settings.apply());
+        QVERIFY(!pin->isHidden() && pin->isEnabled() && !palette.pinned());
+        QVERIFY(store.load(decoded,error) && decoded.panel.showPinButton);
+        settings.hide();
+        palette.present();
+        pin->click();
+        QVERIFY(palette.pinned());
+        palette.setDocument(decoded);
+        QVERIFY(palette.pinned());
+        QCoreApplication::processEvents();
+        QVERIFY(capture(header,"pin-on"));
+    }
+
     void paletteToolbarStateAndRendering()
     {
         auto doc=ap::starterDocument();

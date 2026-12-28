@@ -225,6 +225,7 @@ struct PanelSettings {
     QString textColor = QStringLiteral("#202020");
     bool shrinkText = true;
     bool hideNames = false;
+    bool showPinButton = true;
     QString buttonColor = QStringLiteral("#ffffff");
     QString emptyButtonColor = QStringLiteral("#00000000");
     QString toolbarColor = QStringLiteral("#00ffffff");

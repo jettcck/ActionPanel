@@ -668,12 +668,19 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         userMenu->popup(userButton_->mapToGlobal(QPoint(0,userButton_->height())));
     });
     setPushStatus({},QStringLiteral("未连接"),false,false,std::nullopt);
-    auto* pin = iconTool(PanelSymbol::Pin,QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
-    connect(pin,&QPushButton::toggled,this,[this,pin](bool on){
-        pin->setToolTip(on?QStringLiteral("取消钉住面板"):QStringLiteral("钉住面板"));
-        pin->setAccessibleName(pin->toolTip());
-        pinned_=on; const bool visible=isVisible(); setWindowFlag(Qt::WindowStaysOnTopHint,on);
-        if(visible){show();raise();activateWindow();}
+    pinButton_ = iconTool(PanelSymbol::Pin,QStringLiteral("钉住面板"),"pinPanel",header);
+    pinButton_->setCheckable(true);
+    connect(pinButton_,&QPushButton::toggled,this,[this](bool on) {
+        pinButton_->setToolTip(on ? QStringLiteral("取消钉住面板") : QStringLiteral("钉住面板"));
+        pinButton_->setAccessibleName(pinButton_->toolTip());
+        pinned_=on;
+        const bool visible=isVisible();
+        const bool active=isActiveWindow();
+        setWindowFlag(Qt::WindowStaysOnTopHint,on);
+        if (visible) {
+            show();
+            if (active) { raise(); activateWindow(); }
+        }
     });
     connect(iconTool(PanelSymbol::Close,QStringLiteral("关闭面板"),"closePanel",header),&QPushButton::clicked,this,&QWidget::hide);
     root->addWidget(headerWidget);
@@ -781,6 +788,9 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
 void PaletteWindow::setDocument(const Document& doc)
 {
     document_=doc; initializeLayout(document_);
+    if (!document_.panel.showPinButton) pinButton_->setChecked(false);
+    pinButton_->setEnabled(document_.panel.showPinButton);
+    pinButton_->setVisible(document_.panel.showPinButton);
     refreshTools();
     for(auto i=currentPageIds_.begin();i!=currentPageIds_.end();){
         const auto* scene=findProfile(document_,i.key());

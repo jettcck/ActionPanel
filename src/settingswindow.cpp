@@ -244,7 +244,12 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* ctrlHint=new QLabel(QStringLiteral("同时按下其他按键或操作鼠标时，不按单击 Ctrl 处理。"));ctrlHint->setWordWrap(true);popup->addRow(ctrlHint);
     hotkey_=new QLineEdit;hotkey_->setObjectName("settingsHotkey");popup->addRow(QStringLiteral("全局快捷键"),hotkey_);
     cursor_=new QCheckBox(QStringLiteral("键盘呼出时，位置跟随鼠标"));cursor_->setObjectName("settingsAtCursor");popup->addRow(cursor_);
-    auto* appearance=page();const auto spin=[&](const char* name,int low,int high,const QString& label){auto* field=new QSpinBox;field->setObjectName(name);field->setRange(low,high);appearance->addRow(label,field);return field;};
+    auto* appearance=page();
+    showPinButton_=new QCheckBox(QStringLiteral("在标题栏显示“钉住面板”按钮"));
+    showPinButton_->setObjectName("settingsShowPinButton");
+    showPinButton_->setToolTip(QStringLiteral("关闭后会解除当前面板的置顶状态。"));
+    appearance->addRow(showPinButton_);
+    const auto spin=[&](const char* name,int low,int high,const QString& label){auto* field=new QSpinBox;field->setObjectName(name);field->setRange(low,high);appearance->addRow(label,field);return field;};
     tileWidth_=spin("settingsTileWidth",64,128,QStringLiteral("动作按钮宽度"));tileHeight_=spin("settingsTileHeight",64,128,QStringLiteral("动作按钮高度"));
     buttonSpacing_=spin("settingsButtonSpacing",0,16,QStringLiteral("按钮间距"));frameWidth_=spin("settingsFrameWidth",0,12,QStringLiteral("面板边框宽度"));
     cornerRadius_=spin("settingsCornerRadius",0,32,QStringLiteral("按钮圆角半径"));
@@ -290,7 +295,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     appearance->addRow(QStringLiteral("一键活力配色"),presetRow);
     auto* restore=new QPushButton(QStringLiteral("恢复默认外观"));restore->setObjectName("settingsResetAppearance");appearance->addRow(restore);
     connect(restore,&QPushButton::clicked,this,[this]{const PanelSettings defaults;tileWidth_->setValue(defaults.tileWidth);tileHeight_->setValue(defaults.tileHeight);fontSize_->setValue(defaults.fontSize);opacity_->setValue(defaults.opacity);
-        background_->setText(defaults.backgroundColor);textColor_->setText(defaults.textColor);shrink_->setChecked(defaults.shrinkText);hideNames_->setChecked(defaults.hideNames);});
+        background_->setText(defaults.backgroundColor);textColor_->setText(defaults.textColor);shrink_->setChecked(defaults.shrinkText);hideNames_->setChecked(defaults.hideNames);showPinButton_->setChecked(defaults.showPinButton);});
     connect(restore,&QPushButton::clicked,this,[this]{const PanelSettings defaults;buttonColor_->setText(defaults.buttonColor);emptyButtonColor_->setText(defaults.emptyButtonColor);toolbarColor_->setText(defaults.toolbarColor);
         buttonSpacing_->setValue(defaults.buttonSpacing);frameWidth_->setValue(defaults.frameWidth);cornerRadius_->setValue(defaults.cornerRadius);fontFamily_->setCurrentFont(QFont(defaults.fontFamily));fontFamily_->setEditText(defaults.fontFamily);fontWeight_->setValue(defaults.fontWeight);
         iconColor_->setText(defaults.iconColor);toolbarTextColor_->setText(defaults.toolbarTextColor);hoverColor_->setText(defaults.hoverColor);emptyHoverColor_->setText(defaults.emptyHoverColor);
@@ -957,6 +962,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     saved_=displayPanel;savedHotkey_=hotkey;middle_->setChecked(displayPanel.middleButton);ctrl_->setChecked(displayPanel.ctrlTap);cursor_->setChecked(displayPanel.keyboardAtCursor);hotkey_->setText(hotkey);
     tileWidth_->setValue(panel.tileWidth);tileHeight_->setValue(panel.tileHeight);fontSize_->setValue(panel.fontSize);opacity_->setValue(panel.opacity);
     background_->setText(displayPanel.backgroundColor);textColor_->setText(displayPanel.textColor);shrink_->setChecked(displayPanel.shrinkText);hideNames_->setChecked(displayPanel.hideNames);
+    showPinButton_->setChecked(displayPanel.showPinButton);
     buttonColor_->setText(displayPanel.buttonColor);emptyButtonColor_->setText(displayPanel.emptyButtonColor);toolbarColor_->setText(displayPanel.toolbarColor);
     buttonSpacing_->setValue(displayPanel.buttonSpacing);frameWidth_->setValue(displayPanel.frameWidth);cornerRadius_->setValue(displayPanel.cornerRadius);fontFamily_->setCurrentFont(QFont(displayPanel.fontFamily));fontFamily_->setEditText(displayPanel.fontFamily);fontWeight_->setValue(displayPanel.fontWeight);
     iconColor_->setText(displayPanel.iconColor);toolbarTextColor_->setText(displayPanel.toolbarTextColor);hoverColor_->setText(displayPanel.hoverColor);emptyHoverColor_->setText(displayPanel.emptyHoverColor);
@@ -1138,6 +1144,7 @@ PanelSettings SettingsWindow::pending()const
     auto panel=saved_;panel.middleButton=middle_->isChecked();panel.ctrlTap=ctrl_->isChecked();panel.keyboardAtCursor=cursor_->isChecked();
     panel.tileWidth=tileWidth_->value();panel.tileHeight=tileHeight_->value();panel.fontSize=fontSize_->value();panel.opacity=opacity_->value();
     panel.backgroundColor=background_->text().trimmed();panel.textColor=textColor_->text().trimmed();panel.shrinkText=shrink_->isChecked();panel.hideNames=hideNames_->isChecked();
+    panel.showPinButton=showPinButton_->isChecked();
     panel.buttonColor=buttonColor_->text().trimmed();panel.emptyButtonColor=emptyButtonColor_->text().trimmed();panel.toolbarColor=toolbarColor_->text().trimmed();
     panel.buttonSpacing=buttonSpacing_->value();panel.frameWidth=frameWidth_->value();panel.cornerRadius=cornerRadius_->value();panel.fontFamily=fontFamily_->currentText().trimmed();panel.fontWeight=fontWeight_->value();
     panel.iconColor=iconColor_->text().trimmed();panel.toolbarTextColor=toolbarTextColor_->text().trimmed();panel.hoverColor=hoverColor_->text().trimmed();panel.emptyHoverColor=emptyHoverColor_->text().trimmed();

@@ -700,6 +700,7 @@ QJsonObject serialize(const Document& document)
             {"tileWidth",document.panel.tileWidth},{"tileHeight",document.panel.tileHeight},{"fontSize",document.panel.fontSize},
             {"opacity",document.panel.opacity},{"backgroundColor",document.panel.backgroundColor},{"textColor",document.panel.textColor},
             {"shrinkText",document.panel.shrinkText},{"hideNames",document.panel.hideNames},
+            {"showPinButton",document.panel.showPinButton},
             {"buttonColor",document.panel.buttonColor},{"emptyButtonColor",document.panel.emptyButtonColor},{"toolbarColor",document.panel.toolbarColor},
             {"buttonSpacing",document.panel.buttonSpacing},{"frameWidth",document.panel.frameWidth},{"cornerRadius",document.panel.cornerRadius},
             {"fontFamily",document.panel.fontFamily},{"fontWeight",document.panel.fontWeight},{"iconColor",document.panel.iconColor},
@@ -904,9 +905,10 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             else if(key=="toolbarColor")next.panel.toolbarColor=value.toString();else if(key=="iconColor")next.panel.iconColor=value.toString();
             else if(key=="toolbarTextColor")next.panel.toolbarTextColor=value.toString();else if(key=="hoverColor")next.panel.hoverColor=value.toString();else next.panel.emptyHoverColor=value.toString();
         }
-        for(const auto& key:{QString("shrinkText"),QString("hideNames"),QString("iconShadow"),QString("hoverZoom"),QString("glass")})if(panel.contains(key)){
+        for(const auto& key:{QString("shrinkText"),QString("hideNames"),QString("showPinButton"),QString("iconShadow"),QString("hoverZoom"),QString("glass")})if(panel.contains(key)){
             if(!panel.value(key).isBool())return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(key));
             if(key=="shrinkText")next.panel.shrinkText=panel.value(key).toBool();else if(key=="hideNames")next.panel.hideNames=panel.value(key).toBool();
+            else if(key=="showPinButton")next.panel.showPinButton=panel.value(key).toBool();
             else if(key=="iconShadow")next.panel.iconShadow=panel.value(key).toBool();else if(key=="hoverZoom")next.panel.hoverZoom=panel.value(key).toBool();else next.panel.glass=panel.value(key).toBool();
         }
         for(const auto& key:{QString("quickCaptureEnabled"),QString("quickCaptureAutoCopy"),QString("quickCaptureAutoSave"),
