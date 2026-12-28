@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.39.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.40.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.40.0 清除本机推送配置
+
+打开头像 → 用户中心 → 清除本机配置。点击“取消”保留当前连接和配置。选择“清除并断开”立即移除当前配置对应的推送设置，停止连接与重试，关闭写入权限和启动时自动连接。操作立即生效，之后关闭用户中心不会撤销清除。需要继续使用时，可填写新的服务地址、用户与验证码，重新保存。
+
+此操作仅影响当前配置旁的推送文件，保留主配置和本机动作。中继的验证码与其他设备保持不变。仅需暂时断开时，请使用头像 → 推送服务 → 断开推送服务连接。
 
 ### v1.39.0 手机扫码打开推送工具
 

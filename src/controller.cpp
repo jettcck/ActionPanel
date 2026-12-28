@@ -2090,6 +2090,41 @@ void Controller::showPushProfile(bool connectNow)
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
     auto* save=buttons->addButton(QStringLiteral("保存"),QDialogButtonBox::AcceptRole);
     auto* open=buttons->addButton(QStringLiteral("保存并连接"),QDialogButtonBox::ActionRole);
+    auto* clear=buttons->addButton(QStringLiteral("清除本机配置…"),QDialogButtonBox::ResetRole);
+    clear->setObjectName("pushClear");
+    clear->setAutoDefault(false);
+    const auto profilePath=store_.filePath()+".push.dpapi";
+    clear->setVisible(!pushProfile_.endpoint.isEmpty() || QFileInfo::exists(profilePath));
+    connect(clear,&QPushButton::clicked,dialog,[=,this] {
+        auto* prompt=new QMessageBox(QMessageBox::Question,QStringLiteral("清除本机推送配置"),
+            QStringLiteral("断开推送并移除本机保存的中继地址、用户、设备、验证码和权限设置？"),
+            QMessageBox::Yes|QMessageBox::Cancel,dialog);
+        prompt->setObjectName("pushClearConfirm");
+        prompt->setAttribute(Qt::WA_DeleteOnClose);
+        prompt->setInformativeText(QStringLiteral("此操作立即生效。其他电脑、中继和本机动作不受影响。"));
+        prompt->button(QMessageBox::Yes)->setText(QStringLiteral("清除并断开"));
+        prompt->button(QMessageBox::Cancel)->setText(QStringLiteral("取消"));
+        prompt->setDefaultButton(QMessageBox::Cancel);
+        connect(prompt,&QDialog::finished,dialog,[=,this](int result) {
+            if (result!=QMessageBox::Yes) return;
+            if (QFileInfo::exists(profilePath) && !QFile::remove(profilePath)) {
+                state->setText(QStringLiteral("无法删除本机推送配置，原设置已保留。请检查文件权限后重试。"));
+                return;
+            }
+            pushProfile_={};
+            pushClient_.stop();
+            endpoint->setText(QString());
+            user->setText(QString());
+            device->setText(QSysInfo::machineHostName());
+            code->setText(QString());
+            allow->setChecked(false);
+            reopen->setChecked(false);
+            clear->hide();
+            state->setText(QStringLiteral("本机推送配置已清除，已断开。可重新填写并保存。"));
+            endpoint->setFocus(Qt::OtherFocusReason);
+        });
+        prompt->open();
+    });
     save->setObjectName("pushSave");
     open->setObjectName("pushSaveConnect");
     open->setProperty("accentRole","primary");
@@ -2156,7 +2191,7 @@ void Controller::showPushProfile(bool connectNow)
     const auto commit=[=,this](bool start) {
         const auto next=formProfile();
         QString error;
-        if (!next.save(store_.filePath()+".push.dpapi",error)) {
+        if (!next.save(profilePath,error)) {
             state->setText(error);
             return;
         }

@@ -1632,3 +1632,11 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.39.0-remote-verification.json。
 - ActionPanel-1.39.0-win-x64.zip 共 15,131,387 字节，SHA-256 为 91d6ef3f8c013d028c32c89ae0f069c358b9d0b600787b67788657043f296454。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 f08268ce7a77c59127dceb7f7c8330f8e12c10f275a84a66ecad86e2794b1bab。
+
+## v1.40.0 清除本机推送配置
+
+- src/controller.cpp:2093 在用户中心增加清除本机推送配置。确认前默认取消，文件移除后停止连接，清空表单并重置权限。tests/ui_tests.cpp:3307 在临时目录验证取消保留配置和在线状态、确认断开、文件移除、重启和重新配置，见 artifacts/v1.40.0-ws-push-clear-windows-1.png。
+- 完整 CTest 7/7 通过，用时 102.19 秒。Windows 与离屏各 22 项，1、1.25、1.5、2 模拟缩放各 8 项通过，含初始化和清理。见 artifacts/v1.40.0-package.log 和 artifacts/v1.40.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.40.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,133,557 字节，SHA-256 为 0a7d0d6de2af44390d6080b7c2858e7139dbdf691a187b77d09a6ea19485e299。EXE SHA-256 为 63adefcdaffa4140a0e001a8862bcb01ee9b92d6500e112d8888bdbe8f29614c。

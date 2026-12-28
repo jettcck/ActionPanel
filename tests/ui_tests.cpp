@@ -3304,6 +3304,97 @@ private slots:
         peer->deleteLater();
     }
 
+    void pushClearConfirmsDisconnectAndAllowsReconfiguration()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("actions.json");
+        const auto file=path+".push.dpapi";
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        QWebSocketServer server("test",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        auto url=server.serverUrl();
+        url.setPath("/ws");
+        int connections=0;
+        connect(&server,&QWebSocketServer::newConnection,&server,[&] {
+            ++connections;
+            auto* socket=server.nextPendingConnection();
+            connect(socket,&QWebSocket::textMessageReceived,socket,[socket](const QString&) {
+                socket->sendTextMessage(QStringLiteral(R"({"messageType":6,"replyTo":1,"isSuccess":true})"));
+            });
+        });
+        ap::PushProfile initial{url,"example","office","sample-only",true,true};
+        QVERIFY(initial.save(file,error));
+        {
+            ap::Controller controller(path);
+            QVERIFY(controller.initialize(false,true));
+            auto& panel=controller.palette();
+            auto* avatar=panel.findChild<QPushButton*>("panelUser");
+            QVERIFY(avatar);
+            QTRY_VERIFY(avatar->property("pushOnline").toBool());
+            panel.userCenterRequested();
+            auto* dialog=controller.editor().findChild<QDialog*>("pushProfile");
+            QVERIFY(dialog);
+            auto* clear=dialog->findChild<QPushButton*>("pushClear");
+            auto* code=dialog->findChild<QLineEdit*>("pushCode");
+            auto* endpoint=dialog->findChild<QLineEdit*>("pushEndpoint");
+            auto* user=dialog->findChild<QLineEdit*>("pushUser");
+            auto* allow=dialog->findChild<QCheckBox*>("pushAllowCopy");
+            auto* reopen=dialog->findChild<QCheckBox*>("pushAutoConnect");
+            QVERIFY(clear && clear->isVisible() && code && endpoint && user && allow && reopen);
+            clear->click();
+            QPointer<QMessageBox> prompt=dialog->findChild<QMessageBox*>("pushClearConfirm");
+            QVERIFY(prompt && prompt->isVisible());
+            QCOMPARE(prompt->defaultButton(),prompt->button(QMessageBox::Cancel));
+            QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+            QVERIFY(prompt->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-push-clear-"+QGuiApplication::platformName()+".png")));
+            prompt->button(QMessageBox::Cancel)->click();
+            QTRY_VERIFY(prompt.isNull());
+            QVERIFY(avatar->property("pushOnline").toBool());
+            ap::PushProfile check;
+            QVERIFY(check.load(file,error) && check==initial);
+            clear->click();
+            prompt=dialog->findChild<QMessageBox*>("pushClearConfirm");
+            QVERIFY(prompt);
+            prompt->button(QMessageBox::Yes)->click();
+            QTRY_VERIFY(prompt.isNull());
+            QVERIFY(!QFileInfo::exists(file));
+            QVERIFY(!avatar->property("pushActive").toBool());
+            QVERIFY(!avatar->property("pushOnline").toBool());
+            QVERIFY(!clear->isVisible());
+            QVERIFY(code->text().isEmpty() && endpoint->text().isEmpty() && user->text().isEmpty());
+            QVERIFY(!allow->isChecked() && !reopen->isChecked());
+            QVERIFY(QFileInfo::exists(path));
+            dialog->reject();
+        }
+        ap::Controller restarted(path);
+        QVERIFY(restarted.initialize(false,true));
+        restarted.palette().pushToggleRequested();
+        auto* dialog=restarted.editor().findChild<QDialog*>("pushProfile");
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(connections,1);
+        auto* endpoint=dialog->findChild<QLineEdit*>("pushEndpoint");
+        auto* user=dialog->findChild<QLineEdit*>("pushUser");
+        auto* code=dialog->findChild<QLineEdit*>("pushCode");
+        auto* save=dialog->findChild<QPushButton*>("pushSave");
+        QVERIFY(endpoint && user && code && save);
+        endpoint->setText(url.toString());
+        user->setText("another");
+        code->setText("new-only");
+        save->click();
+        ap::PushProfile changed;
+        QVERIFY(changed.load(file,error));
+        QCOMPARE(changed.account,QString("another"));
+        QVERIFY(!changed.autoConnect && !changed.allowCopy);
+        QCOMPARE(connections,1);
+    }
+
     void pushToolScanUsesOnlyPublicOrigin()
     {
         QTemporaryDir dir;
