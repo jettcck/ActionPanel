@@ -1465,3 +1465,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 根据 Windows 截图修正实心勾选框和导航截字。Windows、离屏分别在 1、1.25、1.5、2 四档模拟缩放下测试。截图见 artifacts/v1.29.0-ws-*-windows-*.png。离屏仅用于控件与尺寸检查。原版实机多 DPI、跨设备、服务端 WSS 和上行操作未验证。
 - 独立解压、应用响应、版本、生成配置与恢复 URI 注册通过。已核验 ZIP CRC、校验清单、文档、EXE 和 Qt6WebSockets.dll。见 artifacts/v1.29.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,063,941 字节，SHA-256 为 c5d4558387dd4c35ead5f677cf6d639f584c5570de933392c2061604644c2c8b。EXE SHA-256 为 7d58ee6a1001a6d2cce25dd325c0af6bd4db0cce093eca18a26b79f9c18c22e8。
+
+## v1.29.0 GitHub 发布核验
+
+- 发布提交 bea64f7，已核对远端 main 和 v1.29.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.29.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.29.0-remote-verification.json。
+- ActionPanel-1.29.0-win-x64.zip 共 15,063,941 字节，SHA-256 为 c5d4558387dd4c35ead5f677cf6d639f584c5570de933392c2061604644c2c8b。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 2625a354defa1f7b228d8f12a4cc9f16e46f776b07d95f9ffdda4a3c6ba0f71c。

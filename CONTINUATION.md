@@ -2,6 +2,7 @@
 
 ## v1.29.0 WebSocket 服务与广播
 
+- v1.29.0 已发布，提交 bea64f7。公开 ZIP、清单及 EXE 回下载核验通过。https://github.com/jettcck/ActionPanel/releases/tag/v1.29.0 无需重做。
 - 独立服务设置、验证码和三种下行模式已接入，完整构建、回环、界面、四档缩放与独立包证据见 VERIFICATION.md。
 - 下一项核对 WSS 配置和本地 TLS 运行库。保留跨设备、上行、独立手机 APP 协议、原版窗口实测与其余矩阵差异。完整目标继续进行。
 
