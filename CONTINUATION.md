@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.58.0 独立搜索框设置页与按住提示
+
+- 已发布并回下载核验，提交 635d144。https://github.com/jettcck/ActionPanel/releases/tag/v1.58.0 无需重做。
+- 自 v0.80.0 后按标签计 78 轮，距 80 轮检查点还有 2 轮。下一轮将 # 扩展到 Windows 设置，再补 < 窗口搜索。第 80 轮写入压缩摘要。
+
 ## v1.57.0 快速操作预置搜索词
 
 - 已发布并回下载核验，提交 f589c56。https://github.com/jettcck/ActionPanel/releases/tag/v1.57.0 无需重做。
