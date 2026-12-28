@@ -5965,6 +5965,81 @@ private slots:
         QVERIFY(opened.isEmpty());
     }
 
+    void superSearchFormattedSnippets()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("snippets.txt");
+        const auto store=[&](const QByteArray& bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size();
+        };
+        const auto encoded=QStringLiteral("  第一行\n第二行 + %20| \t ");
+        const auto raw=QStringLiteral("  示例公司|研发 100%  ");
+        const auto rows=QStringLiteral("公司名称|||").toUtf8()+raw.toUtf8()+
+            QStringLiteral("\r\n确认收到|双行回复|E|").toUtf8()+QUrl::toPercentEncoding(encoded)+
+            "\r\nLiteral|||a+b%20c\r\nplus||E|a+b%2Bc\r\nold\tlegacy|||tab\r\none|two|three|four\nempty||E|%20\n";
+        QVERIFY(store(QByteArray::fromHex("efbbbf")+rows));
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["snippets"];
+        config.snippetFile=path;
+        config.triggers={{"t "}};
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* refresh=search.findChild<QAction*>("searchRefreshIndexes");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && pin && refresh && footer && menu);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("t ");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),6,5000);
+        QCoreApplication::processEvents();
+        QVERIFY(!list->item(0)->icon().isNull() && list->sizeHintForRow(0)>=54);
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-formatted-snippets-"+QGuiApplication::platformName()+".png")));
+        const auto value=[&](const QString& q){return search.engine().search(doc,"t "+q).value(0).payload;};
+        QCOMPARE(value("gsmc"),raw);
+        QCOMPARE(value(QStringLiteral("研发")),raw);
+        QCOMPARE(value(QStringLiteral("第二行")),encoded);
+        QCOMPARE(value("plus"),QString("a+b+c"));
+        QCOMPARE(value("Literal"),QString("a+b%20c"));
+        QCOMPARE(value("old"),QString("legacy|||tab"));
+        QCOMPARE(value("one|two"),QString("one|two|three|four"));
+        input->setText(QStringLiteral("t 双行回复"));
+        QCOMPARE(list->count(),1);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("确认收到")));
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("双行回复")));
+        QScopedPointer<QMimeData> data(list->model()->mimeData({list->model()->index(0,0)}));
+        QVERIFY(data && !data->hasUrls());
+        QCOMPARE(data->text(),encoded);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),encoded);
+        input->setText("t gsmc");
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),raw);
+        input->setText("t qrsd");
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制片段正文"));
+        menu->setActiveAction(menu->actions().last());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),encoded);
+        input->setText("t ");
+        for (const auto& invalid:QList<QByteArray>{"%XZ","%ff","%00","abc%"}) {
+            QVERIFY(store("valid|||one\n\ninvalid||E|"+invalid));
+            refresh->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(footer->text().contains(QStringLiteral("第 3 行")),5000);
+            QCOMPARE(list->count(),0);
+        }
+        QVERIFY(store("fixed||E|a%0d%0ab"));
+        refresh->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,5000);
+        QCOMPARE(value("fixed"),QString("a\r\nb"));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

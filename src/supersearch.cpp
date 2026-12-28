@@ -937,11 +937,13 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             for (const auto& snippet:snippets_) {
                 const int rank=snippet.title.compare(q,Qt::CaseInsensitive)==0 ? 960 :
                     snippet.title.startsWith(q,Qt::CaseInsensitive) ? 850 :
-                    matches(snippet.title) ? 780 : matches(snippet.initials) ? 680 : matches(snippet.body) ? 570 : 0;
+                    matches(snippet.title) ? 780 : matches(snippet.initials) ? 680 :
+                    matches(snippet.description) ? 640 : matches(snippet.body) ? 570 : 0;
                 if (!rank) continue;
-                auto preview=snippet.title==snippet.body ? QString() : snippet.body.left(120).simplified();
+                const auto preview=!snippet.description.isEmpty() ? snippet.description.left(120).simplified() :
+                    snippet.title==snippet.body ? QString() : snippet.body.left(120).simplified();
                 results.append({SearchResultKind::Snippet,snippet.title.left(120),preview,
-                                snippet.body,QStringLiteral("片段"),rank});
+                                snippet.body,QStringLiteral("文本"),rank});
             }
         } else if (key=="bookmarks") {
             for (const auto& bm : bookmarks_) {
@@ -1170,6 +1172,24 @@ QIcon searchResultIcon(const SearchResultItem& item)
     badge.paint(&painter,QRect(16,16,16,16));
     painter.end();
     return QIcon(canvas);
+}
+
+QIcon snippetIcon()
+{
+    QPixmap pixmap(64,64);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(2,2);
+    const QColor color("#496580");
+    painter.setPen(QPen(color,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    painter.drawEllipse(QRectF(2,3,28,23));
+    painter.drawPolyline(QPolygonF{{6,23},{3,29},{11,26}});
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    for (int x:{9,16,23}) painter.drawEllipse(QPointF(x,14.5),1.4,1.4);
+    painter.end();
+    return QIcon(pixmap);
 }
 
 QIcon operationIcon(const SearchResultItem& item)
@@ -1556,17 +1576,37 @@ SnippetIndex loadSnippets(const QString& path)
     auto contents=QString::fromUtf8(bytes);
     if (contents.startsWith(QChar(0xfeff))) contents.remove(0,1);
     SnippetIndex result;
+    int lineNumber=0;
     for (QStringView line:QStringTokenizer{contents,QChar('\n')}) {
+        ++lineNumber;
         if (line.endsWith('\r')) line=line.chopped(1);
         if (line.trimmed().isEmpty()) continue;
         const auto tab=line.indexOf('\t');
-        const auto body=line.sliced(tab+1);
+        const auto first=line.indexOf('|');
+        const auto second=first<0 ? -1 : line.indexOf('|',first+1);
+        const auto third=second<0 ? -1 : line.indexOf('|',second+1);
+        const auto format=third<0 ? QStringView() : line.sliced(second+1,third-second-1).trimmed();
+        const bool encoded=format.compare(u"E",Qt::CaseInsensitive)==0;
+        QString title,description,body;
+        if (third>=0 && (tab<0 || third<tab) && (format.isEmpty() || encoded)) {
+            title=line.first(first).trimmed().toString();
+            description=line.sliced(first+1,second-first-1).trimmed().toString();
+            body=line.sliced(third+1).toString();
+            if (encoded) {
+                static const QRegularExpression badEscape(QStringLiteral("%(?![0-9a-fA-F]{2})"));
+                const auto decoded=QByteArray::fromPercentEncoding(body.toUtf8());
+                if (badEscape.match(body).hasMatch() || decoded.contains('\0') || !decoded.isValidUtf8())
+                    return {{},QStringLiteral("文本片段第 %1 行的 E 格式需要有效的 UTF-8 URL 编码").arg(lineNumber)};
+                body=QString::fromUtf8(decoded);
+            }
+        } else {
+            if (tab>=0) title=line.first(tab).trimmed().toString();
+            body=line.sliced(tab+1).toString();
+        }
         if (body.trimmed().isEmpty()) continue;
         if (result.rows.size()>=10000) return {{},QStringLiteral("文本片段超过 1 万条，请拆分文件")};
-        auto title=tab<0 ? QStringView() : line.first(tab).trimmed();
-        if (title.isEmpty()) title=body.trimmed();
-        const auto label=title.left(256).toString();
-        result.rows.append({label,body.toString(),pinyinInitials(label)});
+        const auto label=(title.isEmpty() ? body.trimmed() : title).left(256);
+        result.rows.append({label,body,pinyinInitials(label),description});
     }
     return result;
 }
@@ -2011,6 +2051,9 @@ void SuperSearchWindow::renderResults()
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
             lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+        } else if (item.kind==SearchResultKind::Snippet) {
+            lw->setIcon(snippetIcon());
+            SearchFileDelegate::populate(*lw,item,term,number);
         } else if (item.isDefaultOperation()) {
             lw->setIcon(operationIcon(item));
             SearchFileDelegate::populate(*lw,item,{},number);
@@ -2199,7 +2242,7 @@ void SuperSearchWindow::updateGroupSummary()
     const int row=results_->currentRow();
     if (row<0 || row>=currentResults_.size() ||
         std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
-            return item.kind==SearchResultKind::LocalFile || item.isDefaultOperation();
+            return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet || item.isDefaultOperation();
         })) {
         groups_->hide();
         return;

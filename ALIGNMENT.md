@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.72.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的常用文本说明读取四栏记录。仅空格式和 E 识别为四栏，其余沿用旧文本规则。说明优先显示，缺省预览正文。保留回车复制，原版直接输入、文件管理和多文件条件待核。
+
 v1.71.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)末尾两张图实现全局优先级 0.20、最少 0 字、命令开、网址关、附加命令格式和双行结果。手册未给出“结果较少”的阈值，暂取 0 或 1 条实际匹配。网址自动补 HTTPS，单段主机名补 .com，localhost 除外。附加命令初始留空，图标采用本地符号。原版补全范围、排序分值、图标库与像素待核。
 
 v1.70.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按 reference/searching.md 第 143 至 146 行接入反引号和间隔号触发词，沿用文本指令的启用状态、绑定进程、排除进程、正则分组、参数模板和快速操作。搜索时不清除原输入栏的字符。正则仅在输入完整匹配时允许执行。原版筛选排序与第三方应用焦点行为待核。

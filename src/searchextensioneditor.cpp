@@ -131,7 +131,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         path->addWidget(snippetFile,1);
         path->addWidget(browse);
         rows->addLayout(path);
-        auto* hint=new QLabel(QStringLiteral("UTF-8 编码，每行一条。可用 Tab 分隔标题和正文，回车复制正文。最多 2 MiB、1 万条。"));
+        auto* hint=new QLabel(QStringLiteral("UTF-8，每行一条。支持纯文本、Tab 分隔的标题和正文，或 标题|说明|格式|正文。格式留空表示原文，E 表示 URL 编码。最多 2 MiB、1 万条。"));
         hint->setWordWrap(true);
         hint->setStyleSheet("color:#60728a;font-size:12px;");
         rows->addWidget(hint);

@@ -75,7 +75,7 @@ QFont rowFont(QFont font,int pixels)
 
 void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& item,const QString& term,int number)
 {
-    const auto path=item.isDefaultOperation() ? item.subtitle : QDir::toNativeSeparators(item.payload);
+    const auto path=item.kind==SearchResultKind::LocalFile ? QDir::toNativeSeparators(item.payload) : item.subtitle;
     const auto size=fileSize(item.file.bytes);
     const auto modified=item.file.modified.toString("yyyy/M/d HH:mm:ss");
     const auto shortcut=number<=9 ? QStringLiteral("Alt + %1").arg(number) : QString();
@@ -87,7 +87,7 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Shortcut,shortcut);
     row.setData(Term,term);
     const auto details=(size+"  "+modified).trimmed();
-    row.setToolTip(item.isDefaultOperation() ? item.payload : path+(details.isEmpty() ? QString() : "\n"+details));
+    row.setToolTip(item.kind!=SearchResultKind::LocalFile ? item.payload : path+(details.isEmpty() ? QString() : "\n"+details));
     row.setData(Qt::AccessibleDescriptionRole,(details+"  "+shortcut).trimmed());
 }
 

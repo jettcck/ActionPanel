@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.71.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.72.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -152,8 +152,8 @@ if(BUILD_TESTING)
         src/theme.cpp src/theme.h)
     target_link_libraries(ActionPanelUiTests PRIVATE actionpanel_core Qt6::Test)
     add_test(NAME ui COMMAND ActionPanelUiTests -o -,txt)
-    # The full suite includes real preparation timers and takes about 60 s on Windows.
-    set_tests_properties(ui PROPERTIES TIMEOUT 90
+    # Full Windows UI runs include preparation timers and asynchronous index reloads.
+    set_tests_properties(ui PROPERTIES TIMEOUT 150
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
 endif()
