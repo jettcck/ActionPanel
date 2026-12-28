@@ -4140,6 +4140,90 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchHistoryAndShortcuts()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzHistoryAlpha";
+        doc.actions[1].title="zzHistoryBeta";
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && footer && pin);
+        search.show();
+        pin->click();
+        QSignalSpy run(&search,&ap::SuperSearchWindow::actionActivated);
+        const auto previous=[&]{QTest::keyClick(input,Qt::Key_Left,Qt::AltModifier);};
+        const auto next=[&]{QTest::keyClick(input,Qt::Key_Right,Qt::AltModifier);};
+        input->setText("zzHistoryA");
+        previous();
+        QCOMPARE(input->text(),QString("zzHistoryA"));
+        QTest::keyClick(input,Qt::Key_Return);
+        input->setText("zzHistoryB");
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(run.size(),2);
+        input->setText("zzHistoryA");
+        QTest::keyClick(input,Qt::Key_Tab);
+        input->setText("never put this parameter in history");
+        QTest::keyClick(input,Qt::Key_Return);
+        QTest::keyClick(input,Qt::Key_Escape);
+        input->setText("draft");
+        previous();
+        QCOMPARE(input->text(),QString("zzHistoryA"));
+        previous();
+        previous();
+        QCOMPARE(input->text(),QString("zzHistoryB"));
+        next();
+        QCOMPARE(input->text(),QString("zzHistoryA"));
+        next();
+        QCOMPARE(input->text(),QString("draft"));
+        previous();
+        QTest::keyClicks(input,"new");
+        previous();
+        next();
+        QCOMPARE(input->text(),QString("new"));
+        input->setText("zzHistory");
+        const auto hint=footer->text();
+        QTest::keyPress(input,Qt::Key_F1);
+        QVERIFY(footer->text().contains("Ctrl+Shift+C"));
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-help-"+QGuiApplication::platformName()+".png")));
+        QTest::keyRelease(input,Qt::Key_F1);
+        QCOMPARE(footer->text(),hint);
+        if (QGuiApplication::platformName()=="offscreen") {
+            auto* clipboard=QApplication::clipboard();
+            QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+            QCOMPARE(clipboard->text(),doc.actions[0].title);
+            input->setSelection(2,4);
+            QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+            QCOMPARE(clipboard->text(),QString("Hist"));
+            input->setText("=4+5");
+            QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+            QCOMPARE(clipboard->text(),QString("9"));
+            QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier|Qt::ShiftModifier);
+            QCOMPARE(clipboard->text(),QString("9"));
+            QTemporaryDir temp;
+            QVERIFY(temp.isValid());
+            QFile file(temp.filePath("a file.txt"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.close();
+            for(const auto& path:QStringList{temp.path(),file.fileName()}){
+                input->setText(path);
+                QTest::keyClick(list,Qt::Key_C,Qt::ControlModifier);
+                QCOMPARE(clipboard->text(),QDir::toNativeSeparators(path));
+                QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier|Qt::ShiftModifier);
+                QCOMPARE(clipboard->mimeData()->urls(),QList<QUrl>{QUrl::fromLocalFile(path)});
+            }
+            QVERIFY(file.remove());
+            clipboard->setText("keep");
+            QTest::keyClick(list,Qt::Key_C,Qt::ControlModifier|Qt::ShiftModifier);
+            QCOMPARE(clipboard->text(),QString("keep"));
+        }
+        QCOMPARE(run.size(),2);
+    }
+
     void superSearchActionParameters()
     {
         QTemporaryDir temp;

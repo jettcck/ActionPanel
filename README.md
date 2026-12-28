@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.50.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.51.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.51.0 搜索历史与复制快捷键
+
+在超级搜索中按 Alt+← 或 Alt+→ 浏览已执行的查询，回到最新一项后恢复正在输入的草稿。历史仅在当前进程保存，最多 50 条，不记动作参数。选中文字时，Ctrl+C 复制选区。未选中文字时，Ctrl+C 复制结果文本或路径，Ctrl+Shift+C 复制本地文件或文件夹。按住 F1 可查看快捷键。
 
 ### v1.50.0 搜索框传递动作参数
 

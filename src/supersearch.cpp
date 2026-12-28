@@ -647,6 +647,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     layout->addWidget(footer_);
 
     connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
+    connect(input_, &QLineEdit::textEdited, this, [this] { historyIndex_ = -1; });
     connect(results_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         results_->setCurrentItem(item);
         activateCurrent();
@@ -684,6 +685,7 @@ void SuperSearchWindow::presentCentered()
         return;
     }
     leaveParameters();
+    historyIndex_ = -1;
     keepAfterMiddleClick_ = false;
     input_->clear();
     updateResults();
@@ -708,6 +710,7 @@ void SuperSearchWindow::beginParameters(int row)
     const auto item = currentResults_.at(row);
     cancelActionDrag();
     if (resultMenu_->isVisible()) resultMenu_->hide();
+    showHints(false);
     previousQuery_ = input_->text();
     parameterAction_ = item.payload;
     parameterTag_->setText(parameterTag_->fontMetrics().elidedText(item.title,Qt::ElideRight,155)
@@ -773,6 +776,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     const int row = results_->currentRow();
     if (row < 0 || row >= currentResults_.size()) return;
     const auto item = currentResults_[row];
+    rememberQuery(input_->text());
     keepAfterMiddleClick_ = keepOpen;
     if (!pin_->isChecked() && !keepOpen) hide();
     switch (item.kind) {
@@ -793,6 +797,65 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         emit openTargetRequested(item.payload);
         break;
     }
+}
+
+void SuperSearchWindow::rememberQuery(const QString& query)
+{
+    if (query.trimmed().isEmpty()) return;
+    history_.removeAll(query);
+    history_.append(query);
+    if (history_.size()>50) history_.removeFirst();
+    historyIndex_ = -1;
+    historyDraft_.clear();
+}
+
+void SuperSearchWindow::browseHistory(int direction)
+{
+    if (history_.isEmpty()) return;
+    if (historyIndex_<0) {
+        if (direction>0) return;
+        historyDraft_ = input_->text();
+        historyIndex_ = static_cast<int>(history_.size());
+    }
+    historyIndex_ = std::max(0,historyIndex_+direction);
+    if (historyIndex_>=history_.size()) {
+        historyIndex_ = -1;
+        input_->setText(historyDraft_);
+        historyDraft_.clear();
+    } else {
+        input_->setText(history_.at(historyIndex_));
+    }
+    input_->setFocus();
+    input_->selectAll();
+}
+
+void SuperSearchWindow::copySelection(bool file)
+{
+    if (input_->hasSelectedText()) {
+        if (!file) input_->copy();
+        return;
+    }
+    const int row = results_->currentRow();
+    if (row<0 || row>=currentResults_.size()) return;
+    const auto item = currentResults_[row];
+    if (file) {
+        if (item.kind!=SearchResultKind::LocalFile || !QFileInfo::exists(item.payload)) return;
+        auto* mime = new QMimeData;
+        mime->setUrls({QUrl::fromLocalFile(item.payload)});
+        QApplication::clipboard()->setMimeData(mime);
+        return;
+    }
+    const auto text = item.kind==SearchResultKind::Action || item.kind==SearchResultKind::SystemCommand
+        ? item.title : item.kind==SearchResultKind::LocalFile ? QDir::toNativeSeparators(item.payload) : item.payload;
+    QApplication::clipboard()->setText(text);
+}
+
+void SuperSearchWindow::showHints(bool show)
+{
+    if (showingHints_==show) return;
+    showingHints_ = show;
+    footer_->setText(show ? QStringLiteral("Alt+← / →  历史搜索词      Ctrl+C  复制内容或路径      Ctrl+Shift+C  复制文件或文件夹")
+                          : defaultFooter_);
 }
 
 void SuperSearchWindow::selectNextGroup(bool backwards)
@@ -876,11 +939,19 @@ void SuperSearchWindow::cancelActionDrag()
 void SuperSearchWindow::hideEvent(QHideEvent* event)
 {
     cancelActionDrag();
+    showHints(false);
     QDialog::hideEvent(event);
 }
 
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (showingHints_ && (event->type()==QEvent::KeyRelease || event->type()==QEvent::FocusOut)) {
+        if (event->type()==QEvent::FocusOut) showHints(false);
+        else {
+            const auto* key = static_cast<QKeyEvent*>(event);
+            if (key->key()==Qt::Key_F1 && !key->isAutoRepeat()) showHints(false);
+        }
+    }
     if (actionPressRow_ >= 0 && event->type() == QEvent::KeyPress) {
         if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
             cancelActionDrag();
@@ -960,6 +1031,7 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
                 const auto id = parameterAction_;
                 const auto value = input_->text();
                 if (!findAction(document_,id)) { leaveParameters(); return true; }
+                rememberQuery(previousQuery_);
                 if (pin_->isChecked()) input_->selectAll();
                 else { hide(); leaveParameters(); }
                 emit actionParametersRequested(id,value);
@@ -982,6 +1054,18 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
         const auto mods=ke->modifiers();
         if ((key==Qt::Key_Tab || key==Qt::Key_Backtab) && mods.testFlag(Qt::ControlModifier)) {
             selectNextGroup(key==Qt::Key_Backtab || mods.testFlag(Qt::ShiftModifier));
+            return true;
+        }
+        if (key==Qt::Key_F1 && mods==Qt::NoModifier) {
+            showHints(true);
+            return true;
+        }
+        if (mods==Qt::AltModifier && (key==Qt::Key_Left || key==Qt::Key_Right)) {
+            browseHistory(key==Qt::Key_Left ? -1 : 1);
+            return true;
+        }
+        if (key==Qt::Key_C && (mods==Qt::ControlModifier || mods==(Qt::ControlModifier|Qt::ShiftModifier))) {
+            copySelection(mods.testFlag(Qt::ShiftModifier));
             return true;
         }
         if (mods==Qt::AltModifier && key>=Qt::Key_1 && key<=Qt::Key_9) {

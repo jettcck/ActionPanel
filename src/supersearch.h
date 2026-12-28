@@ -95,6 +95,14 @@ private:
     bool keepAfterMiddleClick_ = false;
     int middleRow_ = -1;
     void cancelActionDrag();
+    void rememberQuery(const QString& query);
+    void browseHistory(int direction);
+    void copySelection(bool file);
+    void showHints(bool show);
+    QStringList history_;
+    QString historyDraft_;
+    int historyIndex_ = -1;
+    bool showingHints_ = false;
     void beginParameters(int row);
     void leaveParameters();
     QPushButton* parameterTag_ = nullptr;

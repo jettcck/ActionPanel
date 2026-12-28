@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.51.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 补充 Alt+方向键浏览历史、Ctrl+C、Ctrl+Shift+C 与按住 F1 显示提示。历史按执行顺序在内存保存，重复查询只保留最新一次，退出即清空。自定义提示键和 Ctrl+G 文件对话框联动待补。
+
 v1.50.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 和[动作开发说明](https://getquicker.net/KC/Help/Doc/search-adv) 加入 Tab 选定动作与回车传参。普通动作仅在提交时启动。实时搜索请求和动作返回结果菜单待补。
 
 v1.49.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 增加动作拖出悬浮、文件与文本拖放和本地结果复制为动作。落点按可用工作区限制，拖动优先复制，直接输入的网址归入网址组。第三方拖放目标、原版拖动预览与跨屏 DPI 仍待实测。
