@@ -266,6 +266,8 @@ struct PanelSettings {
     bool webSocketEnabled = false;
     bool webSocketLan = false;
     bool webSocketSecure = false;
+    bool webSocketClipboard = false;
+    bool webSocketPaste = false;
     bool webSocketReceiveFiles = false;
     QString webSocketReceiveFolder;
     int webSocketPort = 668;

@@ -1505,3 +1505,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.31.0-remote-verification.json。
 - ActionPanel-1.31.0-win-x64.zip 共 15,082,604 字节，SHA-256 为 de8ebae8f3fc291fb7b04d6a9ddb5b0dc763303c3e644ee48d0d5a354b586131。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 f8e9d3f5a8b9e34e69c9a47b8540309f8fd12347a2587c5f6796bcb9a6de17ba。
+
+## v1.32.0 WebSocket 剪贴板与粘贴
+
+- 参照 [WebSocket 服务](https://getquicker.net/KC/Manual/Doc/websocketservice) 和 [推送服务](https://getquicker.net/KC/Manual/Doc/connection)。图片编码、请求大小限制、剪贴板与粘贴分级开关为本项目选择。
+- Release 完整 CTest 7/7 通过，用时 100.58 秒。Windows 与离屏各通过网络 18 项和界面 11 项，计数含初始化与清理。日志见 artifacts/v1.32.0-package.log 和 artifacts/v1.32.0-{data,ui}-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2718 验证验证码、权限变更重连、默认 copy、请求编号和粘贴失败回执。tests/datamodule_tests.cpp:2796 使用测试回调核对文本、PNG、JPEG、无效输入、大小限制与并行文件接收。tests/datamodule_tests.cpp:2894 验证离屏复制结果和 Windows 拒绝未授权粘贴后剪贴板序号不变。tests/ui_tests.cpp:4865 验证开关、验证码、旧配置与保存往返。
+- Windows 与离屏分别在 1、1.25、1.5、2 四档模拟缩放下通过设置和广播编辑器测试。见 artifacts/v1.32.0-ws-settings-windows-*.png。
+- 独立 ZIP 解压、清环境启动、版本、文档、CRC、运行库和清单通过。OpenSSL 3.0.15 3 Sep 2024 本机 TLSv1.3 验证重启证书一致、验证码、两次同名文件各 150,000 字节、拒绝粘贴和无效复制。额外加载测试用 offscreen 平台插件验证复制成功。见 artifacts/v1.32.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,088,531 字节，SHA-256 为 f189fdedd40d82706810dfee0dd47238db905aabc3b351d4547a9f7957d76534。EXE SHA-256 为 35074f76fb716a2b241f6598f6543b3de4eb2fed85139a90e2b12f5643806859。未对真实外部窗口发送 Ctrl+V，未验证跨设备、原版图片传输格式和实机多 DPI。

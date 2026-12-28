@@ -1950,8 +1950,11 @@ void Controller::applyEnhancedSettings()
         const auto folder = panel.webSocketReceiveFiles
             ? (panel.webSocketReceiveFolder.isEmpty() ? WebSocketService::defaultReceiveFolder()
                                                      : panel.webSocketReceiveFolder) : QString();
+        using Mode = WebSocketService::ClipboardMode;
+        const auto mode = !panel.webSocketClipboard ? Mode::Disabled
+                         : panel.webSocketPaste ? Mode::CopyAndPaste : Mode::Copy;
         if (!webSocketService_.start(static_cast<quint16>(panel.webSocketPort),
-                                     panel.webSocketLan, panel.webSocketCode, error, identity, folder)) {
+                                     panel.webSocketLan, panel.webSocketCode, error, identity, folder, mode)) {
             settings_.setWebSocketStatus(error);
             log("WEBSOCKET_SERVICE_ERROR " + error);
         }

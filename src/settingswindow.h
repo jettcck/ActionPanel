@@ -151,7 +151,7 @@ private:
     QCheckBox *webSocketEnabled_, *webSocketLan_, *webSocketSecure_;
     QSpinBox* webSocketPort_;
     QLineEdit *webSocketCode_, *webSocketReceiveFolder_;
-    QCheckBox* webSocketReceiveFiles_;
+    QCheckBox *webSocketClipboard_, *webSocketPaste_, *webSocketReceiveFiles_;
     QLabel *webSocketStatus_, *webSocketFingerprint_;
     QByteArray webSocketCertificate_;
 };

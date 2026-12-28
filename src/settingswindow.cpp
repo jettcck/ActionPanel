@@ -759,7 +759,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     webSocketCode_->setPlaceholderText(QStringLiteral("本机客户端可留空"));
     webSocketCode_->setFixedWidth(220);
     wsPage->addRow(webSocketCode_);
-    auto* codeHint = new QLabel(QStringLiteral("验证码保存在本地配置中。网页和局域网连接需要验证码，请勿使用账号密码。"));
+    auto* codeHint = new QLabel(QStringLiteral("网页连接、局域网连接和写入剪贴板需要验证码。验证码保存在本地配置中，请勿使用账号密码。"));
     codeHint->setWordWrap(true);
     wsPage->addRow(codeHint);
     webSocketSecure_ = new ServiceSwitch(QStringLiteral("启用安全连接 (wss)"));
@@ -768,6 +768,19 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     webSocketLan_ = new ServiceSwitch(QStringLiteral("允许局域网连接（监听所有 IPv4 网卡）"));
     webSocketLan_->setObjectName("settingsWebSocketLan");
     wsPage->addRow(webSocketLan_);
+    webSocketClipboard_ = new ServiceSwitch(QStringLiteral("允许已验证的客户端写入剪贴板"));
+    webSocketClipboard_->setObjectName("settingsWebSocketClipboard");
+    webSocketClipboard_->setToolTip(QStringLiteral("需设置验证码。客户端可替换剪贴板中的内容。"));
+    wsPage->addRow(webSocketClipboard_);
+    webSocketPaste_ = new ServiceSwitch(QStringLiteral("允许粘贴文本和图片到当前窗口"));
+    webSocketPaste_->setObjectName("settingsWebSocketPaste");
+    webSocketPaste_->setToolTip(QStringLiteral("写入剪贴板后向当前前台窗口发送 Ctrl+V。"));
+    wsPage->addRow(webSocketPaste_);
+    webSocketPaste_->hide();
+    connect(webSocketClipboard_,&QCheckBox::toggled,this,[this](bool enabled) {
+        webSocketPaste_->setVisible(enabled);
+        if (!enabled) webSocketPaste_->setChecked(false);
+    });
     webSocketReceiveFiles_ = new ServiceSwitch(QStringLiteral("允许已验证的客户端发送文件"));
     webSocketReceiveFiles_->setObjectName("settingsWebSocketReceiveFiles");
     wsPage->addRow(webSocketReceiveFiles_);
@@ -897,6 +910,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketCode_->setText(displayPanel.webSocketCode);
     webSocketLan_->setChecked(displayPanel.webSocketLan);
     webSocketSecure_->setChecked(displayPanel.webSocketSecure);
+    webSocketClipboard_->setChecked(displayPanel.webSocketClipboard);
+    webSocketPaste_->setChecked(displayPanel.webSocketClipboard && displayPanel.webSocketPaste);
     webSocketReceiveFiles_->setChecked(displayPanel.webSocketReceiveFiles);
     webSocketReceiveFolder_->setText(QDir::toNativeSeparators(displayPanel.webSocketReceiveFolder));
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
@@ -1077,6 +1092,8 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketCode = webSocketCode_->text();
     panel.webSocketLan = webSocketLan_->isChecked();
     panel.webSocketSecure = webSocketSecure_->isChecked();
+    panel.webSocketClipboard = webSocketClipboard_->isChecked();
+    panel.webSocketPaste = panel.webSocketClipboard && webSocketPaste_->isChecked();
     panel.webSocketReceiveFiles = webSocketReceiveFiles_->isChecked();
     panel.webSocketReceiveFolder = QDir::fromNativeSeparators(webSocketReceiveFolder_->text().trimmed());
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
@@ -1224,6 +1241,11 @@ bool SettingsWindow::apply()
             webSocketReceiveFolder_->setFocus();
             return false;
         }
+    }
+    if (next.webSocketEnabled && next.webSocketClipboard && next.webSocketCode.trimmed().isEmpty()) {
+        status_->setText(QStringLiteral("允许客户端写入剪贴板需要设置验证码。"));
+        webSocketCode_->setFocus();
+        return false;
     }
     if (next.webSocketEnabled && next.webSocketLan && next.webSocketCode.trimmed().isEmpty()) {
         status_->setText(QStringLiteral("局域网连接需要设置验证码。"));

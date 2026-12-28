@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.32.0 WebSocket 剪贴板与粘贴
+
+- 已实现 copy、paste、pasteimage、设置开关、验证码要求与响应。完整测试及独立包证据见 VERIFICATION.md。图片格式与原版互通尚未实测。
+- 下一项对照公开手册的手机 APP 连接设置与 WebSocket 服务页，修正托盘局域网遥控入口使用固定端口 18688、未沿用已配置令牌及开关状态不同步的问题。保留原版实机、跨设备、公共证书、独立手机端及其余功能差异，完整目标继续进行。
+
 ## v1.31.0 WebSocket 接收文件
 
 - v1.31.0 已发布，提交 9812d0a。公开 ZIP、清单及 EXE 回下载核验通过。https://github.com/jettcck/ActionPanel/releases/tag/v1.31.0 无需重做。

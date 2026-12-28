@@ -2715,6 +2715,212 @@ private slots:
         QCOMPARE(read(dest),QByteArray("preserve"));
         QVERIFY(!QFileInfo::exists(part));
     }
+    void webSocketClipboardRequiresCodePermissionAndFreshConnection()
+    {
+        using Mode = ap::WebSocketService::ClipboardMode;
+        QString error, text;
+        int count = 0;
+        ap::WebSocketService service([&](const QString& value,const QImage&,bool paste,QString& failed) {
+            ++count;
+            text = value;
+            if (paste) failed = QStringLiteral("无可用目标");
+            return !paste;
+        });
+        QVERIFY(!service.start(0,false,"  ",error,{},{},Mode::Copy));
+        QVERIFY(!service.port());
+        QVERIFY(service.start(0,false,"demo",error));
+        const auto port = service.port();
+        const QUrl url(QString("ws://127.0.0.1:%1/ws").arg(port));
+        QWebSocket peer;
+        QSignalSpy messages(&peer,&QWebSocket::textMessageReceived);
+        const auto last = [&] { return QJsonDocument::fromJson(messages.last()[0].toByteArray()).object(); };
+        const auto copy = QStringLiteral(R"({"messageType":2,"operation":"copy","serial":91,"data":"你好\n😄"})");
+        const auto paste = QStringLiteral(R"({"MessageType":2,"Operation":"paste","Serial":92,"Data":"文本"})");
+        const auto connectPeer = [&] {
+            peer.open(url);
+            QTRY_VERIFY(peer.isValid());
+            peer.sendTextMessage(QStringLiteral(R"({"messageType":5,"data":"demo"})"));
+            QTRY_COMPARE(service.clientCount(),1);
+            QTRY_COMPARE(messages.size(),1);
+            QVERIFY(last()["isSuccess"].toBool());
+            messages.clear();
+        };
+        connectPeer();
+        peer.sendTextMessage(copy);
+        QTRY_COMPARE(messages.size(),1);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QCOMPARE(last()["ReplyTo"].toInt(),91);
+        QCOMPARE(count,0);
+        QVERIFY(service.start(port,false,"demo",error,{},{},Mode::Copy));
+        QTRY_COMPARE(peer.state(),QAbstractSocket::UnconnectedState);
+        messages.clear();
+        peer.open(url);
+        QTRY_VERIFY(peer.isValid());
+        peer.sendTextMessage(copy);
+        QTRY_COMPARE(peer.state(),QAbstractSocket::UnconnectedState);
+        QCOMPARE(count,0);
+        messages.clear();
+        connectPeer();
+        peer.sendTextMessage(copy);
+        QTRY_COMPARE(messages.size(),1);
+        QCOMPARE(last()["MessageType"].toInt(),4);
+        QCOMPARE(last()["ReplyTo"].toInt(),91);
+        QVERIFY(last()["IsSuccess"].toBool());
+        QVERIFY(last()["Data"].toString().isEmpty());
+        QCOMPARE(text,QStringLiteral("你好\n😄"));
+        peer.sendTextMessage(paste);
+        QTRY_COMPARE(messages.size(),2);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QCOMPARE(last()["ReplyTo"].toInt(),92);
+        peer.sendTextMessage(QStringLiteral(R"({"messageType":2,"operation":"pasteimage"})"));
+        QTRY_COMPARE(messages.size(),3);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QCOMPARE(count,1);
+        peer.sendTextMessage(QStringLiteral(R"({"messageType":2,"data":"默认复制"})"));
+        QTRY_COMPARE(messages.size(),4);
+        QCOMPARE(text,QStringLiteral("默认复制"));
+        QCOMPARE(last()["ReplyTo"].toInt(),0);
+        QCOMPARE(count,2);
+        QVERIFY(service.start(port,false,"demo",error,{},{},Mode::CopyAndPaste));
+        QTRY_COMPARE(peer.state(),QAbstractSocket::UnconnectedState);
+        messages.clear();
+        connectPeer();
+        peer.sendTextMessage(paste);
+        QTRY_COMPARE(messages.size(),1);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QCOMPARE(last()["Message"].toString(),QStringLiteral("无可用目标"));
+        QCOMPARE(text,QStringLiteral("文本"));
+        QCOMPARE(count,3);
+    }
+
+    void webSocketClipboardAcceptsImagesAndTextWithSeparateFileTransfers()
+    {
+        using Mode = ap::WebSocketService::ClipboardMode;
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QImage actual;
+        QString text,error;
+        int writes = 0;
+        ap::WebSocketService service([&](const QString& value,const QImage& image,bool paste,QString&) {
+            ++writes;
+            actual = image;
+            text = value;
+            return paste;
+        });
+        QVERIFY(service.start(0,false,"demo",error,{},folder.path(),Mode::CopyAndPaste));
+        const QUrl url(QString("ws://127.0.0.1:%1/ws").arg(service.port()));
+        QWebSocket peer,other;
+        QSignalSpy messages(&peer,&QWebSocket::textMessageReceived);
+        QSignalSpy otherMessages(&other,&QWebSocket::textMessageReceived);
+        QSignalSpy saved(&service,&ap::WebSocketService::fileReceived);
+        peer.open(url);
+        other.open(url);
+        QTRY_VERIFY(peer.isValid() && other.isValid());
+        const auto auth = QStringLiteral(R"({"messageType":5,"data":"demo"})");
+        peer.sendTextMessage(auth);
+        other.sendTextMessage(auth);
+        QTRY_COMPARE(messages.size(),1);
+        QTRY_COMPARE(otherMessages.size(),1);
+        const auto last = [&] { return QJsonDocument::fromJson(messages.last()[0].toByteArray()).object(); };
+        QImage source(50,30,QImage::Format_ARGB32);
+        source.fill(QColor(12,34,56,180));
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(source.save(&buffer,"PNG"));
+        buffer.close();
+        const auto image = QStringLiteral(R"({"messageType":2,"operation":"pasteimage","serial":21})");
+        peer.sendTextMessage(image);
+        other.sendTextMessage(QStringLiteral(R"({"messageType":2,"operation":"sendfile","serial":22,"data":"test.bin"})"));
+        other.sendBinaryMessage("not an image");
+        peer.sendBinaryMessage(png);
+        QTRY_COMPARE(messages.size(),2);
+        QTRY_COMPARE(otherMessages.size(),2);
+        QTRY_COMPARE(saved.size(),1);
+        QCOMPARE(last()["ReplyTo"].toInt(),21);
+        QVERIFY(last()["IsSuccess"].toBool());
+        QCOMPARE(actual.size(),source.size());
+        QCOMPARE(actual.pixelColor(0,0),source.pixelColor(0,0));
+        QFile file(saved.first()[0].toString());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),QByteArray("not an image"));
+        const auto request = [&](const QString& op, const QJsonValue& value, bool success, bool extra=false) {
+            QJsonObject obj{{"messageType",2},{"operation",op},{"serial",23}};
+            obj.insert(extra ? "extData" : "data",value);
+            messages.clear();
+            peer.sendTextMessage(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+            QTRY_COMPARE(messages.size(),1);
+            QCOMPARE(last()["ReplyTo"].toInt(),23);
+            QCOMPARE(last()["IsSuccess"],QJsonValue(success));
+            QVERIFY(!last()["Message"].toString().isEmpty());
+        };
+        request("pasteimage",QString::fromLatin1(png.toBase64()),true,true);
+        request("pasteimage","data:image/png;base64,"+QString::fromLatin1(png.toBase64()),true);
+        QByteArray jpeg;
+        QBuffer jpegOutput(&jpeg);
+        QVERIFY(jpegOutput.open(QIODevice::WriteOnly));
+        QVERIFY(source.save(&jpegOutput,"JPEG"));
+        request("pasteimage",QString::fromLatin1(jpeg.toBase64()),true);
+        QCOMPARE(actual.size(),source.size());
+        QImage wide(8193,1,QImage::Format_RGB32);
+        wide.fill(Qt::red);
+        QByteArray oversized;
+        QBuffer wideOutput(&oversized);
+        QVERIFY(wideOutput.open(QIODevice::WriteOnly));
+        QVERIFY(wide.save(&wideOutput,"PNG"));
+        request("pasteimage",QString::fromLatin1(oversized.toBase64()),false);
+        request("pasteimage","QQ==",false);
+        request("pasteimage","%%%%",false);
+        request("pasteimage",QJsonObject(),false);
+        request("paste",QString(1024*1024+1,'a'),false);
+        request("paste",QStringLiteral("a\0b"),false);
+        request("paste",123,false);
+        request("paste",QString(),false);
+        QCOMPARE(writes,4);
+        const auto large = QString(20000,QChar(0x4e2d));
+        request("paste",large,true);
+        QCOMPARE(text,large);
+        QVERIFY(actual.isNull());
+        QCOMPARE(writes,5);
+        messages.clear();
+        peer.sendTextMessage(image);
+        peer.sendBinaryMessage("bad");
+        QTRY_COMPARE(messages.size(),1);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QCOMPARE(writes,5);
+        QCOMPARE(saved.size(),1);
+    }
+
+    void webSocketClipboardWritesToQtClipboard()
+    {
+        const bool isolated = QGuiApplication::platformName() == "offscreen";
+        auto* clipboard = QApplication::clipboard();
+        if (isolated) clipboard->setText("before");
+        ap::WebSocketService service;
+        QString error;
+        QVERIFY(service.start(0,false,"demo",error,{},{},ap::WebSocketService::ClipboardMode::Copy));
+        QWebSocket peer;
+        QSignalSpy messages(&peer,&QWebSocket::textMessageReceived);
+        peer.open(QUrl(QString("ws://127.0.0.1:%1/ws").arg(service.port())));
+        QTRY_VERIFY(peer.isValid());
+        peer.sendTextMessage(QStringLiteral(R"({"messageType":5,"data":"demo"})"));
+        QTRY_COMPARE(messages.size(),1);
+        const auto sequence = GetClipboardSequenceNumber();
+        peer.sendTextMessage(isolated
+            ? QStringLiteral(R"({"messageType":2,"operation":"copy","serial":99,"data":"本地剪贴板"})")
+            : QStringLiteral(R"({"messageType":2,"operation":"paste","serial":99,"data":"权限不足"})"));
+        QTRY_COMPARE(messages.size(),2);
+        const auto reply = QJsonDocument::fromJson(messages.last()[0].toByteArray()).object();
+        QCOMPARE(reply["ReplyTo"].toInt(),99);
+        QCOMPARE(reply["IsSuccess"],QJsonValue(isolated));
+        if (isolated) {
+            QCOMPARE(clipboard->text(),QStringLiteral("本地剪贴板"));
+            clipboard->clear();
+        } else {
+            QCOMPARE(GetClipboardSequenceNumber(),sequence);
+        }
+    }
+
     void webSocketUploadSeparatesPeersAndKeepsBothFiles()
     {
         QTemporaryDir dir;

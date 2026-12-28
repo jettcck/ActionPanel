@@ -724,6 +724,8 @@ QJsonObject serialize(const Document& document)
             {"webSocketEnabled",document.panel.webSocketEnabled},
             {"webSocketLan",document.panel.webSocketLan},
             {"webSocketSecure",document.panel.webSocketSecure},
+            {"webSocketClipboard",document.panel.webSocketClipboard},
+            {"webSocketPaste",document.panel.webSocketPaste},
             {"webSocketReceiveFiles",document.panel.webSocketReceiveFiles},
             {"webSocketReceiveFolder",document.panel.webSocketReceiveFolder},
             {"webSocketPort",document.panel.webSocketPort},
@@ -965,6 +967,13 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         if (panel.contains("webSocketSecure") && !panel.value("webSocketSecure").isBool())
             return fail(QStringLiteral("WSS 安全连接开关必须为布尔值。"));
         next.panel.webSocketSecure = panel.value("webSocketSecure").toBool();
+        for (const auto* key : {"webSocketClipboard","webSocketPaste"})
+            if (panel.contains(key) && !panel.value(key).isBool())
+                return fail(QStringLiteral("WebSocket 剪贴板和粘贴开关必须为布尔值。"));
+        next.panel.webSocketClipboard = panel.value("webSocketClipboard").toBool();
+        next.panel.webSocketPaste = panel.value("webSocketPaste").toBool();
+        if (next.panel.webSocketPaste && !next.panel.webSocketClipboard)
+            return fail(QStringLiteral("允许粘贴前需启用剪贴板写入。"));
         if (panel.contains("webSocketReceiveFiles") && !panel.value("webSocketReceiveFiles").isBool())
             return fail(QStringLiteral("WebSocket 文件接收开关必须为布尔值。"));
         if (panel.contains("webSocketReceiveFolder") && !panel.value("webSocketReceiveFolder").isString())
@@ -985,6 +994,8 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         }
         if (next.panel.webSocketEnabled && next.panel.webSocketLan && next.panel.webSocketCode.trimmed().isEmpty())
             return fail(QStringLiteral("局域网连接需要设置验证码。"));
+        if (next.panel.webSocketEnabled && next.panel.webSocketClipboard && next.panel.webSocketCode.trimmed().isEmpty())
+            return fail(QStringLiteral("允许客户端写入剪贴板需要设置验证码。"));
         if(panel.contains("remoteDashboardPort")){
             const double p=panel.value("remoteDashboardPort").toDouble(-1);
             if(!panel.value("remoteDashboardPort").isDouble()||p!=std::floor(p)||p<1024||p>65535)

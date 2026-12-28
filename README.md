@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.31.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.32.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,13 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.32.0 WebSocket 剪贴板与粘贴
+
+1. 在“手机APP/WebSocket”中启用服务、设置验证码，打开“允许已验证的客户端写入剪贴板”。如需发送 Ctrl+V，再打开“允许粘贴文本和图片到当前窗口”。两个开关默认关闭。关闭写入会重置粘贴权限，应用权限变更会断开旧连接。
+2. 客户端通过验证码验证后发送 `{"messageType":2,"operation":"copy","serial":91,"data":"你好"}`。省略 `operation` 时默认复制。改为 `paste` 会先写入剪贴板，再向当前外部窗口发送粘贴按键。文本应为非空字符串，最大 1 MiB（UTF-8）。
+3. 发送 `{"messageType":2,"operation":"pasteimage","serial":92}` 后紧接一条 PNG 或 JPEG 二进制消息，或在同一条 JSON 的 `data` 或 `extData` 里传图片 Base64。也接受 PNG、JPEG 的 Base64 数据 URI。图片最大 4 MiB、单边不超过 8192 像素，总计不超过 1600 万像素。JSON 消息总大小限 6 MiB。
+4. 查看 `MessageType=4` 的响应，`ReplyTo` 对应请求编号。复制成功表示已写入剪贴板，粘贴成功表示 Windows 已接收按键，应用本身可能不支持粘贴该格式。失败时查看 `Message`。焦点变化时可能已复制但未粘贴。响应不包含剪贴板内容。
 
 ### v1.31.0 WebSocket 接收文件
 
