@@ -1,4 +1,5 @@
 #include "supersearch.h"
+#include "searchfiledelegate.h"
 #include "actionclipboard.h"
 #include "actionicon.h"
 #include <QSignalBlocker>
@@ -383,6 +384,13 @@ void SuperSearchEngine::reloadBookmarks(const QStringList& customPaths)
     }
 }
 
+namespace {
+SearchFileDetails fileDetails(const QFileInfo& info,bool folder)
+{
+    return {folder ? -1 : info.size(),info.lastModified(),folder};
+}
+}
+
 QVector<LocalFileEntry> SuperSearchEngine::scanPrograms(const SearchExtension& config,const QStringList& startMenus,
                                                        const QString& pathVariable)
 {
@@ -424,7 +432,7 @@ QVector<LocalFileEntry> SuperSearchEngine::scanPrograms(const SearchExtension& c
             const auto normalized=path.toCaseFolded();
             if (paths.contains(normalized)) continue;
             paths.insert(normalized);
-            entries.append({name,path,false,pinyinInitials(name)});
+            entries.append({name,path,false,pinyinInitials(name),fileDetails(file,false)});
         }
     }
     return entries;
@@ -449,7 +457,7 @@ QVector<LocalFileEntry> SuperSearchEngine::scanFileIndex(const FileIndexFilter& 
                 if (pending.size()<limit) pending.append(file.absoluteFilePath());
                 if (!filter.folders) continue;
             } else if (!filter.allFiles && !filter.suffixes.contains(file.suffix().toCaseFolded())) continue;
-            entries.append({name,QDir::toNativeSeparators(file.absoluteFilePath()),folder,pinyinInitials(name)});
+            entries.append({name,QDir::toNativeSeparators(file.absoluteFilePath()),folder,pinyinInitials(name),fileDetails(file,folder)});
         }
     }
     return entries;
@@ -483,7 +491,7 @@ void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int max
         const auto entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const auto& fi : entries) {
             if (localFiles_.size() >= maxEntries) return;
-            localFiles_.append({fi.fileName(), QDir::toNativeSeparators(fi.absoluteFilePath()), fi.isDir(), pinyinInitials(fi.fileName())});
+            localFiles_.append({fi.fileName(), QDir::toNativeSeparators(fi.absoluteFilePath()), fi.isDir(), pinyinInitials(fi.fileName()), fileDetails(fi,fi.isDir())});
             if (fi.isDir() && depth < 2) {
                 scan(fi.absoluteFilePath(), depth + 1);
             }
@@ -813,6 +821,9 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 const auto badge=file.isDir ? QStringLiteral("目录") :
                     programs ? QStringLiteral("程序") : QStringLiteral("文件");
                 results.append({SearchResultKind::LocalFile,file.name,file.path,file.path,badge,rank});
+                results.last().file=file.details;
+                results.last().file.folder=file.isDir;
+                results.last().program=programs;
             };
             const auto& files=(!programs && indexedFiles_) ? *indexedFiles_ : localFiles_;
             for (const auto& file:files) appendFile(file);
@@ -860,7 +871,9 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         results.append({SearchResultKind::Url, QStringLiteral("打开网址：%1").arg(q), QStringLiteral("使用默认浏览器访问"), q, QStringLiteral("网址"), 950});
     } else if ((q.size() >= 3 && q[1] == QLatin1Char(':') && (q[2] == QLatin1Char('\\') || q[2] == QLatin1Char('/')))
                && QFileInfo::exists(q)) {
-        results.append({SearchResultKind::LocalFile, QFileInfo(q).fileName().isEmpty() ? q : QFileInfo(q).fileName(), q, q, QStringLiteral("路径"), 940});
+        const QFileInfo info(q);
+        results.append({SearchResultKind::LocalFile, info.fileName().isEmpty() ? q : info.fileName(), q, q, QStringLiteral("路径"), 940});
+        results.last().file=fileDetails(info,info.isDir());
     }
 
     // 3. System commands (forced with '>' or fuzzy match)
@@ -1033,6 +1046,14 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     updatePin(false);
     connect(pin_,&QPushButton::toggled,this,updatePin);
     top->addWidget(pin_);
+    groups_ = new QLabel;
+    groups_->setObjectName("superSearchGroups");
+    groups_->setTextFormat(Qt::RichText);
+    groups_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    groups_->setStyleSheet("color:#515151;font-size:12px;padding:4px 10px;");
+    groups_->setToolTip(QStringLiteral("Ctrl+Tab 切换分组，数字为列表内的条数"));
+    groups_->hide();
+    layout->addWidget(groups_);
     layout->addLayout(top);
 
     dragPreview_ = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
@@ -1042,6 +1063,8 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     dragPreview_->setStyleSheet("background:#2b3240; color:white; border-radius:6px; padding:8px 12px;");
     results_ = new SearchResultList(currentResults_);
     results_->setObjectName(QStringLiteral("superSearchResults"));
+    results_->setItemDelegate(new SearchFileDelegate(results_));
+    connect(results_,&QListWidget::currentRowChanged,this,&SuperSearchWindow::updateGroupSummary);
     results_->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     input_->installEventFilter(this);
@@ -1542,6 +1565,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     parameterTag_->setText(parameterTag_->fontMetrics().elidedText(action.title,Qt::ElideRight,155)
                            .replace("&","&&") + QStringLiteral("   ×"));
     parameterTag_->show();
+    groups_->hide();
     results_->setVisible(realtime_);
     results_->clear();
     currentResults_.clear();
@@ -1644,8 +1668,12 @@ void SuperSearchWindow::invalidateRealtime()
 
 void SuperSearchWindow::setSearchStatus(const QString& text)
 {
-    searchStatus_ = footer_->fontMetrics().elidedText(text.simplified(),Qt::ElideRight,width()-36);
-    if (!showingHints_) footer_->setText(searchStatus_);
+    searchStatus_ = text;
+    if (!showingHints_) {
+        const auto visible=footer_->fontMetrics().elidedText(text.simplified(),Qt::ElideRight,width()-46);
+        footer_->setText(visible);
+        footer_->setToolTip(visible==text.simplified() ? QString() : text);
+    }
 }
 
 void SuperSearchWindow::setRealtimeResults(quint64 generation, const QString& value, const QString& error)
@@ -1663,6 +1691,7 @@ void SuperSearchWindow::setRealtimeResults(quint64 generation, const QString& va
 void SuperSearchWindow::renderResults()
 {
     results_->clear();
+    const auto term=parseScope(input_->text(),document_.panel.searchExtensions).term;
     for (const auto& item : currentResults_) {
         const QString line = item.subtitle.isEmpty()
             ? QStringLiteral("[%1]  %2").arg(item.badge, item.title)
@@ -1674,9 +1703,12 @@ void SuperSearchWindow::renderResults()
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
             lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+        } else if (item.kind==SearchResultKind::LocalFile) {
+            SearchFileDelegate::populate(*lw,item,term,number);
         } else lw->setToolTip(item.subtitle);
     }
     if (results_->count() > 0) results_->setCurrentRow(0);
+    else groups_->hide();
     fitResultRows();
 }
 
@@ -1789,11 +1821,14 @@ int SuperSearchWindow::hintKey() const
 void SuperSearchWindow::fitResultRows()
 {
     results_->ensurePolished();
-    const int rowHeight = results_->count() ? results_->sizeHintForRow(0) : results_->fontMetrics().height()+16;
+    const int defaultHeight = results_->count() ? results_->sizeHintForRow(0) : results_->fontMetrics().height()+16;
     const auto margin = results_->contentsMargins();
-    const int available = screen() ? screen()->availableGeometry().height()-110 : 800;
+    const int extra=groups_->isHidden() ? 0 : groups_->sizeHint().height();
+    const int available = screen() ? screen()->availableGeometry().height()-110-extra : 800;
     const int rows = std::clamp(document_.panel.searchVisibleRows,1,16);
-    const int height = rows*std::max(1,rowHeight) + margin.top() + margin.bottom();
+    int height=margin.top()+margin.bottom();
+    for (int i=0;i<rows;++i)
+        height+=i<results_->count() ? std::max(1,results_->sizeHintForRow(i)) : defaultHeight;
     const int desired = showingHints_ ? std::max(height,hintPanel_->sizeHint().height()+10) : height;
     const int bounded = std::min(desired,std::max(50,available));
     if (results_->height()!=bounded || results_->minimumHeight()!=bounded) {
@@ -1810,24 +1845,63 @@ void SuperSearchWindow::showHints(bool show)
     hintPanel_->setVisible(show);
     if (show) hintPanel_->raise();
     fitResultRows();
-    footer_->setText(show ? QStringLiteral("Alt+← / → 历史    Ctrl+C 复制    Ctrl+Shift+C 复制文件    Ctrl+G 填写路径")
-                          : searchStatus_.isEmpty() ? defaultFooter_ : searchStatus_);
+    if (show) footer_->setText(QStringLiteral("Alt+← / → 历史    Ctrl+C 复制    Ctrl+Shift+C 复制文件    Ctrl+G 填写路径"));
+    else setSearchStatus(searchStatus_.isEmpty() ? defaultFooter_ : searchStatus_);
+}
+
+namespace {
+using SearchGroup=QPair<SearchResultKind,bool>;
+
+SearchGroup groupOf(const SearchResultItem& item)
+{
+    return {item.kind,item.program};
+}
+}
+
+void SuperSearchWindow::updateGroupSummary()
+{
+    const int row=results_->currentRow();
+    if (row<0 || row>=currentResults_.size() ||
+        std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
+            return item.kind==SearchResultKind::LocalFile;
+        })) {
+        groups_->hide();
+        return;
+    }
+    const auto current=groupOf(currentResults_.at(row));
+    QVector<SearchGroup> seen;
+    QStringList labels;
+    for (const auto& item:std::as_const(currentResults_)) {
+        const auto group=groupOf(item);
+        if (seen.contains(group)) continue;
+        seen.append(group);
+        const auto count=std::count_if(currentResults_.cbegin(),currentResults_.cend(),
+                                      [group](const auto& result){return groupOf(result)==group;});
+        auto name=item.badge;
+        if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
+        if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
+        if (item.kind==SearchResultKind::Bookmark) name=QStringLiteral("书签");
+        const auto label=name.toHtmlEscaped()+QStringLiteral(" <span style='color:#1676cc'>%1</span>").arg(count);
+        labels.append(group==current ? "<b>"+label+"</b>" : label);
+    }
+    groups_->setText(labels.join("&nbsp;&nbsp;&nbsp;"));
+    groups_->show();
 }
 
 void SuperSearchWindow::selectNextGroup(bool backwards)
 {
     const int selected = results_->currentRow();
     if (selected < 0 || selected >= currentResults_.size()) return;
-    QVector<SearchResultKind> kinds;
+    QVector<SearchGroup> kinds;
     QVector<int> starts;
     for (int row=0; row<currentResults_.size(); ++row) {
-        const auto kind = currentResults_[row].kind;
+        const auto kind = groupOf(currentResults_[row]);
         if (kinds.contains(kind)) continue;
         kinds.append(kind);
         starts.append(row);
     }
     if (starts.size() < 2) return;
-    const auto group = kinds.indexOf(currentResults_[selected].kind);
+    const auto group = kinds.indexOf(groupOf(currentResults_[selected]));
     const auto next = (group + (backwards ? -1 : 1) + starts.size()) % starts.size();
     results_->setCurrentRow(starts[next]);
 }
@@ -2001,6 +2075,9 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
         else if (event->type()==QEvent::KeyPress || event->type()==QEvent::InputMethod)
             pendingIme_.reset();
     }
+    if (watched==this && event->type()==QEvent::Resize && !showingHints_ &&
+        (parameterAction_.isEmpty() || realtime_) && !searchStatus_.isEmpty())
+        setSearchStatus(searchStatus_);
     if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Resize)
         hintPanel_->setGeometry(results_->viewport()->rect());
     if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Wheel) return true;

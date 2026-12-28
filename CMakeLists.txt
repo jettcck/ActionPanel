@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.66.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.67.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -54,6 +54,7 @@ add_library(actionpanel_core STATIC
     src/uipicker.cpp src/uipicker.h
     src/credentialvault.cpp src/credentialvault.h
     src/supersearch.cpp src/supersearch.h src/searchresults.cpp
+    src/searchfiledelegate.cpp src/searchfiledelegate.h
     src/searchextensions.cpp src/searchextensions.h
     src/searchextensioneditor.cpp src/searchextensioneditor.h
     src/selectionassist.cpp src/selectionassist.h

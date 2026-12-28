@@ -5249,6 +5249,66 @@ private slots:
         QVERIFY(loaded.panel.searchExtensions.value("files")==ap::defaultSearchExtensions().value("files"));
     }
 
+    void superSearchFileRows()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto name=QStringLiteral("客户联系.docx");
+        const auto folder=QStringLiteral("_客户联系");
+        QVERIFY(QDir(temp.path()).mkdir(folder));
+        for (const auto& file:QStringList{name,QStringLiteral("客户联系 2026 年度归档记录及附加说明清单.txt")}) {
+            QFile sample(temp.filePath(file));
+            QVERIFY(sample.open(QIODevice::WriteOnly));
+            QCOMPARE(sample.write(QByteArray(1536,'a')),1536);
+        }
+        auto doc=ap::starterDocument();
+        doc.panel.searchVisibleRows=3;
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        QVERIFY(list && input && groups);
+        search.setDocument(doc);
+        search.engine().reloadLocalFiles({temp.path()});
+        search.show();
+        input->setText("ff khlx");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),3);
+        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("文件")) && groups->text().contains(">3<"));
+        int folderRow=-1;
+        for (int i=0;i<list->count();++i) {
+            const auto* item=list->item(i);
+            const bool dir=item->text().contains(folder);
+            if (dir) folderRow=i;
+            const auto description=item->data(Qt::AccessibleDescriptionRole).toString();
+            QVERIFY(description.contains(QString("Alt + %1").arg(i+1)));
+            QCOMPARE(description.contains("1.5 KB"),!dir);
+            QVERIFY(description.contains(QRegularExpression("[0-9]{4}/[0-9]+/[0-9]+ [0-9:]{8}")));
+            QVERIFY(item->toolTip().startsWith(QDir::toNativeSeparators(temp.path())));
+            QVERIFY(list->sizeHintForRow(i)>=54);
+        }
+        QVERIFY(folderRow>=0);
+        QVERIFY(list->viewport()->height()>=list->sizeHintForRow(0)*3);
+        const auto save=[&](const QString& id) {
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-"+id+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(save("file-rows"));
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),1);
+        search.setFixedWidth(360);
+        QCoreApplication::processEvents();
+        QVERIFY(save("file-narrow"));
+        input->setText(name);
+        QCOMPARE(list->count(),2);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),1);
+        QVERIFY(groups->text().contains(QStringLiteral("<b>搜索")));
+        input->setText("fd absent");
+        QVERIFY(groups->isHidden());
+        QCOMPARE(list->count(),0);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

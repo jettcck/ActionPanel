@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.67.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[文件搜索示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1656913976436-4ea7e18c-070a-4fa7-b709-3c439491f863.png)绘制图标、双行文件名与路径、大小、修改时间、匹配加粗和前九项快捷键。目录不显示大小。大小和时间取索引快照。分组计数以本轮返回的结果为准，窄窗先隐藏时间。图标取系统文件关联，原版同 DPI 像素及网络目录未核对。
+
 v1.66.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)增加索引目录、排除名称、文件夹开关和文件扩展名。指定目录递归扫描，跳过联接和符号链接目录，后台任务取消后丢弃旧结果。自定义索引上限为 10 万项及 10 万目录，目录留空时沿用旧版默认位置、两级子目录与 1200 项限制。此轮未接入 Everything。网络共享盘和超大目录耗时待测。
 
 v1.65.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，依据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)在搜索框首次获得输入焦点时应用开关，保留手动切换、预置文字和动作参数。使用当前 Windows 输入法的开关，不切换系统键盘布局。第三方输入法兼容性和原版选项措辞待核。

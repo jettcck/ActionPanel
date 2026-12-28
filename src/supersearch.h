@@ -3,6 +3,7 @@
 #include "model.h"
 #include "platform.h"
 #include <QDialog>
+#include <QDateTime>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -42,6 +43,12 @@ struct SearchMenuItem {
     QVector<SearchMenuItem> children;
 };
 
+struct SearchFileDetails {
+    qint64 bytes = -1;
+    QDateTime modified;
+    bool folder = false;
+};
+
 struct SearchResultItem {
     SearchResultKind kind = SearchResultKind::Action;
     QString title;
@@ -57,6 +64,8 @@ struct SearchResultItem {
     QVector<SearchMenuItem> contextMenu;
     platform::Window window = 0;
     quint32 processId = 0;
+    SearchFileDetails file;
+    bool program = false;
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
         (kind == SearchResultKind::Realtime && dataType == "path"); }
 };
@@ -78,6 +87,7 @@ struct LocalFileEntry {
     QString path;
     bool isDir = false;
     QString initials;
+    SearchFileDetails details;
 };
 
 class SuperSearchEngine {
@@ -208,6 +218,8 @@ private:
     QLineEdit* input_ = nullptr;
     QListWidget* results_ = nullptr;
     QLabel* footer_ = nullptr;
+    QLabel* groups_ = nullptr;
+    void updateGroupSummary();
     QVector<SearchResultItem> currentResults_;
     void applyOpeningIme();
     void restoreOpeningIme();
