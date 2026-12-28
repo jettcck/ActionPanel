@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.47.0 对照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 的搜索图钉、中键保留和单击执行。全局中键触发保留搜索窗口内的点击。图钉状态在当前进程内生效。结果右键菜单、分组切换和搜索扩展仍待补。
+
 v1.46.0 参照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 的“钉住面板”段落，增加显示图钉的外观开关。旧配置默认显示，关闭后取消置顶。方向键分区翻页和单击 Ctrl 切换沿用已有实现。原版开关所在页和不同显示器间的置顶行为尚未实测。
 
 v1.45.0 参照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 和 [扩展热键](https://getquicker.net/KC/Manual/Doc/powerkeys) 的排障操作，新增手动键盘检测与重置。按键状态仅在打开、重新检测和重置时读取。原版窗口尺寸和自动重置策略仍待对照。

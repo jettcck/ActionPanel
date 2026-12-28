@@ -66,6 +66,19 @@ class CircleTests : public QObject {
             send(WM_MBUTTONUP);
             QCoreApplication::processEvents();
             QVERIFY(activated.isEmpty());
+            const auto searchId=panelId;
+            panelId=0;
+            trigger.setSearchWindowProvider([searchId]{return searchId;});
+            trigger.settings_.quickCaptureEnabled=true;
+            trigger.settings_.quickCaptureTrigger="middle";
+            send(WM_MBUTTONDOWN);
+            QVERIFY(!trigger.middleCaptured_ && !trigger.quickCaptureCaptured_);
+            send(WM_MBUTTONUP);
+            QCoreApplication::processEvents();
+            QVERIFY(activated.isEmpty() && captures.isEmpty());
+            trigger.settings_.quickCaptureEnabled=false;
+            trigger.setSearchWindowProvider({});
+            panelId=searchId;
         }
         const auto inside=mouse.pt;
         mouse.pt=POINT{-32000,-32000};

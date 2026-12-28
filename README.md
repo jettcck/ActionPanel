@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.46.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.47.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.47.0 搜索图钉与中键保留结果
+
+全局超级搜索支持单击结果或按回车执行。用中键点击一项可以执行并保留本次查询。点击输入框右侧图钉后，执行结果或切换到其他窗口时搜索框会保持打开。按 Esc 仍可关闭。
 
 ### v1.46.0 标题栏图钉开关
 

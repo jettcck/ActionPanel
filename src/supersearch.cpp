@@ -18,6 +18,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStandardPaths>
@@ -499,6 +502,25 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     return results;
 }
 
+namespace {
+QIcon searchPinIcon(bool pinned)
+{
+    QPixmap image(60,60);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(3,3);
+    painter.translate(10,10);
+    if (!pinned) painter.rotate(38);
+    painter.setPen(QPen(pinned ? QColor("#1d4ed8") : QColor("#596578"),1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    if (pinned) painter.setBrush(QColor("#bfdbfe"));
+    painter.drawPolygon(QPolygonF{{-5,-8},{5,-8},{3,-5},{3,-1},{7,3},{-7,3},{-3,-1},{-3,-5}});
+    painter.drawLine(0,3,0,9);
+    painter.end();
+    return QIcon(image);
+}
+}
+
 SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     : QDialog(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool)
 {
@@ -508,6 +530,8 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     setStyleSheet(QStringLiteral(
         "QDialog#superSearchWindow { background:#ffffff; border:2px solid #3b82f6; border-radius:14px; }"
         "QLineEdit#superSearchInput { font-size:17px; padding:10px 14px; border:none; border-bottom:1px solid #e5e7eb; background:transparent; color:#111827; }"
+        "QPushButton#superSearchPin {background:transparent; border:none; border-radius:6px; padding:0px;}"
+        "QPushButton#superSearchPin:hover, QPushButton#superSearchPin:checked {background:#e3efff;}"
         "QListWidget#superSearchResults { border:none; background:transparent; outline:none; padding:4px; }"
         "QListWidget#superSearchResults::item { padding:8px 12px; border-radius:8px; color:#1f2937; }"
         "QListWidget#superSearchResults::item:selected { background:#eff6ff; color:#1d4ed8; }"
@@ -520,22 +544,45 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     input_ = new QLineEdit;
     input_->setObjectName(QStringLiteral("superSearchInput"));
     input_->setPlaceholderText(QStringLiteral("🔎 搜索动作（支持拼音）、计算（=2^10 / 100 c to f）、书签、文件或输入 >命令…"));
-    input_->installEventFilter(this);
-    layout->addWidget(input_);
+    auto* top = new QHBoxLayout;
+    top->setContentsMargins(0,0,8,0);
+    top->addWidget(input_,1);
+    pin_ = new QPushButton;
+    pin_->setObjectName("superSearchPin");
+    pin_->setCheckable(true);
+    pin_->setAutoDefault(false);
+    pin_->setFixedSize(34,34);
+    pin_->setIconSize(QSize(20,20));
+    const auto updatePin = [this](bool pinned) {
+        keepAfterMiddleClick_ = false;
+        pin_->setIcon(searchPinIcon(pinned));
+        pin_->setToolTip(pinned ? QStringLiteral("取消钉住搜索框") : QStringLiteral("钉住搜索框"));
+        pin_->setAccessibleName(pin_->toolTip());
+    };
+    updatePin(false);
+    connect(pin_,&QPushButton::toggled,this,updatePin);
+    top->addWidget(pin_);
+    layout->addLayout(top);
 
     results_ = new QListWidget;
     results_->setObjectName(QStringLiteral("superSearchResults"));
     results_->setMinimumHeight(240);
     results_->setMaximumHeight(420);
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    input_->installEventFilter(this);
+    results_->installEventFilter(this);
+    results_->viewport()->installEventFilter(this);
     layout->addWidget(results_);
 
-    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Enter 执行/复制 · > 系统命令 · = 快速计算 · Esc 关闭"));
+    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · 回车或左键执行 · 中键执行并保留 · > 命令 · Esc 关闭"));
     footer_->setObjectName(QStringLiteral("superSearchFooter"));
     layout->addWidget(footer_);
 
     connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
-    connect(results_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem*) { activateCurrent(); });
+    connect(results_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        results_->setCurrentItem(item);
+        activateCurrent();
+    });
 }
 
 void SuperSearchWindow::setDocument(const Document& doc)
@@ -554,6 +601,14 @@ void SuperSearchWindow::refreshIndexes()
 void SuperSearchWindow::presentCentered()
 {
     if (!indexed_) refreshIndexes();
+    if (isVisible() && pin_->isChecked()) {
+        raise();
+        activateWindow();
+        input_->setFocus();
+        input_->selectAll();
+        return;
+    }
+    keepAfterMiddleClick_ = false;
     input_->clear();
     updateResults();
     adjustSize();
@@ -573,6 +628,7 @@ void SuperSearchWindow::presentCentered()
 
 void SuperSearchWindow::updateResults()
 {
+    middleRow_ = -1;
     currentResults_ = engine_.search(document_, input_->text());
     results_->clear();
     for (const auto& item : currentResults_) {
@@ -585,12 +641,13 @@ void SuperSearchWindow::updateResults()
     if (results_->count() > 0) results_->setCurrentRow(0);
 }
 
-void SuperSearchWindow::activateCurrent()
+void SuperSearchWindow::activateCurrent(bool keepOpen)
 {
     const int row = results_->currentRow();
     if (row < 0 || row >= currentResults_.size()) return;
     const auto item = currentResults_[row];
-    hide();
+    keepAfterMiddleClick_ = keepOpen;
+    if (!pin_->isChecked() && !keepOpen) hide();
     switch (item.kind) {
     case SearchResultKind::Action:
         emit actionActivated(item.payload);
@@ -612,7 +669,25 @@ void SuperSearchWindow::activateCurrent()
 
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == input_ && event->type() == QEvent::KeyPress) {
+    if (results_ && watched == results_->viewport() && (event->type()==QEvent::MouseButtonPress ||
+        event->type()==QEvent::MouseButtonRelease || event->type()==QEvent::MouseButtonDblClick)) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button()==Qt::MiddleButton) {
+            const int row = results_->indexAt(mouse->position().toPoint()).row();
+            if (event->type()==QEvent::MouseButtonPress) middleRow_=row;
+            else if (event->type()==QEvent::MouseButtonRelease) {
+                const auto pressed=middleRow_;
+                middleRow_=-1;
+                if (pressed>=0 && pressed==row) {
+                    results_->setCurrentRow(row);
+                    activateCurrent(true);
+                }
+            }
+            return true;
+        }
+        if (mouse->button()==Qt::RightButton) return true;
+    }
+    if ((watched == input_ || watched == results_) && event->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(event);
         if (ke->key() == Qt::Key_Escape) {
             hide();
@@ -636,8 +711,9 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 
 void SuperSearchWindow::changeEvent(QEvent* event)
 {
-    if (event->type() == QEvent::ActivationChange && !isActiveWindow()) {
-        hide();
+    if (event->type() == QEvent::ActivationChange) {
+        if (isActiveWindow()) keepAfterMiddleClick_=false;
+        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_) hide();
     }
     QDialog::changeEvent(event);
 }

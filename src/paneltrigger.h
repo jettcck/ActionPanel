@@ -26,6 +26,7 @@ public:
     void setLeftButtonAssistExcludedProcesses(const QString& processes) { leftButtonAssistExcludedProcesses_ = processes; }
     void setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled);
     void setEdgeTriggerEnabled(bool enabled);
+    void setSearchWindowProvider(std::function<quintptr()> provider) { searchWindow_=std::move(provider); }
     void setPanelWindowProvider(std::function<quintptr()> provider) { panelWindow_=std::move(provider); }
     void setCircleEligibility(std::function<bool(quintptr,const QString&)> eligible) { circleEligible_=std::move(eligible); }
     void setGestureEligibility(std::function<bool(quintptr,const QString&)> eligible) { gestureEligible_=std::move(eligible); }
@@ -74,7 +75,7 @@ private:
     PanelSettings settings_;
     CircleSettings circleSettings_;
     GestureSettings gestureSettings_;
-    std::function<quintptr()> panelWindow_;
+    std::function<quintptr()> panelWindow_, searchWindow_;
     std::function<bool(quintptr,const QString&)> circleEligible_;
     std::function<bool(quintptr,const QString&)> gestureEligible_;
     std::function<QString(quintptr,const QString&)> gestureProfileResolver_;

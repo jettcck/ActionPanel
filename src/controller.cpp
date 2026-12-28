@@ -657,6 +657,9 @@ Controller::Controller(QString configPath, QObject* parent)
         log("ACTION_HOTKEY "+id);runWithParameters(entry->actionId,entry->binding.parameters);
     });
     connect(&trigger_, &PanelTrigger::activated, this, &Controller::triggerPanel);
+    trigger_.setSearchWindowProvider([this]() -> quintptr {
+        return superSearch_.isVisible() ? superSearch_.internalWinId() : 0;
+    });
     trigger_.setPanelWindowProvider([this]() -> quintptr {
         // Changing the pin state can recreate the native window.
         return palette_.isVisible()?palette_.internalWinId():0;

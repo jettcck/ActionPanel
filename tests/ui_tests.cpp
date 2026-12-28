@@ -4140,6 +4140,72 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchPinAndMiddleClickPreserveQuery()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        QVERIFY(doc.actions.size()>=2);
+        doc.actions[0].title=QStringLiteral("验收甲");
+        doc.actions[1].title=QStringLiteral("验收乙");
+        search.setDocument(doc);
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        QVERIFY(pin && input && list);
+        QSignalSpy actions(&search,&ap::SuperSearchWindow::actionActivated);
+        QSignalSpy commands(&search,&ap::SuperSearchWindow::commandActivated);
+        QSignalSpy targets(&search,&ap::SuperSearchWindow::openTargetRequested);
+        search.show();
+        input->setText(QStringLiteral("验收"));
+        QCoreApplication::processEvents();
+        QVERIFY(list->count()>=3);
+        QVERIFY(!pin->isChecked());
+        const auto point=[&](int i){return list->visualItemRect(list->item(i)).center();};
+        QTest::mousePress(list->viewport(),Qt::MiddleButton,{},point(0));
+        QTest::mouseRelease(list->viewport(),Qt::MiddleButton,{},point(1));
+        QVERIFY(actions.isEmpty());
+        QTest::mouseClick(list->viewport(),Qt::MiddleButton,{},point(1));
+        QCOMPARE(actions.size(),1);
+        QCOMPARE(actions.first().first().toString(),doc.actions[1].id);
+        QVERIFY(search.isVisible() && !pin->isChecked());
+        QCOMPARE(input->text(),QStringLiteral("验收"));
+        QCOMPARE(list->currentRow(),1);
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},point(0));
+        QCOMPARE(actions.size(),2);
+        QVERIFY(!search.isVisible());
+        search.show();
+        pin->click();
+        QVERIFY(pin->isChecked() && pin->accessibleName().contains(QStringLiteral("取消")));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},point(1));
+        QCOMPARE(actions.size(),3);
+        QVERIFY(search.isVisible());
+        input->setFocus();
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(actions.size(),4);
+        QVERIFY(search.isVisible());
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-pin-"+QGuiApplication::platformName()+".png")));
+        input->setText(">sync");
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(commands.size(),1);
+        QCOMPARE(commands.first().first().toString(),QString("sync"));
+        QVERIFY(search.isVisible());
+        input->setText("zzUniqueSearchTest");
+        QTest::mouseClick(list->viewport(),Qt::MiddleButton,{},point(list->count()-1));
+        QCOMPARE(targets.size(),1);
+        QVERIFY(search.isVisible());
+        QTest::keyClick(input,Qt::Key_Escape);
+        QVERIFY(!search.isVisible());
+        search.show();
+        pin->setChecked(false);
+        input->setText(QStringLiteral("验收"));
+        list->setCurrentRow(0);
+        QTest::keyClick(list,Qt::Key_Return);
+        QCOMPARE(actions.size(),5);
+        QVERIFY(!search.isVisible());
+    }
+
     void palettePinPreferenceRoundTripsAndUnpins()
     {
         auto doc=ap::starterDocument();

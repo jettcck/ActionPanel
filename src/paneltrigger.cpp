@@ -372,6 +372,11 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
             || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN))
             self->textCommandHandler_({}, {}, 0, 0);
         if(self->consumedMouseUps_.remove(mouseMessageKey(message,data->mouseData)))return 1;
+        if (message == WM_MBUTTONDOWN && self->searchWindow_) {
+            const auto search = self->searchWindow_();
+            if (search && reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT)) == search)
+                return CallNextHookEx(nullptr,code,message,raw);
+        }
         const auto quickButton=normalizeQuickCaptureTrigger(self->settings_.quickCaptureTrigger);
         const auto quickX=quickButton=="x1"?XBUTTON1:XBUTTON2;
         const bool quickDown=(quickButton=="middle"&&message==WM_MBUTTONDOWN)||(quickButton=="right"&&message==WM_RBUTTONDOWN)

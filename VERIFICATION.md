@@ -1744,3 +1744,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.46.0-remote-verification.json。
 - ActionPanel-1.46.0-win-x64.zip 共 15,174,587 字节，SHA-256 为 7c64a8adce6b1a76ff032e902045138ffc419f36c5679e769d1e46757efbb0ed。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 dbb39768072f3d121f8a04778be95bf5adfdca27b4198d5160acb572bc5c82a0。
+
+## v1.47.0 搜索图钉与中键保留结果
+
+- 参照 reference/searching.md:204、227-229。src/supersearch.cpp:552、644 实现图钉与保留结果，src/paneltrigger.cpp:375 根据窗口区分中键事件。tests/circle_tests.cpp:69 用 Windows 窗口和合成事件验证截图及主面板不抢中键。双平台各 3 项含初始化与清理，见 artifacts/v1.47.0-circle-windows.txt。未执行物理鼠标测试。
+- tests/ui_tests.cpp:4143 验证跨行松开、保留选择、普通执行、钉住、命令、打开目标的信号和 Esc。修复了初次布局时结果列表未创建就被访问的问题。截图见 artifacts/v1.47.0-ws-search-pin-windows-1.png。CSV 由 Python csv.reader 核验，浏览器回环使用本机 Edge 无头模式。
+- 完整 CTest 7/7 通过，用时 101.16 秒。Windows 与离屏各 37 项，1、1.25、1.5、2 模拟缩放各 14 项通过，含初始化和清理。见 artifacts/v1.47.0-package.log 和 artifacts/v1.47.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.47.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,176,236 字节，SHA-256 为 4eb6ca4f82c70839a30a9d623b209a264f699b051b74d6723579c432ef63493b。EXE SHA-256 为 b2aae65ff699bacf12c1ec1e56e7d413142504f461a40acb2e1051b4c119a7b6。

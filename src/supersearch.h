@@ -9,6 +9,7 @@
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPushButton;
 
 namespace ap {
 
@@ -81,7 +82,10 @@ protected:
 
 private:
     void updateResults();
-    void activateCurrent();
+    void activateCurrent(bool keepOpen = false);
+    QPushButton* pin_ = nullptr;
+    bool keepAfterMiddleClick_ = false;
+    int middleRow_ = -1;
 
     Document document_;
     SuperSearchEngine engine_;
