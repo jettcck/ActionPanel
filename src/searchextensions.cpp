@@ -72,6 +72,8 @@ const QVector<SearchSource>& searchSources()
         {"programs",QStringLiteral("Windows 应用程序"),QStringLiteral("搜索开始菜单、绿色软件目录和 PATH 中的程序"),{true,false,100,1,{},{{"#"}}}},
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
+        {"browserTabs",QStringLiteral("浏览器标签页"),QStringLiteral("搜索当前打开的浏览器标签"),{true,false,100,1,{},{{"<"},{"@"}}}},
+        {"browserHistory",QStringLiteral("浏览器历史"),QStringLiteral("搜索浏览器浏览历史"),{true,false,100,1,{},{{"!"},{"@"}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
         {"web",QStringLiteral("网络搜索"),QStringLiteral("通过搜索引擎查找内容，支持引擎触发词"),[] {
             SearchExtension config{true,true,1000,2,{},{{"web "}}};

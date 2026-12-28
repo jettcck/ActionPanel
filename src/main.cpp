@@ -2,6 +2,8 @@
 #include "controller.h"
 #include "theme.h"
 #include "appversion.h"
+#include "browserpipe.h"
+#include <QStandardPaths>
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -152,6 +154,10 @@ int main(int argc, char* argv[])
     }
     ap::Controller controller(configPath);
     if (!controller.initialize(parser.isSet("editor"), parser.isSet("hidden"), parser.isSet("settings"))) return 1;
+    const auto pipe=ap::browserPipeName();
+    QLockFile browserLock(QStandardPaths::writableLocation(QStandardPaths::TempLocation)+"/"+pipe+".lock");
+    if (browserLock.tryLock(0)) controller.superSearchWindow().listenForBrowsers(
+        pipe,QCoreApplication::applicationDirPath()+"/ActionPanelBrowserHost.exe");
     ap::LocalCommandServer server;
     QLocalServer::removeServer(serverName);
     if(!server.listenAsync(serverName,[&](const ap::ExternalCommand& request,ap::LocalCommandServer::Completion completion){return controller.executeExternalAsync(request,std::move(completion));},error)){

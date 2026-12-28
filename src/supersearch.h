@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model.h"
+#include "browsersearch.h"
 #include "platform.h"
 #include "automationtriggers.h"
 #include <QPointer>
@@ -28,6 +29,8 @@ enum class SearchResultKind {
     Snippet,
     TextCommand,
     Bookmark,
+    BrowserTab,
+    BrowserHistory,
     LocalFile,
     SystemCommand,
     WindowsSetting,
@@ -78,6 +81,7 @@ struct SearchResultItem {
     QString webKeyword;
     QString bookmarkFolder;
     bool everything=false;
+    BrowserHit browserHit;
     bool isDefaultOperation() const { return kind==SearchResultKind::DefaultOperation ||
         (kind==SearchResultKind::DefaultCommand && operation=="run"); }
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
@@ -128,6 +132,8 @@ public:
     void setSettingsPages(const QVector<SearchSettingsEntry>& pages) { settingsPages_ = pages; }
     void setSnippets(QVector<SearchSnippet> rows) { snippets_=std::move(rows); }
     static QVector<BookmarkEntry> scanBookmarks(const QVector<BookmarkFile>& files);
+    void setBrowserHits(const QVector<BrowserHit>& hits,const QStringList& liveBookmarks)
+    { browserHits_=hits; liveBookmarks_=liveBookmarks; }
     void setBookmarks(QVector<BookmarkEntry> rows) { bookmarks_=std::move(rows); }
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
@@ -155,6 +161,8 @@ private:
     QStringList addedIds_;
     QVector<SearchSettingsEntry> settingsPages_;
     QVector<BookmarkEntry> bookmarks_;
+    QVector<BrowserHit> browserHits_;
+    QStringList liveBookmarks_;
     QVector<SearchSnippet> snippets_;
     QVector<LocalFileEntry> localFiles_, programs_;
     std::optional<QVector<LocalFileEntry>> indexedFiles_;
@@ -171,6 +179,7 @@ public:
     void setPlacementFile(const QString& fileName);
     void resetPlacement();
     void setSnippetTargetAvailable(bool available) { snippetTargetAvailable_=available; }
+    bool listenForBrowsers(const QString& name,const QString& hostPath) {return browsers_.listen(name,hostPath);}
     void setExplorerTarget(platform::Window target);
     void setEverythingInstance(const QString& instance);
     void setFileDialogTarget(const ap::platform::FileDialogTarget& target) { fileDialog_ = target; }
@@ -282,6 +291,8 @@ private:
     bool snippetTargetAvailable_=false;
     bool loadingSnippets_=false;
     QString snippetError_;
+    BrowserSearch browsers_;
+    void cancelBrowserSearch();
     void cancelEverything();
     void startEverything(const QString& term,const QString& condition,const SearchExtension& config);
     platform::Window explorerTarget_=0;

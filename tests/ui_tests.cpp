@@ -6,6 +6,7 @@
 #include "pinyinsearch.h"
 #include "websuggestions.h"
 #include "everythingsearch.h"
+#include <QLocalSocket>
 #include <QRadioButton>
 #include "profilemanager.h"
 #include "workflowwindow.h"
@@ -7330,6 +7331,167 @@ private slots:
         QVERIFY(list->item(0)->text().contains(QStringLiteral("报告.docx")));
         search.hide();
         qInfo() << "Everything IPC verified" << instance << "PDF Word CSV folders metadata exclusions sorting and UI";
+    }
+
+    void superSearchBrowserSettings()
+    {
+        auto doc=ap::starterDocument();
+        const auto tabs=doc.panel.searchExtensions.value("browserTabs");
+        const auto history=doc.panel.searchExtensions.value("browserHistory");
+        QVERIFY(tabs.enabled && history.enabled && !tabs.global && !history.global);
+        QCOMPARE(tabs.triggers.first().prefix,QString("<"));
+        QCOMPARE(tabs.triggers.last().prefix,QString("@"));
+        QCOMPARE(history.triggers.first().prefix,QString("!"));
+        QCOMPARE(history.triggers.last().prefix,QString("@"));
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        for (const auto& key:QStringList{"browserHistory","browserTabs"}) {
+            auto* edit=settings.findChild<QPushButton*>("extensionEdit_"+key);
+            QVERIFY(edit);
+            bool handled=false;
+            QTimer::singleShot(0,&settings,[&] {
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+                auto* group=dialog->findChild<QGroupBox*>("extensionGlobal");
+                auto* save=dialog->findChild<QPushButton*>("extensionSave");
+                auto* table=dialog->findChild<QTableWidget*>("extensionTriggers");
+                QVERIFY(group && table && save && !group->isChecked());
+                QCOMPARE(table->rowCount(),2);
+                QVERIFY(table->isColumnHidden(1));
+                group->setChecked(true);
+                auto* word=qobject_cast<QLineEdit*>(table->cellWidget(0,0));
+                QVERIFY(word);
+                word->setText(key=="browserHistory" ? "hist " : "tab ");
+                QCoreApplication::processEvents();
+                QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-search-"+key+"-"+QGuiApplication::platformName()+".png")));
+                save->click();
+                handled=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(handled);
+        }
+        QVERIFY(settings.apply());
+        ap::Document loaded;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchExtensions.value("browserTabs").triggers.first().prefix,QString("tab "));
+        QCOMPARE(loaded.panel.searchExtensions.value("browserHistory").triggers.first().prefix,QString("hist "));
+        QVERIFY(loaded.panel.searchExtensions.value("browserTabs").global);
+        ap::SuperSearchEngine engine;
+        engine.setBrowserHits({{"browserTabs","chrome","tab","https://example.org/1",{},1,7},
+                               {"browserHistory","msedge","history","https://example.org/2",{},2,-1}},{});
+        QCOMPARE(engine.search(loaded,"tab sample").size(),1);
+        QCOMPARE(engine.search(loaded,"sample @hist").first().kind,ap::SearchResultKind::BrowserHistory);
+        QCOMPARE(engine.search(loaded,"@sample").size(),2);
+        loaded.panel.searchExtensions["browserHistory"].enabled=false;
+        QVERIFY(engine.search(loaded,"hist sample").isEmpty());
+    }
+
+    void superSearchBrowserBridge()
+    {
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.Browser."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["windows"].enabled=false;
+        search.setDocument(doc);
+        const auto local=QString("https://example.org/local");
+        search.engine().setBookmarks({{"demo local",local,"Chrome",{}}});
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* status=search.findChild<QLabel*>("superSearchFooter");
+        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        QVERIFY(input && list && pin && status && groups);
+        pin->setChecked(true);
+        search.show();
+        input->setText("!demo");
+        QVERIFY(status->text().contains(QStringLiteral("历史记录权限")));
+        QLocalSocket chrome,edge;
+        const auto send=[](QLocalSocket& socket,const QJsonObject& obj) {
+            const auto line=QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n';
+            socket.write(line);
+            socket.flush();
+        };
+        const auto next=[](QLocalSocket& socket) {
+            return QJsonDocument::fromJson(socket.readLine()).object();
+        };
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&chrome ? "chrome" : "msedge"},
+                        {"history",peer==&edge},{"bookmarks",peer==&chrome}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(next(*peer)["type"].toString(),QString("connected"));
+        }
+        QTRY_VERIFY(edge.canReadLine());
+        const auto stale=next(edge);
+        QCOMPARE(stale["sources"].toArray(),QJsonArray{"browserHistory"});
+        input->setText("@demo");
+        QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+        const auto a=next(chrome), b=next(edge);
+        QCOMPARE(a["request"].toString(),b["request"].toString());
+        QVERIFY(a["request"]!=stale["request"]);
+        QVERIFY(!a["sources"].toArray().contains("browserHistory"));
+        QVERIFY(!b["sources"].toArray().contains("bookmarks"));
+        const QJsonObject tab{{"source","browserTabs"},{"url","https://example.org/page"},{"title",QStringLiteral("demo 标签")},{"tab",7}};
+        const QJsonObject history{{"source","browserHistory"},{"url","https://example.org/history"},{"title",QStringLiteral("demo 历史")}};
+        const QJsonObject bookmark{{"source","bookmarks"},{"url","https://example.org/guide"},{"title",QStringLiteral("demo 指南")},{"folder",QStringLiteral("资料")}};
+        const QJsonObject invalid{{"source","browserTabs"},{"url","javascript:void(0)"},{"tab",3}};
+        const auto respond=[&](QLocalSocket& peer,const QJsonObject& query,const QJsonArray& hits) {
+            send(peer,{{"type","results"},{"request",query["request"]},{"items",hits},{"bookmarkSearch",true}});
+        };
+        respond(edge,stale,{history,history});
+        respond(chrome,a,{tab,history,invalid,bookmark});
+        respond(edge,b,{history,bookmark});
+        QTRY_COMPARE(list->count(),3);
+        QTRY_VERIFY(groups->text().contains(QStringLiteral("历史")));
+        QVERIFY(groups->text().contains(QStringLiteral("标签页")));
+        QVERIFY(groups->text().contains(QStringLiteral("书签")));
+        QVERIFY(list->item(0)->text().contains("Chrome"));
+        QVERIFY(list->item(2)->text().contains("Edge"));
+        list->setCurrentRow(0);
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-browser-combined-"+QGuiApplication::platformName()+".png")));
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),tab["url"].toString());
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto activation=next(chrome);
+        QCOMPARE(activation["type"].toString(),QString("activate"));
+        QCOMPARE(activation["tab"].toInt(),7);
+        QCOMPARE(activation["url"].toString(),tab["url"].toString());
+        QVERIFY(opened.isEmpty());
+        list->setCurrentRow(2);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.first().first().toString(),history["url"].toString());
+        input->setText("demo @<");
+        QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+        QCOMPARE(next(chrome)["sources"].toArray(),QJsonArray{"browserTabs"});
+        QCOMPARE(next(edge)["sources"].toArray(),QJsonArray{"browserTabs"});
+        input->setText("##demo");
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto request=next(chrome);
+        QCOMPARE(request["sources"].toArray(),QJsonArray{"bookmarks"});
+        QVERIFY(!edge.canReadLine());
+        respond(chrome,request,{bookmark});
+        QTRY_VERIFY(list->count()==1 && list->item(0)->text().contains("guide"));
+        chrome.abort();
+        QTRY_VERIFY(list->count()==1 && list->item(0)->text().contains("local"));
+        edge.abort();
+        search.hide();
     }
 
     void superSearchRecentActions()

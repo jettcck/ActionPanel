@@ -1084,8 +1084,9 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         if (panel.contains("searchExtensions") &&
             !deserializeSearchExtensions(panel.value("searchExtensions"),next.panel.searchExtensions,error)) return false;
         // Keep user-defined action words when upgrading profiles with new search sources.
-        if (!panel.value("searchExtensions").toObject().contains("everything")) {
-            next.panel.searchExtensions["everything"].triggers.removeIf([&](const SearchTrigger& rule) {
+        for (const auto* key:{"everything","browserTabs","browserHistory"}) {
+            if (panel.value("searchExtensions").toObject().contains(key)) continue;
+            next.panel.searchExtensions[key].triggers.removeIf([&](const SearchTrigger& rule) {
                 return next.panel.searchActionWords.contains(rule.prefix.trimmed().toCaseFolded());
             });
         }

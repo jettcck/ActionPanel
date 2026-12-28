@@ -342,13 +342,14 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool bookmarks=source.key=="bookmarks";
     const bool snippets=source.key=="snippets";
     const bool everything=source.key=="everything";
-    const bool grouped=bookmarks || everything;
+    const bool browser=source.key=="browserTabs" || source.key=="browserHistory";
+    const bool grouped=bookmarks || everything || browser;
     const bool hasConditions=files || snippets || everything;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin(everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
+    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin(browser ? 526 : everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
-    if (hasConditions || operations || web || bookmarks) {
+    if (hasConditions || operations || web || bookmarks || browser) {
         auto* scroll=new QScrollArea;
         scroll->setObjectName("extensionScroll");
         scroll->setWidgetResizable(true);
@@ -456,10 +457,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     auto* triggerLayout=layout;
     if (grouped) {
         auto* triggers=new QGroupBox(QStringLiteral("触发词"));
-        triggers->setObjectName(everything ? "everythingTriggerGroup" : "bookmarkTriggerGroup");
+        triggers->setObjectName(everything ? "everythingTriggerGroup" : browser ? "browserTriggerGroup" : "bookmarkTriggerGroup");
         triggerLayout=new QVBoxLayout(triggers);
         triggerLayout->setSpacing(5);
-        info->setText(everything ? QStringLiteral("搜索框中输入触发词+关键词即可得到本扩展的搜索结果。⎵ 表示空格。") :
+        info->setText((everything || browser) ? QStringLiteral("搜索框中输入触发词+关键词即可得到本扩展的搜索结果。⎵ 表示空格。") :
                                   QStringLiteral("在搜索框输入触发词和关键词即可搜索书签。⎵ 表示空格。"));
         info->setStyleSheet("color:#708097;font-size:12px;");
         layout->addWidget(triggers);
@@ -480,7 +481,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setShowGrid(false);
     table->setMinimumHeight(files ? 144 : 100);
     if (snippets || web || bookmarks) table->setMaximumHeight(123);
-    if (bookmarks) {
+    if (bookmarks || browser) {
         table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Interactive);
         table->setColumnWidth(0,132);
         table->setColumnWidth(2,108);
@@ -527,6 +528,15 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     add->setObjectName("extensionAdd");
     add->setAutoDefault(false);
     triggerLayout->addWidget(add,0,Qt::AlignLeft);
+    if (browser) {
+        auto* help=new QLabel(source.key=="browserTabs" ?
+            QStringLiteral("连接 ActionPanel 浏览器扩展后，可搜索 Chrome 和 Edge 的标签页。按 Enter 切换到原标签页。") :
+            QStringLiteral("连接 ActionPanel 浏览器扩展并在扩展弹窗中开启历史记录权限。按 Enter 打开访问过的网址。"));
+        help->setWordWrap(true);
+        help->setStyleSheet("color:#708097;font-size:12px;");
+        layout->addWidget(help);
+        layout->addStretch();
+    }
     QPlainTextEdit* excludedPaths=nullptr;
     QRadioButton* byName=nullptr;
     QRadioButton* newest=nullptr;

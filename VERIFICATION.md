@@ -2144,3 +2144,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 cb0476d，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.80.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.80.0-remote-verification.json。
+
+## v1.81.0 浏览器标签页、历史和书签实时搜索
+
+- 完整 CTest 7/7 通过，耗时 101.77 秒。Windows 和离屏搜索专项各 63 项通过，含初始化与清理。日志见 artifacts/v1.81.0-package.log、artifacts/v1.81.0-search-windows.txt 和 artifacts/v1.81.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.81.0-package-smoke.json。Windows 与离屏通过两个测试连接验证来源权限、过期回复丢弃、共享触发、标签切换消息和书签回退。Node 使用模拟浏览器 API 核验查询与权限。独立包内 ActionPanelBrowserHost.exe 与桌面端完成两个本机消息连接、拆包握手和来源校验，扩展文件与仓库逐一核对。见 artifacts/v1.81.0-browser-host.txt、artifacts/v1.81.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。未在用户 Chrome 或 Edge 安装扩展，真实前台切换和物理多屏未测。windeployqt 提示翻译文件不可用。
+- ActionPanel-1.81.0-win-x64.zip 共 15,507,277 字节，SHA-256 为 b549560eac6ed09e2b2a4624d4f2e7010c3f1c5e5943f3fc40b4db7ec2e88438。EXE SHA-256 为 2941dc2cc0fc00ec3b9f98c29dbe95f33c86e5f79ecbea57a7514f95bd3438de。

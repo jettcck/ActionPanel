@@ -1036,8 +1036,20 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                     results.last().webKeyword=engine.keyword;
                 results.last().icon=engine.name.left(1).toUpper();
             }
-        } else if (key=="bookmarks") {
-            for (const auto& bm : bookmarks_) {
+        } else if (key=="browserTabs" || key=="browserHistory" || key=="bookmarks") {
+            for (const auto& hit:browserHits_) {
+                if (hit.source!=key) continue;
+                const auto browser=hit.browser=="msedge" ? QStringLiteral("Edge") : QStringLiteral("Chrome");
+                const auto kind=key=="browserTabs" ? SearchResultKind::BrowserTab :
+                                key=="bookmarks" ? SearchResultKind::Bookmark : SearchResultKind::BrowserHistory;
+                const auto base=key=="browserTabs" ? 880 : key=="bookmarks" ? 800 : 740;
+                const int rank=matches(hit.title) ? base : matches(hit.url) ? base-160 : base-240;
+                results.append({kind,hit.title,hit.url,hit.url,browser,rank});
+                results.last().browserHit=hit;
+                results.last().bookmarkFolder=hit.folder;
+            }
+            if (key=="bookmarks") for (const auto& bm : bookmarks_) {
+                if (liveBookmarks_.contains(bm.source)) continue;
                 const int rank=matches(bm.name) ? 800 : matches(bm.url) ? 600 :
                     !bm.folder.isEmpty() && matches(bm.folder) ? 480 : 0;
                 if (!rank) continue;
@@ -1485,6 +1497,22 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     footer_->setTextFormat(Qt::PlainText);
     footer_->setMinimumWidth(0);
     footer_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    connect(&browsers_,&BrowserSearch::changed,this,[this] {
+        if (!isVisible() || !parameterAction_.isEmpty()) return;
+        const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
+        for (const auto* key:{"browserTabs","browserHistory","bookmarks"}) {
+            if (query.sources.contains(key) || (query.scope==SearchScope::Global &&
+                document_.panel.searchExtensions.value(key).global)) {
+                updateIndexedResults(key);
+                break;
+            }
+        }
+    });
+    connect(&browsers_,&BrowserSearch::activationFailed,this,[this] {
+        const auto message=QStringLiteral("标签页已关闭或网址已更改，请重新搜索");
+        if (isVisible()) {cancelBrowserSearch();updateResults();setSearchStatus(message);}
+        else QToolTip::showText(QCursor::pos(),message);
+    });
     suggestions_=new WebSuggestions(this);
     connect(suggestions_,&WebSuggestions::ready,this,[this] {
         if (!isVisible() || !parameterAction_.isEmpty() || resultMenu_->isVisible() ||
@@ -1627,7 +1655,7 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool filesChanged=updated && doc.panel.searchExtensions.value("files")!=
                                        document_.panel.searchExtensions.value("files");
     document_ = doc;
-    if (updated) { cancelEverything(); refreshSearchScopes(); }
+    if (updated) { cancelBrowserSearch(); cancelEverything(); refreshSearchScopes(); }
     if (indexed_ && snippetsChanged) refreshSnippets();
     if (indexed_ && filesChanged) refreshFileIndex();
     if (indexed_ && programsChanged) refreshPrograms();
@@ -1703,6 +1731,7 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
     for (int i=0;i<currentResults_.size();++i) {
         const auto& candidate=currentResults_.at(i);
         if (candidate.kind==selected.kind && candidate.payload==selected.payload &&
+            candidate.browserHit.peer==selected.browserHit.peer && candidate.browserHit.tab==selected.browserHit.tab &&
             (selected.kind!=SearchResultKind::Bookmark ||
              (candidate.badge==selected.badge && candidate.bookmarkFolder==selected.bookmarkFolder))) {
             results_->setCurrentRow(i);
@@ -1828,6 +1857,12 @@ void SuperSearchWindow::setEverythingInstance(const QString& instance)
     everythingInstance_=instance;
 }
 
+void SuperSearchWindow::cancelBrowserSearch()
+{
+    browsers_.cancel();
+    engine_.setBrowserHits({},{});
+}
+
 void SuperSearchWindow::cancelEverything()
 {
     if (everythingRequest_) everythingRequest_->store(true);
@@ -1859,6 +1894,7 @@ void SuperSearchWindow::startEverything(const QString& term,const QString& condi
 
 void SuperSearchWindow::refreshIndexes()
 {
+    cancelBrowserSearch();
     cancelEverything();
     refreshSnippets();
     refreshPrograms();
@@ -2113,6 +2149,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
     suggestions_->cancel();
+    cancelBrowserSearch();
     cancelEverything();
     previousQuery_ = previous;
     realtime_ = action.supportsRealtimeSearch;
@@ -2188,6 +2225,23 @@ void SuperSearchWindow::updateResults()
     if (wantsEverything && everythingInput_.isEmpty() && isVisible())
         startEverything(query.term,scopedEverything ? query.sources.value("everything").condition :
                                                      everything.condition,everything);
+    QStringList browserSources,allowedBookmarks;
+    if (isVisible() && !forced) {
+        for (const auto* key:{"browserTabs","browserHistory","bookmarks"}) {
+            const auto config=document_.panel.searchExtensions.value(key);
+            if (config.enabled && (query.sources.contains(key) ||
+                (scope==SearchScope::Global && config.global && !query.term.startsWith('>') &&
+                 !query.term.isEmpty() && query.term.size()>=config.minimum))) browserSources.append(key);
+        }
+        if (browserSources.contains("bookmarks")) {
+            for (const auto& line:document_.panel.searchExtensions.value("bookmarks").bookmarkBrowsers.split('\n')) {
+                const auto name=line.section(':',0,0).trimmed().toLower();
+                if (name=="chrome" || name=="msedge") allowedBookmarks.append(name);
+            }
+        }
+    }
+    browsers_.search(query.term,browserSources,allowedBookmarks);
+    engine_.setBrowserHits(browsers_.hits(),browsers_.liveBookmarks());
     currentResults_ = engine_.search(document_,input_->text(),SuperSearchEngine::DefaultLimit,everythingFiles_);
     if (isVisible()) updateSuggestions();
     const auto files=document_.panel.searchExtensions.value("files");
@@ -2205,7 +2259,7 @@ void SuperSearchWindow::updateResults()
     const bool reading=loadingBookmarks_ && !forced && (scopedBookmarks ||
         (scope==SearchScope::Global && bookmarks.global && !query.term.startsWith('>') &&
          !query.term.isEmpty() && query.term.size()>=bookmarks.minimum));
-    if (everythingRequest_) {
+    if (everythingRequest_ || browsers_.pending()) {
         currentResults_.removeIf([](const auto& row) {
             return row.kind==SearchResultKind::DefaultAction || row.kind==SearchResultKind::DefaultCommand ||
                    row.kind==SearchResultKind::DefaultOperation || (row.kind==SearchResultKind::WebSearch && !row.score);
@@ -2217,9 +2271,19 @@ void SuperSearchWindow::updateResults()
     if (waiting) setSearchStatus(QStringLiteral("正在索引文件，完成后自动刷新搜索结果"));
     else if (everythingRequest_) setSearchStatus(QStringLiteral("正在使用 Everything 搜索文件…"));
     else if (scopedEverything && currentResults_.isEmpty() && !everythingError_.isEmpty()) setSearchStatus(everythingError_);
+    else if (browsers_.pending()) setSearchStatus(QStringLiteral("正在搜索浏览器…"));
     else if (pending) setSearchStatus(QStringLiteral("正在加载文本片段…"));
     else if (reading) setSearchStatus(QStringLiteral("正在加载浏览器书签…"));
-    else if (scopedBookmarks && currentResults_.isEmpty() && !bookmarks.readBookmarkFiles)
+    else if (currentResults_.isEmpty() && query.sources.contains("browserHistory") &&
+             !browsers_.available("browserHistory") && !query.sources.contains("browserTabs"))
+        setSearchStatus(QStringLiteral("请连接 ActionPanel 浏览器扩展并开启历史记录权限"));
+    else if (currentResults_.isEmpty() && query.sources.contains("browserTabs") && !browsers_.available("browserTabs"))
+        setSearchStatus(QStringLiteral("请连接 ActionPanel 浏览器扩展以搜索标签页"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::BrowserTab)
+        setSearchStatus(QStringLiteral("Enter 切换到标签页  ·  Ctrl+C 复制网址  ·  → 更多操作"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::BrowserHistory)
+        setSearchStatus(QStringLiteral("Enter 打开历史网址  ·  Ctrl+C 复制网址  ·  → 更多操作"));
+    else if (scopedBookmarks && currentResults_.isEmpty() && !bookmarks.readBookmarkFiles && browsers_.liveBookmarks().isEmpty())
         setSearchStatus(QStringLiteral("本地书签读取已关闭，可在浏览器书签设置中开启"));
     else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::Bookmark)
         setSearchStatus(QStringLiteral("Enter 打开书签  ·  Ctrl+C 复制网址  ·  → 更多操作"));
@@ -2336,12 +2400,15 @@ void SuperSearchWindow::renderResults()
         } else if (item.kind==SearchResultKind::WebSearch) {
             lw->setIcon(searchSymbol(item.icon));
             SearchFileDelegate::populate(*lw,item,{},number);
-        } else if (item.kind==SearchResultKind::Bookmark) {
+        } else if (item.kind==SearchResultKind::Bookmark || item.kind==SearchResultKind::BrowserTab ||
+                   item.kind==SearchResultKind::BrowserHistory) {
             auto display=item;
             display.subtitle=item.badge;
             if (!item.bookmarkFolder.isEmpty()) display.subtitle+=QStringLiteral("  ·  ")+item.bookmarkFolder;
             display.subtitle+=QStringLiteral("  ·  ")+item.payload;
-            lw->setIcon(bookmarkIcon());
+            const bool tab=item.kind==SearchResultKind::BrowserTab;
+            lw->setIcon(item.kind==SearchResultKind::Bookmark ? bookmarkIcon() :
+                        searchSymbol(tab ? QStringLiteral("页") : QStringLiteral("史")));
             SearchFileDelegate::populate(*lw,display,term,number);
             lw->setToolTip(display.subtitle.toHtmlEscaped().prepend("<qt>").append("</qt>"));
             lw->setData(Qt::AccessibleDescriptionRole,display.subtitle);
@@ -2388,6 +2455,12 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         activateRealtime(item,keepOpen);
         return;
     }
+    if (item.kind==SearchResultKind::BrowserTab && !browsers_.activate(item.browserHit)) {
+        cancelBrowserSearch();
+        updateResults();
+        setSearchStatus(QStringLiteral("浏览器已断开，请重新连接扩展"));
+        return;
+    }
     if (item.kind==SearchResultKind::OpenWindow) {
         keepAfterMiddleClick_ = keepOpen;
         if (!activateSearchWindow(item)) {
@@ -2412,6 +2485,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     if (!pin_->isChecked() && !keepOpen) hide();
     switch (item.kind) {
     case SearchResultKind::OpenWindow:
+    case SearchResultKind::BrowserTab:
     case SearchResultKind::Realtime: break;
     case SearchResultKind::DefaultAction:
         emit actionParametersRequested(item.payload,item.subtitle);
@@ -2437,6 +2511,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         break;
     case SearchResultKind::WindowsSetting:
     case SearchResultKind::Bookmark:
+    case SearchResultKind::BrowserHistory:
     case SearchResultKind::LocalFile:
     case SearchResultKind::DefaultCommand:
     case SearchResultKind::DefaultOperation:
@@ -2558,7 +2633,8 @@ void SuperSearchWindow::updateGroupSummary()
     if (row<0 || row>=currentResults_.size() ||
         std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
             return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet ||
-                   item.kind==SearchResultKind::Bookmark ||
+                   item.kind==SearchResultKind::Bookmark || item.kind==SearchResultKind::BrowserTab ||
+                   item.kind==SearchResultKind::BrowserHistory ||
                    (item.kind==SearchResultKind::WebSearch && item.score>0) || item.isDefaultOperation();
         })) {
         groups_->hide();
@@ -2577,6 +2653,8 @@ void SuperSearchWindow::updateGroupSummary()
         if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
         if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
         if (item.kind==SearchResultKind::Bookmark) name=QStringLiteral("书签");
+        if (item.kind==SearchResultKind::BrowserTab) name=QStringLiteral("标签页");
+        if (item.kind==SearchResultKind::BrowserHistory) name=QStringLiteral("历史");
         const auto label=name.toHtmlEscaped()+QStringLiteral(" <span style='color:#1676cc'>%1</span>").arg(count);
         labels.append(group==current ? "<b>"+label+"</b>" : label);
     }
@@ -2624,6 +2702,8 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
                          item.kind == SearchResultKind::OpenWindow ? QStringLiteral("切换到窗口") :
+                         item.kind == SearchResultKind::BrowserTab ? QStringLiteral("切换到标签页") :
+                         item.kind == SearchResultKind::BrowserHistory ? QStringLiteral("打开历史网址") :
                          item.kind == SearchResultKind::Bookmark ? QStringLiteral("打开书签") :
                          QStringLiteral("打开");
     auto* primary = resultMenu_->addAction(execute,this,[this,row] {
@@ -2686,6 +2766,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     if (item.kind==SearchResultKind::Bookmark) {
         resultMenu_->addSeparator();
         resultMenu_->addAction(QStringLiteral("刷新书签"),this,[this] {
+            cancelBrowserSearch();
             refreshBookmarks();
             updateResults();
         })->setObjectName("searchMenuRefreshBookmarks");
@@ -2792,6 +2873,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     showHints(false);
     if (realtime_) leaveParameters();
     suggestions_->cancel();
+    cancelBrowserSearch();
     cancelEverything();
     QDialog::hideEvent(event);
 }
