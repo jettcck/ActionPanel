@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.30.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.31.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.31.0 WebSocket 接收文件
+
+1. 在“手机APP/WebSocket”中打开服务和“允许已验证的客户端发送文件”，选择接收目录并应用。默认关闭文件接收。留空会使用“文档”下的 `ActionPanel/_recv`。切换接收目录或开关会断开已有连接。
+2. 客户端完成验证后先发送 `{"messageType":2,"operation":"sendfile","serial":41,"data":"图片.png"}`，紧接着在同一连接发送一条二进制消息。文件名只填名称，单个文件最大 200,000,000 字节，允许空文件。最多同时接收两份文件，等待内容超过 60 秒后断开该连接。
+3. 服务端在保存完成后返回 `MessageType=4`、`ReplyTo=41`、`IsSuccess`、`Data` 和 `Message`。成功时 `Data` 是本机完整路径。文件名带时间戳，重名时保留两份。文件不会自动打开。失败时查看 `Message`。超过协议大小限制的连接会关闭。
 
 ### v1.30.0 WebSocket 安全连接
 

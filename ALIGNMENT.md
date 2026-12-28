@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.31.0 对照 [WebSocket 服务手册](https://getquicker.net/KC/Manual/Doc/websocketservice) 中的 sendfile 两条消息和响应样例，支持按连接接收二进制文件、保存到带时间戳的路径并返回实际结果。独立接收开关、可选目录、两路并发与 60 秒超时为本项目选择。尚未对齐客户端发起的其他操作和原版实机界面。
+
 v1.30.0 对照 [WebSocket 服务手册](https://getquicker.net/KC/Manual/Doc/websocketservice) 增加“启用安全连接 (wss)”、按网卡列出连接地址、服务端 TLS 1.2 及以上、证书导出与指纹显示。ActionPanel 使用本机生成的自签名证书，客户端需单独信任。Quicker 的 lan.quicker.cc 域名及公共信任链未复现。独立手机 APP、上行操作和真实跨设备验证待补。
 
 v1.29.0 对照 [WebSocket 服务手册](https://getquicker.net/KC/Manual/Doc/websocketservice) 中的设置页、认证响应和下行报文，补充独立设置页、验证码、消息与两种文件广播。服务默认关闭，默认仅本机，局域网和网页连接必须提供验证码。10 秒认证期限、连接和队列上限为本项目选择。原版截图中的 WSS、单独的手机 APP 开关、等待服务器响应和上行操作仍待对齐。

@@ -1489,3 +1489,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.30.0-remote-verification.json。
 - ActionPanel-1.30.0-win-x64.zip 共 15,074,669 字节，SHA-256 为 e0ba72f3c28ba3bb0050a9fbbbbf52faf853b3acc73f8afafaed471d402baaa6。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 bf731c2bca1bc0b61858b7a3b1ef3a3d3024c297e5b74d58e2a42c9b95f5b283。
+
+## v1.31.0 WebSocket 接收文件
+
+- 对照 https://getquicker.net/KC/Manual/Doc/websocketservice 的 sendfile 消息、响应字段和示例文件名，使用文本文件名加二进制消息。默认关闭接收、目录选择、两路并发和 60 秒超时为本项目选择。
+- Release 完整 CTest 7/7 通过，用时 107.21 秒。Windows 与离屏分别通过网络 15 项和界面 11 项，计数含初始化与清理。日志见 artifacts/v1.31.0-package.log、artifacts/v1.31.0-{data,ui}-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2718 以两个客户端交错上传同名中文文件，验证编号、内容、空文件和成功响应。tests/datamodule_tests.cpp:2776 验证非法文件名、连续文本、断线、关闭接收、目标为文件时保存失败。tests/datamodule_tests.cpp:2850 验证认证前拒收和目录切换断开。tests/ui_tests.cpp:4865 验证接收选项、路径校验、保存往返和旧配置默认值。
+- Windows 与离屏分别在 1、1.25、1.5、2 四档模拟缩放下通过设置和广播编辑器测试。Windows 画面见 artifacts/v1.31.0-ws-settings-windows-*.png。未手工操作系统目录选择窗口。
+- 独立 ZIP 解压、清环境启动、版本、配置、文档、CRC、运行库和校验清单通过。以 OpenSSL 3.0.15 3 Sep 2024 在本机使用 TLSv1.3 校验证书、IP、重启指纹和验证码，两次各上传 150,000 字节同名文件，逐字节核对保存内容并确认两份文件均保留。非法目录名被拒绝。见 artifacts/v1.31.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,082,604 字节，SHA-256 为 de8ebae8f3fc291fb7b04d6a9ddb5b0dc763303c3e644ee48d0d5a354b586131。EXE SHA-256 为 5ef33e94180c739284bb9253ffd6a874861044de65a84fbbc56a9558758fb439。跨设备、原版实机多 DPI 与其他上行操作尚待核对。

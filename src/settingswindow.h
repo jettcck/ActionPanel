@@ -150,7 +150,8 @@ private:
     QSpinBox *remoteDashboardPort_;
     QCheckBox *webSocketEnabled_, *webSocketLan_, *webSocketSecure_;
     QSpinBox* webSocketPort_;
-    QLineEdit* webSocketCode_;
+    QLineEdit *webSocketCode_, *webSocketReceiveFolder_;
+    QCheckBox* webSocketReceiveFiles_;
     QLabel *webSocketStatus_, *webSocketFingerprint_;
     QByteArray webSocketCertificate_;
 };

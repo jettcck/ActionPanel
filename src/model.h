@@ -266,6 +266,8 @@ struct PanelSettings {
     bool webSocketEnabled = false;
     bool webSocketLan = false;
     bool webSocketSecure = false;
+    bool webSocketReceiveFiles = false;
+    QString webSocketReceiveFolder;
     int webSocketPort = 668;
     QString webSocketCode;
     QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");

@@ -1,5 +1,7 @@
 #include "settingswindow.h"
 #include "websocketidentity.h"
+#include "websocketservice.h"
+#include <QDir>
 #include <QCryptographicHash>
 #include <QSaveFile>
 #include <QSslCertificate>
@@ -766,6 +768,34 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     webSocketLan_ = new ServiceSwitch(QStringLiteral("允许局域网连接（监听所有 IPv4 网卡）"));
     webSocketLan_->setObjectName("settingsWebSocketLan");
     wsPage->addRow(webSocketLan_);
+    webSocketReceiveFiles_ = new ServiceSwitch(QStringLiteral("允许已验证的客户端发送文件"));
+    webSocketReceiveFiles_->setObjectName("settingsWebSocketReceiveFiles");
+    wsPage->addRow(webSocketReceiveFiles_);
+    auto* receiveOptions = new QWidget;
+    auto* receiveBox = new QVBoxLayout(receiveOptions);
+    receiveBox->setContentsMargins(0,0,0,0);
+    auto* receiveLine = new QHBoxLayout;
+    receiveLine->addWidget(new QLabel(QStringLiteral("接收目录")));
+    webSocketReceiveFolder_ = new QLineEdit;
+    webSocketReceiveFolder_->setObjectName("settingsWebSocketReceiveFolder");
+    webSocketReceiveFolder_->setPlaceholderText(QDir::toNativeSeparators(WebSocketService::defaultReceiveFolder()));
+    receiveLine->addWidget(webSocketReceiveFolder_,1);
+    auto* browse = new QPushButton(QStringLiteral("浏览…"));
+    browse->setObjectName("settingsWebSocketBrowse");
+    receiveLine->addWidget(browse);
+    receiveBox->addLayout(receiveLine);
+    auto* receiveHint = new QLabel(QStringLiteral("留空使用文档下的 ActionPanel/_recv。单个文件最多 200 MB，保存时自动添加时间戳。"));
+    receiveHint->setWordWrap(true);
+    receiveBox->addWidget(receiveHint);
+    wsPage->addRow(receiveOptions);
+    receiveOptions->hide();
+    connect(webSocketReceiveFiles_,&QCheckBox::toggled,receiveOptions,&QWidget::setVisible);
+    connect(browse,&QPushButton::clicked,this,[this] {
+        const auto folder = QFileDialog::getExistingDirectory(this,QStringLiteral("选择文件接收目录"),
+            webSocketReceiveFolder_->text().isEmpty() ? WebSocketService::defaultReceiveFolder()
+                                                    : webSocketReceiveFolder_->text());
+        if (!folder.isEmpty()) webSocketReceiveFolder_->setText(QDir::toNativeSeparators(folder));
+    });
     auto* hint = new QLabel;
     hint->setWordWrap(true);
     wsPage->addRow(hint);
@@ -867,6 +897,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketCode_->setText(displayPanel.webSocketCode);
     webSocketLan_->setChecked(displayPanel.webSocketLan);
     webSocketSecure_->setChecked(displayPanel.webSocketSecure);
+    webSocketReceiveFiles_->setChecked(displayPanel.webSocketReceiveFiles);
+    webSocketReceiveFolder_->setText(QDir::toNativeSeparators(displayPanel.webSocketReceiveFolder));
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     autoCheckUpdates_->setChecked(displayPanel.autoCheckUpdates);
@@ -1045,6 +1077,8 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketCode = webSocketCode_->text();
     panel.webSocketLan = webSocketLan_->isChecked();
     panel.webSocketSecure = webSocketSecure_->isChecked();
+    panel.webSocketReceiveFiles = webSocketReceiveFiles_->isChecked();
+    panel.webSocketReceiveFolder = QDir::fromNativeSeparators(webSocketReceiveFolder_->text().trimmed());
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.autoCheckUpdates=autoCheckUpdates_->isChecked();
@@ -1177,6 +1211,19 @@ bool SettingsWindow::apply()
     if(circle.backgroundImage!=savedCircle_.backgroundImage&&!circle.backgroundImage.isEmpty()){
         if(loadPanelBackground(circle.backgroundImage,&error).isNull()){status_->setText(error);return false;}
         circle.backgroundImage=QFileInfo(circle.backgroundImage).absoluteFilePath();
+    }
+    if (!next.webSocketReceiveFolder.isEmpty() &&
+        (!QDir::isAbsolutePath(next.webSocketReceiveFolder) || next.webSocketReceiveFolder.startsWith(':') ||
+         (next.webSocketReceiveFiles && QFileInfo::exists(next.webSocketReceiveFolder) &&
+          !QFileInfo(next.webSocketReceiveFolder).isDir()))) {
+        if (!next.webSocketReceiveFiles) {
+            next.webSocketReceiveFolder.clear();
+            webSocketReceiveFolder_->clear();
+        } else {
+            status_->setText(QStringLiteral("请选择文件接收目录或填写完整目录路径。"));
+            webSocketReceiveFolder_->setFocus();
+            return false;
+        }
     }
     if (next.webSocketEnabled && next.webSocketLan && next.webSocketCode.trimmed().isEmpty()) {
         status_->setText(QStringLiteral("局域网连接需要设置验证码。"));

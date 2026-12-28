@@ -445,6 +445,9 @@ Controller::Controller(QString configPath, QObject* parent)
     const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
     runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
     runner_.setWebSocketService(&webSocketService_);
+    connect(&webSocketService_, &WebSocketService::fileReceived, this, [this](const QString& path) {
+        status(QStringLiteral("已接收文件 %1").arg(path));
+    });
     connect(&webSocketService_, &WebSocketService::clientsChanged, &settings_, [this] {
         settings_.setWebSocketStatus(webSocketService_.port()
             ? QStringLiteral("%1 正在监听 %2  ·  已验证客户端 %3")
@@ -1944,8 +1947,11 @@ void Controller::applyEnhancedSettings()
         QString error;
         const auto identity = panel.webSocketSecure
             ? store_.filePath() + QStringLiteral(".wss.dpapi") : QString();
+        const auto folder = panel.webSocketReceiveFiles
+            ? (panel.webSocketReceiveFolder.isEmpty() ? WebSocketService::defaultReceiveFolder()
+                                                     : panel.webSocketReceiveFolder) : QString();
         if (!webSocketService_.start(static_cast<quint16>(panel.webSocketPort),
-                                     panel.webSocketLan, panel.webSocketCode, error, identity)) {
+                                     panel.webSocketLan, panel.webSocketCode, error, identity, folder)) {
             settings_.setWebSocketStatus(error);
             log("WEBSOCKET_SERVICE_ERROR " + error);
         }

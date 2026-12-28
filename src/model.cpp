@@ -724,6 +724,8 @@ QJsonObject serialize(const Document& document)
             {"webSocketEnabled",document.panel.webSocketEnabled},
             {"webSocketLan",document.panel.webSocketLan},
             {"webSocketSecure",document.panel.webSocketSecure},
+            {"webSocketReceiveFiles",document.panel.webSocketReceiveFiles},
+            {"webSocketReceiveFolder",document.panel.webSocketReceiveFolder},
             {"webSocketPort",document.panel.webSocketPort},
             {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
@@ -963,6 +965,17 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         if (panel.contains("webSocketSecure") && !panel.value("webSocketSecure").isBool())
             return fail(QStringLiteral("WSS 安全连接开关必须为布尔值。"));
         next.panel.webSocketSecure = panel.value("webSocketSecure").toBool();
+        if (panel.contains("webSocketReceiveFiles") && !panel.value("webSocketReceiveFiles").isBool())
+            return fail(QStringLiteral("WebSocket 文件接收开关必须为布尔值。"));
+        if (panel.contains("webSocketReceiveFolder") && !panel.value("webSocketReceiveFolder").isString())
+            return fail(QStringLiteral("WebSocket 接收目录必须为文本。"));
+        next.panel.webSocketReceiveFiles = panel.value("webSocketReceiveFiles").toBool();
+        next.panel.webSocketReceiveFolder = panel.value("webSocketReceiveFolder").toString().trimmed();
+        if (!next.panel.webSocketReceiveFolder.isEmpty() &&
+            (!QDir::isAbsolutePath(next.panel.webSocketReceiveFolder) ||
+             next.panel.webSocketReceiveFolder.startsWith(':') ||
+             next.panel.webSocketReceiveFolder.contains(QChar::Null)))
+            return fail(QStringLiteral("WebSocket 接收目录必须为绝对路径。"));
         next.panel.webSocketCode = panel.value("webSocketCode").toString();
         if (panel.contains("webSocketPort")) {
             const int port = panel.value("webSocketPort").toInt();

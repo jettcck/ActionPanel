@@ -1,7 +1,12 @@
 #include "websocketservice.h"
 #include "websocketidentity.h"
 
+#include <QDateTime>
+#include <QDir>
 #include <QFile>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,6 +24,117 @@ QString jsonText(const QJsonObject& object)
 {
     return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
+
+constexpr quint64 controlLimit = 8192;
+constexpr quint64 uploadLimit = 200000000;
+constexpr int maxUploads = 2;
+
+bool validUploadName(const QString& name)
+{
+    // Only a single Windows file name is accepted, including when a client uses Unix separators.
+    static const QRegularExpression invalid(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f\x7f\x{202a}-\x{202e}\x{2066}-\x{2069}])"));
+    static const QRegularExpression device(QStringLiteral(R"(^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$)"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    return !name.isEmpty() && name.size() <= 220 && name == name.trimmed() && !name.endsWith('.') &&
+           !invalid.match(name).hasMatch() && !device.match(name.section('.',0,0).trimmed()).hasMatch();
+}
+
+QString saveUpload(const QString& folder, const QString& name, const QByteArray& data)
+{
+    QDir directory(folder);
+    if (!directory.mkpath(".")) return {};
+    QTemporaryFile temp(directory.filePath(".actionpanel-XXXXXX.part"));
+    if (!temp.open() || temp.write(data) != data.size() || !temp.flush()) return {};
+    temp.close();
+    const auto stamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmsszzz_");
+    for (int n = 0; n < 100; ++n) {
+        const auto suffix = n ? QString::number(n) + "_" : QString();
+        const auto path = directory.absoluteFilePath(stamp + suffix + name);
+        // QTemporaryFile::rename never replaces an existing destination.
+        if (temp.rename(path)) {
+            temp.setAutoRemove(false);
+            return QDir::toNativeSeparators(path);
+        }
+        if (!QFileInfo::exists(path)) break;
+    }
+    return {};
+}
+
+// The text envelope and the next binary message belong to exactly one authenticated peer.
+class UploadReceiver final : public QObject {
+public:
+    UploadReceiver(QWebSocket* peer, WebSocketService* service, QSet<QWebSocket*>& uploads,
+                   const QString& folder)
+        : QObject(peer), peer_(peer), service_(service), uploads_(uploads), folder_(folder)
+    {
+        timer_.setSingleShot(true);
+        connect(&timer_,&QTimer::timeout,this,[this] {
+            cancel(QStringLiteral("等待文件内容超时。"));
+        });
+        connect(peer,&QWebSocket::textMessageReceived,this,&UploadReceiver::request);
+        connect(peer,&QWebSocket::binaryMessageReceived,this,&UploadReceiver::receive);
+        connect(peer,&QWebSocket::disconnected,this,[this] { timer_.stop(); uploads_.remove(peer_); });
+    }
+private:
+    void reply(qint64 serial, const QString& message, const QString& path = {})
+    {
+        const auto text = jsonText({{"MessageType",4},{"ReplyTo",serial},{"IsSuccess",!path.isEmpty()},
+                                    {"Data",path},{"Message",message}});
+        if (peer_->bytesToWrite() > queueLimit || peer_->sendTextMessage(text) <= 0) peer_->abort();
+    }
+    void cancel(const QString& message)
+    {
+        timer_.stop();
+        uploads_.remove(peer_);
+        reply(serial_,message);
+        peer_->close(QWebSocketProtocol::CloseCodePolicyViolated);
+    }
+    void request(const QString& text)
+    {
+        if (peer_->state() != QAbstractSocket::ConnectedState) return;
+        if (timer_.isActive()) {
+            cancel(QStringLiteral("文件名之后应紧接二进制内容。"));
+            return;
+        }
+        const auto object = QJsonDocument::fromJson(text.toUtf8()).object();
+        const auto get = [&](const QString& key, const QString& alternate) {
+            return object.contains(key) ? object.value(key) : object.value(alternate);
+        };
+        if (get("messageType","MessageType").toInt() != 2 ||
+            get("operation","Operation").toString() != "sendfile") return;
+        const auto serial = get("serial","Serial").toInteger();
+        const auto name = get("data","Data").toString();
+        if (folder_.isEmpty()) return reply(serial,QStringLiteral("未启用文件接收。"));
+        if (!validUploadName(name)) return reply(serial,QStringLiteral("文件名无效。"));
+        if (uploads_.size() >= maxUploads) return reply(serial,QStringLiteral("正在接收其他文件，请稍后重试。"));
+        if (object.contains("extData") || object.contains("ExtData"))
+            return reply(serial,QStringLiteral("请使用二进制消息上传文件。"));
+        serial_ = serial;
+        name_ = name;
+        uploads_.insert(peer_);
+        peer_->setMaxAllowedIncomingFrameSize(uploadLimit);
+        peer_->setMaxAllowedIncomingMessageSize(uploadLimit);
+        timer_.start(60000);
+    }
+    void receive(const QByteArray& data)
+    {
+        if (peer_->state() != QAbstractSocket::ConnectedState || !timer_.isActive()) return;
+        timer_.stop();
+        uploads_.remove(peer_);
+        peer_->setMaxAllowedIncomingFrameSize(controlLimit);
+        peer_->setMaxAllowedIncomingMessageSize(controlLimit);
+        const auto path = saveUpload(folder_,name_,data);
+        if (path.isEmpty()) return reply(serial_,QStringLiteral("保存失败，请检查接收目录和可用空间。"));
+        reply(serial_,QStringLiteral("ok"),path);
+        emit service_->fileReceived(path);
+    }
+    QWebSocket* peer_;
+    WebSocketService* service_;
+    QSet<QWebSocket*>& uploads_;
+    QString folder_, name_;
+    qint64 serial_ = 0;
+    QTimer timer_;
+};
 }
 
 WebSocketService::WebSocketService() = default;
@@ -34,10 +150,17 @@ QByteArray WebSocketService::publicCertificate() const
     return secure() ? server_->sslConfiguration().localCertificate().toPem() : QByteArray();
 }
 
-bool WebSocketService::start(quint16 requested, bool lan, const QString& code, QString& error,
-                             const QString& identityPath)
+QString WebSocketService::defaultReceiveFolder()
 {
-    if (server_ && requested == port() && lan == lan_ && code == code_ && identityPath == identityPath_)
+    const auto docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return docs.isEmpty() ? QString() : QDir(docs).filePath("ActionPanel/_recv");
+}
+
+bool WebSocketService::start(quint16 requested, bool lan, const QString& code, QString& error,
+                             const QString& identityPath, const QString& receiveFolder)
+{
+    if (server_ && requested == port() && lan == lan_ && code == code_ &&
+        identityPath == identityPath_ && receiveFolder == receiveFolder_)
         return true;
     stop();
     if (lan && code.trimmed().isEmpty()) {
@@ -58,6 +181,7 @@ bool WebSocketService::start(quint16 requested, bool lan, const QString& code, Q
         return false;
     }
     identityPath_ = identityPath;
+    receiveFolder_ = receiveFolder;
     code_ = code;
     lan_ = lan;
     server_ = std::move(server);
@@ -83,6 +207,8 @@ void WebSocketService::stop()
     server_.reset();
     code_.clear();
     identityPath_.clear();
+    uploads_.clear();
+    receiveFolder_.clear();
     emit clientsChanged();
 }
 
@@ -96,8 +222,8 @@ void WebSocketService::acceptClient(QWebSocket* peer)
         return;
     }
     peers_.insert(peer);
-    peer->setMaxAllowedIncomingFrameSize(8192);
-    peer->setMaxAllowedIncomingMessageSize(8192);
+    peer->setMaxAllowedIncomingFrameSize(controlLimit);
+    peer->setMaxAllowedIncomingMessageSize(controlLimit);
     connect(peer, &QWebSocket::disconnected, this, [this, peer] {
         peers_.remove(peer);
         if (ready_.remove(peer)) emit clientsChanged();
@@ -126,6 +252,7 @@ void WebSocketService::authenticate(QWebSocket* peer, const QString& message)
         peer->close(QWebSocketProtocol::CloseCodePolicyViolated);
         return;
     }
+    new UploadReceiver(peer,this,uploads_,receiveFolder_);
     ready_.insert(peer);
     emit clientsChanged();
 }

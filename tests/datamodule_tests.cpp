@@ -2715,6 +2715,174 @@ private slots:
         QCOMPARE(read(dest),QByteArray("preserve"));
         QVERIFY(!QFileInfo::exists(part));
     }
+    void webSocketUploadSeparatesPeersAndKeepsBothFiles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::WebSocketService service;
+        QString error;
+        const auto folder=dir.filePath("接收 文件");
+        QVERIFY2(service.start(0,false,"demo",error,{},folder),qPrintable(error));
+        const QUrl url(QString("ws://127.0.0.1:%1/ws").arg(service.port()));
+        QWebSocket a,b;
+        QSignalSpy first(&a,&QWebSocket::textMessageReceived);
+        QSignalSpy second(&b,&QWebSocket::textMessageReceived);
+        QSignalSpy saved(&service,&ap::WebSocketService::fileReceived);
+        a.open(url);
+        b.open(url);
+        QTRY_VERIFY(a.isValid() && b.isValid());
+        const auto auth=QStringLiteral(R"({"messageType":5,"serial":1,"data":"demo"})");
+        a.sendTextMessage(auth);
+        b.sendTextMessage(auth);
+        QTRY_COMPARE(first.size(),1);
+        QTRY_COMPARE(second.size(),1);
+        a.sendTextMessage(QStringLiteral(R"({"messageType":2,"operation":"sendfile","serial":41,"data":"文件 A.bin"})"));
+        b.sendTextMessage(QStringLiteral(R"({"MessageType":2,"Operation":"sendfile","Serial":42,"Data":"文件 A.bin"})"));
+        const QByteArray data(150000,'x');
+        b.sendBinaryMessage(QByteArray::fromHex("00ff0092"));
+        a.sendBinaryMessage(data);
+        QTRY_COMPARE(saved.size(),2);
+        QTRY_COMPARE(first.size(),2);
+        QTRY_COMPARE(second.size(),2);
+        const auto readReply=[](const QSignalSpy& messages) {
+            return QJsonDocument::fromJson(messages.last()[0].toByteArray()).object();
+        };
+        const auto left=readReply(first),right=readReply(second);
+        QCOMPARE(left["MessageType"].toInt(),4);
+        QCOMPARE(left["ReplyTo"].toInt(),41);
+        QCOMPARE(right["ReplyTo"].toInt(),42);
+        QVERIFY(left["IsSuccess"].toBool() && right["IsSuccess"].toBool());
+        QCOMPARE(left["Message"].toString(),QString("ok"));
+        QFile one(left["Data"].toString()),two(right["Data"].toString());
+        QVERIFY(one.fileName()!=two.fileName());
+        QCOMPARE(QFileInfo(one).absolutePath(),folder);
+        QCOMPARE(QFileInfo(two).absolutePath(),folder);
+        QVERIFY(one.fileName().endsWith(QStringLiteral("_文件 A.bin")));
+        QVERIFY(one.open(QIODevice::ReadOnly) && two.open(QIODevice::ReadOnly));
+        QCOMPARE(one.readAll(),data);
+        QCOMPARE(two.readAll(),QByteArray::fromHex("00ff0092"));
+        a.sendTextMessage(R"({"messageType":2,"operation":"sendfile","data":"empty.txt"})");
+        a.sendBinaryMessage({});
+        QTRY_COMPARE(first.size(),3);
+        const auto blank=readReply(first);
+        QCOMPARE(blank["ReplyTo"].toInt(-1),0);
+        QVERIFY(blank["IsSuccess"].toBool());
+        const QFileInfo empty(blank["Data"].toString());
+        QVERIFY(empty.exists() && empty.size()==0);
+        QCOMPARE(QDir(folder).entryList(QDir::Files|QDir::Hidden).size(),3);
+        QCOMPARE(saved.size(),3);
+    }
+
+    void webSocketUploadRejectsInvalidNamesAndIncompleteTransfers()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::WebSocketService service;
+        QString error;
+        const auto folder=dir.filePath("receive");
+        QVERIFY(service.start(0,false,{},error,{},folder));
+        const auto port=service.port();
+        const QUrl url(QString("ws://127.0.0.1:%1/ws").arg(port));
+        QWebSocket client;
+        QSignalSpy messages(&client,&QWebSocket::textMessageReceived);
+        QSignalSpy saved(&service,&ap::WebSocketService::fileReceived);
+        client.open(url);
+        QTRY_COMPARE(messages.size(),1);
+        int serial=0;
+        const auto header=[&](const QString& name) {
+            const QJsonObject request{{"messageType",2},{"operation","sendfile"},{"serial",++serial},{"data",name}};
+            client.sendTextMessage(QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+        };
+        const auto last=[&] { return QJsonDocument::fromJson(messages.last()[0].toByteArray()).object(); };
+        for (const auto& name:QStringList{"","..","../escape","C:\\bad","a/b","a:b","NUL.txt","A.","a?","COM1","LPT2.txt",QString(221,'x')}) {
+            messages.clear();
+            header(name);
+            client.sendBinaryMessage("no");
+            QTRY_COMPARE(messages.size(),1);
+            QCOMPARE(last()["ReplyTo"].toInt(),serial);
+            QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+            QVERIFY(!last()["Message"].toString().isEmpty());
+        }
+        QVERIFY(!QFileInfo::exists(folder));
+        messages.clear();
+        header("unfinished.bin");
+        header("unexpected.bin");
+        QTRY_COMPARE(messages.size(),1);
+        QCOMPARE(last()["ReplyTo"].toInt(),serial-1);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(!QFileInfo::exists(folder));
+        messages.clear();
+        client.open(url);
+        QTRY_COMPARE(messages.size(),1);
+        header("lost.txt");
+        client.close();
+        QTRY_COMPARE(service.clientCount(),0);
+        QVERIFY(!QFileInfo::exists(folder));
+        QVERIFY(service.start(port,false,{},error));
+        messages.clear();
+        client.open(url);
+        QTRY_COMPARE(messages.size(),1);
+        header("disabled.txt");
+        client.sendBinaryMessage("disabled");
+        QTRY_COMPARE(messages.size(),2);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QVERIFY(!QFileInfo::exists(folder));
+        client.close();
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QFile occupied(folder);
+        QVERIFY(occupied.open(QIODevice::WriteOnly));
+        occupied.write("preserved");
+        occupied.close();
+        QVERIFY(service.start(port,false,{},error,{},folder));
+        messages.clear();
+        client.open(url);
+        QTRY_COMPARE(messages.size(),1);
+        header("test");
+        client.sendBinaryMessage("no");
+        QTRY_COMPARE(messages.size(),2);
+        QCOMPARE(last()["IsSuccess"],QJsonValue(false));
+        QVERIFY(occupied.open(QIODevice::ReadOnly));
+        QCOMPARE(occupied.readAll(),QByteArray("preserved"));
+        QCOMPARE(saved.size(),0);
+    }
+
+    void webSocketUploadRequiresAuthenticationAndResetsOnReconfigure()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::WebSocketService service;
+        QString error;
+        const auto folder=dir.filePath("inbox");
+        QVERIFY(service.start(0,false,"demo",error,{},folder));
+        const auto port=service.port();
+        const QUrl url(QString("ws://127.0.0.1:%1/ws").arg(port));
+        const QString upload=R"({"messageType":2,"operation":"sendfile","serial":7,"data":"a.txt"})";
+        QWebSocket client;
+        QSignalSpy messages(&client,&QWebSocket::textMessageReceived);
+        client.open(url);
+        QTRY_VERIFY(client.isValid());
+        client.sendTextMessage(upload);
+        client.sendBinaryMessage("denied");
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QCOMPARE(service.clientCount(),0);
+        QVERIFY(!QFileInfo::exists(folder));
+        messages.clear();
+        client.open(url);
+        QTRY_VERIFY(client.isValid());
+        client.sendTextMessage(R"({"messageType":5,"data":"demo"})");
+        QTRY_COMPARE(messages.size(),1);
+        client.sendTextMessage(upload);
+        QSignalSpy pong(&client,&QWebSocket::pong);
+        client.ping("sync");
+        QTRY_COMPARE(pong.size(),1);
+        QVERIFY(service.start(port,false,"demo",error,{},dir.filePath("new")));
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QCOMPARE(service.clientCount(),0);
+        QVERIFY(!QFileInfo::exists(folder));
+        QVERIFY(!QFileInfo::exists(dir.filePath("new")));
+    }
+
     void webSocketSecureServiceVerifiesCertificateAndBroadcasts()
     {
         QTemporaryDir dir;

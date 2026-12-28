@@ -16,7 +16,9 @@ public:
     ~WebSocketService() override;
 
     // Port zero selects an ephemeral port for local tests.
-    bool start(quint16 port, bool lan, const QString& code, QString& error, const QString& identityPath = {});
+    bool start(quint16 port, bool lan, const QString& code, QString& error,
+               const QString& identityPath = {}, const QString& receiveFolder = {});
+    static QString defaultReceiveFolder();
     QByteArray publicCertificate() const;
     bool secure() const { return !identityPath_.isEmpty(); }
     void stop();
@@ -28,6 +30,7 @@ public:
 
 signals:
     void clientsChanged();
+    void fileReceived(const QString& path);
 
 private:
     void acceptClient(QWebSocket* peer);
@@ -36,6 +39,8 @@ private:
     QSet<QWebSocket*> peers_, ready_;
     QString code_;
     QString identityPath_;
+    QString receiveFolder_;
+    QSet<QWebSocket*> uploads_;
     bool lan_ = false;
     qint64 serial_ = 0;
 };
