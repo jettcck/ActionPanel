@@ -82,6 +82,9 @@ const QVector<SearchSource>& searchSources()
         {"textCommands",QStringLiteral("文本指令"),QStringLiteral("搜索本地的缩写、说明和分组"),
             {true,false,100,1,{},{{"`"},{QStringLiteral("·")}}}},
         {"snippets",QStringLiteral("文本片段"),QStringLiteral("在指定的文本文件中搜索常用片段"),{true,true}},
+        {"everything",QStringLiteral("文件(Everything)"),QStringLiteral("通过本机 Everything 搜索文件和文件夹"),
+            {true,false,100,2,{},{{"f "},{"fd ","folder:"},{"fi ","file:"},{"fw ","ext:docx;doc;"},
+                                {"fx ","ext:xlsx;xls;xlsm;csv;"},{"fpdf ","ext:pdf"},{"fc ","_current_"}}}},
         {"files",QStringLiteral("文件（指定位置和文件类型）"),QStringLiteral("按名称、路径、拼音或扩展名筛选"),
             {true,true,100,1,{},{{"f "},{"fd ","folder"},{"fi ","file"},{"fw ","ext:doc;docx;docm;dotx"},
                                 {"fx ","ext:xls;xlsx;xlsm;xlsb;csv"},{"fpdf ","ext:pdf"},
@@ -338,7 +341,15 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
             seenPaths.insert(canonical);
         }
     }
+    if (key=="everything" && (settings.everythingExclusions.size()>8192 ||
+        settings.everythingExclusions.count('\n')>=128 ||
+        settings.everythingExclusions.contains(QRegularExpression(QStringLiteral("[\"\\x00-\\x09\\x0b-\\x1f]"))))) {
+        error=QStringLiteral("排除路径最多 128 行、8192 个字符，不能含双引号或控制字符。");
+        return false;
+    }
     const auto validCondition=[&](const QString& condition) {
+        if (key=="everything") return condition.size()<=4096 &&
+            !condition.contains(QRegularExpression(QStringLiteral("[\\x00-\\x1f]")));
         if (key=="snippets") {
             static const QRegularExpression syntax(QStringLiteral(R"(^[^:*?"<>|/\\\x00-\x1f]{0,255}:[01]\z)"));
             return condition.isEmpty() || syntax.match(condition).hasMatch();
@@ -407,6 +418,10 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             record.insert("readBookmarkFiles",it->readBookmarkFiles);
             record.insert("bookmarkBrowsers",it->bookmarkBrowsers);
         }
+        if (it.key()=="everything") {
+            record.insert("everythingExclusions",it->everythingExclusions);
+            record.insert("everythingNewest",it->everythingNewest);
+        }
         if (it.key()=="web") {
             QJsonArray engines;
             for (const auto& e:it->engines) {
@@ -454,6 +469,12 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             !obj["condition"].isString() || !obj["triggers"].isArray() || obj["triggers"].toArray().size()>32)
             return invalid();
         auto& s=next[it.key()];
+        if (it.key()=="everything") {
+            if ((obj.contains("everythingExclusions") && !obj["everythingExclusions"].isString()) ||
+                (obj.contains("everythingNewest") && !obj["everythingNewest"].isBool())) return invalid();
+            s.everythingExclusions=obj["everythingExclusions"].toString(s.everythingExclusions);
+            s.everythingNewest=obj["everythingNewest"].toBool();
+        }
         if (it.key()=="bookmarks") {
             if ((obj.contains("readBookmarkFiles") && !obj["readBookmarkFiles"].isBool()) ||
                 (obj.contains("bookmarkBrowsers") && !obj["bookmarkBrowsers"].isString())) return invalid();

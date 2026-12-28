@@ -2336,6 +2336,7 @@ void Controller::showSearchWithPreset(const QString& preset)
         if (searchTarget_) GetWindowThreadProcessId(reinterpret_cast<HWND>(searchTarget_),&process);
         searchProcessId_=process;
         superSearch_.engine().setTextCommandSource(&automation_,searchTarget_ ? platform::processName(searchTarget_) : QString());
+        superSearch_.setExplorerTarget(searchTarget_);
         superSearch_.setFileDialogTarget(platform::captureFileDialog(searchTarget_));
         superSearch_.setSnippetTargetAvailable(searchFocus_ && searchProcessId_ &&
                                                 platform::windowSurface(searchTarget_).isEmpty());

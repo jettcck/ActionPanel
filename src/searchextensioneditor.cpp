@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QGridLayout>
 #include <QSignalBlocker>
@@ -70,7 +71,7 @@ protected:
     }
 };
 
-class BookmarkGlobalGroup final : public QGroupBox {
+class ExtensionGlobalGroup final : public QGroupBox {
 public:
     using QGroupBox::QGroupBox;
 protected:
@@ -340,9 +341,11 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool web=source.key=="web";
     const bool bookmarks=source.key=="bookmarks";
     const bool snippets=source.key=="snippets";
-    const bool hasConditions=files || snippets;
+    const bool everything=source.key=="everything";
+    const bool grouped=bookmarks || everything;
+    const bool hasConditions=files || snippets || everything;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(bookmarks ? 590 : 610,available.width()-36),qMin(files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
+    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin(everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
     if (hasConditions || operations || web || bookmarks) {
@@ -358,9 +361,9 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     auto* layout=new QVBoxLayout(contents);
     layout->setContentsMargins(0,0,0,0);
     layout->setSpacing(10);
-    QGroupBox* group=bookmarks ? new BookmarkGlobalGroup : new QGroupBox;
+    QGroupBox* group=grouped ? new ExtensionGlobalGroup : new QGroupBox;
     group->setTitle(QStringLiteral("包含在全局搜索中"));
-    if (bookmarks) {
+    if (grouped) {
         outer->setContentsMargins(16,12,16,13);
         layout->setContentsMargins(1,2,1,0);
         layout->setSpacing(12);
@@ -380,9 +383,9 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     group->setObjectName("extensionGlobal");
     group->setCheckable(true);
     auto* form=new QFormLayout(group);
-    auto* weight=weightBox(settings.priority,bookmarks);
+    auto* weight=weightBox(settings.priority,grouped);
     weight->setObjectName("extensionPriority");
-    QSpinBox* minimum=bookmarks ? new ExtensionNumber<QSpinBox> : new QSpinBox;
+    QSpinBox* minimum=grouped ? new ExtensionNumber<QSpinBox> : new QSpinBox;
     minimum->setObjectName("extensionMinimum");
     minimum->setRange(0,64);
     auto* condition=new QLineEdit;
@@ -390,18 +393,42 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     condition->setPlaceholderText(QStringLiteral("可留空，如 ext:docx;pdf"));
     auto addNumber=[&](const QString& label,QWidget* box,const QString& description) {
         auto* line=new QHBoxLayout;
-        box->setFixedWidth(96);
+        if (everything) line->setSpacing(10);
+        box->setFixedWidth(everything ? 70 : 96);
         line->addWidget(box);
         auto* tip=new QLabel(description);
-        tip->setStyleSheet("color:#708097;font-size:12px;");
+        tip->setStyleSheet(everything ? "QLabel{color:#708097;font-size:12px;}QLabel:disabled{color:#a4a9b1;}" :
+                                        "color:#708097;font-size:12px;");
         tip->setWordWrap(true);
         line->addWidget(tip,1);
         form->addRow(label,line);
     };
     addNumber(QStringLiteral("排序优先级"),weight,QStringLiteral("1.00 为标准值，数值越大排序越靠前。"));
     addNumber(QStringLiteral("最少字符数"),minimum,QStringLiteral("输入达到此长度后才参与全局搜索。"));
-    form->addRow(QStringLiteral("条件参数"),condition);
-    form->setRowVisible(condition,hasConditions);
+    if (everything) {
+        form->setHorizontalSpacing(18);
+        auto* line=new QHBoxLayout;
+        line->setSpacing(10);
+        condition->setFixedWidth(150);
+        condition->setPlaceholderText({});
+        auto* tip=new QLabel(QStringLiteral("全局搜索时的条件参数。"));
+        tip->setStyleSheet("color:#96a4b5;font-size:12px;");
+        tip->setWordWrap(true);
+        line->addWidget(condition);
+        line->addWidget(tip,1);
+        form->addRow(QStringLiteral("条件参数"),line);
+        dialog.setStyleSheet(dialog.styleSheet()+QStringLiteral(
+            "QRadioButton{spacing:6px;margin-left:8px;}"
+            "QRadioButton::indicator{width:14px;height:14px;border:1px solid #c2cddc;border-radius:8px;background:white;}"
+            "QRadioButton::indicator:checked{width:8px;height:8px;border:4px solid #3269ee;}"
+            "QRadioButton:focus{color:#244998;}"
+            "QGroupBox#extensionGlobal QLabel:disabled{color:#a4a9b1;}"
+            "QPlainTextEdit#everythingExclusions{border:1px solid #9ca3af;border-radius:4px;padding:1px 4px;}"
+            "QPushButton#extensionRemove{margin:3px 5px;padding:2px;}"));
+    } else {
+        form->addRow(QStringLiteral("条件参数"),condition);
+        form->setRowVisible(condition,hasConditions);
+    }
     if (snippets) condition->setPlaceholderText(QStringLiteral("文件名关键词:匹配方式，如 C#:1"));
     layout->addWidget(group);
     QCheckBox* indexPath=nullptr;
@@ -427,12 +454,13 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     auto* info=new QLabel(QStringLiteral("触发词    ⎵ 表示空格。同一触发词可以启用多个扩展，优先级越大，排名越靠前。"));
     info->setWordWrap(true);
     auto* triggerLayout=layout;
-    if (bookmarks) {
+    if (grouped) {
         auto* triggers=new QGroupBox(QStringLiteral("触发词"));
-        triggers->setObjectName("bookmarkTriggerGroup");
+        triggers->setObjectName(everything ? "everythingTriggerGroup" : "bookmarkTriggerGroup");
         triggerLayout=new QVBoxLayout(triggers);
         triggerLayout->setSpacing(5);
-        info->setText(QStringLiteral("在搜索框输入触发词和关键词即可搜索书签。⎵ 表示空格。"));
+        info->setText(everything ? QStringLiteral("搜索框中输入触发词+关键词即可得到本扩展的搜索结果。⎵ 表示空格。") :
+                                  QStringLiteral("在搜索框输入触发词和关键词即可搜索书签。⎵ 表示空格。"));
         info->setStyleSheet("color:#708097;font-size:12px;");
         layout->addWidget(triggers);
     }
@@ -460,6 +488,16 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         table->horizontalHeader()->setFixedHeight(23);
         table->setFixedHeight(100);
     }
+    if (everything) {
+        table->setColumnWidth(0,120);
+        table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Interactive);
+        table->setColumnWidth(1,180);
+        table->setColumnWidth(2,90);
+        table->setColumnWidth(3,60);
+        table->horizontalHeader()->setFixedHeight(21);
+        table->verticalHeader()->setDefaultSectionSize(34);
+        table->setFixedHeight(262);
+    }
     triggerLayout->addWidget(table,1);
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
@@ -474,7 +512,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         });
         table->setCellWidget(row,0,prefix);
         table->setCellWidget(row,1,new QLineEdit(rule.condition));
-        table->setCellWidget(row,2,weightBox(rule.priority,bookmarks));
+        table->setCellWidget(row,2,weightBox(rule.priority,grouped));
         auto* remove=new QPushButton(QStringLiteral("删除"));
         remove->setObjectName("extensionRemove");
         remove->setAutoDefault(false);
@@ -489,6 +527,41 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     add->setObjectName("extensionAdd");
     add->setAutoDefault(false);
     triggerLayout->addWidget(add,0,Qt::AlignLeft);
+    QPlainTextEdit* excludedPaths=nullptr;
+    QRadioButton* byName=nullptr;
+    QRadioButton* newest=nullptr;
+    if (everything) {
+        auto* help=new QLabel(QStringLiteral(
+            "条件参数会原样插入到搜索内容前。例如，ext:docx;doc;xlsx;xls 只搜索 Word 和 Excel 文件。\n"
+            "folder: 只搜索文件夹。_current_ 限定到呼出搜索框前的资源管理器目录。"));
+        help->setStyleSheet("color:#708097;font-size:12px;");
+        help->setWordWrap(true);
+        layout->addWidget(help);
+        auto* box=new QGroupBox(QStringLiteral("扩展设置"));
+        auto* rows=new QVBoxLayout(box);
+        rows->setSpacing(5);
+        auto* label=new QLabel(QStringLiteral("排除的文件夹名称"));
+        excludedPaths=new QPlainTextEdit;
+        excludedPaths->setObjectName("everythingExclusions");
+        excludedPaths->setAccessibleName(label->text());
+        excludedPaths->setFixedHeight(68);
+        excludedPaths->setTabChangesFocus(true);
+        label->setBuddy(excludedPaths);
+        rows->addWidget(label);
+        rows->addWidget(excludedPaths);
+        auto* hint=new QLabel(QStringLiteral("填写需要排除的路径或路径的一部分，每行一个。"));
+        hint->setStyleSheet("color:#708097;font-size:12px;");
+        rows->addWidget(hint);
+        rows->addSpacing(5);
+        rows->addWidget(new QLabel(QStringLiteral("结果排序方式")));
+        byName=new QRadioButton(QStringLiteral("按文件名正序"));
+        newest=new QRadioButton(QStringLiteral("按最后修改时间倒序"));
+        byName->setObjectName("everythingByName");
+        newest->setObjectName("everythingNewest");
+        rows->addWidget(byName);
+        rows->addWidget(newest);
+        layout->addWidget(box);
+    }
     if (files) {
         auto* hint=new QLabel(QStringLiteral("folder 仅目录，file 仅文件，ext:docx;pdf 指定类型。前面加 pinyin 和空格可匹配拼音首字母。"));
         hint->setWordWrap(true);
@@ -752,6 +825,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             readBookmarks->setChecked(config.readBookmarkFiles);
             browsers->setPlainText(config.bookmarkBrowsers);
         }
+        if (everything) {
+            excludedPaths->setPlainText(config.everythingExclusions);
+            (config.everythingNewest ? newest : byName)->setChecked(true);
+        }
         enabled=config.enabled;
         group->setChecked(config.global);
         weight->setValue(config.priority/100.0);
@@ -813,6 +890,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.excludedFolders=exclusions->toPlainText().trimmed();
             next.includeFolders=includeFolders->isChecked();
             next.fileTypes=types->text().trimmed();
+        }
+        if (everything) {
+            next.everythingExclusions=excludedPaths->toPlainText().trimmed();
+            next.everythingNewest=newest->isChecked();
         }
         if (bookmarks) {
             next.readBookmarkFiles=readBookmarks->isChecked();

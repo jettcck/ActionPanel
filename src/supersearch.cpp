@@ -1,5 +1,6 @@
 #include "supersearch.h"
 #include "websuggestions.h"
+#include "everythingsearch.h"
 #include "searchfiledelegate.h"
 #include "snippetfile.h"
 #include "snippeteditor.h"
@@ -843,7 +844,8 @@ bool SuperSearchEngine::clearUsage()
     return saveUsage();
 }
 
-QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const QString& rawQuery, int maxResults) const
+QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const QString& rawQuery, int maxResults,
+                                                   const QVector<LocalFileEntry>& everythingFiles) const
 {
     QVector<SearchResultItem> results;
     if (maxResults<=0) return results;
@@ -872,7 +874,10 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         if (!q.isEmpty() && !usage_.isEmpty()) {
             QHash<QByteArray,int> ranks;
             for (int i=0;i<usage_.size();++i) ranks.insert(usage_.at(i),UsageLimit-i);
-            for (auto& item:results) item.recentRank=ranks.value(usageKey(item.kind,item.payload));
+            for (auto& item:results) {
+                // Keep the ordering requested from Everything, including for recent files.
+                if (!item.everything) item.recentRank=ranks.value(usageKey(item.kind,item.payload));
+            }
         }
         std::stable_sort(results.begin(),results.end(),[](const auto& a,const auto& b) {
             if (a.score!=b.score) return a.score>b.score;
@@ -1050,6 +1055,16 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (rank) results.append({SearchResultKind::WindowsSetting,page.title,page.identifier,
                                           page.identifier,QStringLiteral("系统设置"),rank});
             }
+        } else if (key=="everything") {
+            // The server has evaluated arbitrary expressions. A second literal match
+            // here would discard valid paths (e.g. ext:pdf or quoted folders).
+            for (const auto& file:everythingFiles) {
+                results.append({SearchResultKind::LocalFile,file.name,file.path,file.path,
+                                file.isDir ? QStringLiteral("目录") : QStringLiteral("文件"),850});
+                results.last().file=file.details;
+                results.last().file.folder=file.isDir;
+                results.last().everything=true;
+            }
         } else if (key=="programs" || key=="files") {
             const bool programs=key=="programs";
             const FileFilter filter(programs ? QStringLiteral("ext:lnk;exe;appref-ms") :
@@ -1074,15 +1089,19 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         for (auto i=start;i<results.size();++i)
             results[i].score=std::max(1,(results[i].score*weight+50)/100);
     }
-    // A program can also appear in the file index. Keep the highest weighted hit.
-    if ((global && settings.value("programs").global) || query.sources.contains("programs")) {
+    // Keep the highest weighted hit across programs and the two file sources.
+    if (!everythingFiles.isEmpty() || (global && settings.value("programs").global) || query.sources.contains("programs")) {
+        const auto pathKey=[](const QString& path) {
+            return QDir::fromNativeSeparators(path).toCaseFolded();
+        };
         QMap<QString,int> best;
         for (const auto& item:std::as_const(results)) if (item.kind==SearchResultKind::LocalFile)
-            best[item.payload]=std::max(best.value(item.payload),item.score);
+            best[pathKey(item.payload)]=std::max(best.value(pathKey(item.payload)),item.score);
         results.removeIf([&](const SearchResultItem& item) {
             if (item.kind!=SearchResultKind::LocalFile) return false;
-            if (best.value(item.payload)!=item.score) return true;
-            best.remove(item.payload);
+            const auto key=pathKey(item.payload);
+            if (best.value(key)!=item.score) return true;
+            best.remove(key);
             return false;
         });
     }
@@ -1112,7 +1131,10 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         || q.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
         results.append({SearchResultKind::Url, QStringLiteral("打开网址：%1").arg(q), QStringLiteral("使用默认浏览器访问"), q, QStringLiteral("网址"), 950});
     } else if ((q.size() >= 3 && q[1] == QLatin1Char(':') && (q[2] == QLatin1Char('\\') || q[2] == QLatin1Char('/')))
-               && QFileInfo::exists(q)) {
+               && QFileInfo::exists(q) && std::none_of(results.cbegin(),results.cend(),[&](const auto& row) {
+                   return row.kind==SearchResultKind::LocalFile &&
+                          QDir::toNativeSeparators(row.payload).compare(QDir::toNativeSeparators(q),Qt::CaseInsensitive)==0;
+               })) {
         const QFileInfo info(q);
         results.append({SearchResultKind::LocalFile, info.fileName().isEmpty() ? q : info.fileName(), q, q, QStringLiteral("路径"), 940});
         results.last().file=fileDetails(info,info.isDir());
@@ -1605,7 +1627,7 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool filesChanged=updated && doc.panel.searchExtensions.value("files")!=
                                        document_.panel.searchExtensions.value("files");
     document_ = doc;
-    if (updated) refreshSearchScopes();
+    if (updated) { cancelEverything(); refreshSearchScopes(); }
     if (indexed_ && snippetsChanged) refreshSnippets();
     if (indexed_ && filesChanged) refreshFileIndex();
     if (indexed_ && programsChanged) refreshPrograms();
@@ -1794,8 +1816,50 @@ void SuperSearchWindow::refreshSnippets()
     watcher->setFuture(QtConcurrent::run(loadSnippetFiles,config.snippetPaths()));
 }
 
+void SuperSearchWindow::setExplorerTarget(platform::Window target)
+{
+    cancelEverything();
+    explorerTarget_=target;
+}
+
+void SuperSearchWindow::setEverythingInstance(const QString& instance)
+{
+    cancelEverything();
+    everythingInstance_=instance;
+}
+
+void SuperSearchWindow::cancelEverything()
+{
+    if (everythingRequest_) everythingRequest_->store(true);
+    everythingRequest_.reset();
+    everythingInput_.clear();
+    everythingError_.clear();
+    everythingFiles_.clear();
+}
+
+void SuperSearchWindow::startEverything(const QString& term,const QString& condition,const SearchExtension& config)
+{
+    everythingInput_=input_->text();
+    const auto request=everythingRequest_=std::make_shared<std::atomic_bool>(false);
+    QTimer::singleShot(100,this,[this,request,term,condition,config] {
+        if (request!=everythingRequest_) return;
+        auto* watcher=new QFutureWatcher<EverythingReply>(this);
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,request] {
+            watcher->deleteLater();
+            if (request!=everythingRequest_) return;
+            everythingRequest_.reset();
+            auto result=watcher->result();
+            everythingFiles_=std::move(result.files);
+            everythingError_=std::move(result.error);
+            updateIndexedResults("everything");
+        });
+        watcher->setFuture(QtConcurrent::run(queryEverything,term,condition,config,explorerTarget_,request,everythingInstance_));
+    });
+}
+
 void SuperSearchWindow::refreshIndexes()
 {
+    cancelEverything();
     refreshSnippets();
     refreshPrograms();
     refreshBookmarks();
@@ -2049,6 +2113,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
     suggestions_->cancel();
+    cancelEverything();
     previousQuery_ = previous;
     realtime_ = action.supportsRealtimeSearch;
     parameterAction_ = action.id;
@@ -2111,11 +2176,20 @@ void SuperSearchWindow::updateResults()
     cancelActionDrag();
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
-    currentResults_ = engine_.search(document_, input_->text());
-    if (isVisible()) updateSuggestions();
     const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
     const auto scope=query.scope;
     const bool forced=input_->text().startsWith(' ');
+    const auto everything=document_.panel.searchExtensions.value("everything");
+    const bool scopedEverything=query.sources.contains("everything");
+    const bool wantsEverything=everything.enabled && !forced && (scopedEverything ||
+        (scope==SearchScope::Global && everything.global && !query.term.startsWith('>') &&
+         !query.term.isEmpty() && query.term.size()>=everything.minimum));
+    if (!wantsEverything || everythingInput_!=input_->text()) cancelEverything();
+    if (wantsEverything && everythingInput_.isEmpty() && isVisible())
+        startEverything(query.term,scopedEverything ? query.sources.value("everything").condition :
+                                                     everything.condition,everything);
+    currentResults_ = engine_.search(document_,input_->text(),SuperSearchEngine::DefaultLimit,everythingFiles_);
+    if (isVisible()) updateSuggestions();
     const auto files=document_.panel.searchExtensions.value("files");
     const bool waiting=fileScan_ && !forced && (query.sources.contains("files") ||
         (scope==SearchScope::Global && files.global && !query.term.startsWith('>') &&
@@ -2131,10 +2205,18 @@ void SuperSearchWindow::updateResults()
     const bool reading=loadingBookmarks_ && !forced && (scopedBookmarks ||
         (scope==SearchScope::Global && bookmarks.global && !query.term.startsWith('>') &&
          !query.term.isEmpty() && query.term.size()>=bookmarks.minimum));
+    if (everythingRequest_) {
+        currentResults_.removeIf([](const auto& row) {
+            return row.kind==SearchResultKind::DefaultAction || row.kind==SearchResultKind::DefaultCommand ||
+                   row.kind==SearchResultKind::DefaultOperation || (row.kind==SearchResultKind::WebSearch && !row.score);
+        });
+    }
     if ((waiting || pending || reading) && !currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                                 currentResults_.first().kind==SearchResultKind::DefaultCommand))
         currentResults_.clear();
     if (waiting) setSearchStatus(QStringLiteral("正在索引文件，完成后自动刷新搜索结果"));
+    else if (everythingRequest_) setSearchStatus(QStringLiteral("正在使用 Everything 搜索文件…"));
+    else if (scopedEverything && currentResults_.isEmpty() && !everythingError_.isEmpty()) setSearchStatus(everythingError_);
     else if (pending) setSearchStatus(QStringLiteral("正在加载文本片段…"));
     else if (reading) setSearchStatus(QStringLiteral("正在加载浏览器书签…"));
     else if (scopedBookmarks && currentResults_.isEmpty() && !bookmarks.readBookmarkFiles)
@@ -2698,8 +2780,7 @@ void SuperSearchWindow::cancelActionDrag()
 void SuperSearchWindow::showEvent(QShowEvent* event)
 {
     QDialog::showEvent(event);
-    if (parameterAction_.isEmpty() && std::any_of(currentResults_.cbegin(),currentResults_.cend(),
-        [](const auto& row) { return !row.webKeyword.isEmpty(); })) updateResults();
+    if (parameterAction_.isEmpty()) updateResults();
 }
 
 void SuperSearchWindow::hideEvent(QHideEvent* event)
@@ -2711,6 +2792,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     showHints(false);
     if (realtime_) leaveParameters();
     suggestions_->cancel();
+    cancelEverything();
     QDialog::hideEvent(event);
 }
 

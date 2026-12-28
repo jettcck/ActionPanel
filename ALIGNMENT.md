@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.80.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，参考[文件搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)和 [Everything SDK](https://www.voidtools.com/support/everything/sdk/)，增加独立的 Everything 扩展、七条触发词、条件参数、排除路径、两种排序和当前目录。Windows 后台查询使用 QUERY2W，返回前 64 条候选，合并后沿用搜索框展示上限。全局搜索默认关闭，指定位置索引独立保留。原版逐像素、不同客户端版本以及资源管理器多标签行为待核。
+
 v1.79.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的浏览器书签截图调整全局开关、触发词分组、说明和勾选状态。保留原配置。书签行复用双行布局，加入本地书签图标、来源和目录。对同网址不同目录分别展示，原网址用于打开、复制和拖放。目录筛选、刷新菜单和图标是本地实现，未实测原版菜单及像素。浏览器扩展、标签和历史仍待接入。
 
 v1.78.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)补齐本地书签读取开关、进程名、注释、指定路径和 %LOCALAPPDATA% 展开。沿用原有默认范围和全局设置，内置 Chrome、Edge、Brave、Vivaldi 和 360ChromeX 路径。异步刷新，配置变化后丢弃旧结果。仅支持本机 Chromium 格式文件，单个文件上限 32 MiB，最多 5 万项。浏览器扩展连接、在线标签和历史待核。

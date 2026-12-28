@@ -5,6 +5,8 @@
 #include "paneltools.h"
 #include "pinyinsearch.h"
 #include "websuggestions.h"
+#include "everythingsearch.h"
+#include <QRadioButton>
 #include "profilemanager.h"
 #include "workflowwindow.h"
 #include "actionrunner.h"
@@ -7107,6 +7109,227 @@ private slots:
         QTest::keyClick(input,Qt::Key_Return);
         QCOMPARE(opened.size(),1);
         QCOMPARE(opened.takeFirst()[0].toString(),url);
+    }
+
+    void superSearchEverythingSettings()
+    {
+        auto doc=ap::starterDocument();
+        const auto defaults=doc.panel.searchExtensions.value("everything");
+        QVERIFY(defaults.enabled && !defaults.global && !defaults.everythingNewest);
+        QCOMPARE(defaults.priority,100);
+        QCOMPARE(defaults.minimum,2);
+        QCOMPARE(defaults.triggers.size(),7);
+        QCOMPARE(defaults.triggers.at(3).condition,QString("ext:docx;doc;"));
+        QCOMPARE(defaults.triggers.at(4).condition,QString("ext:xlsx;xls;xlsm;csv;"));
+        QCOMPARE(defaults.triggers.at(6).prefix,QString("fc "));
+        QCOMPARE(defaults.triggers.at(6).condition,QString("_current_"));
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_everything");
+        QVERIFY(edit);
+        const auto condition=QStringLiteral("\"D:\\Work Space\\\" ext:pdf");
+        bool handled=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* field=dialog->findChild<QPlainTextEdit*>("everythingExclusions");
+            auto* byName=dialog->findChild<QRadioButton*>("everythingByName");
+            auto* newest=dialog->findChild<QRadioButton*>("everythingNewest");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+            auto* problem=dialog->findChild<QLabel*>("extensionError");
+            auto* group=dialog->findChild<QGroupBox*>("extensionGlobal");
+            auto* filter=dialog->findChild<QLineEdit*>("extensionCondition");
+            auto* table=dialog->findChild<QTableWidget*>("extensionTriggers");
+            auto* scroll=dialog->findChild<QScrollArea*>("extensionScroll");
+            QVERIFY(field && byName && newest && save && reset && problem && group && filter && table && scroll);
+            QCOMPARE(table->rowCount(),7);
+            QVERIFY(!group->isChecked() && !filter->isEnabled() && byName->isChecked());
+            QVERIFY(newest->isEnabled() && field->isEnabled());
+            const auto screenshot=[&](const QString& suffix) {
+                QCoreApplication::processEvents();
+                return dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-search-everything-"+suffix+"-"+QGuiApplication::platformName()+".png"));
+            };
+            QVERIFY(screenshot("top"));
+            scroll->ensureWidgetVisible(newest);
+            QVERIFY(screenshot("options"));
+            newest->click();
+            field->setPlainText("bad\"");
+            save->click();
+            QVERIFY(dialog->isVisible() && !problem->text().isEmpty());
+            reset->click();
+            QCOMPARE(field->toPlainText(),defaults.everythingExclusions);
+            QVERIFY(byName->isChecked());
+            group->setChecked(true);
+            filter->setText(condition);
+            newest->click();
+            field->setPlainText("temp\n\\cache\\");
+            save->click();
+            handled=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(handled && settings.apply());
+        auto json=ap::serialize(doc);
+        QString error;
+        ap::Document loaded;
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        const auto saved=loaded.panel.searchExtensions.value("everything");
+        QVERIFY(saved.global && saved.everythingNewest);
+        QCOMPARE(saved.condition,condition);
+        QCOMPARE(saved.everythingExclusions,QString("temp\n\\cache\\"));
+        QVERIFY(saved.triggers==defaults.triggers);
+        auto panel=json["panel"].toObject();
+        auto data=panel["searchExtensions"].toObject();
+        auto item=data["everything"].toObject();
+        QVERIFY(!item.contains("bookmarkBrowsers"));
+        QVERIFY(!data["bookmarks"].toObject().contains("everythingExclusions"));
+        QVERIFY(data["bookmarks"].toObject().contains("bookmarkBrowsers"));
+        item["everythingNewest"]="bad";
+        data["everything"]=item;
+        panel["searchExtensions"]=data;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        QVERIFY(loaded.panel.searchExtensions.value("everything")==saved);
+        data.remove("everything");
+        panel["searchExtensions"]=data;
+        panel["searchActionWords"]=QJsonObject{{"fc",doc.actions.first().id}};
+        json["panel"]=panel;
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchActionWords.value("fc"),doc.actions.first().id);
+        QCOMPARE(loaded.panel.searchExtensions.value("everything").triggers.size(),6);
+        QVERIFY(!ap::searchWordConflict(loaded.panel.searchExtensions,loaded.panel.searchActionWords,error));
+    }
+
+    void superSearchEverythingQuery()
+    {
+        QCOMPARE(ap::everythingExpression("中文","_current_","D:/Work Space",""),QString("\"D:\\Work Space\\\" 中文"));
+        QVERIFY(ap::everythingExpression("q","_current_",{},{}).isEmpty());
+        QCOMPARE(ap::everythingExpression("x | y","",{},"C:/Temp/"),QString("<x | y> !path:\"C:\\Temp\\\""));
+        QCOMPARE(ap::everythingExpression("2026","ext:doc;docx;",{},{}),QString("ext:doc;docx; 2026"));
+        const auto path=QStringLiteral("D:\\Work Space\\测试.pdf");
+        const DWORD header[]={1,1,0,0x54,1,0,28,static_cast<DWORD>(path.size())};
+        QByteArray bytes(reinterpret_cast<const char*>(header),sizeof(header));
+        bytes.append(reinterpret_cast<const char*>(path.utf16()),2*(path.size()+1));
+        const qint64 details[]={4294967299LL,133485408000000000LL};
+        bytes.append(reinterpret_cast<const char*>(details),sizeof(details));
+        const auto parsed=ap::parseEverythingReply(bytes,{});
+        QVERIFY(parsed.error.isEmpty());
+        QCOMPARE(parsed.files.size(),1);
+        QCOMPARE(parsed.files.first().name,QStringLiteral("测试.pdf"));
+        QCOMPARE(parsed.files.first().details.bytes,details[0]);
+        QCOMPARE(parsed.files.first().details.modified.toUTC().date(),QDate(2024,1,1));
+        QVERIFY(ap::parseEverythingReply(bytes,"work space").files.isEmpty());
+        for (qsizetype i=0;i<bytes.size();++i)
+            QVERIFY(!ap::parseEverythingReply(QByteArrayView(bytes).first(i),{}).error.isEmpty());
+        for (const int offset:{4,8,12,24,28}) {
+            auto broken=bytes;
+            broken.replace(offset,4,QByteArray(4,char(-1)));
+            QVERIFY(!ap::parseEverythingReply(broken,{}).error.isEmpty());
+        }
+        const auto cancel=std::make_shared<std::atomic_bool>(true);
+        const auto options=ap::defaultSearchExtensions().value("everything");
+        QVERIFY(ap::queryEverything("test","",options,0,cancel,"AP180Absent").error.isEmpty());
+        cancel->store(false);
+        QVERIFY(ap::queryEverything("test","",options,0,cancel,"AP180Absent").error.contains("Everything"));
+        QVERIFY(ap::queryEverything("test","_current_",options,0,cancel).error.contains(QStringLiteral("资源管理器")));
+    }
+
+    void superSearchEverythingResults()
+    {
+        auto doc=ap::starterDocument();
+        ap::SuperSearchEngine engine;
+        const QVector<ap::LocalFileEntry> rows={{"budget.pdf","D:\\Data\\budget.pdf"},{"cost.pdf","D:\\cost.pdf"}};
+        engine.setIndexedFiles({{"Budget.pdf","d:/data/Budget.pdf"}});
+        QCOMPARE(engine.search(doc,"fpdf budget",16,rows).size(),2);
+        QCOMPARE(engine.search(doc,"budget @fpdf",16,rows).size(),2);
+        QVERIFY(engine.search(doc,"f ext:pdf",16,rows).first().everything);
+        doc.panel.searchExtensions["files"].triggers[5].priority=300;
+        QVERIFY(!engine.search(doc,"fpdf budget",16,rows).first().everything);
+        doc.panel.searchExtensions["files"].enabled=false;
+        QVERIFY(engine.recordUse(ap::SearchResultKind::LocalFile,rows.last().path));
+        QCOMPARE(engine.search(doc,"f ext:pdf",16,rows).first().title,rows.first().name);
+        doc.panel.searchExtensions["everything"].global=true;
+        QVERIFY(!engine.search(doc,"q",16,rows).first().everything);
+        QVERIFY(engine.search(doc,"zzap180",16,rows).first().everything);
+        doc.panel.searchExtensions["everything"].enabled=false;
+        QVERIFY(engine.search(doc,"f budget",16,rows).isEmpty());
+        doc.panel.searchExtensions["everything"].enabled=true;
+        ap::SuperSearchWindow search;
+        search.setEverythingInstance("AP180Absent");
+        search.setDocument(doc);
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(list && input && footer);
+        search.show();
+        input->setText("zzap180doesnotexist");
+        QCOMPARE(list->count(),0);
+        input->setText("fc test");
+        QTRY_VERIFY(footer->text().contains(QStringLiteral("资源管理器")));
+        input->setText("f zzap180doesnotexist");
+        QTRY_VERIFY(footer->text().contains(QStringLiteral("未找到 Everything")));
+        QCOMPARE(list->count(),0);
+        doc.panel.searchExtensions["files"].enabled=true;
+        search.setDocument(doc);
+        search.engine().setIndexedFiles(rows);
+        input->setText("fpdf budget");
+        QTRY_COMPARE(list->count(),1);
+        QTRY_VERIFY(!footer->text().contains("Everything"));
+        QVERIFY(list->item(0)->text().contains("budget.pdf"));
+        search.hide();
+        if (!qEnvironmentVariableIsSet("AP_EVERYTHING_FIXTURE")) return;
+        const auto instance=qEnvironmentVariable("AP_EVERYTHING_FIXTURE");
+        const auto token=std::make_shared<std::atomic_bool>(false);
+        auto config=doc.panel.searchExtensions.value("everything");
+        const auto run=[&](const QString& filter) {
+            return ap::queryEverything("zzap180",filter,config,0,token,instance);
+        };
+        const auto real=run("ext:pdf");
+        QVERIFY2(real.error.isEmpty(),qPrintable(real.error));
+        QCOMPARE(real.files.size(),4);
+        for (const auto& file:real.files) {
+            QVERIFY(!file.isDir && !file.path.contains("WinSxS"));
+            QCOMPARE(file.details.bytes,1536);
+            QVERIFY(file.details.modified.isValid());
+        }
+        const auto root=QFileInfo(real.files.first().path).absolutePath();
+        const auto directoryRule=ap::everythingExpression({},QStringLiteral("_current_"),root,{});
+        QVERIFY(directoryRule.startsWith('"') && directoryRule.endsWith('"'));
+        QCOMPARE(run(directoryRule).files.size(),7);
+        QCOMPARE(run("folder:").files.size(),1);
+        QCOMPARE(run("file:").files.size(),6);
+        QCOMPARE(run(config.triggers.at(3).condition).files.size(),1);
+        QCOMPARE(run(config.triggers.at(4).condition).files.size(),1);
+        config.everythingExclusions.clear();
+        QCOMPARE(run("ext:pdf").files.size(),5);
+        config.everythingExclusions=doc.panel.searchExtensions.value("everything").everythingExclusions;
+        config.everythingNewest=true;
+        const auto sorted=run("ext:pdf").files;
+        QCOMPARE(sorted.size(),4);
+        QCOMPARE(sorted.last().name,QString("zzap180 A.pdf"));
+        QCOMPARE(sorted.at(2).name,QString("zzap180 B.pdf"));
+        search.setEverythingInstance(instance);
+        search.presentCentered("fpdf zzap180");
+        QTRY_COMPARE(list->count(),4);
+        QVERIFY(list->item(0)->text().contains("zzap180 A.pdf"));
+        const auto rowShot=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-everything-results-"+QGuiApplication::platformName()+".png");
+        QVERIFY(search.grab().save(rowShot));
+        input->setText("fx zzap180");
+        input->setText("zzap180 @fw");
+        QTRY_COMPARE(list->count(),1);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("报告.docx")));
+        search.hide();
+        qInfo() << "Everything IPC verified" << instance << "PDF Word CSV folders metadata exclusions sorting and UI";
     }
 
     void superSearchRecentActions()

@@ -46,6 +46,8 @@ struct SearchExtension {
     bool openWebsite=false;
     QString extraCommands;
     QVector<WebEngine> engines;
+    QString everythingExclusions=QStringLiteral("\\WinSxS\\\n\\$Recycle.Bin\\\nC:\\Windows\\Prefetch\\");
+    bool everythingNewest=false;
     bool readBookmarkFiles=true;
     QString bookmarkBrowsers=QStringLiteral("chrome\nmsedge\nbrave");
     bool operator==(const SearchExtension&) const = default;

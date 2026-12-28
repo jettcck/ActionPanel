@@ -1083,7 +1083,12 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         }
         if (panel.contains("searchExtensions") &&
             !deserializeSearchExtensions(panel.value("searchExtensions"),next.panel.searchExtensions,error)) return false;
-        // A pre-existing action word must survive the addition of the web extension.
+        // Keep user-defined action words when upgrading profiles with new search sources.
+        if (!panel.value("searchExtensions").toObject().contains("everything")) {
+            next.panel.searchExtensions["everything"].triggers.removeIf([&](const SearchTrigger& rule) {
+                return next.panel.searchActionWords.contains(rule.prefix.trimmed().toCaseFolded());
+            });
+        }
         if (!panel.value("searchExtensions").toObject().contains("web") && next.panel.searchActionWords.contains("web"))
             next.panel.searchExtensions["web"].triggers.clear();
         if (searchWordConflict(next.panel.searchExtensions,next.panel.searchActionWords,error)) return false;

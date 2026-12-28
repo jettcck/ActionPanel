@@ -77,6 +77,7 @@ struct SearchResultItem {
     quint64 commandRevision = 0;
     QString webKeyword;
     QString bookmarkFolder;
+    bool everything=false;
     bool isDefaultOperation() const { return kind==SearchResultKind::DefaultOperation ||
         (kind==SearchResultKind::DefaultCommand && operation=="run"); }
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
@@ -141,7 +142,8 @@ public:
     const QVector<LocalFileEntry>& localFiles() const { return localFiles_; }
 
     static constexpr int DefaultLimit=16;
-    QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = DefaultLimit) const;
+    QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = DefaultLimit,
+                                     const QVector<LocalFileEntry>& everythingFiles = {}) const;
 
 private:
     QPointer<AutomationTriggerEngine> textSource_;
@@ -169,6 +171,8 @@ public:
     void setPlacementFile(const QString& fileName);
     void resetPlacement();
     void setSnippetTargetAvailable(bool available) { snippetTargetAvailable_=available; }
+    void setExplorerTarget(platform::Window target);
+    void setEverythingInstance(const QString& instance);
     void setFileDialogTarget(const ap::platform::FileDialogTarget& target) { fileDialog_ = target; }
     void setRealtimeResults(quint64 generation, const QString& value, const QString& error = {});
     SuperSearchEngine& engine() { return engine_; }
@@ -278,6 +282,13 @@ private:
     bool snippetTargetAvailable_=false;
     bool loadingSnippets_=false;
     QString snippetError_;
+    void cancelEverything();
+    void startEverything(const QString& term,const QString& condition,const SearchExtension& config);
+    platform::Window explorerTarget_=0;
+    QString everythingInstance_;
+    QString everythingInput_, everythingError_;
+    QVector<LocalFileEntry> everythingFiles_;
+    std::shared_ptr<std::atomic_bool> everythingRequest_;
     void refreshFileIndex();
     void updateIndexedResults(const QString& source);
     std::shared_ptr<std::atomic_bool> fileScan_;
