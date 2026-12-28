@@ -1,4 +1,6 @@
 #include "browserpipe.h"
+#include "appversion.h"
+#include <QJsonObject>
 #include <QLocalSocket>
 #include <QJsonDocument>
 #include <QTimer>
@@ -8,6 +10,16 @@
 
 namespace {
 constexpr int Limit=512*1024;
+
+bool sendToBrowser(const QByteArray& bytes)
+{
+    const auto output=GetStdHandle(STD_OUTPUT_HANDLE);
+    const auto size=static_cast<DWORD>(bytes.size());
+    const auto length=qToLittleEndian<quint32>(size);
+    DWORD written=0;
+    return WriteFile(output,&length,4,&written,nullptr) && written==4 &&
+           WriteFile(output,bytes.constData(),size,&written,nullptr) && written==size;
+}
 
 bool trustedServer(QLocalSocket& socket)
 {
@@ -28,12 +40,14 @@ int main(int argc,char** argv)
 {
     QCoreApplication app(argc,argv);
     if (app.arguments().value(1)!="chrome-extension://odkdbapimmjcmddkdkkfpidajefeebhl/") return 2;
+    // A running host can report its version even when the desktop application is offline.
+    const QJsonObject ready{{"type","hostReady"},{"version",QStringLiteral(ACTIONPANEL_VERSION_STRING)}};
+    if (!sendToBrowser(QJsonDocument(ready).toJson(QJsonDocument::Compact))) return 4;
     QLocalSocket socket;
     socket.setReadBufferSize(Limit+1);
     socket.connectToServer(ap::browserPipeName());
     if (!socket.waitForConnected(2000) || !trustedServer(socket)) return 3;
     const auto input=GetStdHandle(STD_INPUT_HANDLE);
-    const auto output=GetStdHandle(STD_OUTPUT_HANDLE);
     QByteArray incoming;
     QTimer read;
     const auto pump=[&] {
@@ -64,10 +78,7 @@ int main(int argc,char** argv)
         while (socket.canReadLine()) {
             const auto bytes=socket.readLine(Limit+1).trimmed();
             if (bytes.isEmpty() || bytes.size()>=Limit) {app.exit(4);return;}
-            const auto size=qToLittleEndian<quint32>(static_cast<quint32>(bytes.size()));
-            DWORD written=0;
-            if (!WriteFile(output,&size,4,&written,nullptr) || written!=4 ||
-                !WriteFile(output,bytes.constData(),size,&written,nullptr) || written!=size) {app.exit(4);return;}
+            if (!sendToBrowser(bytes)) {app.exit(4);return;}
         }
         if (socket.bytesAvailable()>Limit) app.exit(4);
     };

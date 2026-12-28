@@ -65,9 +65,11 @@ export async function activate(api, message) {
     try {
         const target = await api.tabs.get(message.tab);
         if (target.incognito || target.url !== message.url) return false;
-        await api.tabs.update(target.id, {active: true});
-        await api.windows.update(target.windowId, {focused: true});
-        return true;
+        const active = await api.tabs.update(target.id, {active: true});
+        if (!active?.active || active.incognito || active.url !== message.url) return false;
+        await api.windows.update(active.windowId, {focused: true});
+        const current = await api.tabs.get(message.tab);
+        return current.active === true && !current.incognito && current.url === message.url;
     } catch {
         return false;
     }

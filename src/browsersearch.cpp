@@ -39,8 +39,13 @@ BrowserSearch::BrowserSearch(QObject* parent):QObject(parent)
     connect(&server_,&QLocalServer::newConnection,this,&BrowserSearch::accept);
     delay_.setSingleShot(true);
     timeout_.setSingleShot(true);
+    activationTimeout_.setSingleShot(true);
+    connect(&activationTimeout_,&QTimer::timeout,this,[this] {
+        finishActivation(false,QStringLiteral("标签页切换未收到确认，请检查浏览器连接"));
+    });
     connect(&delay_,&QTimer::timeout,this,&BrowserSearch::dispatch);
     connect(&timeout_,&QTimer::timeout,this,[this] {
+        timedOut_=true;
         waiting_.clear();
         emit changed();
     });
@@ -73,6 +78,7 @@ void BrowserSearch::accept()
         connect(socket,&QLocalSocket::disconnected,this,[this,id,socket] {
             socket->deleteLater();
             clients_.remove(id);
+            if (id==activationPeer_) finishActivation(false,QStringLiteral("浏览器已断开，请重新连接扩展"));
             cancel();
             emit changed();
         });
@@ -102,6 +108,7 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
         const auto browser=message["browser"].toString();
         if (browser!="chrome" && browser!="msedge") return;
         it->browser=browser;
+        it->confirmsActivation=message["confirmActivation"].toBool();
         it->allowed={"browserTabs"};
         if (message["history"].toBool()) it->allowed.append("browserHistory");
         if (message["bookmarks"].toBool()) it->allowed.append("bookmarks");
@@ -110,7 +117,16 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
         emit changed();
         return;
     }
-    if (type=="activationFailed") { emit activationFailed(); return; }
+    if (type=="activationResult" || type=="activationFailed") {
+        if (id!=activationPeer_) return;
+        if (it->confirmsActivation) {
+            if (type!="activationResult" || message["request"].toString()!=QString::number(activationRequest_)) return;
+        } else if (type!="activationFailed") return;
+        const bool ok=message["ok"].toBool() && type=="activationResult";
+        finishActivation(ok,ok ? QStringLiteral("已切换到标签页") :
+            QStringLiteral("未能切换，请检查标签页是否已关闭或网址是否已更改"));
+        return;
+    }
     if (type!="results" || message["request"].toString()!=QString::number(generation_) ||
         !waiting_.remove(id)) return;
     const auto rows=message["items"].toArray();
@@ -138,6 +154,7 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
 void BrowserSearch::cancel()
 {
     ++generation_;
+    timedOut_=false;
     delay_.stop();
     timeout_.stop();
     sources_.clear();
@@ -188,7 +205,27 @@ void BrowserSearch::dispatch()
 bool BrowserSearch::activate(const BrowserHit& hit)
 {
     const auto client=clients_.value(hit.peer);
-    return hit.source=="browserTabs" && hit.tab>=0 && client.browser==hit.browser &&
-           sendPacket(client.socket,{{"type","activate"},{"tab",hit.tab},{"url",hit.url}});
+    if (hit.source!="browserTabs" || hit.tab<0 || client.browser!=hit.browser) return false;
+    const auto request=activationRequest_+1;
+    if (!sendPacket(client.socket,{{"type","activate"},{"tab",hit.tab},{"url",hit.url},
+                                   {"request",QString::number(request)}})) return false;
+    activationRequest_=request;
+    activationPeer_=hit.peer;
+    // Older connectors send only failure messages.
+    if (client.confirmsActivation) activationTimeout_.start(2500);
+    else {
+        activationTimeout_.stop();
+        QTimer::singleShot(2500,this,[this,request] {
+            if (activationRequest_==request) activationPeer_=0;
+        });
+    }
+    return true;
+}
+
+void BrowserSearch::finishActivation(bool success,const QString& message)
+{
+    activationTimeout_.stop();
+    activationPeer_=0;
+    emit activationFinished(success,message);
 }
 } // namespace ap

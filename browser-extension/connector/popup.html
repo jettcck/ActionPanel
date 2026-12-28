@@ -3,33 +3,47 @@
 <meta charset="utf-8">
 <title>ActionPanel 浏览器搜索</title>
 <style>
-body{width:320px;margin:0;color:#283343;font:14px/1.6 "Microsoft YaHei",sans-serif;border-top:4px solid #3269ee}
-section{padding:12px 16px;border-bottom:1px solid #e3e6eb}
-h2{font-size:15px;margin:0 0 6px}
-div,label,footer{display:flex;gap:8px;align-items:center;margin-top:6px}
-div span{width:105px;text-align:right;color:#535f73}
-b{font-weight:400}
-.online{color:#16834b}
-label{cursor:pointer}
-input{width:17px;height:17px;accent-color:#3269ee}
-small{font-size:12px;color:#718096;margin-left:auto}
-footer{padding:6px 16px 12px;color:#718096;justify-content:space-between}
-button{font:inherit;background:white;color:#215cca;border:1px solid #c7d3e6;border-radius:4px;cursor:pointer;padding:2px 10px}
-p{font-size:12px;color:#726135;margin:6px 0 0}
+body{width:334px;margin:0;color:#242c38;background:white;font:14px/1.6 "Microsoft YaHei",sans-serif;border-top:4px solid #3485ee}
+section{padding:10px 12px;border-bottom:1px solid #e5e7eb}
+h2{font-size:15px;margin:0 auto 0 0;color:#404855}
+header,div,label,footer{display:flex;gap:6px;align-items:center}
+div{padding:3px 0 0 8px}
+div span{width:96px;text-align:right;color:#394253}
+b{font-weight:400;color:#a64413}
+.online{color:#138343}
+label{cursor:pointer;padding:5px 4px 1px 20px}
+input{width:16px;height:16px;accent-color:#237e45}
+small{font-size:12px;color:#64748b}
+label small{margin-left:auto}
+footer{padding:7px 12px;background:#fafafa;color:#64748b;justify-content:space-between;font-size:13px}
+button{font:inherit;background:white;color:#25374e;border:1px solid #bfc5cf;border-radius:3px;cursor:pointer;padding:0 6px}
+button:hover:enabled{border-color:#3485ee;background:#f2f8ff}
+button:disabled{color:#8c95a2;cursor:default}
+button span{color:#138343}
+#deny span{color:#cf3030}
+a{color:#1767cb;text-decoration:none}
+a:hover{text-decoration:underline}
+p{font-size:12px;color:#944612;margin:6px 0 0}
 </style>
 <section>
-  <h2>连接状态</h2>
-  <div><span>浏览器</span><b id="browser">检测中</b></div>
-  <div><span>本机消息程序</span><b id="host">检测中</b></div>
-  <div><span>ActionPanel</span><b id="app">检测中</b></div>
-  <p id="tip" hidden>请运行安装包中的 register.ps1，启动 ActionPanel 后重新连接。</p>
+  <header><h2>连接状态</h2><button id="retry">重新连接</button></header>
+  <div><span>浏览器</span><strong id="browser">检测中</strong></div>
+  <div><span>消息程序</span><b id="host">检测中</b><small id="hostVersion"></small></div>
+  <div><span>ActionPanel</span><b id="app">检测中</b><small id="appVersion"></small></div>
+  <p id="tip" role="status" hidden></p>
 </section>
 <section>
-  <h2>搜索权限</h2>
-  <label><input type="checkbox" checked disabled>标签页<small>&lt; 或 @</small></label>
-  <label><input type="checkbox" id="bookmarks">书签<small>## 或 @</small></label>
-  <label><input type="checkbox" id="history">历史记录<small>! 或 @</small></label>
+  <header><h2>可选权限</h2>
+    <button id="allow"><span aria-hidden="true">✓</span> 允许全部</button>
+    <button id="deny"><span aria-hidden="true">⊘</span> 禁用全部</button>
+  </header>
+  <label><input type="checkbox" id="bookmarks">书签<small>bookmarks　## 或 @</small></label>
+  <label><input type="checkbox" id="history">历史记录<small>history　! 或 @</small></label>
+  <p id="error" role="status" hidden></p>
 </section>
-<footer>ActionPanel 浏览器搜索<button id="retry">重新连接</button></footer>
+<section><small>标签页搜索始终开启，可用 &lt; 或 @ 触发。</small></section>
+<footer><span>ActionPanel 浏览器搜索 <span id="extension"></span></span>
+  <a href="https://github.com/jettcck/ActionPanel/blob/main/browser-extension/README.md" target="_blank" rel="noopener noreferrer">文档</a>
+</footer>
 <script src="popup.js"></script>
 </html>

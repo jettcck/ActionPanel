@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.81.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.82.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -193,6 +193,7 @@ if(WIN32)
 endif()
 
 add_executable(ActionPanelBrowserHost src/browserhost.cpp)
+target_include_directories(ActionPanelBrowserHost PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(ActionPanelBrowserHost PRIVATE Qt6::Core Qt6::Network)
 install(TARGETS ActionPanel ActionPanelBrowserHost RUNTIME DESTINATION .)
 install(DIRECTORY browser-extension DESTINATION .)

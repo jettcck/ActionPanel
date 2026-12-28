@@ -15,8 +15,8 @@ const api = {
     permissions:{contains:async ({permissions})=>granted.has(permissions[0])},
     tabs:{
         query:async()=>[tab,{...tab,incognito:true},{...tab,url:"file:///d:/demo"},{...tab,url:"javascript:alert(1)"}],
-        get:async()=>tab,
-        update:async (id,changes)=>log.push({id,...changes})
+        get:async()=>({...tab,active:true}),
+        update:async (id,changes)=>{log.push({id,...changes});return {...tab,active:true};}
     },
     windows:{update:async (window,changes)=>log.push({window,...changes})},
     history:{search:async ({text})=>{log.push(text);return [{...tab,title:"示例 历史"}];}},
@@ -40,4 +40,89 @@ log.length=0;
 assert.equal(await activate(api,{tab:7,url:"https://example.org/other"}),false);
 assert.equal(await activate(api,{tab:7,url:tab.url}),true);
 assert.deepEqual(log,[{id:7,active:true},{window:9,focused:true}]);
+const activateTab = () => activate(api,{tab:7,url:tab.url});
+api.tabs.get=async()=>{throw new Error("closed");};
+assert.equal(await activateTab(),false);
+api.tabs.get=async()=>({...tab,incognito:true});
+assert.equal(await activateTab(),false);
+api.tabs.get=async()=>tab;
+api.tabs.update=async()=>({...tab,active:true,url:"https://example.org/changed"});
+assert.equal(await activateTab(),false);
+api.tabs.update=async()=>({...tab,active:true});
+assert.equal(await activateTab(),false);
+granted.clear();
+assert.equal((await search("示例")).items.length,1);
+assert.equal((await search("资料")).bookmarkSearch,false);
+
+const events = () => ({
+    handlers:[],
+    addListener(fn){this.handlers.push(fn);},
+    fire(...args){return Promise.all(this.handlers.map(fn=>fn(...args)));}
+});
+const runtime = {id, onMessage:events(), getManifest:()=>manifest};
+const permissions = {
+    getAll:async()=>({permissions:[...granted]}),
+    onAdded:events(), onRemoved:events(),
+    request:async spec=>{spec.permissions.forEach(p=>granted.add(p));return true;},
+    remove:async spec=>{spec.permissions.forEach(p=>granted.delete(p));return true;}
+};
+const rows = new Map();
+globalThis.document={getElementById(name){
+    if(!rows.has(name)) rows.set(name,{classList:{toggle(){}},addEventListener(type,fn){this[type]=fn;}});
+    return rows.get(name);
+}};
+let port;
+const packets=[];
+runtime.connectNative=()=>port={postMessage:m=>packets.push(m),onMessage:events(),onDisconnect:events()};
+globalThis.chrome={...api,runtime,permissions,alarms:{onAlarm:events(),create(){}}};
+const status=(refresh=false)=>new Promise(resolve=>runtime.onMessage.fire({type:"status",refresh},{id},resolve));
+runtime.sendMessage=({refresh})=>status(refresh);
+const schedule=globalThis.setTimeout;
+const interval=globalThis.setInterval;
+globalThis.setTimeout=()=>0;
+globalThis.setInterval=fn=>{runtime.refresh=fn;};
+try {
+    await import("../browser-extension/connector/background.js");
+    assert.equal(packets[0].confirmActivation,true);
+    await port.onMessage.fire({type:"hostReady",version:"1.2.3"});
+    assert.equal((await status()).hostVersion,"1.2.3");
+    port.onDisconnect.fire();
+    assert.equal((await status()).issue,"desktop");
+    await status(true);
+    runtime.lastError={message:"Specified native messaging host not found."};
+    port.onDisconnect.fire();
+    assert.equal((await status()).issue,"register");
+    delete runtime.lastError;
+    await import("../browser-extension/connector/popup.js");
+    await runtime.refresh();
+    assert.equal(rows.get("extension").textContent,manifest.version);
+    assert.equal(rows.get("app").textContent,"连接中");
+    await port.onMessage.fire({type:"hostReady",version:"1.2.3"});
+    await port.onMessage.fire({type:"connected",version:"1.2.4"});
+    await runtime.refresh();
+    assert.equal(rows.get("hostVersion").textContent,"1.2.3");
+    assert.equal(rows.get("appVersion").textContent,"1.2.4");
+    await rows.get("allow").click();
+    assert.deepEqual([...granted].sort(),["bookmarks","history"]);
+    assert.equal(rows.get("allow").disabled,true);
+    await permissions.onAdded.fire();
+    assert.equal(packets.at(-1).history,true);
+    await rows.get("deny").click();
+    await permissions.onRemoved.fire();
+    assert.equal(packets.at(-1).bookmarks,false);
+    assert.equal(granted.size,0);
+    permissions.request=async()=>false;
+    rows.get("history").checked=true;
+    await rows.get("history").change();
+    assert.equal(rows.get("history").checked,false);
+    assert.equal(rows.get("error").hidden,false);
+    for(const ok of [true,false]) {
+        api.tabs.get=async()=>({...tab,active:ok});
+        await port.onMessage.fire({type:"activate",tab:7,url:tab.url,request:"21"});
+        assert.deepEqual(packets.at(-1),{type:"activationResult",request:"21",ok});
+    }
+} finally {
+    globalThis.setTimeout=schedule;
+    globalThis.setInterval=interval;
+}
 console.log("PASS browser search, permissions, identity, tab activation and updated URL handling");

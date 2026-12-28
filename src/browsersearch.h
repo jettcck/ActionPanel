@@ -21,26 +21,32 @@ public:
     void search(const QString& text,const QStringList& sources,const QStringList& bookmarkBrowsers);
     void cancel();
     bool pending() const {return !waiting_.isEmpty();}
+    bool timedOut() const {return timedOut_;}
     bool available(const QString& source) const;
     bool activate(const BrowserHit& hit);
     const QVector<BrowserHit>& hits() const {return hits_;}
     QStringList liveBookmarks() const {return liveBookmarks_;}
 signals:
     void changed();
-    void activationFailed();
+    void activationFinished(bool success,const QString& message);
 private:
     struct Client {
         QLocalSocket* socket=nullptr;
         QString browser;
         QStringList allowed,requested;
+        bool confirmsActivation=false;
     };
     void accept();
     void receive(int id,const QJsonObject& message);
     void dispatch();
+    void finishActivation(bool success,const QString& message);
     QString hostPath_;
     QLocalServer server_;
     QMap<int,Client> clients_;
-    QTimer delay_, timeout_;
+    QTimer delay_, timeout_, activationTimeout_;
+    bool timedOut_=false;
+    int activationPeer_=0;
+    quint64 activationRequest_=0;
     int serial_=0;
     quint64 generation_=0;
     QStringList sources_,bookmarkBrowsers_,liveBookmarks_;

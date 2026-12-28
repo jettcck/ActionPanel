@@ -7429,7 +7429,7 @@ private slots:
             peer->connectToServer(name);
             QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
             send(*peer,{{"type","hello"},{"browser",peer==&chrome ? "chrome" : "msedge"},
-                        {"history",peer==&edge},{"bookmarks",peer==&chrome}});
+                        {"history",peer==&edge},{"bookmarks",peer==&chrome},{"confirmActivation",true}});
             QTRY_VERIFY(peer->canReadLine());
             QCOMPARE(next(*peer)["type"].toString(),QString("connected"));
         }
@@ -7472,6 +7472,9 @@ private slots:
         QCOMPARE(activation["type"].toString(),QString("activate"));
         QCOMPARE(activation["tab"].toInt(),7);
         QCOMPARE(activation["url"].toString(),tab["url"].toString());
+        QVERIFY(!activation["request"].toString().isEmpty());
+        send(chrome,{{"type","activationResult"},{"request",activation["request"]},{"ok",true}});
+        QTRY_VERIFY(status->text().contains(QStringLiteral("已切换到标签页")));
         QVERIFY(opened.isEmpty());
         list->setCurrentRow(2);
         QTest::keyClick(input,Qt::Key_Return);
@@ -7492,6 +7495,92 @@ private slots:
         QTRY_VERIFY(list->count()==1 && list->item(0)->text().contains("local"));
         edge.abort();
         search.hide();
+    }
+
+    void superSearchBrowserFeedback()
+    {
+        ap::BrowserSearch bridge;
+        const auto name="ActionPanelTests.Browser."+ap::newId();
+        QVERIFY(bridge.listen(name,QCoreApplication::applicationFilePath()));
+        QSignalSpy confirmations(&bridge,&ap::BrowserSearch::activationFinished);
+        QLocalSocket chrome, edge;
+        const auto send=[](QLocalSocket& socket,const QJsonObject& obj) {
+            socket.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            socket.flush();
+        };
+        const auto next=[](QLocalSocket& socket) {
+            return QJsonDocument::fromJson(socket.readLine()).object();
+        };
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&chrome ? "chrome" : "msedge"},
+                        {"history",peer==&chrome},{"confirmActivation",true}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(next(*peer)["type"].toString(),QString("connected"));
+        }
+        QVERIFY(bridge.available("browserHistory"));
+        bridge.search("sample",{"browserHistory"},{});
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto pending=next(chrome);
+        send(chrome,{{"type","hello"},{"browser","chrome"},{"confirmActivation",true}});
+        QTRY_VERIFY(chrome.canReadLine());
+        QCOMPARE(next(chrome)["type"].toString(),QString("connected"));
+        QVERIFY(!bridge.available("browserHistory"));
+        QVERIFY(!bridge.pending());
+        send(chrome,{{"type","results"},{"request",pending["request"]},{"items",QJsonArray{
+             QJsonObject{{"source","browserHistory"},{"url","https://example.org/expired"}}}}});
+        bridge.search("sample",{"browserTabs"},{});
+        QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+        const auto request=next(chrome);
+        const auto other=next(edge);
+        const QJsonObject row{{"source","browserTabs"},{"tab",7},{"url","https://example.org/sample"}};
+        send(chrome,{{"type","results"},{"request",request["request"]},{"items",QJsonArray{row}}});
+        QTRY_COMPARE(bridge.hits().size(),1);
+        const auto hit=bridge.hits().first();
+        QCOMPARE(hit.source,QString("browserTabs"));
+        QVERIFY(bridge.activate(hit));
+        QVERIFY(bridge.activate(hit));
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto a=next(chrome);
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto b=next(chrome);
+        QVERIFY(a["request"]!=b["request"]);
+        const auto reply=[&](QLocalSocket& socket,const QJsonObject& req,bool success) {
+            send(socket,{{"type","activationResult"},{"request",req["request"]},{"ok",success}});
+        };
+        reply(edge,b,false);
+        reply(chrome,a,false);
+        send(chrome,{{"type","activationFailed"}});
+        QTest::qWait(50);
+        QCOMPARE(confirmations.size(),0);
+        reply(chrome,b,true);
+        reply(chrome,b,false);
+        QTRY_COMPARE(confirmations.size(),1);
+        QVERIFY(confirmations.takeFirst().first().toBool());
+        QVERIFY(bridge.activate(hit));
+        QTRY_VERIFY(chrome.canReadLine());
+        reply(chrome,next(chrome),false);
+        QTRY_COMPARE(confirmations.size(),1);
+        QVERIFY(!confirmations.takeFirst().first().toBool());
+        QVERIFY(bridge.activate(hit));
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto unanswered=next(chrome);
+        QTRY_VERIFY(bridge.timedOut());
+        QVERIFY(!bridge.pending());
+        send(edge,{{"type","results"},{"request",other["request"]},{"items",QJsonArray{row}}});
+        QTRY_COMPARE(confirmations.size(),1);
+        QVERIFY(confirmations.takeFirst().last().toString().contains(QStringLiteral("未收到确认")));
+        QCOMPARE(bridge.hits().size(),1);
+        bridge.cancel();
+        QVERIFY(!bridge.timedOut());
+        reply(chrome,unanswered,true);
+        QVERIFY(bridge.activate(hit));
+        QTRY_VERIFY(chrome.canReadLine());
+        chrome.abort();
+        QTRY_COMPARE(confirmations.size(),1);
+        QVERIFY(confirmations.first().last().toString().contains(QStringLiteral("已断开")));
+        QVERIFY(!bridge.activate(hit));
     }
 
     void superSearchRecentActions()

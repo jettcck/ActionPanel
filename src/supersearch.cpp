@@ -1308,6 +1308,29 @@ QIcon searchResultIcon(const SearchResultItem& item)
     return QIcon(canvas);
 }
 
+QIcon browserResultIcon(bool tab)
+{
+    QPixmap image(64,64);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2,2);
+    p.setPen(QPen(QColor("#41658f"),2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    if (tab) {
+        p.setBrush(QColor("#e9f2ff"));
+        p.drawRoundedRect(QRectF(3,5,26,22),2,2);
+        p.drawLine(3,12,29,12);
+        p.drawLine(14,5,14,12);
+        p.drawLine(7,9,10,9);
+    } else {
+        p.drawArc(QRectF(4,4,24,24),-130*16,286*16);
+        p.drawPolyline(QPolygonF{{4,5},{4,12},{11,12}});
+        p.drawPolyline(QPolygonF{{16,9},{16,16},{21,20}});
+    }
+    p.end();
+    return QIcon(image);
+}
+
 QIcon bookmarkIcon()
 {
     static const QIcon icon=[] {
@@ -1508,10 +1531,14 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
             }
         }
     });
-    connect(&browsers_,&BrowserSearch::activationFailed,this,[this] {
-        const auto message=QStringLiteral("标签页已关闭或网址已更改，请重新搜索");
-        if (isVisible()) {cancelBrowserSearch();updateResults();setSearchStatus(message);}
-        else QToolTip::showText(QCursor::pos(),message);
+    connect(&browsers_,&BrowserSearch::activationFinished,this,[this](bool success,const QString& message) {
+        if (!isVisible()) {
+            if (!success) QToolTip::showText(QCursor::pos(),message);
+            return;
+        }
+        if (input_->text()!=activationInput_ || !parameterAction_.isEmpty()) return;
+        if (!success) {cancelBrowserSearch();updateResults();}
+        setSearchStatus(message);
     });
     suggestions_=new WebSuggestions(this);
     connect(suggestions_,&WebSuggestions::ready,this,[this] {
@@ -2274,9 +2301,14 @@ void SuperSearchWindow::updateResults()
     else if (browsers_.pending()) setSearchStatus(QStringLiteral("正在搜索浏览器…"));
     else if (pending) setSearchStatus(QStringLiteral("正在加载文本片段…"));
     else if (reading) setSearchStatus(QStringLiteral("正在加载浏览器书签…"));
+    else if (browsers_.timedOut() && (query.sources.contains("browserTabs") ||
+             query.sources.contains("browserHistory") || scopedBookmarks))
+        setSearchStatus(QStringLiteral("浏览器搜索超时，部分结果可能缺失，请检查扩展连接"));
     else if (currentResults_.isEmpty() && query.sources.contains("browserHistory") &&
              !browsers_.available("browserHistory") && !query.sources.contains("browserTabs"))
-        setSearchStatus(QStringLiteral("请连接 ActionPanel 浏览器扩展并开启历史记录权限"));
+        setSearchStatus(browsers_.available("browserTabs") ?
+            QStringLiteral("已连接浏览器，请在扩展中开启历史记录权限") :
+            QStringLiteral("请连接 ActionPanel 浏览器扩展并开启历史记录权限"));
     else if (currentResults_.isEmpty() && query.sources.contains("browserTabs") && !browsers_.available("browserTabs"))
         setSearchStatus(QStringLiteral("请连接 ActionPanel 浏览器扩展以搜索标签页"));
     else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::BrowserTab)
@@ -2408,7 +2440,7 @@ void SuperSearchWindow::renderResults()
             display.subtitle+=QStringLiteral("  ·  ")+item.payload;
             const bool tab=item.kind==SearchResultKind::BrowserTab;
             lw->setIcon(item.kind==SearchResultKind::Bookmark ? bookmarkIcon() :
-                        searchSymbol(tab ? QStringLiteral("页") : QStringLiteral("史")));
+                        browserResultIcon(tab));
             SearchFileDelegate::populate(*lw,display,term,number);
             lw->setToolTip(display.subtitle.toHtmlEscaped().prepend("<qt>").append("</qt>"));
             lw->setData(Qt::AccessibleDescriptionRole,display.subtitle);
@@ -2455,6 +2487,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         activateRealtime(item,keepOpen);
         return;
     }
+    if (item.kind==SearchResultKind::BrowserTab) activationInput_=input_->text();
     if (item.kind==SearchResultKind::BrowserTab && !browsers_.activate(item.browserHit)) {
         cancelBrowserSearch();
         updateResults();

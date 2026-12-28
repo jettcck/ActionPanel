@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.82.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的扩展弹窗分列消息程序和应用状态、版本、权限及文档入口。仅管理搜索用的书签和历史权限，保留本地书签回退。桌面端区分未连接、权限不足和请求超时。切换回复按连接与请求号匹配。未实现网址同步、跨设备功能和其他浏览器权限，前台焦点及像素待核。
+
 v1.81.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)实现 <、!、@ 及后置触发、切换已有标签、查询历史、实时书签与本地书签回退。独立 Manifest V3 扩展和 Native Messaging 程序通过当前用户的本机管道通信。仅支持普通 HTTP(S) 页面，连接使用当前用户首次监听的运行实例。浏览器商店安装、原版协议、跨浏览器前台焦点及像素仍待核。
 
 v1.80.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，参考[文件搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)和 [Everything SDK](https://www.voidtools.com/support/everything/sdk/)，增加独立的 Everything 扩展、七条触发词、条件参数、排除路径、两种排序和当前目录。Windows 后台查询使用 QUERY2W，返回前 64 条候选，合并后沿用搜索框展示上限。全局搜索默认关闭，指定位置索引独立保留。原版逐像素、不同客户端版本以及资源管理器多标签行为待核。
