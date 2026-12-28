@@ -5309,6 +5309,86 @@ private slots:
         QCOMPARE(list->count(),0);
     }
 
+    void superSearchUsageRanking()
+    {
+        using Kind=ap::SearchResultKind;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto fileName=temp.filePath("usage.json");
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzRecencyAlpha";
+        doc.actions[1].title="zzRecencyBeta";
+        const auto alpha=doc.actions[0].id;
+        const auto beta=doc.actions[1].id;
+        ap::SuperSearchWindow search;
+        search.engine().setUsageFile(fileName);
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* clear=search.findChild<QAction*>("searchClearUsage");
+        QVERIFY(input && list && pin && clear);
+        pin->setChecked(true);
+        search.show();
+        input->setText("zzRecency");
+        QVERIFY(list->item(0)->text().contains("Alpha"));
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),1);
+        QVERIFY(!QFileInfo::exists(fileName));
+        QSignalSpy run(&search,&ap::SuperSearchWindow::actionActivated);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(run.size(),1);
+        QCOMPARE(run.first().first().toString(),beta);
+        input->setText("zzRece");
+        QVERIFY(list->item(0)->text().contains("Beta"));
+        QFile saved(fileName);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto bytes=saved.readAll();
+        saved.close();
+        QVERIFY(!bytes.contains(beta.toUtf8()) && !bytes.contains("zzRec"));
+        QCOMPARE(QJsonDocument::fromJson(bytes).array().size(),1);
+        ap::SuperSearchEngine again;
+        again.setUsageFile(fileName);
+        QCOMPARE(again.search(doc,"zzRec",1).first().payload,beta);
+        QCOMPARE(again.search(doc,"",1).first().payload,alpha);
+        again.setRecentActions({alpha,beta},{});
+        QCOMPARE(again.search(doc,"le:zzRec",1).first().payload,alpha);
+        auto exact=doc;
+        exact.actions[0].title="zzRec";
+        QCOMPARE(again.search(exact,"zzRec",1).first().payload,alpha);
+        QVERIFY(again.recordUse(Kind::LocalFile,QStringLiteral("C:/work/zzRecB.txt")));
+        again.setIndexedFiles({{"zzRecA.txt","C:/work/zzRecA.txt"},{"zzRecB.txt","c:/work/ZZRecB.txt"}});
+        QCOMPARE(again.search(doc,"f zzRec",1).first().title,QString("zzRecB.txt"));
+        QCOMPARE(again.search(exact,"zzRec",1).first().payload,alpha);
+        clear->trigger();
+        QVERIFY(list->item(0)->text().contains("Alpha"));
+        again.setUsageFile(fileName);
+        QCOMPARE(again.search(doc,"zzRece",1).first().payload,alpha);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(),QByteArray("[]"));
+        saved.close();
+        QVERIFY(saved.open(QIODevice::WriteOnly));
+        saved.write("malformed");
+        saved.close();
+        again.setUsageFile(fileName);
+        QCOMPARE(again.search(doc,"f zzRec",1).first().title,QString("zzRecA.txt"));
+        QVERIFY(again.recordUse(Kind::WebSearch,"ignored"));
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(),QByteArray("malformed"));
+        saved.close();
+        again.setUsageFile({});
+        for (int i=0;i<257;++i) QVERIFY(again.recordUse(Kind::Action,QString::number(i)));
+        doc.actions[0].id="0";
+        doc.actions[1].id="1";
+        const auto capped=again.search(doc,"zzRec",2);
+        QCOMPARE(capped.size(),2);
+        QCOMPARE(capped.first().payload,QString("1"));
+        QCOMPARE(capped.last().recentRank,0);
+        again.setUsageFile(temp.filePath("missing/usage.json"));
+        QVERIFY(!again.recordUse(Kind::LocalFile,"C:/work/zzRecB.txt"));
+        QCOMPARE(again.search(doc,"f zzRec",1).first().title,QString("zzRecB.txt"));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

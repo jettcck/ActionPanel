@@ -66,6 +66,7 @@ struct SearchResultItem {
     quint32 processId = 0;
     SearchFileDetails file;
     bool program = false;
+    int recentRank = 0;
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
         (kind == SearchResultKind::Realtime && dataType == "path"); }
 };
@@ -95,6 +96,9 @@ public:
     static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
 
     static QVector<SearchResultItem> parseRealtimeResults(const QString& result, QString& error);
+    void setUsageFile(const QString& path);
+    bool recordUse(SearchResultKind kind,const QString& payload);
+    bool clearUsage();
     void setRecentActions(const QStringList& edited, const QStringList& added)
     { editedIds_ = edited; addedIds_ = added; }
     void setSettingsPages(const QVector<SearchSettingsEntry>& pages) { settingsPages_ = pages; }
@@ -113,6 +117,9 @@ public:
     QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = 16) const;
 
 private:
+    bool saveUsage() const;
+    QString usageFile_;
+    QList<QByteArray> usage_;
     QStringList editedIds_;
     QStringList addedIds_;
     QVector<SearchSettingsEntry> settingsPages_;
@@ -180,6 +187,7 @@ private:
     int middleRow_ = -1;
     void cancelActionDrag();
     void rememberQuery(const QString& query);
+    void rememberResult(SearchResultKind kind,const QString& payload);
     void browseHistory(int direction);
     void copySelection(bool file);
     void showHints(bool show);

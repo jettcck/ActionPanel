@@ -10,6 +10,8 @@
 #include "platform.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QHash>
 #include <QCursor>
 #include <QDesktopServices>
 #include <QDir>
@@ -691,6 +693,72 @@ struct FileFilter {
 };
 }
 
+namespace {
+constexpr int UsageLimit=256;
+
+// Stable keys survive changes to the enum order and to the displayed label.
+// Keep only fingerprints in the local profile, never the query or arguments.
+QByteArray usageKey(SearchResultKind kind,const QString& payload)
+{
+    if (payload.isEmpty()) return {};
+    QByteArray prefix;
+    switch (kind) {
+    case SearchResultKind::Action: prefix="action:"; break;
+    case SearchResultKind::SystemCommand: prefix="command:"; break;
+    case SearchResultKind::WindowsSetting: prefix="settings:"; break;
+    case SearchResultKind::Bookmark: prefix="bookmark:"; break;
+    case SearchResultKind::LocalFile: prefix="file:"; break;
+    default: return {};
+    }
+    const auto target=kind==SearchResultKind::LocalFile
+        ? QDir::cleanPath(QDir::fromNativeSeparators(payload)).toCaseFolded() : payload;
+    return QCryptographicHash::hash(prefix+target.toUtf8(),QCryptographicHash::Sha256);
+}
+}
+
+void SuperSearchEngine::setUsageFile(const QString& path)
+{
+    usageFile_=path;
+    usage_.clear();
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size()>32768) return;
+    const auto keys=QJsonDocument::fromJson(file.readAll()).array();
+    for (const auto& entry:keys) {
+        const auto hex=entry.toString().toLatin1();
+        if (hex.size()!=64) continue;
+        const auto key=QByteArray::fromHex(hex);
+        if (key.size()==32 && key.toHex()==hex && !usage_.contains(key)) usage_.append(key);
+        if (usage_.size()==UsageLimit) break;
+    }
+}
+
+bool SuperSearchEngine::saveUsage() const
+{
+    if (usageFile_.isEmpty()) return true;
+    QJsonArray entries;
+    for (const auto& key:usage_) entries.append(QString::fromLatin1(key.toHex()));
+    const auto bytes=QJsonDocument(entries).toJson(QJsonDocument::Compact);
+    QSaveFile file(usageFile_);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size() && file.commit();
+}
+
+bool SuperSearchEngine::recordUse(SearchResultKind kind,const QString& payload)
+{
+    const auto key=usageKey(kind,payload);
+    if (key.isEmpty()) return true;
+    usage_.removeAll(key);
+    usage_.prepend(key);
+    if (usage_.size()>UsageLimit) usage_.removeLast();
+    return saveUsage();
+}
+
+bool SuperSearchEngine::clearUsage()
+{
+    usage_.clear();
+    return saveUsage();
+}
+
 QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const QString& rawQuery, int maxResults) const
 {
     QVector<SearchResultItem> results;
@@ -716,7 +784,16 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     const auto query=parseScope(rawQuery,settings);
     const auto& q = query.term;
     const auto limitResults = [&] {
-        std::stable_sort(results.begin(),results.end(),[](const auto& a,const auto& b){return a.score>b.score;});
+        // Evaluate the secondary key once per match, before cutting the list.
+        if (!q.isEmpty() && !usage_.isEmpty()) {
+            QHash<QByteArray,int> ranks;
+            for (int i=0;i<usage_.size();++i) ranks.insert(usage_.at(i),UsageLimit-i);
+            for (auto& item:results) item.recentRank=ranks.value(usageKey(item.kind,item.payload));
+        }
+        std::stable_sort(results.begin(),results.end(),[](const auto& a,const auto& b) {
+            if (a.score!=b.score) return a.score>b.score;
+            return a.recentRank>b.recentRank;
+        });
         if (results.size()>maxResults) results.resize(maxResults);
     };
     if (query.scope==SearchScope::Edited || query.scope==SearchScope::Added) {
@@ -1126,6 +1203,11 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         refreshIndexes();
         if (parameterAction_.isEmpty()) updateResults();
     })->setObjectName("searchRefreshIndexes");
+    windowMenu_->addAction(QStringLiteral("清除搜索排序记录"),this,[this] {
+        const bool saved=engine_.clearUsage();
+        if (parameterAction_.isEmpty()) updateResults();
+        if (!saved) setSearchStatus(QStringLiteral("已清除本次排序记录，未能写入本地文件"));
+    })->setObjectName("searchClearUsage");
     windowMenu_->addSeparator();
     windowMenu_->addAction(QStringLiteral("搜索设置"),this,[this] {
         if (!pin_->isChecked()) hide();
@@ -1730,6 +1812,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
             return;
         }
     }
+    rememberResult(item.kind,item.payload);
     rememberQuery(input_->text());
     keepAfterMiddleClick_ = keepOpen;
     if (!pin_->isChecked() && !keepOpen) hide();
@@ -1759,6 +1842,12 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         emit openTargetRequested(item.payload);
         break;
     }
+}
+
+void SuperSearchWindow::rememberResult(SearchResultKind kind,const QString& payload)
+{
+    if (!engine_.recordUse(kind,payload))
+        setSearchStatus(QStringLiteral("本次排序记录仅在内存中生效，未能写入本地文件"));
 }
 
 void SuperSearchWindow::rememberQuery(const QString& query)
@@ -1986,6 +2075,7 @@ void SuperSearchWindow::activateRealtime(const SearchResultItem& item, bool keep
         setSearchStatus(QStringLiteral("未指定或不支持的结果操作  ·  可按 Ctrl+C 复制内容"));
         return;
     }
+    rememberResult(SearchResultKind::Action,id);
     rememberQuery(previousQuery_);
     keepAfterMiddleClick_ = keepOpen || item.noHide;
     if (!pin_->isChecked() && !keepAfterMiddleClick_) hide();
@@ -2172,6 +2262,7 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
                 const auto id = parameterAction_;
                 const auto value = input_->text();
                 if (!findAction(document_,id)) { leaveParameters(); return true; }
+                rememberResult(SearchResultKind::Action,id);
                 rememberQuery(previousQuery_);
                 if (pin_->isChecked()) input_->selectAll();
                 else { hide(); leaveParameters(); }

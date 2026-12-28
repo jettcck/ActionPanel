@@ -1044,6 +1044,7 @@ Controller::Controller(QString configPath, QObject* parent)
         QString error;
         if (!settings_.selectPageByIdentifier(id,&error)) status(error);
     });
+    superSearch_.engine().setUsageFile(store_.filePath()+".search-usage.json");
     superSearch_.setPlacementFile(QFileInfo(store_.filePath()).absolutePath()+"/search-window.json");
     connect(&settings_,&SettingsWindow::resetSuperSearchRequested,&superSearch_,&SuperSearchWindow::resetPlacement);
     connect(&superSearch_,&SuperSearchWindow::searchSettingsRequested,this,[this] {

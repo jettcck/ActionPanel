@@ -76,11 +76,12 @@
 | 窗口搜索 | <、后置 @< | 标题、进程名、拼音首字母 | 恢复最小化并尝试切换 | 切换前复核进程和窗口，失效后刷新 | 当次查询 | src/supersearch.cpp | superSearchOpenWindows | 多桌面和特殊窗口待核验 |
 | 动作直达词 | 直达词及空格 | 映射到动作 ID | 传参或实时搜索 | 拒绝重复与保留词，删除动作时清理 | panel.searchActionWords | src/settingswindow.cpp、src/model.cpp、src/supersearch.cpp | superSearchActionWords | 触发字符范围与布局待比对 |
 | 搜索默认处理 | 无匹配或首空格 | 命令 %s 或指定动作 | 打开目标或传参 | 重名拒绝，删除后停用 | panel.searchDefaultMode、searchDefaultAction、searchDefaultTemplate | src/model.cpp、src/settingswindow.cpp、src/supersearch.cpp | superSearchDefaultSettings、superSearchDefaultProcessing | 第三方目标启动待核 |
-| 搜索扩展设置 | 启用、全局、优先级、最少字符、条件与触发词 | 分扩展默认值 | 合并加权结果 | 同扩展重复或参数错误拒绝保存 | panel.searchExtensions | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchExtensions、superSearchExtensionEditor | 最近使用时间加权与外部索引待核 |
+| 搜索扩展设置 | 启用、全局、优先级、最少字符、条件与触发词 | 分扩展默认值 | 合并加权结果 | 同扩展重复或参数错误拒绝保存 | panel.searchExtensions | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchExtensions、superSearchExtensionEditor | 同分排序见搜索最近使用排序，外部索引待核 |
 | Windows 应用程序索引 | PATH、目录及深度 | PATH 默认关 | 后台更新程序搜索 | 跳过缺失路径、忽略过期扫描 | panel.searchExtensions.programs | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchProgramIndex、superSearchProgramOptions | 网络盘和打包应用待核 |
 | 搜索框输入法状态 | 保持、关闭、开启 | 保持当前状态 | 打开时应用一次 | 无可用输入上下文时仍可编辑 | panel.searchImeMode | src/model.cpp、src/settingswindow.cpp、src/supersearch.cpp | superSearchImeSettings、superSearchImeOnOpen | 第三方输入法待核 |
 | 文件索引目录与类型 | 目录、排除名、文件夹开关、扩展名 | 目录留空沿用原范围 | 递归检索及拼音匹配 | 路径重复或嵌套时拒绝，保留离线目录 | panel.searchExtensions.files | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchFileIndex、superSearchFileIndexOptions | 网络共享盘与超大目录待测 |
 | 文件搜索结果 | 文件名、图标、大小、修改时间、路径 | 前九项显示 Alt + 数字 | 双行结果、分组计数 | 窄窗省略长路径，悬停查看全文 | 无 | src/supersearch.cpp、src/searchfiledelegate.cpp | superSearchFileRows、superSearchDragAndCopy | 原版同 DPI 像素待测 |
+| 搜索最近使用排序 | 匹配分数、优先级、最后执行顺序 | 同分按最近执行优先 | 本机最多 256 条 | 写入失败保留内存顺序并提示 | 配置文件名.search-usage.json | src/supersearch.cpp、src/controller.cpp | superSearchUsageRanking | 原版排序公式未公开 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
