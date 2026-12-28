@@ -1,5 +1,6 @@
 #include "actionrunner.h"
 #include "datamodules.h"
+#include "websocketpool.h"
 #include "explorerselection.h"
 #include "launchactivation.h"
 #include "variablestate.h"
@@ -60,6 +61,7 @@ bool ActionRunner::setStateDirectory(const QString& directory)
 {
     if(busy_)return false;
     if(stateStore_){if(directory==stateDirectory_)return true;QString error;if(!stateStore_->flush(error)){emit stateFlushFailed(error);return false;}}
+    if (webSockets_) webSockets_->clear();
     stateDirectory_=directory;stateStore_=std::make_shared<VariableStateStore>(directory,VariableStateStore::WriteMode::Deferred);
     connect(stateStore_.get(),&VariableStateStore::flushFailed,this,&ActionRunner::stateFlushFailed);return true;
 }
@@ -157,6 +159,7 @@ bool ActionRunner::runSseLine(const QString& name, const QString& line,
     child.pageLoader_ = pageLoader_;
     child.shellLauncher_ = shellLauncher_;
     child.streamDepth_ = streamDepth_ + 1;
+    child.socketOwner_ = socketOwner_;
     connect(&child, &ActionRunner::adornmentChanged, this, &ActionRunner::adornmentChanged);
     connect(this, &ActionRunner::finished, &child, &ActionRunner::cancel);
 
@@ -297,6 +300,43 @@ void ActionRunner::executeNext()
                                   const std::function<bool()>& cancelled, QString& message) {
             return runSseLine(name, line, cancelled, message);
         };
+        if (step.type == StepType::WebSocketClient) {
+            auto* owner = socketOwner_;
+            if (!owner->webSockets_) {
+                owner->webSockets_ = std::make_unique<WebSocketPool>();
+                connect(owner->webSockets_.get(), &WebSocketPool::handlerFailed,
+                        owner, &ActionRunner::webSocketHandlerFailed);
+            }
+            services.webSockets = owner->webSockets_.get();
+            // Freeze the handler's action and context. The owner can run a different action later.
+            services.webSocketMessage = [owner, action = action_, target = target_, extra = extraContext_]
+                    (QObject* channel, const QString& name, const QString& text, ModuleServices::MessageDone done) {
+                const auto it = std::find_if(action.subprograms.cbegin(), action.subprograms.cend(),
+                                             [&](const auto& sub) { return sub.name == name; });
+                if (it == action.subprograms.cend() || !acceptsWebSocketMessage(*it)) {
+                    done(false, QStringLiteral("消息处理子程序无效：%1").arg(name));
+                    return;
+                }
+                if (it->steps.isEmpty()) { done(true, {}); return; }
+                Action slice = action;
+                slice.steps = it->steps;
+                slice.variables = it->variables;
+                auto* child = new ActionRunner(owner);
+                child->socketOwner_ = owner;
+                child->stateStore_ = owner->stateStore_;
+                child->stateDirectory_ = owner->stateDirectory_;
+                child->pageLoader_ = owner->pageLoader_;
+                child->shellLauncher_ = owner->shellLauncher_;
+                connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
+                connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);
+                connect(child, &ActionRunner::finished, child, [child, done](bool ok, const QString& reason) {
+                    const auto response = ExecutionContext::text(child->variables().value("Response"));
+                    child->deleteLater();
+                    done(ok, ok ? response : reason);
+                });
+                child->startPrepared(slice, target, name, {{"Data", text}}, {}, false, false, extra);
+            };
+        }
         services.targetWindow=target_;
         services.extraContext=&extraContext_;
         auto next=context_;const bool success=executeDataModule(step,next,error,services);

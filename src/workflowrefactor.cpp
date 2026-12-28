@@ -194,6 +194,7 @@ void setCallTarget(Step& step,const QString& target)
 {
     if (step.type == StepType::CallSubprogram) step.value = target;
     else if (step.type == StepType::HttpRequest) step.parameters["sseHandler"] = target;
+    else if (step.type == StepType::WebSocketClient) step.parameters["messageHandler"] = target;
 }
 void renameCalls(QVector<Step>& steps,const QString& oldName,const QString& newName)
 {

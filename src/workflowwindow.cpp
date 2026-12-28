@@ -321,15 +321,17 @@ public:
                 }
                 if(f.kind==ModuleFieldKind::Subprogram){
                     auto* choice=new QComboBox;
-                    choice->addItem(QStringLiteral("请选择含 data 输入的子程序"),QString());
+                    const bool ws=source.type==StepType::WebSocketClient;
+                    choice->addItem(ws?QStringLiteral("不处理接收消息"):QStringLiteral("请选择含 data 输入的子程序"),QString());
                     for(const auto& sub:action.subprograms)
-                        if(acceptsSseLine(sub))choice->addItem(sub.name,sub.name);
-                    if(choice->count()==1)
+                        if(ws?acceptsWebSocketMessage(sub):acceptsSseLine(sub))choice->addItem(sub.name,sub.name);
+                    if(!ws && choice->count()==1)
                         choice->setItemText(0,QStringLiteral("请先创建含 data 输入的子程序"));
                     if(!initial.isEmpty() && choice->findData(initial)<0)
                         choice->setItemText(0,QStringLiteral("%1 不可用，请重新选择").arg(initial));
                     choice->setCurrentIndex(std::max(0,choice->findData(initial)));
-                    choice->setToolTip(QStringLiteral("每收到一行就调用一次子程序。data 须为文本或对象输入变量，包含原始行前缀。"));
+                    choice->setToolTip(ws?QStringLiteral("通过 Data 输入接收文本消息，非空 Response 输出将发回服务器。")
+                                         :QStringLiteral("每收到一行就调用一次子程序。data 须为文本或对象输入变量，包含原始行前缀。"));
                     widget=choice;
                 }else if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
                     auto* choice=new QComboBox;
@@ -521,8 +523,22 @@ public:
                     visible("fieldName",method=="uploadMultipart");visible("extraFields",method=="uploadMultipart");
                 }
                 if(type==StepType::WebSocketClient){
-                    visible("message",method!="receiveOnly");
-                    visible("maxMessages",method!="sendOnly");
+                    const bool opening=method=="connect";
+                    const bool byId=method=="send" || method=="status" || method=="close";
+                    const bool single=!opening && !byId;
+                    visible("connectionId",!single);
+                    visible("connected",!single);
+                    visible("messageHandler",opening);
+                    visible("origin",opening);
+                    visible("cookies",opening);
+                    for(const auto* key:{"url","headers","ignoreSslErrors","timeoutMs"})visible(key,!byId);
+                    for(const auto* key:{"maxRetries","retryDelayMs","result","messages","closeCode"})visible(key,single);
+                    visible("message",method=="send" || opening || (single && method!="receiveOnly"));
+                    visible("maxMessages",single && method!="sendOnly");
+                    if(auto* label=qobject_cast<QLabel*>(form->labelForField(fields.value("message"))))
+                        label->setText(opening?QStringLiteral("连接后发送的消息（可选）"):QStringLiteral("发送消息"));
+                    form->invalidate();
+                    form->activate();
                 }
                 if(type==StepType::QrCode){
                     const bool gen=method=="generate";
@@ -599,6 +615,12 @@ public:
             auto* hint=new QLabel(QStringLiteral("文本参数支持 {变量}、$$ 插值及 $= 表达式。"));hint->setWordWrap(true);layout->addWidget(hint);
             auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);
             auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+            if(source.type==StepType::WebSocketClient){
+                buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
+                buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+                connect(qobject_cast<QComboBox*>(fields.value("operation")),&QComboBox::currentIndexChanged,error,&QLabel::clear);
+                connect(qobject_cast<QLineEdit*>(fields.value("connectionId")),&QLineEdit::textChanged,error,&QLabel::clear);
+            }
             if (source.type==StepType::HttpRequest) {
                 auto* handler=qobject_cast<QComboBox*>(fields.value("sseHandler"));
                 connect(handler,&QComboBox::currentIndexChanged,error,&QLabel::clear);
@@ -621,6 +643,8 @@ public:
                     if(next.parameters.value("resultType")!="text")next.parameters["useSse"]="false";
                     if(next.parameters.value("useSse")=="false")next.parameters.remove("sseHandler");
                 }
+                if(next.type==StepType::WebSocketClient && next.parameters.value("operation")!="connect")
+                    next.parameters.remove("messageHandler");
                 const auto message=validateDataModule(next);if(!message.isEmpty()){error->setText(message);return;}result=next;accept();
             });resize(650,680);return;
         }

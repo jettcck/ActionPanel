@@ -4725,6 +4725,70 @@ private slots:
         }
     }
 
+    void webSocketEditorPersistsConnectionAndHandler()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step ws;
+        ws.type=ap::StepType::WebSocketClient;
+        ws.parameters={{"url","ws://127.0.0.1/example"}};
+        doc.actions[0].steps={ws};
+        doc.actions[0].subprograms={
+            {"回复",{},{{"Data",ap::VariableType::Text,{},{},true},{"Response",ap::VariableType::Text,{},{},false,true}}},
+            {"错误输出",{},{{"Data",ap::VariableType::Text,{},{},true},{"Response",ap::VariableType::Text,{},{}}}},
+            {"其他",{},{{"data",ap::VariableType::Text,{},{},true}}}};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,doc.actions[0].id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit);
+        for(const auto& mode:QStringList({"connect","send","status","close"})){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool saved=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto guard=qScopeGuard([&]{if(!saved)dialog->reject();});
+                auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+                auto* id=dialog->findChild<QLineEdit*>("parameter_connectionId");
+                auto* handler=dialog->findChild<QComboBox*>("parameter_messageHandler");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                QVERIFY(op && id && handler && buttons);
+                if(mode=="connect")QVERIFY(!id->isVisibleTo(dialog));
+                if(mode=="send")QCOMPARE(handler->currentData().toString(),QStringLiteral("回复"));
+                op->setCurrentIndex(op->findData(mode));
+                QVERIFY(id->isVisibleTo(dialog));
+                const auto shown=[&](const QString& key){return dialog->findChild<QWidget*>("parameter_"+key)->isVisibleTo(dialog);};
+                for(const auto* key:{"url","headers","origin","cookies","messageHandler","timeoutMs"})
+                    QCOMPARE(shown(key),mode=="connect");
+                QVERIFY(!shown("result") && !shown("maxMessages") && shown("connected"));
+                QCOMPARE(shown("message"),mode=="connect" || mode=="send");
+                if(mode=="connect"){
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    QVERIFY(dialog->isVisible());
+                    id->setText("工作台");
+                    QCOMPARE(handler->count(),2);
+                    handler->setCurrentIndex(handler->findData("回复"));
+                }
+                QCOMPARE(id->text(),QStringLiteral("工作台"));
+                QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+                const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-"+mode+"-"+QGuiApplication::platformName()+".png");
+                QVERIFY(dialog->grab().save(path));
+                buttons->button(QDialogButtonBox::Ok)->click();
+                saved=dialog->result()==QDialog::Accepted;
+            });
+            edit->click();
+            QVERIFY(saved);
+            ap::Document loaded;
+            QString error;
+            QVERIFY2(ap::deserialize(ap::serialize(designer.document()),loaded,error),qPrintable(error));
+            const auto params=loaded.actions[0].steps[0].parameters;
+            QCOMPARE(params.value("operation"),mode);
+            QCOMPARE(params.value("connectionId"),QStringLiteral("工作台"));
+            QCOMPARE(params.value("messageHandler"),mode=="connect"?QStringLiteral("回复"):QString());
+        }
+    }
     void httpSseEditorFiltersHandlersAndClearsInactiveReferences()
     {
         auto doc=ap::starterDocument();

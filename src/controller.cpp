@@ -444,6 +444,9 @@ Controller::Controller(QString configPath, QObject* parent)
 {
     const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
     runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
+    connect(&runner_, &ActionRunner::webSocketHandlerFailed, this, [this](const QString& id, const QString& message) {
+        status(QStringLiteral("WebSocket 连接 %1 已关闭，消息处理失败：%2").arg(id, message));
+    });
     connect(&runner_,&ActionRunner::stateFlushFailed,this,[this](const QString& error){status(QStringLiteral("状态保存失败：%1").arg(error));log("STATE_FLUSH_ERROR "+error);});
     connect(qApp,&QCoreApplication::aboutToQuit,this,[this]{cancelExecution();QString error;if(!runner_.flushState(error))log("STATE_EXIT_FLUSH_ERROR "+error);});
     editor_.setWindowIcon(appIcon()); palette_.setWindowIcon(appIcon()); manager_.setWindowIcon(appIcon()); workflow_.setWindowIcon(appIcon());settings_.setWindowIcon(appIcon());

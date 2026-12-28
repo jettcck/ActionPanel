@@ -17,6 +17,7 @@
 
 namespace ap {
 
+class WebSocketPool;
 class ActionRunner : public QObject {
     Q_OBJECT
 public:
@@ -59,6 +60,7 @@ signals:
     void variablesChanged(const QVariantMap& variables);
     void adornmentChanged(const QString& actionId, const ap::ActionAdornment& adornment);
     void stateFlushFailed(const QString& error);
+    void webSocketHandlerFailed(const QString& id, const QString& message);
 private:
     bool startPrepared(const Action& action, platform::Window target, const QString& scope, const QVariantMap& values,
                        const QString& parameters, bool writeParameterVariables, bool persistState,
@@ -116,6 +118,8 @@ private:
     QString stateDirectory_;
     std::shared_ptr<VariableStateStore> stateStore_;
     int streamDepth_ = 0;
+    ActionRunner* socketOwner_ = this;
+    std::unique_ptr<WebSocketPool> webSockets_;
     bool persistState_ = false;
     DebugLog debugLog_;
     int traceStep_ = -1;

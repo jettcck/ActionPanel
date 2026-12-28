@@ -6,6 +6,7 @@
 #include <functional>
 namespace ap {
 class VariableStateStore;
+class WebSocketPool;
 struct ModuleServices {
     const VariableStateStore* stateStore = nullptr;
     QString actionId;
@@ -25,6 +26,11 @@ struct ModuleServices {
     // Synchronous acknowledgement keeps lines in order and prevents retries after delivery.
     using LineHandler = std::function<bool(const QString&, const QString&, const std::function<bool()>&, QString&)>;
     LineHandler sseLine;
+    WebSocketPool* webSockets = nullptr;
+    // Complete a text message asynchronously before the next message on this connection.
+    using MessageDone = std::function<void(bool, const QString&)>;
+    using MessageHandler = std::function<void(QObject*, const QString&, const QString&, MessageDone)>;
+    MessageHandler webSocketMessage;
 };
 enum class ModuleFieldKind { Text, Multiline, Choice, Boolean, Variable, Output, Subprogram };
 struct ModuleField {

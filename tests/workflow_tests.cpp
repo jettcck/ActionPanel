@@ -472,6 +472,23 @@ private slots:
         QVERIFY(ap::removeUnusedWorkflowSubprograms(test).isEmpty());test.steps.clear();
         QCOMPARE(ap::removeUnusedWorkflowSubprograms(test),QStringList({"A","B"}));QVERIFY(test.subprograms.isEmpty());
     }
+    void webSocketHandlerReferencesAndDataContract()
+    {
+        auto step=control(ap::StepType::WebSocketClient);
+        step.parameters={{"operation","connect"},{"url","ws://127.0.0.1"},{"connectionId","test"},{"messageHandler","handle"}};
+        auto source=action({},{step});
+        source.subprograms={{"handle",{},{{"data",ap::VariableType::Text,{},{},true}}}};
+        QVERIFY(ap::validateAction(source).contains("Data"));
+        source.subprograms[0].variables[0].name="Data";
+        QVERIFY(ap::validateAction(source).isEmpty());
+        QString error;
+        QVERIFY(!ap::removeWorkflowSubprogram(source,"handle",error));
+        QVERIFY(ap::renameWorkflowSubprogram(source,"handle","reply",error));
+        QCOMPARE(source.steps[0].parameters.value("messageHandler"),QString("reply"));
+        QVERIFY(ap::unusedWorkflowSubprograms(source).isEmpty());
+        source.steps[0].parameters["operation"]="status";
+        QCOMPARE(ap::removeUnusedWorkflowSubprograms(source),QStringList({"reply"}));
+    }
     void sseHandlerReferencesSurviveRenameCleanupAndBundleImport()
     {
         auto stream=control(ap::StepType::HttpRequest);

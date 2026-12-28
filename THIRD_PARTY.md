@@ -1,6 +1,6 @@
 # Third-party components
 
-ActionPanel dynamically links Qt 6.8.3 (Core, Gui, Widgets, Network, Svg) from the Qt Project / The Qt Company and contributors. Qt Test is used for development tests and is not required by the application package.
+ActionPanel dynamically links Qt 6.8.3 (Core, Gui, Widgets, Network, WebSockets, Svg) from the Qt Project / The Qt Company and contributors. Qt Test is used for development tests and is not required by the application package.
 
 Qt is available under LGPL v3 and other applicable component licenses. License texts are in `licenses/`. Qt source corresponding to the SDK used here is available at:
 
@@ -8,6 +8,8 @@ Qt is available under LGPL v3 and other applicable component licenses. License t
 - https://code.qt.io/cgit/qt/qtbase.git/tag/?h=v6.8.3
 - https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtsvg-everywhere-src-6.8.3.tar.xz
 - https://code.qt.io/cgit/qt/qtsvg.git/tag/?h=v6.8.3
+- https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtwebsockets-everywhere-src-6.8.3.tar.xz
+- https://code.qt.io/cgit/qt/qtwebsockets.git/tag/?h=v6.8.3
 
 Qt DLLs remain separate and can be replaced by compatible builds. No Quicker binaries or source files are included.
 

@@ -1079,6 +1079,8 @@ QString referencedSubprogram(const Step& step)
     if (step.type == StepType::CallSubprogram) return step.value;
     if (step.type == StepType::HttpRequest && step.parameters.value("useSse", "false") != "false")
         return step.parameters.value("sseHandler");
+    if (step.type == StepType::WebSocketClient && step.parameters.value("operation") == "connect")
+        return step.parameters.value("messageHandler");
     return {};
 }
 
@@ -1088,6 +1090,17 @@ bool acceptsSseLine(const Subprogram& sub)
         if (v.name == "data" && v.input && (v.type == VariableType::Text || v.type == VariableType::Object))
             return true;
     return false;
+}
+
+bool acceptsWebSocketMessage(const Subprogram& sub)
+{
+    bool data = false;
+    for (const auto& v : sub.variables) {
+        const bool text = v.type == VariableType::Text || v.type == VariableType::Object;
+        if (v.name == "Data") data = v.input && text;
+        if (v.name == "Response" && (!v.output || !text)) return false;
+    }
+    return data;
 }
 
 QString validateAction(const Action& action)
@@ -1113,6 +1126,11 @@ QString validateAction(const Action& action)
             const auto callee = referencedSubprogram(step);
             if (!callee.isEmpty() && !subs.contains(callee))
                 return QStringLiteral("子程序不存在：%1").arg(callee);
+            if (step.type == StepType::WebSocketClient && !callee.isEmpty()) {
+                for (const auto& sub : action.subprograms)
+                    if (sub.name == callee && !acceptsWebSocketMessage(sub))
+                        return QStringLiteral("消息处理子程序 %1 需要 Data 输入，可选 Response 输出，类型为文本或对象。").arg(callee);
+            }
             if (step.type == StepType::HttpRequest && !callee.isEmpty()) {
                 for (const auto& sub : action.subprograms)
                     if (sub.name == callee && !acceptsSseLine(sub))

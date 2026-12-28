@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.26.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.27.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,14 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.27.0 WebSocket 长连接
+
+1. 在“WebSocket 通信”中选择 **连接到 WebSocket 服务**，填写服务器地址和连接 ID。可设置连接后立即发送的消息、握手请求头、Cookie 和 Origin。
+2. 如需接收文本，选择消息处理子程序。子程序用 `Data` 输入接收整条消息，可通过 `Response` 输出回复。两者使用文本或对象类型，名称区分大小写。留空的回复不会发送。
+3. 动作结束后连接仍保留。同一运行器中的其他动作可凭相同 ID 发送消息、查询“是否已连接”或关闭连接。已占用的 ID 不会覆盖，修改子程序后请重新连接。
+
+长连接在主线程的顺序步骤中使用，每个连接按接收顺序执行子程序。对端断开、子程序失败或程序退出时会关闭连接。原有单次收发模式仍保留。
 
 ### v1.26.0 HTTP 流式响应（SSE）
 
@@ -219,7 +227,7 @@
 - Windows 10 / Windows 11 x64
 - Visual Studio 2022（MSVC C++20 工具集 + Windows SDK）
 - CMake 3.24+
-- Qt 6.8+（MSVC 2022 64-bit，含 `Widgets`、`Network`、`Svg`、`Test`）
+- Qt 6.8+（MSVC 2022 64-bit，含 `Widgets`、`Network`、`WebSockets`、`Svg`、`Concurrent`、`Test`）
 
 ### 一键构建、全量测试与打包
 

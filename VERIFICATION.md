@@ -1421,3 +1421,13 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址重新下载后与本地逐字节一致。远端 ZIP 内的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.26.0-remote-verification.json。
 - ActionPanel-1.26.0-win-x64.zip 共 14,916,933 字节，SHA-256 为 7e7de9d5d1164002489f6cb098376d968fad20f2e57cd9ae65090b1ba89f9f8e。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 472868449f7a0cc192aa16352f33487d63cc5336050c68a58a61814f79d38cc7。
+
+## v1.27.0 WebSocket 长连接和消息子程序
+
+- 对照 https://getquicker.net/KC/Help/Doc/websocket 的长连接、按 ID 发消息、状态与关闭操作。Data 接收文本，Response 可选。连接按运行器存储，子程序使用连接建立时的动作快照。
+- Release 构建和 CTest 7/7 通过，用时 90.95 秒。见 artifacts/v1.27.0-package.log。Windows 及离屏网络专项各 12 项、工作流各 6 项、界面各 7 项通过，含初始化和清理。见 artifacts/v1.27.0-{data,workflow,ui}-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2715 使用本地 WebSocket 服务器验证初始消息、握手字段、跨动作复用、重复 ID、分离文本与二进制、按序回复、空回复、主动和远端关闭、重用 ID 与子程序错误。tests/datamodule_tests.cpp:2814 验证超时、取消和缺少参数。首轮构建中的旧网络目标文件不识别新增模式，强制重新编译后复测通过。
+- tests/workflow_tests.cpp:475 验证 Data 输入、改名、使用计数与删除保护。tests/ui_tests.cpp:4728 验证四种模式、条件参数、可选子程序、ID 与配置往返。截图见 artifacts/v1.27.0-ws-{connect,send,status,close}-windows.png。
+- 独立解压、配置生成、版本与进程响应检查通过，URI 注册已恢复。已验证包内文档、Qt6WebSockets.dll、CRC、EXE 和清单。见 artifacts/v1.27.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,028,354 字节，SHA-256 为 dcc8308cee512494955028ac74618c70906ecc4dff72f074e8baad12508a1438。EXE SHA-256 为 b8381a0d6536b15f2f0db1ebc8864a18114b8975283a56f9487d69c753f4f62e。
+- 公网 WSS、专用认证栏、并行分支长连接、断线自动重连、服务端广播与原版窗口多 DPI 对照尚未完成。

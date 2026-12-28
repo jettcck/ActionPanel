@@ -29,6 +29,9 @@
 #include <QPainter>
 #include <QFont>
 #include <QTcpServer>
+#include <QWebSocketServer>
+#include <QWebSocket>
+#include "websocketpool.h"
 #include <QTcpSocket>
 #include <QThread>
 #include <QElapsedTimer>
@@ -2708,6 +2711,136 @@ private slots:
         QVERIFY(cancel);
         QCOMPARE(read(dest),QByteArray("preserve"));
         QVERIFY(!QFileInfo::exists(part));
+    }
+    void webSocketPersistentActionsRouteTextAndResponsesById()
+    {
+        QWebSocketServer server("test",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QPointer<QWebSocket>> peers;
+        QStringList messages,handled;
+        connect(&server,&QWebSocketServer::newConnection,&server,[&]{
+            auto* peer=server.nextPendingConnection();
+            peer->setParent(&server);
+            peers.append(peer);
+            connect(peer,&QWebSocket::textMessageReceived,&server,[&](const QString& text){messages.append(text);});
+        });
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QSignalSpy errors(&runner,&ap::ActionRunner::webSocketHandlerFailed);
+        runner.setPageLoader([&](const QString& value,QString&){handled.append(value);return true;});
+        ap::Action action;
+        action.id=ap::newId();
+        action.title="Connect";
+        action.variables={{"active",ap::VariableType::Boolean,"false",{}},{"ok",ap::VariableType::Boolean,"false",{}}};
+        auto open=module(ap::StepType::WebSocketClient,{{"operation","connect"},{"connectionId","room"},
+            {"url",server.serverUrl().toString()},{"message","ready"},{"messageHandler","reply"},
+            {"origin","https://example.test"},{"cookies","lang:zh"},{"headers","X-Client: test"},
+            {"timeoutMs","2000"},{"connected","active"},{"isSuccess","ok"}});
+        ap::Step reply{ap::StepType::Assign,"$$ack:{Data}"};
+        reply.output="Response";
+        action.subprograms={{"reply",{{ap::StepType::Wait,"30"},{ap::StepType::LoadPage,"{Data}"},reply},
+            {{"Data",ap::VariableType::Text,{},{},true},{"Response",ap::VariableType::Text,{},{},false,true}}}};
+        action.steps={open};
+        const auto run=[&](const ap::Action& input){
+            done.clear();
+            return runner.start(input,0) && done.wait(3500) && done[0][0].toBool();
+        };
+        const auto info=[&](){return done.isEmpty()?QString("no result"):done[0][1].toString();};
+        QVERIFY2(run(action),qPrintable(info()));
+        QVERIFY(runner.variables().value("active").toBool());
+        QTRY_COMPARE(messages,QStringList({"ready"}));
+        QCOMPARE(peers.size(),1);
+        QCOMPARE(peers[0]->origin(),QString("https://example.test"));
+        QCOMPARE(peers[0]->request().rawHeader("X-Client"),QByteArray("test"));
+        QCOMPARE(peers[0]->request().rawHeader("Cookie"),QByteArray("lang=zh"));
+        QVERIFY(!run(action));
+        QVERIFY(info().contains("room"));
+        ap::Action other=action;
+        other.id=ap::newId();
+        other.title="Use connection";
+        other.subprograms.clear();
+        auto byId=module(ap::StepType::WebSocketClient,{{"operation","status"},{"connectionId","room"},
+            {"connected","active"},{"isSuccess","ok"}});
+        other.steps={byId};
+        QVERIFY2(run(other),qPrintable(info()));
+        QVERIFY(runner.variables().value("active").toBool());
+        peers[0]->sendBinaryMessage("skip");
+        peers[0]->sendTextMessage("$= 2+3");
+        peers[0]->sendTextMessage("中文");
+        QTRY_COMPARE(messages,QStringList({"ready","ack:$= 2+3","ack:中文"}));
+        QCOMPARE(handled,QStringList({"$= 2+3","中文"}));
+        QVERIFY(errors.isEmpty());
+        other.steps[0].parameters["operation"]="send";
+        other.steps[0].parameters["message"]="next";
+        QVERIFY2(run(other),qPrintable(info()));
+        QTRY_COMPARE(messages.last(),QString("next"));
+        other.steps[0].parameters["connectionId"]="missing";
+        other.steps[0].parameters["stopIfFail"]="false";
+        QVERIFY2(run(other),qPrintable(info()));
+        QVERIFY(!runner.variables().value("ok").toBool());
+        other.steps={byId};
+        other.steps[0].parameters["operation"]="close";
+        QVERIFY(run(other));
+        QVERIFY(!runner.variables().value("active").toBool());
+        QTRY_COMPARE(peers[0]->state(),QAbstractSocket::UnconnectedState);
+        other.steps={byId};
+        QVERIFY(run(other));
+        QVERIFY(!runner.variables().value("active").toBool());
+        QVERIFY(runner.variables().value("ok").toBool());
+        action.subprograms[0].steps={{ap::StepType::LoadPage,"{Data}"}};
+        action.steps[0].parameters.remove("message");
+        QVERIFY2(run(action),qPrintable(info()));
+        QTRY_COMPARE(peers.size(),2);
+        peers[1]->sendTextMessage("silent");
+        QTRY_COMPARE(handled.last(),QString("silent"));
+        QCOMPARE(messages.size(),4);
+        peers[1]->close();
+        QTest::qWait(60);
+        QVERIFY(run(other));
+        QVERIFY(!runner.variables().value("active").toBool());
+        ap::Step fail{ap::StepType::Return,"handler failed"};
+        fail.parameters["markError"]="true";
+        action.subprograms[0].steps={fail};
+        QVERIFY(run(action));
+        QTRY_COMPARE(peers.size(),3);
+        peers[2]->sendTextMessage("fail");
+        QTRY_COMPARE(errors.size(),1);
+        QCOMPARE(errors[0][0].toString(),QString("room"));
+        QVERIFY(errors[0][1].toString().contains("handler failed"));
+        QVERIFY(run(other));
+        QVERIFY(!runner.variables().value("active").toBool());
+    }
+
+    void webSocketPersistentHandshakeCancelTimeoutAndValidation()
+    {
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        ap::WebSocketPool pool;
+        ap::ModuleServices services;
+        services.webSockets=&pool;
+        ap::ExecutionContext context;
+        QString error;
+        QVERIFY(context.initialize({},error));
+        auto request=module(ap::StepType::WebSocketClient,{{"operation","connect"},{"connectionId","test"},
+            {"url",QString("ws://127.0.0.1:%1").arg(silent.serverPort())},{"timeoutMs","180"}});
+        QVERIFY(!ap::executeDataModule(request,context,error,services));
+        QVERIFY2(error.contains(QStringLiteral("超时")),qPrintable(error));
+        QVERIFY(!pool.connected("test"));
+        bool cancelled=false;
+        services.cancelled=[&]{return cancelled;};
+        QTimer::singleShot(30,&pool,[&]{cancelled=true;});
+        request.parameters["timeoutMs"]="2000";
+        request.parameters["stopIfFail"]="false";
+        QVERIFY(!ap::executeDataModule(request,context,error,services));
+        QVERIFY2(error.contains(QStringLiteral("取消")),qPrintable(error));
+        QVERIFY(!pool.connected("test"));
+        request.parameters.remove("connectionId");
+        QVERIFY(!ap::validateDataModule(request).isEmpty());
+        request.parameters["connectionId"]="test";
+        request.parameters.remove("url");
+        QVERIFY(!ap::validateDataModule(request).isEmpty());
+        request.parameters["operation"]="status";
+        QVERIFY(ap::validateDataModule(request).isEmpty());
     }
     void webSocketClientModulePerformsRfc6455HandshakePingPongAndMessaging()
     {

@@ -1,4 +1,5 @@
 #include "networkmodules.h"
+#include "websocketpool.h"
 #include "utilitymodules.h"
 
 #include <QCoreApplication>
@@ -699,8 +700,17 @@ QVector<ModuleField> networkModuleFields(StepType type)
             choices("operation", QStringLiteral("通信模式"),
                     {{QStringLiteral("发送并等待接收"), "sendAndReceive"},
                      {QStringLiteral("仅发送消息"), "sendOnly"},
-                     {QStringLiteral("仅等待接收"), "receiveOnly"}}),
-            field("url", QStringLiteral("WebSocket URL (ws:// 或 wss://)"), Kind::Text, {}, true),
+                     {QStringLiteral("仅等待接收"), "receiveOnly"},
+                     {QStringLiteral("连接到 WebSocket 服务"), "connect"},
+                     {QStringLiteral("向 WebSocket 服务发送消息"), "send"},
+                     {QStringLiteral("获取连接状态"), "status"},
+                     {QStringLiteral("关闭连接"), "close"}}),
+            field("connectionId", QStringLiteral("连接 ID")),
+            field("url", QStringLiteral("服务器地址 (ws:// 或 wss://)")),
+            field("messageHandler", QStringLiteral("消息处理子程序"), Kind::Subprogram),
+            field("origin", QStringLiteral("Origin（可选）")),
+            field("cookies", QStringLiteral("Cookie（每行 name:value）"), Kind::Multiline),
+            field("connected", QStringLiteral("是否已连接"), Kind::Output),
             field("headers", QStringLiteral("握手请求头（每行 Name: Value）"), Kind::Multiline),
             field("message", QStringLiteral("发送消息"), Kind::Multiline),
             field("maxMessages", QStringLiteral("最多接收条数 (1–100)"), Kind::Text, "1"),
@@ -781,6 +791,17 @@ QString validateNetworkModule(const Step& step)
             if (!ok || r < 0 || r > 5)
                 return QStringLiteral("重试次数应为 0–5 的整数。");
         }
+    }
+    if (step.type == StepType::WebSocketClient) {
+        const auto mode = step.parameters.value("operation", "sendAndReceive");
+        const bool byId = mode == "send" || mode == "status" || mode == "close";
+        if ((mode == "connect" || byId) && step.parameters.value("connectionId").trimmed().isEmpty())
+            return QStringLiteral("请填写连接 ID。");
+        if (!byId && step.parameters.value("url").trimmed().isEmpty())
+            return QStringLiteral("请填写 WebSocket 服务器地址。");
+        const auto handler = step.parameters.value("messageHandler");
+        if (mode == "connect" && !handler.isEmpty() && !validVariableName(handler))
+            return QStringLiteral("消息处理子程序名称无效。");
     }
     if (step.type == StepType::SendEmail) {
         const auto portText = step.parameters.value("port", "587");
@@ -1347,6 +1368,54 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
     // 3. WebSocketClient
     if (step.type == StepType::WebSocketClient) {
         const auto method = op.raw("operation");
+        if (method == "connect" || method == "send" || method == "status" || method == "close") {
+            auto* pool = services.webSockets;
+            if (!pool || pool->thread() != QThread::currentThread())
+                return op.failOrRecover(QStringLiteral("WebSocket 长连接需要在动作主线程中运行。"), stopIfFail);
+            const auto id = op.text("connectionId").trimmed();
+            if (!op.ok) return false;
+            if (id.isEmpty()) return op.failOrRecover(QStringLiteral("连接 ID 不能为空。"), stopIfFail);
+            QElapsedTimer elapsed;
+            elapsed.start();
+            QString failure;
+            bool success = true;
+            if (method == "connect") {
+                WebSocketPool::Options options;
+                const QUrl url(op.text("url").trimmed());
+                const auto headers = parseHeaderLines(op.text("headers"));
+                const auto cookies = parseHeaderLines(op.text("cookies"));
+                options.origin = op.text("origin").trimmed();
+                options.handler = op.raw("messageHandler");
+                options.initialMessage = op.text("message");
+                options.ignoreSslErrors = op.flag("ignoreSslErrors");
+                options.timeoutMs = op.text("timeoutMs").toInt();
+                if (!op.ok) return false;
+                if (!url.isValid() || (url.scheme() != "ws" && url.scheme() != "wss") || url.host().isEmpty())
+                    return op.failOrRecover(QStringLiteral("WebSocket 服务器地址无效。"), stopIfFail);
+                if (options.timeoutMs < 100 || options.timeoutMs > 120000)
+                    return op.failOrRecover(QStringLiteral("连接超时时间应为 100–120000 毫秒。"), stopIfFail);
+                options.request.setUrl(url);
+                for (const auto& header : headers)
+                    options.request.setRawHeader(header.first.toUtf8(), header.second.toUtf8());
+                QStringList pairs;
+                for (const auto& cookie : cookies) pairs.append(cookie.first + "=" + cookie.second);
+                if (!pairs.isEmpty()) options.request.setRawHeader("Cookie", pairs.join("; ").toUtf8());
+                success = pool->open(id, options, services, failure);
+            } else if (method == "send") {
+                const auto text = op.text("message");
+                if (!op.ok) return false;
+                success = pool->send(id, text, failure);
+            } else if (method == "close") {
+                pool->close(id);
+            }
+            if (services.cancelled && services.cancelled()) return op.fail(QStringLiteral("WebSocket 操作已取消。"));
+            const QMap<QString,QVariant> outputs{{"connected",pool->connected(id)},
+                                                 {"elapsedMs",elapsed.elapsed()},{"isSuccess",success}};
+            if (!success) return op.failOrRecover(failure, stopIfFail, outputs);
+            if (op.commitOutputs(outputs)) return true;
+            if (method == "connect") pool->close(id);
+            return false;
+        }
         const auto rawUrl = op.text("url").trimmed();
         const auto headersText = op.text("headers");
         const auto message = op.text("message");
