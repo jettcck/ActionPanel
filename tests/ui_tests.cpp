@@ -27,6 +27,7 @@
 #include "selectionassist.h"
 #include "quickactioneditor.h"
 #include <QApplication>
+#include <QScreen>
 #include <QComboBox>
 #include <QFontComboBox>
 #include <QGridLayout>
@@ -3286,7 +3287,7 @@ private slots:
         };
         QCOMPARE(entries(menu),QStringLiteral("应用程序设置,扩展热键,文本指令,|,数据同步,工具,|,教程,反馈,检查软件更新,关于,|,关闭"));
         QCOMPARE(entries(sync),QStringLiteral("立即同步,同步历史"));
-        QCOMPARE(entries(tools),QStringLiteral("应用数据文件夹,动作回收站,导出动作列表(CSV),|,动作编辑器,轮盘动作管理,鼠标手势管理,设置,连接手机APP"));
+        QCOMPARE(entries(tools),QStringLiteral("应用数据文件夹,动作回收站,导出动作列表(CSV),重置文本悬浮窗位置,|,动作编辑器,轮盘动作管理,鼠标手势管理,设置,连接手机APP"));
         for (auto* current:{menu,tools,sync}) {
             for (auto* item:current->actions()) {
                 if (item->isSeparator()) continue;
@@ -6762,6 +6763,109 @@ private slots:
         QCOMPARE(run.size(), 1);
         QCOMPARE(run[0][0].toString(), a2.id);
     }
+    void resetTextNotesUsesScreenWorkArea()
+    {
+        const QRect area(-1920,45,1920,1035);
+        const QSize size(300,120);
+        const auto home = ap::FloatingWindow::defaultNotePosition;
+        QCOMPARE(home(area,size,0),area.topLeft()+QPoint(120,120));
+        QCOMPARE(home(area,size,1),area.topLeft()+QPoint(148,148));
+        QCOMPARE(home(area,QSize(2100,1100),2),area.topLeft());
+        for (int i=0; i<120; ++i) {
+            for (const QSize note : {size,QSize(1890,1000),QSize(1920,1035)})
+                QVERIFY(area.contains(QRect(home(area,note,i),note)));
+        }
+    }
+
+    void resetTextNotesViaMenuPreservesOtherWidgetsAndDrafts()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("profile.json");
+        const auto data = dir.filePath("floating-widgets.json");
+        auto doc = ap::starterDocument();
+        doc.panel.middleButton = false;
+        doc.panel.autoCheckUpdates = false;
+        doc.hotkey = "Ctrl+Alt+Shift+F19";
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        ap::FloatingWidgetConfig first;
+        first.id = "first";
+        first.kind = ap::FloatingKind::TextNote;
+        first.title = QStringLiteral("第一张便签");
+        first.text = QStringLiteral("保留原文字");
+        first.size = QSize(160,60);
+        first.position = QPoint(-7000,3500);
+        auto second = first;
+        second.id = "second";
+        second.boundProcess = "actionpanel-no-such-window.exe";
+        auto button = first;
+        button.id = "button";
+        button.kind = ap::FloatingKind::ActionButton;
+        button.position = QPoint(15,22);
+        auto grid = button;
+        grid.id = "grid";
+        grid.kind = ap::FloatingKind::ActionGrid;
+        auto orb = button;
+        orb.id = "orb";
+        orb.kind = ap::FloatingKind::TriggerOrb;
+        QVector<ap::FloatingWidgetConfig> configs{first,button,second,grid,orb};
+        {
+            ap::Controller controller(path);
+            QVERIFY(controller.initialize(false,true));
+            auto& settings = controller.settingsWindow();
+            auto& panel = controller.palette();
+            auto* reset = panel.findChild<QAction*>("panelResetTextNotes");
+            QVERIFY(reset && !reset->icon().isNull());
+            reset->trigger();
+            QVERIFY(!QFileInfo::exists(data));
+            QVERIFY(panel.toolTip().contains(QStringLiteral("没有")));
+            settings.floatingConfigsChanged(configs);
+            QVERIFY(QFileInfo::exists(data));
+            const auto& windows = controller.floatingWindows();
+            QCOMPARE(windows.size(),configs.size());
+            auto* table = settings.findChild<QTableWidget*>("settingsFloatingWidgets");
+            QVERIFY(table && table->rowCount() == configs.size());
+            table->item(0,0)->setText("pending");
+            panel.present();
+            const auto area = panel.screen()->availableGeometry();
+            auto* original = windows[0].data();
+            QSignalSpy changed(original,&ap::FloatingWindow::configChanged);
+            reset->trigger();
+            QCOMPARE(changed.size(),0);
+            QCOMPARE(original,windows[0].data());
+            QCOMPARE(table->item(0,0)->text(),QString("pending"));
+            configs[0].position = ap::FloatingWindow::defaultNotePosition(area,first.size,0);
+            configs[2].position = ap::FloatingWindow::defaultNotePosition(area,second.size,1);
+            for (int i=0; i<configs.size(); ++i) QCOMPARE(windows[i]->config(),configs[i]);
+            QCOMPARE(settings.pendingFloatingConfigs()[0].position,configs[0].position);
+            QCOMPARE(settings.pendingFloatingConfigs()[2].position,configs[2].position);
+            QVERIFY(!windows[2]->isVisible());
+            QVERIFY(windows[0]->isVisible());
+            QCOMPARE(windows[0]->pos(),configs[0].position);
+            reset->trigger();
+            QCOMPARE(windows[0]->config(),configs[0]);
+            controller.shutdown();
+        }
+        {
+            ap::Controller controller(path);
+            QVERIFY(controller.initialize(false,true));
+            const auto& windows = controller.floatingWindows();
+            QCOMPARE(windows.size(),configs.size());
+            for (int i=0; i<configs.size(); ++i) QCOMPARE(windows[i]->config(),configs[i]);
+            windows[0]->moveToPosition(QPoint(440,400));
+            QFile saved(data);
+            const auto keep = dir.filePath("original.json");
+            QVERIFY(saved.rename(keep));
+            QVERIFY(QDir().mkdir(data));
+            controller.palette().resetTextNotesRequested();
+            QVERIFY(controller.palette().toolTip().contains(QStringLiteral("保存失败")));
+            QCOMPARE(windows[0]->config().position,QPoint(440,400));
+            QCOMPARE(controller.settingsWindow().pendingFloatingConfigs()[0].position,QPoint(440,400));
+            controller.shutdown();
+        }
+    }
+
     void floatingWindowSupportsDragClickProcessFilterAndConfigRoundTrip()
     {
         ap::FloatingWidgetConfig cfg;

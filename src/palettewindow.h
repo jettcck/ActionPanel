@@ -67,6 +67,7 @@ signals:
     void dataFolderRequested();
     void recycleBinRequested();
     void exportActionListRequested();
+    void resetTextNotesRequested();
     void checkUpdatesRequested();
     void aboutRequested();
     void circleManagerRequested();

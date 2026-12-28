@@ -1696,3 +1696,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.43.0-remote-verification.json。
 - ActionPanel-1.43.0-win-x64.zip 共 15,164,204 字节，SHA-256 为 7a4348837efd0428ffd61b7e320b94afdd35efcacbf21db8495a3113fab6e1d3。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 b771bc4bbd8b2bcebf6444330689f0ffc1264fd4cff20b50f49a8984196d3cb8。
+
+## v1.44.0 重置文本悬浮窗位置
+
+- 参照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 的工具子菜单增加位置重置。src/palettewindow.cpp:608、src/controller.cpp:1891、src/floatingwindow.cpp:153 和 src/settingswindow.cpp:2108 负责菜单、保存后移动、工作区坐标和设置列表更新。见 artifacts/v1.44.0-ws-main-tools-windows-1.png。
+- tests/ui_tests.cpp:6766、6781 在模拟负坐标工作区和临时配置中检查超大便签、重置、幂等、无便签、进程过滤、未提交的标题、保留按钮和宫格、重启以及写入失败回退。离屏专项含初始化和清理共 7 项通过，见 artifacts/v1.44.0-target.txt。CSV 由 Python csv.reader 核对，浏览器回环使用本机 Edge 的无头模式。
+- 完整 CTest 7/7 通过，用时 102.06 秒。Windows 与离屏各 33 项，1、1.25、1.5、2 模拟缩放各 11 项通过，含初始化和清理。见 artifacts/v1.44.0-package.log 和 artifacts/v1.44.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.44.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,167,053 字节，SHA-256 为 d75d445a6d1d3c7fcebd4f61247641de0b84ec1082f72568f7201f0f5df67595。EXE SHA-256 为 78b74efa4a6e17dabda5a939d5244fdeeb2b0df669e53cf154ce0c95e7b86e87。

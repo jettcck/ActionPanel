@@ -104,7 +104,8 @@ private:
     bool saveAutomationConfig(const AutomationTriggerConfig& config, QString& error);
     void refreshAutomationKeyboard();
     bool handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus);
-    void saveFloatingConfigs();
+    bool saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
+    void resetTextNotes();
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
     void applyEnhancedSettings();

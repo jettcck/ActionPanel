@@ -264,7 +264,7 @@ QIcon userIcon(UserGlyph glyph, const QColor& color = QColor("#252525"))
     return result;
 }
 
-enum class MenuGlyph { Apps, Keyboard, Text, Sync, History, Tools, Folder, Recycle, Export, Guide,
+enum class MenuGlyph { Apps, Keyboard, Text, Sync, History, Tools, Folder, Recycle, Export, ResetNotes, Guide,
                        Feedback, Update, About, Exit, Edit, Settings, Circle, Gesture };
 
 QIcon menuIcon(MenuGlyph glyph)
@@ -314,6 +314,10 @@ QIcon menuIcon(MenuGlyph glyph)
         p.drawPolyline(QPolygonF{{5,6},{6,18},{14,18},{15,6}});
         p.drawPolyline(QPolygonF{{7,4},{8,2},{12,2},{13,4}});
         p.drawLine(3,5,17,5); p.drawLine(9,8,9,15); p.drawLine(11,8,11,15);
+        break;
+    case MenuGlyph::ResetNotes:
+        p.drawArc(QRectF(2,3,16,15),-128*16,268*16);
+        p.drawPolyline(QPolygonF{{2,1},{2,7},{8,7}});
         break;
     case MenuGlyph::Export:
         p.drawPolyline(QPolygonF{{13,6},{9,2},{3,2},{3,18},{13,18},{13,15}});
@@ -601,6 +605,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     entry(utilities,MenuGlyph::Folder,QStringLiteral("应用数据文件夹"),"panelDataFolder",&PaletteWindow::dataFolderRequested);
     entry(utilities,MenuGlyph::Recycle,QStringLiteral("动作回收站"),"panelRecycleBin",&PaletteWindow::recycleBinRequested);
     entry(utilities,MenuGlyph::Export,QStringLiteral("导出动作列表(CSV)"),"panelExportCsv",&PaletteWindow::exportActionListRequested);
+    entry(utilities,MenuGlyph::ResetNotes,QStringLiteral("重置文本悬浮窗位置"),"panelResetTextNotes",&PaletteWindow::resetTextNotesRequested);
     utilities->addSeparator();
     entry(utilities,MenuGlyph::Edit,QStringLiteral("动作编辑器"),"panelActionEditor",&PaletteWindow::editRequested);
     entry(utilities,MenuGlyph::Circle,QStringLiteral("轮盘动作管理"),"panelCircleManager",&PaletteWindow::circleManagerRequested);

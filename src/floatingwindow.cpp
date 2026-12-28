@@ -150,6 +150,18 @@ int FloatingWindow::hitTestGridCell(const QPoint& localPos) const
     return -1;
 }
 
+QPoint FloatingWindow::defaultNotePosition(const QRect& available, const QSize& size, int index)
+{
+    const QPoint start = FloatingWidgetConfig{}.position;
+    const auto offset = [index](int initial, int room) {
+        if (room <= 0) return 0;
+        const int first = room >= initial + 28 ? initial : room / 2;
+        return first + (index % ((room - first) / 28 + 1)) * 28;
+    };
+    return available.topLeft() + QPoint(offset(start.x(), available.width() - size.width()),
+                                        offset(start.y(), available.height() - size.height()));
+}
+
 void FloatingWindow::moveToPosition(const QPoint& pos)
 {
     move(pos);

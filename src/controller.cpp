@@ -41,6 +41,8 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScreen>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTextStream>
@@ -582,6 +584,7 @@ Controller::Controller(QString configPath, QObject* parent)
         }
         emit settings_.syncFolderNowRequested(document_.panel.syncFolder);
     });
+    connect(&palette_,&PaletteWindow::resetTextNotesRequested,this,&Controller::resetTextNotes);
     connect(&palette_,&PaletteWindow::exportActionListRequested,this,[this] {
         if (!palette_.pinned()) palette_.hide();
         auto* picker=new QFileDialog(&editor_,QStringLiteral("导出动作列表"));
@@ -827,9 +830,11 @@ Controller::Controller(QString configPath, QObject* parent)
         status(QStringLiteral("自动化触发规则已更新"));
     });
     connect(&settings_, &SettingsWindow::floatingConfigsChanged, this, [this](const QVector<FloatingWidgetConfig>& cfgs) {
+        if (!saveFloatingConfigs(cfgs)) return;
         floatingConfigs_ = cfgs;
-        saveFloatingConfigs();
+        settings_.setFloatingConfigs(cfgs);
         rebuildFloatingWindows();
+        settings_.setMaintenanceStatus(QStringLiteral("悬浮窗配置已保存并生效"));
         status(QStringLiteral("悬浮窗配置已更新"));
     });
     connect(&settings_, &SettingsWindow::autoStartToggled, this, [this](bool enabled) {
@@ -1867,17 +1872,54 @@ bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr tar
     return match.consumesTriggerKey;
 }
 
-void Controller::saveFloatingConfigs()
+bool Controller::saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs)
 {
     QJsonArray arr;
-    for (const auto& f : floatingConfigs_)
+    for (const auto& f : configs)
         arr.append(serializeFloatingConfig(f));
-    const QString path = QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/floating-widgets.json");
-    QSaveFile out(path);
-    if (out.open(QIODevice::WriteOnly)) {
-        out.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
-        out.commit();
+    const auto bytes = QJsonDocument(arr).toJson(QJsonDocument::Indented);
+    QSaveFile out(QFileInfo(store_.filePath()).absolutePath() + "/floating-widgets.json");
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
+        const auto message = QStringLiteral("悬浮窗配置保存失败：%1").arg(out.errorString());
+        settings_.setMaintenanceStatus(message);
+        status(message);
+        return false;
     }
+    return true;
+}
+
+void Controller::resetTextNotes()
+{
+    auto* screen = palette_.isVisible() ? palette_.screen() : QGuiApplication::primaryScreen();
+    if (!screen || !screen->availableGeometry().isValid()) {
+        status(QStringLiteral("没有找到可用屏幕。"));
+        return;
+    }
+    auto next = floatingConfigs_;
+    int count = 0;
+    for (auto& cfg : next) {
+        if (cfg.kind == FloatingKind::TextNote)
+            cfg.position = FloatingWindow::defaultNotePosition(screen->availableGeometry(),cfg.size,count++);
+    }
+    if (count == 0) {
+        status(QStringLiteral("没有已启用的文本悬浮窗。"));
+        return;
+    }
+    if (next != floatingConfigs_ && !saveFloatingConfigs(next)) return;
+    floatingConfigs_ = next;
+    for (const auto& win : floatingWindows_) {
+        if (!win || win->config().kind != FloatingKind::TextNote) continue;
+        for (const auto& cfg : std::as_const(floatingConfigs_)) {
+            if (cfg.id != win->config().id || cfg.kind != FloatingKind::TextNote) continue;
+            const QSignalBlocker block(win.data());
+            win->moveToPosition(cfg.position);
+            break;
+        }
+    }
+    settings_.refreshNotePositions(floatingConfigs_);
+    const auto message = QStringLiteral("已重置 %1 个文本悬浮窗的位置。").arg(count);
+    settings_.setMaintenanceStatus(message);
+    status(message);
 }
 
 void Controller::rebuildFloatingWindows()
@@ -1896,15 +1938,28 @@ void Controller::rebuildFloatingWindows()
             if (!quitting_ && findAction(document_, actionId))
                 runWithParameters(actionId, params, false, false);
         });
-        connect(win, &FloatingWindow::configChanged, this, [this](const FloatingWidgetConfig& updated) {
-            for (auto& existing : floatingConfigs_) {
-                if (existing.id == updated.id) { existing = updated; break; }
+        connect(win, &FloatingWindow::configChanged, this, [this,win](const FloatingWidgetConfig& updated) {
+            auto next = floatingConfigs_;
+            for (auto& existing : next) {
+                if (existing.id != updated.id) continue;
+                const auto original = existing;
+                existing = updated;
+                if (!saveFloatingConfigs(next)) {
+                    const QSignalBlocker block(win);
+                    win->applyConfig(original);
+                    if (win->matchesProcess(platform::processName(platform::foregroundWindow()))) win->show();
+                    return;
+                }
+                floatingConfigs_ = next;
+                settings_.setFloatingConfigs(floatingConfigs_);
+                return;
             }
-            saveFloatingConfigs();
-            settings_.setFloatingConfigs(floatingConfigs_);
         });
-        connect(win, &FloatingWindow::closeRequested, this, [this](const QString& id) {
-            floatingConfigs_.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
+        connect(win, &FloatingWindow::closeRequested, this, [this,win](const QString& id) {
+            auto next = floatingConfigs_;
+            next.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
+            if (!saveFloatingConfigs(next)) { win->show(); return; }
+            floatingConfigs_ = next;
             for (int i = floatingWindows_.size() - 1; i >= 0; --i) {
                 if (!floatingWindows_[i] || floatingWindows_[i]->config().id == id) {
                     if (floatingWindows_[i]) {
@@ -1914,7 +1969,6 @@ void Controller::rebuildFloatingWindows()
                     floatingWindows_.removeAt(i);
                 }
             }
-            saveFloatingConfigs();
             settings_.setFloatingConfigs(floatingConfigs_);
         });
         floatingWindows_.append(win);

@@ -567,7 +567,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         floatingTable_->item(r,0)->setData(Qt::UserRole,newId());
     });
     connect(delFl,&QPushButton::clicked,this,[this]{const int r=floatingTable_->currentRow();if(r>=0)floatingTable_->removeRow(r);});
-    connect(saveFl,&QPushButton::clicked,this,[this]{emit floatingConfigsChanged(pendingFloatingConfigs());status_->setText(QStringLiteral("悬浮窗配置已保存并生效"));});
+    connect(saveFl,&QPushButton::clicked,this,[this]{emit floatingConfigsChanged(pendingFloatingConfigs());});
 
     // Page 10: Backup, Recycle Bin, Action Packages & Auto-Start
     auto* maintPage=page();
@@ -2105,6 +2105,24 @@ void SettingsWindow::setFloatingConfigs(const QVector<FloatingWidgetConfig>& con
         floatingTable_->item(r,0)->setData(Qt::UserRole,id);
     }
 }
+void SettingsWindow::refreshNotePositions(const QVector<FloatingWidgetConfig>& configs)
+{
+    QSignalBlocker block(floatingTable_);
+    QMap<QString,QPoint> positions;
+    for (const auto& cfg : configs) {
+        if (cfg.kind != FloatingKind::TextNote) continue;
+        positions.insert(cfg.id, cfg.position);
+        if (savedFloatingConfigs_.contains(cfg.id))
+            savedFloatingConfigs_[cfg.id].position = cfg.position;
+    }
+    for (int row = 0; row < floatingTable_->rowCount(); ++row) {
+        const auto id = floatingTable_->item(row,0)->data(Qt::UserRole).toString();
+        if (!positions.contains(id)) continue;
+        const auto point = positions.value(id);
+        floatingTable_->item(row,4)->setText(QStringLiteral("%1,%2").arg(point.x()).arg(point.y()));
+    }
+}
+
 QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
 {
     QVector<FloatingWidgetConfig> list;

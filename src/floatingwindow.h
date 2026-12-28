@@ -43,6 +43,7 @@ public:
     void setActionTitles(const QMap<QString, QString>& titles);
     bool matchesProcess(const QString& processName) const;
     void moveToPosition(const QPoint& pos);
+    static QPoint defaultNotePosition(const QRect& available, const QSize& size, int index);
 
 signals:
     void actionTriggered(const QString& actionId, const QString& parameters);

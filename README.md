@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.43.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.44.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.44.0 重置文本悬浮窗位置
+
+在主菜单选择“工具 → 重置文本悬浮窗位置”，可把已配置的文本便签移回面板所在屏幕的可用区域。多张便签会依次错开。进程绑定仍然生效，暂时隐藏的便签会在匹配的应用激活后显示。悬浮按钮、触发浮标和宫格保持原位。保存位置失败时保留原位置并显示原因。
 
 ### v1.43.0 数据同步历史与拉取保护
 
