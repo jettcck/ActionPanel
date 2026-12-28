@@ -1993,23 +1993,21 @@ private slots:
         QVERIFY(!context.values().value("changed").toBool());
         QVERIFY(!context.values().value("ok").toBool());
 
-        // Real clipboard sequence change detection via Win32 clipboard API
-        QTimer::singleShot(40,[]{
-            if(OpenClipboard(nullptr)){
-                EmptyClipboard();
-                const QString s=QStringLiteral("UpdatedClipboardText");
-                HGLOBAL hMem=GlobalAlloc(GMEM_MOVEABLE,(s.size()+1)*sizeof(wchar_t));
-                if(hMem){
-                    memcpy(GlobalLock(hMem),s.utf16(),(s.size()+1)*sizeof(wchar_t));
-                    GlobalUnlock(hMem);
-                    SetClipboardData(CF_UNICODETEXT,hMem);
-                }
-                CloseClipboard();
-            }
+        // Write through the active platform. The windows plugin updates the Win32
+        // sequence, while the offscreen plugin must leave the desktop untouched.
+        const bool native=QGuiApplication::platformName()==QStringLiteral("windows");
+        const DWORD initialSeq=GetClipboardSequenceNumber();
+        QTimer writer;
+        writer.setSingleShot(true);
+        connect(&writer,&QTimer::timeout,[]{
+            QApplication::clipboard()->setText(QStringLiteral("UpdatedClipboardText"));
         });
+        writer.start(40);
         QVERIFY2(ap::executeDataModule(module(ap::StepType::ClipboardWait,{{"operation","waitChange"},{"timeoutMs","1500"},{"pollIntervalMs","25"},{"changed","changed"},{"isSuccess","ok"}}),context,error),qPrintable(error));
         QVERIFY(context.values().value("changed").toBool());
         QVERIFY(context.values().value("ok").toBool());
+        QCOMPARE(QApplication::clipboard()->text(),QStringLiteral("UpdatedClipboardText"));
+        if(native)QVERIFY(GetClipboardSequenceNumber()!=initialSeq);
 
         // Cancellation
         ap::ModuleServices cancelledServices;cancelledServices.cancelled=[]{return true;};

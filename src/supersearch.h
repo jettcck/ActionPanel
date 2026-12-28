@@ -10,6 +10,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QMenu;
 
 namespace ap {
 
@@ -83,6 +84,9 @@ protected:
 private:
     void updateResults();
     void activateCurrent(bool keepOpen = false);
+    void showResultMenu(int row, const QPoint& globalPoint);
+    void selectNextGroup(bool backwards);
+    QMenu* resultMenu_ = nullptr;
     QPushButton* pin_ = nullptr;
     bool keepAfterMiddleClick_ = false;
     int middleRow_ = -1;

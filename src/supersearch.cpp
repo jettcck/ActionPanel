@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QMenu>
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -574,7 +575,14 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     results_->viewport()->installEventFilter(this);
     layout->addWidget(results_);
 
-    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · 回车或左键执行 · 中键执行并保留 · > 命令 · Esc 关闭"));
+    resultMenu_=new QMenu(this);
+    resultMenu_->setObjectName("superSearchResultMenu");
+    resultMenu_->setStyleSheet(QStringLiteral(
+        "QMenu { background:white; border:1px solid #c5cfdd; padding:4px; }"
+        "QMenu::item { color:#202938; padding:6px 24px 6px 16px; }"
+        "QMenu::item:selected { background:#e3efff; color:#1d4ed8; }"
+        "QMenu::separator { height:1px; background:#dce2ea; margin:3px; }"));
+    footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Alt+序号 定位 · Ctrl+Tab 切组 · → 菜单 · 中键保留 · Esc 关闭"));
     footer_->setObjectName(QStringLiteral("superSearchFooter"));
     layout->addWidget(footer_);
 
@@ -629,13 +637,16 @@ void SuperSearchWindow::presentCentered()
 void SuperSearchWindow::updateResults()
 {
     middleRow_ = -1;
+    if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
     results_->clear();
     for (const auto& item : currentResults_) {
         const QString line = item.subtitle.isEmpty()
             ? QStringLiteral("[%1]  %2").arg(item.badge, item.title)
             : QStringLiteral("[%1]  %2   —   %3").arg(item.badge, item.title, item.subtitle);
-        auto* lw = new QListWidgetItem(line, results_);
+        const int number = results_->count() + 1;
+        const QString prefix = number <= 9 ? QString::number(number) + "   " : QStringLiteral("     ");
+        auto* lw = new QListWidgetItem(prefix + line, results_);
         lw->setToolTip(item.subtitle);
     }
     if (results_->count() > 0) results_->setCurrentRow(0);
@@ -667,6 +678,60 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     }
 }
 
+void SuperSearchWindow::selectNextGroup(bool backwards)
+{
+    const int selected = results_->currentRow();
+    if (selected < 0 || selected >= currentResults_.size()) return;
+    QVector<SearchResultKind> kinds;
+    QVector<int> starts;
+    for (int row=0; row<currentResults_.size(); ++row) {
+        const auto kind = currentResults_[row].kind;
+        if (kinds.contains(kind)) continue;
+        kinds.append(kind);
+        starts.append(row);
+    }
+    if (starts.size() < 2) return;
+    const auto group = kinds.indexOf(currentResults_[selected].kind);
+    const auto next = (group + (backwards ? -1 : 1) + starts.size()) % starts.size();
+    results_->setCurrentRow(starts[next]);
+}
+
+void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
+{
+    if (row < 0 || row >= currentResults_.size()) return;
+    results_->setCurrentRow(row);
+    const auto item = currentResults_[row];
+    resultMenu_->clear();
+    const auto execute = item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
+                         item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
+                         item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
+                         QStringLiteral("打开");
+    auto* primary = resultMenu_->addAction(execute,this,[this,row] {
+        results_->setCurrentRow(row);
+        activateCurrent();
+    });
+    primary->setObjectName("searchMenuRun");
+    resultMenu_->addAction(QStringLiteral("执行并保留搜索框"),this,[this,row] {
+        results_->setCurrentRow(row);
+        activateCurrent(true);
+    })->setObjectName("searchMenuKeep");
+    resultMenu_->addSeparator();
+    resultMenu_->addAction(QStringLiteral("复制标题"),this,[title=item.title] {
+        QApplication::clipboard()->setText(title);
+    })->setObjectName("searchMenuTitle");
+    if (item.kind != SearchResultKind::Calculator) {
+        const auto copy = item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
+                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
+                          item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
+                          QStringLiteral("复制网址");
+        resultMenu_->addAction(copy,this,[value=item.payload] {
+            QApplication::clipboard()->setText(value);
+        })->setObjectName("searchMenuValue");
+    }
+    resultMenu_->popup(globalPoint);
+    resultMenu_->setActiveAction(primary);
+}
+
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (results_ && watched == results_->viewport() && (event->type()==QEvent::MouseButtonPress ||
@@ -685,13 +750,41 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             }
             return true;
         }
-        if (mouse->button()==Qt::RightButton) return true;
+        if (mouse->button()==Qt::RightButton) {
+            if (event->type()==QEvent::MouseButtonRelease)
+                showResultMenu(results_->indexAt(mouse->position().toPoint()).row(),mouse->globalPosition().toPoint());
+            return true;
+        }
     }
     if ((watched == input_ || watched == results_) && event->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(event);
         if (ke->key() == Qt::Key_Escape) {
             hide();
             return true;
+        }
+        const auto key=ke->key();
+        const auto mods=ke->modifiers();
+        if ((key==Qt::Key_Tab || key==Qt::Key_Backtab) && mods.testFlag(Qt::ControlModifier)) {
+            selectNextGroup(key==Qt::Key_Backtab || mods.testFlag(Qt::ShiftModifier));
+            return true;
+        }
+        if (mods==Qt::AltModifier && key>=Qt::Key_1 && key<=Qt::Key_9) {
+            const int row=key-Qt::Key_1;
+            if (row<results_->count()) results_->setCurrentRow(row);
+            return true;
+        }
+        if (mods==Qt::NoModifier && (key==Qt::Key_Home || key==Qt::Key_End)) {
+            if (results_->count()) results_->setCurrentRow(key==Qt::Key_Home ? 0 : results_->count()-1);
+            return true;
+        }
+        if ((key==Qt::Key_Right && mods==Qt::NoModifier &&
+             (watched!=input_ || (!input_->hasSelectedText() && input_->cursorPosition()==input_->text().size()))) ||
+            key==Qt::Key_Menu || (key==Qt::Key_F10 && mods==Qt::ShiftModifier)) {
+            if (auto* current=results_->currentItem()) {
+                const auto local=results_->visualItemRect(current).bottomLeft()+QPoint(36,0);
+                showResultMenu(results_->currentRow(),results_->viewport()->mapToGlobal(local));
+                return true;
+            }
         }
         if (ke->key() == Qt::Key_Down) {
             if (results_->count() > 0) results_->setCurrentRow((results_->currentRow() + 1) % results_->count());
@@ -713,7 +806,7 @@ void SuperSearchWindow::changeEvent(QEvent* event)
 {
     if (event->type() == QEvent::ActivationChange) {
         if (isActiveWindow()) keepAfterMiddleClick_=false;
-        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_) hide();
+        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_ && !(resultMenu_ && resultMenu_->isVisible())) hide();
     }
     QDialog::changeEvent(event);
 }

@@ -4140,6 +4140,78 @@ private slots:
         QVERIFY(!user->property("pushActive").toBool());
     }
 
+    void superSearchKeyboardAndContextMenus()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzTestAlpha";
+        doc.actions[1].title="zzTestBeta";
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && menu);
+        QSignalSpy activated(&search,&ap::SuperSearchWindow::actionActivated);
+        search.show();
+        input->setText("zzTest");
+        input->setFocus();
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),3);
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),2);
+        QTest::keyClick(input,Qt::Key_Home);
+        QCOMPARE(list->currentRow(),0);
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),1);
+        QTest::keyClick(input,Qt::Key_9,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),1);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),2);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),0);
+        QTest::keyClick(input,Qt::Key_Backtab,Qt::ControlModifier|Qt::ShiftModifier);
+        QCOMPARE(list->currentRow(),2);
+        input->setCursorPosition(1);
+        QTest::keyClick(input,Qt::Key_Right);
+        QCOMPARE(input->cursorPosition(),2);
+        QVERIFY(!menu->isVisible());
+        input->setCursorPosition(input->text().size());
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制网址"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        QTRY_VERIFY(!menu->isVisible());
+        QVERIFY(search.isVisible() && activated.isEmpty());
+        QTest::mouseClick(list->viewport(),Qt::RightButton,{},list->visualItemRect(list->item(1)).center());
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(list->currentRow(),1);
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制动作 ID"));
+        QVERIFY(menu->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-menu-"+QGuiApplication::platformName()+".png")));
+        menu->setActiveAction(menu->actions().first());
+        QTest::keyClick(menu,Qt::Key_Down);
+        QCOMPARE(menu->activeAction()->objectName(),QString("searchMenuKeep"));
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_COMPARE(activated.size(),1);
+        QCOMPARE(activated.first().first().toString(),doc.actions[1].id);
+        QVERIFY(search.isVisible());
+        QTest::keyClick(list,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        input->setText(">sync");
+        QVERIFY(!menu->isVisible());
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制命令"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        input->setText("zzTest");
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        menu->setActiveAction(menu->actions().first());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_COMPARE(activated.size(),2);
+        QVERIFY(!search.isVisible());
+    }
+
     void superSearchPinAndMiddleClickPreserveQuery()
     {
         ap::SuperSearchWindow search;

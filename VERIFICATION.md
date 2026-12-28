@@ -1760,3 +1760,13 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.47.0-remote-verification.json。
 - ActionPanel-1.47.0-win-x64.zip 共 15,176,236 字节，SHA-256 为 4eb6ca4f82c70839a30a9d623b209a264f699b051b74d6723579c432ef63493b。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 392f6f8d873b180c5b62b3bc00840ace512d3c989bbde28bf9eeef46283096f6。
+
+## v1.48.0 搜索结果菜单与分组导航
+
+- 参照 reference/searching.md:198-209、216-231。src/supersearch.cpp:681 按类型首次出现顺序跳转，699 构建与当前结果相符的菜单。输入框光标未到末尾时保留右移编辑行为。
+- tests/ui_tests.cpp:4143 在临时窗口验证首尾、Alt 序号、越界、正反分组切换、按键开关菜单、右击选择、回车执行、保留窗口及变更查询关闭旧菜单。见 artifacts/v1.48.0-ws-search-menu-windows-1.png。CSV 由 Python csv.reader 核验，浏览器回环使用本机 Edge 无头模式。
+- 首轮打包 6/7，离屏剪贴板用例等待 Windows 序列变化超时，同会话 OpenClipboard 返回错误 5。src/systemmodules.cpp:1503 按平台使用 Qt dataChanged 或原生序列号。tests/datamodule_tests.cpp:1996 通过当前平台写入和校验文本，保留 Windows 序列号断言。离屏用例独立复跑三次通过，见 artifacts/v1.48.0-clip-isolated-1.txt 等。Windows 原生剪贴板写入验证未执行。
+- 完整 CTest 7/7 通过，用时 102.79 秒。Windows 与离屏各 38 项，1、1.25、1.5、2 模拟缩放各 15 项通过，含初始化和清理。见 artifacts/v1.48.0-package.log 和 artifacts/v1.48.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.48.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,179,382 字节，SHA-256 为 65e2495a1ea6b163e6436d3894d44e8f9c3c50d868d4b79f8ccc499ad243f68b。EXE SHA-256 为 66d80ee1ffcae8477d431b6e73fc107ceef770b74a8e35c1117839f96cef3969。

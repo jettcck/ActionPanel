@@ -1500,13 +1500,20 @@ bool executeSystemModule(const Step& step, ExecutionContext& context, QString& e
             if (!pOk || pollMs < 20 || pollMs > 1000)
                 return op.failOrRecover(QStringLiteral("轮询间隔应为 20–1000 毫秒。"), stopIfFail);
 
-            const DWORD initialSeq = GetClipboardSequenceNumber();
+            // Non-native Qt platforms have a process-local clipboard, independent of Win32.
+            const bool native = QGuiApplication::platformName() == QStringLiteral("windows");
+            const DWORD initialSeq = native ? GetClipboardSequenceNumber() : 0;
             bool changed = false;
+            QObject observer;
+            if (!native) {
+                QObject::connect(QApplication::clipboard(), &QClipboard::dataChanged,
+                                 &observer, [&changed] { changed = true; });
+            }
             while (timer.elapsed() < timeoutMs) {
                 if (services.cancelled && services.cancelled())
                     return op.fail(QStringLiteral("等待剪贴板变化已取消。"));
                 QCoreApplication::processEvents(QEventLoop::AllEvents, pollMs);
-                if (GetClipboardSequenceNumber() != initialSeq) {
+                if (changed || (native && GetClipboardSequenceNumber() != initialSeq)) {
                     changed = true;
                     break;
                 }
@@ -1515,7 +1522,7 @@ bool executeSystemModule(const Step& step, ExecutionContext& context, QString& e
                     break;
                 QThread::msleep(static_cast<unsigned long>(std::min<qint64>(pollMs, remaining)));
             }
-            if (!changed && GetClipboardSequenceNumber() != initialSeq)
+            if (!changed && native && GetClipboardSequenceNumber() != initialSeq)
                 changed = true;
 
             auto info = inspectCurrentClipboard({});
