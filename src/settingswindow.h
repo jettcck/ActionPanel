@@ -164,6 +164,8 @@ private:
     QPushButton* syncNow_;
     QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
     QComboBox *updateMirrorMode_;
+    QComboBox* searchHintKey_;
+    QSpinBox* searchVisibleRows_;
     QSpinBox *remoteDashboardPort_;
     QLabel* remoteStatus_;
     QPushButton *remoteCopy_, *remoteConnect_;

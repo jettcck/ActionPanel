@@ -772,13 +772,23 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     dragPreview_->setStyleSheet("background:#2b3240; color:white; border-radius:6px; padding:8px 12px;");
     results_ = new SearchResultList(currentResults_);
     results_->setObjectName(QStringLiteral("superSearchResults"));
-    results_->setMinimumHeight(240);
-    results_->setMaximumHeight(420);
+    results_->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     input_->installEventFilter(this);
     results_->installEventFilter(this);
     results_->viewport()->installEventFilter(this);
     layout->addWidget(results_);
+    hintPanel_ = new QLabel(QStringLiteral(
+        "常用触发词\n"
+        "sz␣  设置页      le:  最近编辑      li:  最近安装\n"
+        "f␣  文件和目录      fd␣  文件夹      fi␣  文件\n"
+        "fw␣  Word      fx␣  Excel      fpdf␣  PDF\n"
+        "#  程序      @  书签      =  计算      ␣ 表示空格"),results_->viewport());
+    hintPanel_->setObjectName("searchHintPanel");
+    hintPanel_->setTextFormat(Qt::PlainText);
+    hintPanel_->setStyleSheet("background:white;color:#1e3a5f;font-size:13px;padding:10px 14px;");
+    hintPanel_->setCursor(Qt::ArrowCursor);
+    hintPanel_->hide();
 
     resultMenu_=new QMenu(this);
     resultMenu_->setObjectName("superSearchResultMenu");
@@ -873,7 +883,9 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const auto* before = findAction(document_,parameterAction_);
     const auto* after = findAction(doc,parameterAction_);
     const bool changed = realtime_ && (!before || !after || !(*before==*after));
+    if (doc.panel.searchHintKey!=document_.panel.searchHintKey) showHints(false);
     document_ = doc;
+    fitResultRows();
     if (!parameterAction_.isEmpty()) {
         const auto* selected = findAction(document_,parameterAction_);
         if (!selected || changed || selected->supportsRealtimeSearch!=realtime_) leaveParameters();
@@ -1126,14 +1138,12 @@ void SuperSearchWindow::updateResults()
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
-    if (!showingHints_) {
-        const auto scope = parseScope(input_->text()).scope;
-        if (currentResults_.isEmpty() && (scope==SearchScope::Edited || scope==SearchScope::Added))
-            footer_->setText(QStringLiteral("没有匹配的动作记录  ·  仅记录本机启用此功能后的变化"));
-        else if (currentResults_.isEmpty() && scope!=SearchScope::Global)
-            footer_->setText(QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引"));
-        else footer_->setText(defaultFooter_);
-    }
+    const auto scope = parseScope(input_->text()).scope;
+    if (currentResults_.isEmpty() && (scope==SearchScope::Edited || scope==SearchScope::Added))
+        setSearchStatus(QStringLiteral("没有匹配的动作记录  ·  仅记录本机启用此功能后的变化"));
+    else if (currentResults_.isEmpty() && scope!=SearchScope::Global)
+        setSearchStatus(QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引"));
+    else setSearchStatus(defaultFooter_);
     renderResults();
 }
 
@@ -1184,6 +1194,7 @@ void SuperSearchWindow::renderResults()
         } else lw->setToolTip(item.subtitle);
     }
     if (results_->count() > 0) results_->setCurrentRow(0);
+    fitResultRows();
 }
 
 void SuperSearchWindow::activateCurrent(bool keepOpen)
@@ -1271,16 +1282,38 @@ void SuperSearchWindow::copySelection(bool file)
     QApplication::clipboard()->setText(text);
 }
 
+int SuperSearchWindow::hintKey() const
+{
+    const int key = document_.panel.searchHintKey;
+    return key>=1 && key<=12 ? Qt::Key_F1+key-1 : -1;
+}
+
+void SuperSearchWindow::fitResultRows()
+{
+    results_->ensurePolished();
+    const int rowHeight = results_->count() ? results_->sizeHintForRow(0) : results_->fontMetrics().height()+16;
+    const auto margin = results_->contentsMargins();
+    const int available = screen() ? screen()->availableGeometry().height()-110 : 800;
+    const int rows = std::clamp(document_.panel.searchVisibleRows,1,16);
+    const int height = rows*std::max(1,rowHeight) + margin.top() + margin.bottom();
+    const int desired = showingHints_ ? std::max(height,hintPanel_->sizeHint().height()+10) : height;
+    const int bounded = std::min(desired,std::max(50,available));
+    if (results_->height()!=bounded || results_->minimumHeight()!=bounded) {
+        results_->setFixedHeight(bounded);
+        if (isVisible() && !results_->isHidden()) adjustSize();
+    }
+    if (showingHints_) hintPanel_->setGeometry(results_->viewport()->rect());
+}
+
 void SuperSearchWindow::showHints(bool show)
 {
     if (showingHints_==show) return;
     showingHints_ = show;
-    if (realtime_) {
-        footer_->setText(show ? QStringLiteral("Ctrl+C 复制结果  ·  Ctrl+G 填写路径  ·  → 菜单  ·  Esc 返回") : searchStatus_);
-        return;
-    }
+    hintPanel_->setVisible(show);
+    if (show) hintPanel_->raise();
+    fitResultRows();
     footer_->setText(show ? QStringLiteral("Alt+← / → 历史    Ctrl+C 复制    Ctrl+Shift+C 复制文件    Ctrl+G 填写路径")
-                          : defaultFooter_);
+                          : searchStatus_.isEmpty() ? defaultFooter_ : searchStatus_);
 }
 
 void SuperSearchWindow::selectNextGroup(bool backwards)
@@ -1453,12 +1486,15 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
 
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Resize)
+        hintPanel_->setGeometry(results_->viewport()->rect());
+    if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Wheel) return true;
     if (handleWindowDrag(watched,event)) return true;
     if (showingHints_ && (event->type()==QEvent::KeyRelease || event->type()==QEvent::FocusOut)) {
         if (event->type()==QEvent::FocusOut) showHints(false);
         else {
             const auto* key = static_cast<QKeyEvent*>(event);
-            if (key->key()==Qt::Key_F1 && !key->isAutoRepeat()) showHints(false);
+            if (key->key()==hintKey() && !key->isAutoRepeat()) showHints(false);
         }
     }
     if (actionPressRow_ >= 0 && event->type() == QEvent::KeyPress) {
@@ -1569,7 +1605,7 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             selectNextGroup(key==Qt::Key_Backtab || mods.testFlag(Qt::ShiftModifier));
             return true;
         }
-        if (key==Qt::Key_F1 && mods==Qt::NoModifier) {
+        if (key==hintKey() && hintKey()>0 && mods==Qt::NoModifier) {
             showHints(true);
             return true;
         }

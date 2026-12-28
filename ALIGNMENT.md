@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.58.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，新增独立搜索框设置页，支持按住提示键、显示行数、重置位置和设置预览。入口与[搜索设置手册](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)对照。键位、行数范围与默认值是本项目选择，扩展配置、直达词和默认处理尚未齐全。
+
 v1.57.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，修正 quicker_show_search 原来只打开面板内动作筛选的问题。无预置词时沿用图钉保留查询规则。面板内 Ctrl+F 继续筛选动作。
 
 v1.56.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，加入 Ctrl+G。记录原对话框、进程和文件名栏，写入前复核，保留图钉状态。支持系统文件名组合框和 DirectUI 文件名栏，自绘对话框待验证。
@@ -18,7 +20,7 @@ v1.53.0 对照 [搜索框操作](https://getquicker.net/KC/Manual/Doc/searching)
 
 v1.52.0 按[动作搜索说明](https://getquicker.net/KC/Help/Doc/search-adv)、[自定义菜单](https://getquicker.net/KC/Help/Doc/action-custom-context-menu)与[操作类型讨论](https://getquicker.net/Common/Topics/ViewTopic/41535)接入实时搜索。支持多行与 JSON、评分、保留窗口、文字与路径菜单、嵌套回调，未知操作只提示。150 毫秒防抖、5 秒超时、最多 256 行、菜单最多 8 层为本项目实现。图标使用本地符号，完整图标库、所有文本菜单项、直接从动作进入实时搜索及跨应用输入焦点待核验。
 
-v1.51.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 补充 Alt+方向键浏览历史、Ctrl+C、Ctrl+Shift+C 与按住 F1 显示提示。历史按执行顺序在内存保存，重复查询只保留最新一次，退出即清空。Ctrl+G 文件对话框联动见 v1.56.0。自定义提示键待补。
+v1.51.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 补充 Alt+方向键浏览历史、Ctrl+C、Ctrl+Shift+C 与按住 F1 显示提示。历史按执行顺序在内存保存，重复查询只保留最新一次，退出即清空。Ctrl+G 文件对话框联动见 v1.56.0。自定义提示键见 v1.58.0。
 
 v1.50.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 和[动作开发说明](https://getquicker.net/KC/Help/Doc/search-adv) 加入 Tab 选定动作与回车传参。普通动作仅在提交时启动。实时搜索请求和结果菜单见 v1.52.0。
 

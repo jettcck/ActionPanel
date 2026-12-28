@@ -733,6 +733,8 @@ QJsonObject serialize(const Document& document)
             {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
             {"superSearchHotkey",document.panel.superSearchHotkey},
+            {"searchHintKey",document.panel.searchHintKey},
+            {"searchVisibleRows",document.panel.searchVisibleRows},
             {"autoCheckUpdates",document.panel.autoCheckUpdates},
             {"updateMirrorMode",document.panel.updateMirrorMode},
             {"updateCustomMirror",document.panel.updateCustomMirror}}}};
@@ -1000,6 +1002,16 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             return fail(QStringLiteral("局域网连接需要设置验证码。"));
         if (next.panel.webSocketEnabled && next.panel.webSocketClipboard && next.panel.webSocketCode.trimmed().isEmpty())
             return fail(QStringLiteral("允许客户端写入剪贴板需要设置验证码。"));
+        if (panel.contains("searchHintKey")) {
+            const int key = panel.value("searchHintKey").toInt(-1);
+            if (key<0 || key>12) return fail(QStringLiteral("搜索提示键必须为 0–12 的整数。"));
+            next.panel.searchHintKey = key;
+        }
+        if (panel.contains("searchVisibleRows")) {
+            const int rows = panel.value("searchVisibleRows").toInt(-1);
+            if (rows<1 || rows>16) return fail(QStringLiteral("搜索框显示行数必须为 1–16 的整数。"));
+            next.panel.searchVisibleRows = rows;
+        }
         if(panel.contains("remoteDashboardPort")){
             const double p=panel.value("remoteDashboardPort").toDouble(-1);
             if(!panel.value("remoteDashboardPort").isDouble()||p!=std::floor(p)||p<1024||p>65535)

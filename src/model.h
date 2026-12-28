@@ -276,6 +276,8 @@ struct PanelSettings {
     QString webSocketCode;
     QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");
     QString superSearchHotkey;
+    int searchHintKey = 1; // F1..F12, 0 disables the hint
+    int searchVisibleRows = 7;
     bool autoCheckUpdates = true;
     QString updateMirrorMode = QStringLiteral("auto");
     QString updateCustomMirror;

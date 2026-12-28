@@ -207,9 +207,10 @@ const PageInfo pageInfo[]={
     {"悬浮窗管理",0,"floating","创建桌面悬浮动作按钮、文本便签、多键宫格与进程绑定浮标"},
     {"备份与维护",2,"backup","开机自启、校验备份、动作回收站与 .apkg.json 动作包"},
     {"使用与配置指南",3,"guide","内置零数据库配置教程、配色推荐、模块速查与排错指南"},
-    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、超级搜索、剪贴板隐私与局域网遥控"},
+    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、剪贴板隐私与局域网遥控"},
     {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"},
-    {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"}};
+    {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
+    {"搜索框",0,"settings-searchsettings","全局搜索快捷键、提示触发键与结果显示行数"}};
 }
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
@@ -687,16 +688,10 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     sideButtonTrigger_->setObjectName("settingsSideButtonTrigger");ecoPage->addRow(sideButtonTrigger_);
     edgeHotCorner_=new QCheckBox(QStringLiteral("启用屏幕左边缘热角触碰唤出动作面板"));
     edgeHotCorner_->setObjectName("settingsEdgeHotCorner");ecoPage->addRow(edgeHotCorner_);
-    superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
-    superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
-    auto* searchRow = new QHBoxLayout;
-    searchRow->addWidget(superSearchHotkey_,1);
-    auto* resetSearch = new QPushButton(QStringLiteral("重置搜索框位置"));
-    resetSearch->setObjectName("settingsResetSuperSearch");
-    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
-    searchRow->addWidget(resetSearch);
-    ecoPage->addRow(QStringLiteral("全局超级搜索快捷键"),searchRow);
-    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
+    auto* searchSettings = new QPushButton(QStringLiteral("搜索框设置…"));
+    searchSettings->setObjectName("settingsSearchLink");
+    ecoPage->addRow(QStringLiteral("超级搜索"),searchSettings);
+    connect(searchSettings,&QPushButton::clicked,this,[this]{openSection(Section::SuperSearch);});
     clipboardExcludedProcesses_=new QLineEdit;clipboardExcludedProcesses_->setObjectName("settingsClipboardBlacklist");
     clipboardExcludedProcesses_->setPlaceholderText(QStringLiteral("keepass;keepassxc;1password;bitwarden"));
     ecoPage->addRow(QStringLiteral("剪贴板隐私排除进程"),clipboardExcludedProcesses_);
@@ -951,6 +946,46 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     syncPage->addRow(historyTitle);
     syncPage->addRow(syncHistory_);
 
+    auto* searchPage = page();
+    auto* basics = new QLabel(QStringLiteral("基础设置"));
+    basics->setFont(wsFont);
+    searchPage->addRow(basics);
+    superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
+    superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
+    auto* searchRow = new QHBoxLayout;
+    searchRow->addWidget(superSearchHotkey_,1);
+    auto* resetSearch = new QPushButton(QStringLiteral("重置搜索框位置"));
+    resetSearch->setObjectName("settingsResetSuperSearch");
+    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
+    searchRow->addWidget(resetSearch);
+    searchPage->addRow(QStringLiteral("全局快捷键"),searchRow);
+    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
+    searchHintKey_ = new QComboBox;
+    searchHintKey_->setObjectName("settingsSearchHintKey");
+    searchHintKey_->addItem(QStringLiteral("禁用"),0);
+    for (int key=1;key<=12;++key) searchHintKey_->addItem(QString("F%1").arg(key),key);
+    searchPage->addRow(QStringLiteral("提示触发键"),searchHintKey_);
+    searchVisibleRows_ = new QSpinBox;
+    searchVisibleRows_->setObjectName("settingsSearchVisibleRows");
+    searchVisibleRows_->setRange(1,16);
+    searchVisibleRows_->setSuffix(QStringLiteral(" 行"));
+    searchPage->addRow(QStringLiteral("最大结果显示行数"),searchVisibleRows_);
+    auto* sample = new QPushButton(QStringLiteral("打开搜索框"));
+    sample->setObjectName("settingsSearchPreview");
+    sample->setProperty("accentRole","primary");
+    connect(sample,&QPushButton::clicked,this,[this]{if (apply()) emit openSuperSearchRequested();});
+    searchPage->addRow(sample);
+    auto* triggers = new QLabel(QStringLiteral("搜索触发词"));
+    triggers->setFont(wsFont);
+    searchPage->addRow(triggers);
+    searchPage->addRow(QStringLiteral("动作与设置"),new QLabel(QStringLiteral("le:  最近编辑     li:  最近安装     sz␣  设置页")));
+    searchPage->addRow(QStringLiteral("文件"),new QLabel(QStringLiteral("f␣  全部     fi␣  文件     fd␣  文件夹     ff␣  拼音")));
+    searchPage->addRow(QStringLiteral("文档"),new QLabel(QStringLiteral("fw␣  Word     fx␣  Excel     fpdf␣  PDF")));
+    searchPage->addRow(QStringLiteral("其他"),new QLabel(QStringLiteral("#  程序     @  书签     =  计算器")));
+    auto* tip = new QLabel(QStringLiteral("␣ 表示空格。按住提示触发键查看快捷键，松开后返回结果。更多结果可用方向键或滚轮查看。"));
+    tip->setWordWrap(true);
+    searchPage->addRow(tip);
+
     auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
     auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
     connect(help,&QPushButton::clicked,this,&SettingsWindow::showGuidePage);
@@ -1000,6 +1035,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketReceiveFolder_->setText(QDir::toNativeSeparators(displayPanel.webSocketReceiveFolder));
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
+    searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
+    searchVisibleRows_->setValue(displayPanel.searchVisibleRows);
     autoCheckUpdates_->setChecked(displayPanel.autoCheckUpdates);
     updateMirrorMode_->setCurrentIndex(qMax(0,updateMirrorMode_->findData(displayPanel.updateMirrorMode)));
     updateCustomMirror_->setText(displayPanel.updateCustomMirror);
@@ -1183,6 +1220,8 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketReceiveFolder = QDir::fromNativeSeparators(webSocketReceiveFolder_->text().trimmed());
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
+    panel.searchHintKey=searchHintKey_->currentData().toInt();
+    panel.searchVisibleRows=searchVisibleRows_->value();
     panel.autoCheckUpdates=autoCheckUpdates_->isChecked();
     panel.updateMirrorMode=updateMirrorMode_->currentData().toString();
     panel.updateCustomMirror=updateCustomMirror_->text().trimmed();
@@ -2239,7 +2278,7 @@ bool SettingsWindow::openSection(Section section)
     case Section::SyncHistory: page="data-sync"; target=syncHistory_; break;
     case Section::RecycleBin: page="backup"; target=recycleList_; break;
     case Section::About: page="define-quicker"; break;
-    case Section::SuperSearch: page="ecosystem"; target=superSearchHotkey_; break;
+    case Section::SuperSearch: page="settings-searchsettings"; target=superSearchHotkey_; break;
     }
     if (!selectPageByIdentifier(page)) return false;
     if (target) {

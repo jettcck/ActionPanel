@@ -166,6 +166,9 @@ private:
     QString historyDraft_;
     int historyIndex_ = -1;
     bool showingHints_ = false;
+    QLabel* hintPanel_ = nullptr;
+    int hintKey() const;
+    void fitResultRows();
     bool realtime_ = false;
     quint64 generation_ = 0;
     QTimer debounce_;

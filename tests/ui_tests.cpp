@@ -4212,6 +4212,87 @@ private slots:
         QVERIFY(input->text().isEmpty());
     }
 
+    void superSearchBasicSettings()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel; return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* key=settings.findChild<QComboBox*>("settingsSearchHintKey");
+        auto* rows=settings.findChild<QSpinBox*>("settingsSearchVisibleRows");
+        auto* preview=settings.findChild<QPushButton*>("settingsSearchPreview");
+        QVERIFY(key && rows && preview && key->isVisible() && preview->isVisible());
+        QCOMPARE(key->currentText(),QString("F1"));
+        QCOMPARE(rows->value(),7);
+        key->setCurrentIndex(key->findData(4));
+        rows->setValue(3);
+        QSignalSpy open(&settings,&ap::SettingsWindow::openSuperSearchRequested);
+        preview->click();
+        QCOMPARE(open.size(),1);
+        QCOMPARE(doc.panel.searchHintKey,4);
+        QCOMPARE(doc.panel.searchVisibleRows,3);
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-settings-"+QGuiApplication::platformName()+".png")));
+        settings.hide();
+        auto json=ap::serialize(doc);
+        auto panel=json["panel"].toObject();
+        ap::Document loaded;
+        QString error;
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchVisibleRows,3);
+        QCOMPARE(loaded.panel.searchHintKey,4);
+        panel["searchVisibleRows"]=3.5;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        panel.remove("searchVisibleRows");
+        panel["searchHintKey"]=13;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        panel.remove("searchHintKey");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,loaded,error));
+        QCOMPARE(loaded.panel.searchHintKey,1);
+        QCOMPARE(loaded.panel.searchVisibleRows,7);
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* hint=search.findChild<QLabel*>("searchHintPanel");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && hint && footer);
+        search.show();
+        search.setDocument(doc);
+        QCoreApplication::processEvents();
+        QVERIFY(list->count()>3);
+        QVERIFY(list->viewport()->height()>=list->sizeHintForRow(0)*3);
+        QVERIFY(list->viewport()->height()<list->sizeHintForRow(0)*4);
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),list->count()-1);
+        input->setText("le:empty");
+        const auto status=footer->text();
+        QTest::keyPress(input,Qt::Key_F1);
+        QVERIFY(!hint->isVisible());
+        QTest::keyRelease(input,Qt::Key_F1);
+        QTest::keyPress(input,Qt::Key_F4);
+        QVERIFY(hint->isVisible() && hint->text().contains("fd"));
+        QTest::keyRelease(input,Qt::Key_F4);
+        QVERIFY(!hint->isVisible());
+        QCOMPARE(footer->text(),status);
+        QTest::keyPress(list,Qt::Key_F4);
+        QVERIFY(hint->isVisible());
+        doc.panel.searchHintKey=0;
+        search.setDocument(doc);
+        QVERIFY(!hint->isVisible());
+        QTest::keyRelease(list,Qt::Key_F4);
+        QTest::keyPress(input,Qt::Key_F4);
+        QVERIFY(!hint->isVisible());
+        QTest::keyRelease(input,Qt::Key_F4);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
