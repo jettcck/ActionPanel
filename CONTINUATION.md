@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.67.0 文件搜索结果双行显示
+
+- 已发布并回下载核验，提交 1b63926。https://github.com/jettcck/ActionPanel/releases/tag/v1.67.0 无需重做。
+- 自 v1.60.0 后按标签计 7 轮，距 80 轮检查点还有 73 轮。下一项继续对照搜索扩展的使用时间加权与排序。Everything、浏览器标签与历史、多屏 DPI、跨应用焦点、云端和其他页面仍待对照。
+
 ## v1.66.0 指定文件索引目录和类型
 
 - 已发布并回下载核验，提交 a916b2f。https://github.com/jettcck/ActionPanel/releases/tag/v1.66.0 无需重做。
