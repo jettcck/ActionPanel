@@ -2084,3 +2084,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 CTest 7/7 通过，耗时 94.28 秒。Windows 和离屏搜索专项各 52 项通过，含初始化与清理。日志见 artifacts/v1.75.0-package.log、artifacts/v1.75.0-search-windows.txt 和 artifacts/v1.75.0-search-offscreen.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.75.0-package-smoke.json。Windows 原生截图已核对网络搜索设置及 15 条结果，离屏截图不作为中文显示依据。windeployqt 提示翻译文件不可用。测试捕获打开网址的信号，未逐站访问。未执行物理多屏和第三方应用焦点测试。
 - ActionPanel-1.75.0-win-x64.zip 共 15,415,894 字节，SHA-256 为 a9f1b3b387131a46ce10fcf8708e25315b9aaec52b1ab6a33a960c49765114af。EXE SHA-256 为 19526a5cf0cb3361b054056c33904731863d24b19cd9b1b7aa4efa3a629e9df7。
+
+### v1.75.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 897320e，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.75.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.75.0-remote-verification.json。

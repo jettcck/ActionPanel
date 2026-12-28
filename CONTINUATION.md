@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.75.0 网络搜索引擎和自定义网址
+
+- 已发布并回下载核验，提交 897320e。https://github.com/jettcck/ActionPanel/releases/tag/v1.75.0 无需重做。
+- 自 v1.60.0 后按标签计 15 轮，距 80 轮检查点还有 65 轮。下一项按搜索框设置手册补齐网络搜索的可选补全请求、JSON 和 JSONP 结果提取及过期请求取消。其余待核包括常用文本直接输入、Everything、浏览器标签与历史、云端和其他页面。
+
 ## v1.74.0 常用文本表格编辑器
 
 - 已发布并回下载核验，提交 6bb9d7a。https://github.com/jettcck/ActionPanel/releases/tag/v1.74.0 无需重做。
