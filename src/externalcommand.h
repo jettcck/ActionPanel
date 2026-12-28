@@ -25,7 +25,6 @@ struct CommandReply {
 };
 bool parseRunCommand(const QString& text, ExternalCommand& result, QString& error);
 bool parseConsoleWaitOption(const QString& option, int& waitMilliseconds, QString& error);
-QString resolveActionSelector(const Document& document, const QString& selector, QString& error);
 QByteArray encodeCommand(const ExternalCommand& command);
 bool decodeCommand(const QByteArray& bytes, ExternalCommand& command, QString& error);
 

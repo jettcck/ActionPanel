@@ -125,19 +125,6 @@ bool parseConsoleWaitOption(const QString& option, int& waitMilliseconds, QStrin
     error.clear();
     return true;
 }
-QString resolveActionSelector(const Document& document,const QString& selector,QString& error)
-{
-    error.clear();
-    if (selector.trimmed().isEmpty()) { error=QStringLiteral("动作标识不能为空。"); return {}; }
-    if (const auto* action=findAction(document,selector)) return action->id;
-    QString id;
-    for (const auto& action:document.actions) if (action.title==selector) {
-        if (!id.isEmpty()) { error=QStringLiteral("动作名称重复，请使用动作 ID：%1").arg(selector); return {}; }
-        id=action.id;
-    }
-    if (id.isEmpty()) error=QStringLiteral("未找到动作：%1").arg(selector);
-    return id;
-}
 QByteArray encodeCommand(const ExternalCommand& command)
 {
     return QJsonDocument(QJsonObject{{"version",1},{"command",command.command},{"selector",command.selector},

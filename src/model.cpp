@@ -580,6 +580,41 @@ void placeInGlobal(Document& doc, const QString& id)
     Page page{newId(), QStringLiteral("第 %1 页").arg(profile->pageIds.size() + 1)};
     page.actionIds[0] = id; profile->pageIds.append(page.id); doc.pages.append(page);
 }
+QString resolveActionSelector(const Document& document,const QString& selector,QString& error)
+{
+    error.clear();
+    if (selector.trimmed().isEmpty()) { error=QStringLiteral("动作标识不能为空。"); return {}; }
+    if (const auto* action=findAction(document,selector)) return action->id;
+    QString id;
+    for (const auto& action:document.actions) if (action.title==selector) {
+        if (!id.isEmpty()) { error=QStringLiteral("动作名称重复，请使用动作 ID：%1").arg(selector); return {}; }
+        id=action.id;
+    }
+    if (id.isEmpty()) error=QStringLiteral("未找到动作：%1").arg(selector);
+    return id;
+}
+
+bool validateSearchDefault(PanelSettings& panel, const Document& doc, QString& error)
+{
+    const auto& mode = panel.searchDefaultMode;
+    const auto& pattern = panel.searchDefaultTemplate;
+    if (mode!="command" && mode!="action" && mode!="none") {
+        error=QStringLiteral("搜索默认处理方式无效。");
+        return false;
+    }
+    if (pattern.size()>4096 || pattern.contains('\n') || pattern.contains('\r') || pattern.contains(QChar::Null) ||
+        (mode=="command" && !pattern.contains("%s") && !pattern.contains("%[s]"))) {
+        error=QStringLiteral("请填写包含 %s 或 %[s] 的单行命令模板，最多 4096 个字符。");
+        return false;
+    }
+    if (mode=="action") {
+        const auto id=resolveActionSelector(doc,panel.searchDefaultAction.trimmed(),error);
+        if (id.isEmpty()) return false;
+        panel.searchDefaultAction=id;
+    } else panel.searchDefaultAction.clear();
+    return true;
+}
+
 bool validSearchActionWord(const QString& word)
 {
     static const QRegularExpression syntax(QStringLiteral(R"(^[\p{L}\p{N}_-]{1,32}$)"));
@@ -589,6 +624,10 @@ bool validSearchActionWord(const QString& word)
 
 void removePlacements(Document& doc, const QString& id)
 {
+    if (!id.isEmpty() && doc.panel.searchDefaultAction==id) {
+        doc.panel.searchDefaultAction.clear();
+        doc.panel.searchDefaultMode="none";
+    }
     for (auto it=doc.panel.searchActionWords.begin();it!=doc.panel.searchActionWords.end();) {
         if (it.value()==id) it=doc.panel.searchActionWords.erase(it);
         else ++it;
@@ -747,6 +786,9 @@ QJsonObject serialize(const Document& document)
             {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
             {"superSearchHotkey",document.panel.superSearchHotkey},
+            {"searchDefaultMode",document.panel.searchDefaultMode},
+            {"searchDefaultAction",document.panel.searchDefaultAction},
+            {"searchDefaultTemplate",document.panel.searchDefaultTemplate},
             {"searchActionWords",words},
             {"searchHintKey",document.panel.searchHintKey},
             {"searchVisibleRows",document.panel.searchVisibleRows},
@@ -1017,6 +1059,14 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             return fail(QStringLiteral("局域网连接需要设置验证码。"));
         if (next.panel.webSocketEnabled && next.panel.webSocketClipboard && next.panel.webSocketCode.trimmed().isEmpty())
             return fail(QStringLiteral("允许客户端写入剪贴板需要设置验证码。"));
+        for (const auto* field : {"searchDefaultMode","searchDefaultAction","searchDefaultTemplate"}) {
+            if (panel.contains(field) && !panel.value(field).isString())
+                return fail(QStringLiteral("搜索默认处理配置必须使用字符串。"));
+        }
+        next.panel.searchDefaultMode=panel.value("searchDefaultMode").toString(next.panel.searchDefaultMode);
+        next.panel.searchDefaultAction=panel.value("searchDefaultAction").toString();
+        next.panel.searchDefaultTemplate=panel.value("searchDefaultTemplate").toString(next.panel.searchDefaultTemplate);
+        if (!validateSearchDefault(next.panel,next,error)) return false;
         if (panel.contains("searchActionWords")) {
             const auto words = panel.value("searchActionWords").toObject();
             if (!panel.value("searchActionWords").isObject() || words.size()>256)

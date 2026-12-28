@@ -166,6 +166,10 @@ private:
     QComboBox *updateMirrorMode_;
     QComboBox* searchHintKey_;
     QSpinBox* searchVisibleRows_;
+    QComboBox *searchDefaultMode_, *searchDefaultAction_;
+    QLineEdit* searchDefaultTemplate_;
+    QString defaultActionSelector() const;
+    void setDefaultActionSelector(const QString& selector);
     QLineEdit* searchWord_;
     QComboBox* searchAction_;
     QListWidget* searchWords_;

@@ -281,6 +281,9 @@ struct PanelSettings {
     int searchHintKey = 1; // F1..F12, 0 disables the hint
     int searchVisibleRows = 7;
     QMap<QString,QString> searchActionWords;
+    QString searchDefaultMode = QStringLiteral("command");
+    QString searchDefaultAction;
+    QString searchDefaultTemplate = QStringLiteral("%s");
     bool autoCheckUpdates = true;
     QString updateMirrorMode = QStringLiteral("auto");
     QString updateCustomMirror;
@@ -332,6 +335,8 @@ struct ActionHotkeyTarget {
 QString actionHotkeyKey(const QString& actionId, const QString& additionalId = {});
 QMap<QString, ActionHotkeyTarget> actionHotkeyTargets(const Document& document);
 
+QString resolveActionSelector(const Document& document, const QString& selector, QString& error);
+bool validateSearchDefault(PanelSettings& panel, const Document& doc, QString& error);
 const Action* findAction(const Document& document, const QString& id);
 Page* findPage(Document& document, const QString& id);
 const Page* findPage(const Document& document, const QString& id);

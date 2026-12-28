@@ -4499,6 +4499,154 @@ private slots:
         QCOMPARE(doc.panel.searchActionWords.size(),1);
     }
 
+    void superSearchDefaultSettings()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title=doc.actions[1].title="Same";
+        doc.actions[2].title="Unique choice";
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* mode=settings.findChild<QComboBox*>("settingsSearchDefaultMode");
+        auto* action=settings.findChild<QComboBox*>("settingsSearchDefaultAction");
+        auto* pattern=settings.findChild<QLineEdit*>("settingsSearchDefaultTemplate");
+        auto* stack=settings.findChild<QStackedWidget*>("settingsContent");
+        QVERIFY(mode && action && pattern && stack);
+        QCOMPARE(pattern->text(),QString("%s"));
+        QVERIFY(pattern->isVisible() && !action->isVisible());
+        pattern->setText("missing placeholder");
+        QVERIFY(!settings.apply());
+        pattern->setText("https://www.baidu.com/s?wd=%[s]");
+        QVERIFY(settings.apply());
+        auto* scroll=qobject_cast<QScrollArea*>(stack->currentWidget());
+        QVERIFY(scroll);
+        QCoreApplication::processEvents();
+        scroll->ensureWidgetVisible(pattern,10,200);
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-default-"+QGuiApplication::platformName()+".png")));
+        mode->setCurrentIndex(mode->findData("action"));
+        QVERIFY(!pattern->isVisible() && action->isVisible());
+        action->setEditText("Same");
+        QVERIFY(!settings.apply());
+        action->setEditText("no-such-action");
+        QVERIFY(!settings.apply());
+        action->setEditText("Unique choice");
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchDefaultAction,doc.actions[2].id);
+        action->setCurrentIndex(action->findData(doc.actions[1].id));
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchDefaultAction,doc.actions[1].id);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setActions(doc.actions);
+        QCOMPARE(action->currentData().toString(),doc.actions[1].id);
+        ap::Document loaded;
+        QString error;
+        auto json=ap::serialize(doc);
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchDefaultAction,doc.actions[1].id);
+        QCOMPARE(loaded.panel.searchDefaultTemplate,pattern->text());
+        auto panel=json["panel"].toObject();
+        for (const auto& bad : {"Same","unknown",""}) {
+            panel["searchDefaultAction"]=bad;
+            json["panel"]=panel;
+            QVERIFY(!ap::deserialize(json,loaded,error));
+            QCOMPARE(loaded.panel.searchDefaultAction,doc.actions[1].id);
+        }
+        ap::removePlacements(loaded,doc.actions[1].id);
+        QCOMPARE(loaded.panel.searchDefaultMode,QString("none"));
+        QVERIFY(loaded.panel.searchDefaultAction.isEmpty());
+        panel["searchDefaultMode"]="command";
+        for (const QJsonValue& bad : QList<QJsonValue>{false,"","abc","%s\nextra",QString("%s").repeated(2049)}) {
+            panel["searchDefaultTemplate"]=bad;
+            json["panel"]=panel;
+            QVERIFY(!ap::deserialize(json,loaded,error));
+        }
+        panel["searchDefaultMode"]="invalid";
+        panel["searchDefaultTemplate"]="%s";
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        for (const auto key : {"searchDefaultMode","searchDefaultAction","searchDefaultTemplate"}) panel.remove(key);
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,loaded,error));
+        QCOMPARE(loaded.panel.searchDefaultMode,QString("command"));
+        QCOMPARE(loaded.panel.searchDefaultTemplate,QString("%s"));
+    }
+
+    void superSearchDefaultProcessing()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzExisting";
+        doc.panel.searchActionWords.insert("fy",doc.actions[0].id);
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && pin && footer);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QSignalSpy actions(&search,&ap::SuperSearchWindow::actionParametersRequested);
+        QSignalSpy plain(&search,&ap::SuperSearchWindow::actionActivated);
+        search.setDocument(doc);
+        search.show();
+        pin->click();
+        const auto submit=[&](const QString& text) {
+            input->setText(text);
+            QTest::keyClick(input,Qt::Key_Return);
+        };
+        submit("zzExisting");
+        QCOMPARE(plain.size(),1);
+        submit("fd zznofile");
+        submit("le:zznone");
+        submit(">zznone");
+        submit("   ");
+        QVERIFY(opened.isEmpty() && actions.isEmpty());
+        submit("zzNoMatch  file.txt  ");
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("zzNoMatch  file.txt  "));
+        submit(" zzExisting");
+        QCOMPARE(list->count(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("zzExisting"));
+        doc.panel.searchDefaultTemplate="https://example.org/?q=%[s]&raw=%s&again=%[s]";
+        search.setDocument(doc);
+        submit(QStringLiteral(" 中文 &%s%[s] "));
+        const QString encoded="%E4%B8%AD%E6%96%87%20%26%25s%25%5Bs%5D%20";
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),"https://example.org/?q="+encoded+QStringLiteral("&raw=中文 &%s%[s] &again=")+encoded);
+        doc.panel.searchDefaultMode="action";
+        doc.panel.searchDefaultAction=doc.actions[1].id;
+        search.setDocument(doc);
+        submit("  fy  raw  ");
+        QCOMPARE(actions.size(),1);
+        QCOMPARE(actions.first()[0].toString(),doc.actions[1].id);
+        QCOMPARE(actions.takeFirst()[1].toString(),QString(" fy  raw  "));
+        submit("zzNoMatch   kept  ");
+        QCOMPARE(actions.size(),1);
+        QCOMPARE(actions.takeFirst()[1].toString(),QString("zzNoMatch   kept  "));
+        QVERIFY(search.isVisible());
+        doc.panel.searchDefaultAction="missing";
+        search.setDocument(doc);
+        submit(" force");
+        QVERIFY(actions.isEmpty() && opened.isEmpty() && footer->text().contains(QStringLiteral("失效")));
+        doc.panel.searchDefaultMode="none";
+        search.setDocument(doc);
+        submit(" zzExisting");
+        submit("zzNoMatch   kept  ");
+        QVERIFY(actions.isEmpty() && opened.isEmpty() && list->count()==0);
+        doc.panel.searchDefaultMode="command";
+        doc.panel.searchDefaultTemplate="%s";
+        search.setDocument(doc);
+        pin->click();
+        submit(" #keyword");
+        QCOMPARE(opened.size(),1);
+        QVERIFY(!search.isVisible());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

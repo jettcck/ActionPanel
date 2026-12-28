@@ -24,6 +24,8 @@ enum class SearchResultKind {
     SystemCommand,
     WindowsSetting,
     OpenWindow,
+    DefaultCommand,
+    DefaultAction,
     WebSearch,
     Url,
     Realtime

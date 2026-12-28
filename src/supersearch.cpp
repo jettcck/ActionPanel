@@ -459,6 +459,25 @@ ScopedQuery parseScope(const QString& input)
     return {SearchScope::Global,query};
 }
 
+QString expandSearchTemplate(const QString& pattern, const QString& text)
+{
+    // Only interpret placeholders in the template, never in the inserted text.
+    const auto encoded=QString::fromLatin1(QUrl::toPercentEncoding(text));
+    static const QRegularExpression placeholder(QStringLiteral(R"(%(?:s|\[s\]))"));
+    QString result;
+    qsizetype start=0;
+    auto matches=placeholder.globalMatch(pattern);
+    while (matches.hasNext()) {
+        const auto match=matches.next();
+        result+=QStringView(pattern).sliced(start,match.capturedStart()-start);
+        result+=match.capturedLength()==2 ? text : encoded;
+        start=match.capturedEnd();
+        if (result.size()>32766) return {};
+    }
+    result+=QStringView(pattern).sliced(start);
+    return result.size()<=32766 ? result : QString();
+}
+
 bool usableSearchWindow(HWND window, DWORD& pid)
 {
     const auto handle = reinterpret_cast<platform::Window>(window);
@@ -581,6 +600,23 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
 {
     QVector<SearchResultItem> results;
     if (maxResults<=0) return results;
+    const auto appendDefault = [&](const QString& text) {
+        if (text.trimmed().isEmpty()) return;
+        if (doc.panel.searchDefaultMode=="action") {
+            if (const auto* action=findAction(doc,doc.panel.searchDefaultAction))
+                results.append({SearchResultKind::DefaultAction,QStringLiteral("运行动作 · ")+action->title,
+                                text,action->id,QStringLiteral("默认"),200});
+        } else if (doc.panel.searchDefaultMode=="command") {
+            const auto target=expandSearchTemplate(doc.panel.searchDefaultTemplate,text);
+            if (!target.trimmed().isEmpty())
+                results.append({SearchResultKind::DefaultCommand,QStringLiteral("执行命令"),
+                                target,target,QStringLiteral("默认"),200});
+        }
+    };
+    if (rawQuery.startsWith(' ')) {
+        appendDefault(rawQuery.mid(1));
+        return results;
+    }
     const auto query = parseScope(rawQuery);
     const auto& q = query.term;
     const auto limitResults = [&] {
@@ -745,6 +781,11 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             }
         }
 
+        // A web suggestion is not a match. Keep it secondary when a default is configured.
+        if (results.isEmpty()) {
+            appendDefault(rawQuery);
+            if (results.isEmpty()) return results;
+        }
         // 7. Fallback Web Search
         const QString searchUrl = QStringLiteral("https://www.bing.com/search?q=%1").arg(QString::fromUtf8(QUrl::toPercentEncoding(q)));
         results.append({SearchResultKind::WebSearch, QStringLiteral("使用网络搜索 “%1”").arg(q), searchUrl, searchUrl, QStringLiteral("搜索"), 100});
@@ -915,7 +956,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         "sz␣  设置页      le:  最近编辑      li:  最近安装\n"
         "f␣  文件和目录      fd␣  文件夹      fi␣  文件\n"
         "fw␣  Word      fx␣  Excel      fpdf␣  PDF\n"
-        "# 程序和设置    < 窗口    @ 书签    = 计算    ␣ 空格"),results_->viewport());
+        "# 程序和设置    < 窗口    @ 书签    = 计算    ␣ 默认处理"),results_->viewport());
     hintPanel_->setObjectName("searchHintPanel");
     hintPanel_->setTextFormat(Qt::PlainText);
     hintPanel_->setStyleSheet("background:white;color:#1e3a5f;font-size:13px;padding:10px 14px;");
@@ -1292,7 +1333,21 @@ void SuperSearchWindow::updateResults()
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
     const auto scope = parseScope(input_->text()).scope;
-    if (currentResults_.isEmpty() && (scope==SearchScope::Edited || scope==SearchScope::Added))
+    const bool forced = input_->text().startsWith(' ');
+    if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
+                                     currentResults_.first().kind==SearchResultKind::DefaultCommand))
+        setSearchStatus(forced ? QStringLiteral("已跳过匹配  ·  Enter 执行默认处理") :
+                                 QStringLiteral("没有匹配项  ·  Enter 执行默认处理  ·  ↓ 切换到网络搜索"));
+    else if (forced && document_.panel.searchDefaultMode=="none")
+        setSearchStatus(QStringLiteral("默认处理已停用  ·  可在搜索框设置中开启"));
+    else if (forced && input_->text().trimmed().isEmpty())
+        setSearchStatus(QStringLiteral("输入内容后按 Enter 执行默认处理"));
+    else if (currentResults_.isEmpty() && scope==SearchScope::Global && document_.panel.searchDefaultMode=="none")
+        setSearchStatus(QStringLiteral("没有匹配项  ·  默认处理已停用"));
+    else if (currentResults_.isEmpty() && (forced || (scope==SearchScope::Global && !input_->text().startsWith('>'))))
+        setSearchStatus(document_.panel.searchDefaultMode=="action" ? QStringLiteral("默认动作已失效，请重新选择") :
+                                                                     QStringLiteral("命令过长或为空，请检查默认处理设置"));
+    else if (currentResults_.isEmpty() && (scope==SearchScope::Edited || scope==SearchScope::Added))
         setSearchStatus(QStringLiteral("没有匹配的动作记录  ·  仅记录本机启用此功能后的变化"));
     else if (currentResults_.isEmpty() && scope!=SearchScope::Global)
         setSearchStatus(QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引"));
@@ -1374,6 +1429,9 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     switch (item.kind) {
     case SearchResultKind::OpenWindow:
     case SearchResultKind::Realtime: break;
+    case SearchResultKind::DefaultAction:
+        emit actionParametersRequested(item.payload,item.subtitle);
+        break;
     case SearchResultKind::Action:
         emit actionActivated(item.payload);
         break;
@@ -1388,6 +1446,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     case SearchResultKind::WindowsSetting:
     case SearchResultKind::Bookmark:
     case SearchResultKind::LocalFile:
+    case SearchResultKind::DefaultCommand:
     case SearchResultKind::WebSearch:
     case SearchResultKind::Url:
         emit openTargetRequested(item.payload);
@@ -1508,7 +1567,9 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         showRealtimeMenu(item,globalPoint);
         return;
     }
-    const auto execute = item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
+    const auto execute = item.kind == SearchResultKind::DefaultAction ? QStringLiteral("传参运行动作") :
+                         item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("执行命令") :
+                         item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
                          item.kind == SearchResultKind::OpenWindow ? QStringLiteral("切换到窗口") :
@@ -1549,7 +1610,9 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
             QApplication::clipboard()->setText(process);
         })->setObjectName("searchMenuProcess");
     } else if (item.kind != SearchResultKind::Calculator) {
-        const auto copy = item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
+        const auto copy = item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("复制命令") :
+                          item.kind == SearchResultKind::DefaultAction ? QStringLiteral("复制动作 ID") :
+                          item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
                           item.kind == SearchResultKind::WindowsSetting ? QStringLiteral("复制设置地址") :
                           item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
@@ -1828,7 +1891,7 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             return true;
         }
         if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
-            activateCurrent();
+            if (!ke->isAutoRepeat()) activateCurrent();
             return true;
         }
     }

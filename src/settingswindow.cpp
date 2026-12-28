@@ -210,7 +210,7 @@ const PageInfo pageInfo[]={
     {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、剪贴板隐私与局域网遥控"},
     {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"},
     {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
-    {"搜索框",0,"settings-searchsettings","全局搜索快捷键、提示触发键与结果显示行数"}};
+    {"搜索框",0,"settings-searchsettings","快捷键、显示行数、动作直达词与默认处理"}};
 }
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
@@ -1034,6 +1034,40 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         delete searchWords_->takeItem(searchWords_->currentRow());
         status_->setText(QStringLiteral("已移除直达词，应用设置后生效。"));
     });
+    auto* defaultTitle = new QLabel(QStringLiteral("默认处理"));
+    defaultTitle->setFont(wsFont);
+    searchPage->addRow(defaultTitle);
+    searchDefaultMode_=new QComboBox;
+    searchDefaultMode_->setObjectName("settingsSearchDefaultMode");
+    searchDefaultMode_->addItem(QStringLiteral("执行命令"),"command");
+    searchDefaultMode_->addItem(QStringLiteral("运行动作"),"action");
+    searchDefaultMode_->addItem(QStringLiteral("不处理"),"none");
+    searchPage->addRow(QStringLiteral("无匹配时"),searchDefaultMode_);
+    searchDefaultAction_=new QComboBox;
+    searchDefaultAction_->setObjectName("settingsSearchDefaultAction");
+    searchDefaultAction_->setEditable(true);
+    searchDefaultAction_->setInsertPolicy(QComboBox::NoInsert);
+    searchDefaultAction_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    searchDefaultAction_->lineEdit()->setPlaceholderText(QStringLiteral("选择动作，或填写动作 ID、唯一名称"));
+    searchPage->addRow(QStringLiteral("传参给动作"),searchDefaultAction_);
+    searchDefaultTemplate_=new QLineEdit;
+    searchDefaultTemplate_->setObjectName("settingsSearchDefaultTemplate");
+    searchDefaultTemplate_->setPlaceholderText("https://www.baidu.com/s?wd=%[s]");
+    searchPage->addRow(QStringLiteral("命令模板"),searchDefaultTemplate_);
+    auto* defaultTip=new QLabel;
+    defaultTip->setWordWrap(true);
+    searchPage->addRow(defaultTip);
+    const auto updateDefault=[this,searchPage,defaultTip] {
+        const auto mode=searchDefaultMode_->currentData().toString();
+        searchPage->setRowVisible(searchDefaultAction_,mode=="action");
+        searchPage->setRowVisible(searchDefaultTemplate_,mode=="command");
+        const auto tip=mode=="action" ? QStringLiteral("将搜索内容作为参数传给所选动作。") :
+                       QStringLiteral("%s 表示原文，%[s] 表示 URL 编码。例如 https://www.baidu.com/s?wd=%[s]。");
+        defaultTip->setText(mode=="none" ? QStringLiteral("已停用默认处理。") :
+            QStringLiteral("没有匹配时按回车，或先按空格再输入内容。")+tip);
+    };
+    connect(searchDefaultMode_,&QComboBox::currentIndexChanged,this,updateDefault);
+    updateDefault();
     auto* triggers = new QLabel(QStringLiteral("搜索触发词"));
     triggers->setFont(wsFont);
     searchPage->addRow(triggers);
@@ -1096,6 +1130,9 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
     searchVisibleRows_->setValue(displayPanel.searchVisibleRows);
+    searchDefaultMode_->setCurrentIndex(searchDefaultMode_->findData(displayPanel.searchDefaultMode));
+    searchDefaultTemplate_->setText(displayPanel.searchDefaultTemplate);
+    setDefaultActionSelector(displayPanel.searchDefaultAction);
     searchWord_->clear();
     searchWords_->clear();
     for (auto it=displayPanel.searchActionWords.cbegin();it!=displayPanel.searchActionWords.cend();++it) {
@@ -1250,6 +1287,21 @@ void SettingsWindow::refreshGestureSettings(const GestureSettings& settings)
     gestureEditor_->setSettings(settings);
     savedGesture_=settings;
 }
+QString SettingsWindow::defaultActionSelector() const
+{
+    const auto row=searchDefaultAction_->currentIndex();
+    if (row>=0 && searchDefaultAction_->currentText()==searchDefaultAction_->itemText(row))
+        return searchDefaultAction_->itemData(row).toString();
+    return searchDefaultAction_->currentText().trimmed();
+}
+
+void SettingsWindow::setDefaultActionSelector(const QString& selector)
+{
+    const int row=searchDefaultAction_->findData(selector);
+    searchDefaultAction_->setCurrentIndex(row);
+    if (row<0) searchDefaultAction_->setEditText(selector);
+}
+
 PanelSettings SettingsWindow::pending()const
 {
     auto panel=saved_;panel.middleButton=middle_->isChecked();panel.ctrlTap=ctrl_->isChecked();panel.keyboardAtCursor=cursor_->isChecked();
@@ -1289,6 +1341,9 @@ PanelSettings SettingsWindow::pending()const
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
     panel.searchVisibleRows=searchVisibleRows_->value();
+    panel.searchDefaultMode=searchDefaultMode_->currentData().toString();
+    panel.searchDefaultAction=panel.searchDefaultMode=="action" ? defaultActionSelector() : QString();
+    panel.searchDefaultTemplate=searchDefaultTemplate_->text();
     panel.searchActionWords.clear();
     for (int i=0;i<searchWords_->count();++i) {
         const auto* entry=searchWords_->item(i);
@@ -1348,12 +1403,18 @@ void SettingsWindow::setActions(const QVector<Action>& actions)
     const auto previous=savedActionHotkeys_;const auto previousTargets=rowTargets_;savedActionHotkeys_.clear();rowTargets_.clear();actionTitles_.clear();actionHotkeys_->setRowCount(0);
     Document document;document.actions=actions;const auto incoming=actionHotkeyTargets(document);QStringList order;
     for(const auto& action:actions){actionTitles_.insert(action.id,action.title);order.append(action.id);}
+    const auto selectedDefault = defaultActionSelector();
+    searchDefaultAction_->clear();
     const auto selectedSearchAction = searchAction_->currentData();
     searchAction_->clear();
     for (const auto& action : actions) {
-        searchAction_->addItem(action.title+"  ·  "+action.id.left(8),action.id);
+        const auto label=action.title+"  ·  "+action.id.left(8);
+        searchDefaultAction_->addItem(label,action.id);
+        searchDefaultAction_->setItemData(searchDefaultAction_->count()-1,action.id,Qt::ToolTipRole);
+        searchAction_->addItem(label,action.id);
         searchAction_->setItemData(searchAction_->count()-1,action.id,Qt::ToolTipRole);
     }
+    setDefaultActionSelector(selectedDefault);
     searchAction_->setCurrentIndex(qMax(0,searchAction_->findData(selectedSearchAction)));
     refreshSearchWords();
     for(const auto& action:actions)for(const auto& extra:action.additionalHotkeys)order.append(actionHotkeyKey(action.id,extra.id));
@@ -1428,6 +1489,15 @@ void SettingsWindow::setWebSocketStatus(const QString& message, const QByteArray
 bool SettingsWindow::apply()
 {
     if(loading_)return true;auto next=pending();HotkeySpec hotkey;QString error;
+    Document searchDoc;
+    searchDoc.actions=leftButtonAssistActions_;
+    if (!validateSearchDefault(next,searchDoc,error)) {
+        status_->setText(error);
+        if (next.searchDefaultMode=="action") searchDefaultAction_->setFocus();
+        else searchDefaultTemplate_->setFocus();
+        return false;
+    }
+    if (next.searchDefaultMode=="action") setDefaultActionSelector(next.searchDefaultAction);
     QString leftButtonAssistError;
     const auto leftButtonAssistRules = pendingLeftButtonAssistRules(&leftButtonAssistError);
     if (!leftButtonAssistError.isEmpty()) { status_->setText(leftButtonAssistError); return false; }
