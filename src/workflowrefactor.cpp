@@ -61,7 +61,7 @@ void renameSteps(QVector<Step>& steps,bool local,const QString& targetScope,cons
                 for(const auto& field:dataModuleFields(step.type)){
                     auto value=step.parameters.find(field.key);if(value==step.parameters.end())continue;
                     if(field.kind==ModuleFieldKind::Variable||field.kind==ModuleFieldKind::Output)renameExact(value.value(),oldName,newName);
-                    else if(field.kind!=ModuleFieldKind::Choice)reference(value.value());
+                    else if(field.kind!=ModuleFieldKind::Choice && field.kind!=ModuleFieldKind::Subprogram)reference(value.value());
                 }
             }else if(step.type==StepType::CallSubprogram){
                 for(auto& value:step.inputs)reference(value);
@@ -190,24 +190,29 @@ bool availableSubprogramName(const Action& action,const QString& name,QString& e
     if(!validVariableName(name)){error=QStringLiteral("子程序名需以字母、中文或下划线开始，只含字母、数字或下划线，最多 80 字符。");return false;}
     if(subprogramIndex(action,name)>=0){error=QStringLiteral("子程序名已存在。");return false;}return true;
 }
+void setCallTarget(Step& step,const QString& target)
+{
+    if (step.type == StepType::CallSubprogram) step.value = target;
+    else if (step.type == StepType::HttpRequest) step.parameters["sseHandler"] = target;
+}
 void renameCalls(QVector<Step>& steps,const QString& oldName,const QString& newName)
 {
-    for(auto& step:steps){if(step.type==StepType::CallSubprogram&&step.value==oldName)step.value=newName;
+    for(auto& step:steps){if(referencedSubprogram(step)==oldName)setCallTarget(step,newName);
         renameCalls(step.children,oldName,newName);renameCalls(step.otherwise,oldName,newName);}
 }
 int countCalls(const QVector<Step>& steps,const QString& name)
 {
-    int count=0;for(const auto& step:steps){if(step.type==StepType::CallSubprogram&&step.value==name)++count;
+    int count=0;for(const auto& step:steps){if(referencedSubprogram(step)==name)++count;
         count+=countCalls(step.children,name)+countCalls(step.otherwise,name);}return count;
 }
 void collectCalls(const QVector<Step>& steps,QStringList& targets)
 {
-    for(const auto& step:steps){if(step.type==StepType::CallSubprogram&&!targets.contains(step.value))targets.append(step.value);
+    for(const auto& step:steps){const auto target=referencedSubprogram(step);if(!target.isEmpty()&&!targets.contains(target))targets.append(target);
         collectCalls(step.children,targets);collectCalls(step.otherwise,targets);}
 }
 void remapCalls(QVector<Step>& steps,const QMap<QString,QString>& names)
 {
-    for(auto& step:steps){if(step.type==StepType::CallSubprogram&&names.contains(step.value))step.value=names.value(step.value);
+    for(auto& step:steps){const auto target=referencedSubprogram(step);if(names.contains(target))setCallTarget(step,names.value(target));
         remapCalls(step.children,names);remapCalls(step.otherwise,names);}
 }
 }

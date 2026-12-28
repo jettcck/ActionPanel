@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.26.0 HTTP SSE 流式响应
+
+- 已完成逐行处理、执行器与编辑器接入、子程序引用跟踪。Release 构建、CTest 7/7、Windows 和离屏专项、独立 ZIP 冒烟通过，详见 VERIFICATION.md。
+- 下一项对照公开 WebSocket 操作手册与已有收发模式，补长连接和子程序事件。原版窗口、多 DPI、桌面启动和其余矩阵差异仍待验证。
+
 ## v1.25.0 HTTP 图片与临时文件结果
 
 - v1.25.0 已发布，提交 f8c0f54。公开 ZIP 和校验清单回下载后逐字节一致，远端 EXE 与独立启动版本哈希一致。https://github.com/jettcck/ActionPanel/releases/tag/v1.25.0 无需重做。

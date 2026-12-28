@@ -54,7 +54,7 @@ int DebugLog::beginStep(const Step& step,const ExecutionContext& context,const Q
     if(isDataModule(step.type)){
         for(const auto& field:dataModuleFields(step.type)){
             const auto raw=step.parameters.value(field.key,field.initial);
-            if(field.kind!=ModuleFieldKind::Output)input(field.label,raw,field.kind!=ModuleFieldKind::Choice);
+            if(field.kind!=ModuleFieldKind::Output)input(field.label,raw,field.kind!=ModuleFieldKind::Choice && field.kind!=ModuleFieldKind::Subprogram);
         }
     }else{
         input(QStringLiteral("值 / 表达式"),step.value,step.type!=StepType::Comment&&step.type!=StepType::CallSubprogram);

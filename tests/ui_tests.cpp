@@ -4725,6 +4725,76 @@ private slots:
         }
     }
 
+    void httpSseEditorFiltersHandlersAndClearsInactiveReferences()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step http;
+        http.type=ap::StepType::HttpRequest;
+        http.parameters={{"url","http://127.0.0.1/events"}};
+        doc.actions[0].steps={http};
+        doc.actions[0].subprograms={
+            {"文本处理",{},{{"data",ap::VariableType::Text,{},{},true}}},
+            {"对象处理",{},{{"data",ap::VariableType::Object,{},{},true}}},
+            {"非输入",{},{{"data",ap::VariableType::Text,{},{},false,true}}},
+            {"数字",{},{{"data",ap::VariableType::Integer,"0",{},true}}}};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,doc.actions[0].id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit);
+        for(int pass=0;pass<3;++pass){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool checked=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto closeOnFailure=qScopeGuard([&]{if(!checked)dialog->reject();});
+                auto* enable=dialog->findChild<QCheckBox*>("parameter_useSse");
+                auto* handler=dialog->findChild<QComboBox*>("parameter_sseHandler");
+                auto* type=dialog->findChild<QComboBox*>("parameter_resultType");
+                auto* encoding=dialog->findChild<QComboBox*>("parameter_encoding");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                auto* scroll=dialog->findChild<QScrollArea*>();
+                QVERIFY(enable && handler && type && encoding && buttons && scroll);
+                QCOMPARE(handler->count(),3);
+                QVERIFY(handler->findData("对象处理")>0);
+                QCOMPARE(enable->isChecked(),pass!=0);
+                QCOMPARE(handler->isVisibleTo(dialog),pass!=0);
+                QCOMPARE(encoding->isVisibleTo(dialog),pass==0);
+                if(pass==0){
+                    enable->click();
+                    QVERIFY(handler->isVisibleTo(dialog));
+                    QVERIFY(!encoding->isVisibleTo(dialog));
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    QVERIFY(dialog->isVisible());
+                    const auto* errorLabel=dialog->findChild<QLabel*>("httpValidationError");
+                    QVERIFY(errorLabel && errorLabel->text().contains("data"));
+                    handler->setCurrentIndex(handler->findData("文本处理"));
+                    QVERIFY(errorLabel->text().isEmpty());
+                    QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+                    scroll->ensureWidgetVisible(handler,50,130);
+                    const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                        "../artifacts/http-sse-"+QGuiApplication::platformName()+".png");
+                    QVERIFY(dialog->grab().save(path));
+                }else{
+                    QCOMPARE(handler->currentData().toString(),QStringLiteral("文本处理"));
+                    type->setCurrentIndex(type->findData("file"));
+                    QVERIFY(!handler->isVisibleTo(dialog) && !enable->isVisibleTo(dialog));
+                }
+                buttons->button(pass==1?QDialogButtonBox::Cancel:QDialogButtonBox::Ok)->click();
+                checked=dialog->result()==(pass==1?QDialog::Rejected:QDialog::Accepted);
+            });
+            edit->click();
+            QVERIFY(checked);
+            ap::Document loaded;
+            QString error;
+            QVERIFY2(ap::deserialize(ap::serialize(designer.document()),loaded,error),qPrintable(error));
+            const auto params=loaded.actions[0].steps[0].parameters;
+            QCOMPARE(params.value("useSse"),pass==2?QString("false"):QString("true"));
+            QCOMPARE(params.value("sseHandler"),pass==2?QString():QStringLiteral("文本处理"));
+        }
+    }
     void httpResultEditorSwitchesOutputsAndRoundTrips()
     {
         auto doc=ap::starterDocument();

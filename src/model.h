@@ -70,6 +70,10 @@ struct Subprogram {
     bool operator==(const Subprogram&) const = default;
 };
 
+// Both normal calls and streaming HTTP callbacks reference named subprograms.
+QString referencedSubprogram(const Step& step);
+bool acceptsSseLine(const Subprogram& sub);
+
 struct ActionHotkey {
     QString id;
     HotkeyBinding binding;

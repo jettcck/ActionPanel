@@ -64,6 +64,8 @@ private:
                        const QString& parameters, bool writeParameterVariables, bool persistState,
                        const ActionExtraContextData& extraContext);
     void executeNext();
+    bool runSseLine(const QString& name, const QString& line,
+                    const std::function<bool()>& cancelled, QString& error);
     void finish(bool success, const QString& message);
     void fail(const QString& message);
     void pollPaste();
@@ -112,7 +114,8 @@ private:
     ActionExtraContextData extraContext_;
     ExecutionContext context_;
     QString stateDirectory_;
-    std::unique_ptr<VariableStateStore> stateStore_;
+    std::shared_ptr<VariableStateStore> stateStore_;
+    int streamDepth_ = 0;
     bool persistState_ = false;
     DebugLog debugLog_;
     int traceStep_ = -1;

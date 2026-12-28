@@ -248,6 +248,39 @@ QString decodeNetworkBytes(const QByteArray& bytes, const QString& encoding)
     return QString::fromUtf8(bytes);
 }
 
+// Frame complete byte lines before decoding. Both UTF-8 characters and CRLF can span packets.
+class SseLines {
+public:
+    template<typename Deliver>
+    bool consume(const QByteArray& bytes, bool final, Deliver deliver)
+    {
+        for (const char ch : bytes) {
+            const bool skip = afterCr_ && ch == '\n';
+            afterCr_ = ch == '\r';
+            if (skip) continue;
+            if (ch != '\r' && ch != '\n') {
+                partial_.append(ch);
+                continue;
+            }
+            if (!send(deliver)) return false;
+        }
+        return !final || partial_.isEmpty() || send(deliver);
+    }
+private:
+    template<typename Deliver>
+    bool send(Deliver& deliver)
+    {
+        if (first_ && partial_.startsWith("\xEF\xBB\xBF")) partial_.remove(0, 3);
+        first_ = false;
+        const QString line = QString::fromUtf8(partial_);
+        partial_.clear();
+        return deliver(line);
+    }
+    QByteArray partial_;
+    bool first_ = true;
+    bool afterCr_ = false;
+};
+
 enum class TransferKind { Http, Download, Upload };
 
 void waitReplyWithTimeoutAndCancel(QNetworkReply* reply, int timeoutMs, const ModuleServices& services,
@@ -615,6 +648,8 @@ QVector<ModuleField> networkModuleFields(StepType type)
             field("proxy", QStringLiteral("代理地址（可选，http:// 或 socks5://）")),
             field("ignoreSslErrors", QStringLiteral("忽略 SSL 证书错误"), Kind::Boolean, "false"),
             field("followRedirects", QStringLiteral("自动跟随重定向"), Kind::Boolean, "true"),
+            field("useSse", QStringLiteral("使用 SSE 流式输出响应"), Kind::Boolean, "false"),
+            field("sseHandler", QStringLiteral("SSE 流式响应处理子程序"), Kind::Subprogram),
             field("showProgress", QStringLiteral("显示进度条"), Kind::Boolean, "false"),
             field("timeoutMs", QStringLiteral("超时时间（毫秒）"), Kind::Text, "15000"),
             field("retries", QStringLiteral("失败重试次数 (0–5)"), Kind::Text, "0"),
@@ -733,6 +768,12 @@ QString validateNetworkModule(const Step& step)
     }
 
     if (step.type == StepType::HttpRequest) {
+        if (step.parameters.value("useSse", "false") != "false") {
+            if (step.parameters.value("resultType", "text") != "text")
+                return QStringLiteral("SSE 流式响应需要选择文本结果类型。");
+            if (!validVariableName(step.parameters.value("sseHandler")))
+                return QStringLiteral("请选择带有 data 输入变量的 SSE 流式响应处理子程序。");
+        }
         const auto retriesText = step.parameters.value("retries", "0");
         if (!isExprOrVar(retriesText)) {
             bool ok = false;
@@ -786,6 +827,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
         const auto proxyText = op.text("proxy");
         const bool ignoreSsl = op.flag("ignoreSslErrors");
         const bool followRedirects = op.flag("followRedirects");
+        const bool stream = op.flag("useSse");
+        const auto handler = op.raw("sseHandler");
         const auto timeoutText = op.text("timeoutMs").trimmed();
         const auto retriesText = op.text("retries").trimmed();
         if (!op.ok)
@@ -794,6 +837,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
         bool tOk = false, rOk = false;
         const int timeoutMs = timeoutText.toInt(&tOk);
         const int retries = retriesText.toInt(&rOk);
+        if (stream && !services.sseLine)
+            return op.failOrRecover(QStringLiteral("当前运行环境无法调用 SSE 子程序。"), stopIfFail);
         if (!tOk || timeoutMs < 100 || timeoutMs > 300000)
             return op.failOrRecover(QStringLiteral("超时时间应为 100–300000 毫秒。"), stopIfFail);
         if (!rOk || retries < 0 || retries > 5)
@@ -826,6 +871,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 hasContentTypeHeader = true;
             request.setRawHeader(h.first.toUtf8(), h.second.toUtf8());
         }
+        if (stream && !request.hasRawHeader("Accept"))
+            request.setRawHeader("Accept", "text/event-stream");
         const auto cookiePairs = parseKeyValueLines(cookiesText);
         if (!cookiePairs.isEmpty()) {
             QStringList parts;
@@ -896,11 +943,58 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 });
             }
             bool timedOut = false, wasCancelled = false;
+            bool delivered = false;
+            bool draining = false;
+            QString handlerError;
+            SseLines lines;
+            QElapsedTimer attemptTimer;
+            attemptTimer.start();
+            const auto cancelled = [&] {
+                return timedOut || wasCancelled || attemptTimer.elapsed() >= timeoutMs
+                    || (services.cancelled && services.cancelled());
+            };
+            const auto deliver = [&](const QString& line) {
+                if (cancelled()) return false;
+                delivered = true;
+                if (services.sseLine(handler, line, cancelled, handlerError)) return !cancelled();
+                if (handlerError.isEmpty()) handlerError = QStringLiteral("SSE 子程序执行失败。");
+                return false;
+            };
+            const bool keepBody = !op.raw("bodyOut").isEmpty() || !op.raw("jsonResult").isEmpty();
+            const auto drainStream = [&](bool final) {
+                // A subprogram can itself run an event loop. The outer drain owns the byte order.
+                if (draining || !handlerError.isEmpty()) return;
+                draining = true;
+                const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const bool success = code >= 200 && code < 300;
+                while (!cancelled() && reply->isOpen() && reply->bytesAvailable() > 0) {
+                    const auto chunk = reply->read(64 * 1024);
+                    if (chunk.isEmpty()) break;
+                    if (keepBody) rawResp.append(chunk);
+                    if (success && !lines.consume(chunk, false, deliver)) break;
+                }
+                if (final && success && !cancelled() && handlerError.isEmpty()
+                    && reply->error() == QNetworkReply::NoError)
+                    lines.consume({}, true, deliver);
+                if (attemptTimer.elapsed() >= timeoutMs) timedOut = true;
+                if ((timedOut || !handlerError.isEmpty()) && !reply->isFinished()) reply->abort();
+                draining = false;
+            };
+            QObject streamScope;
+            if (stream) {
+                rawResp.clear();
+                reply->setReadBufferSize(256 * 1024);
+                QObject::connect(reply, &QNetworkReply::readyRead, &streamScope,
+                                 [&] { drainStream(false); }, Qt::QueuedConnection);
+            }
             waitReplyWithTimeoutAndCancel(reply, timeoutMs, services, timedOut, wasCancelled,
                                           showProgress, TransferKind::Http);
 
             statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (fileResult) {
+            if (stream) {
+                if (!timedOut && !wasCancelled) drainStream(true);
+                wasCancelled = wasCancelled || (services.cancelled && services.cancelled());
+            } else if (fileResult) {
                 QObject::disconnect(drainConnection);
                 if (!wasCancelled && !timedOut)
                     writeFailed = writeFailed || !drainFile() || !responseFile->flush();
@@ -924,6 +1018,10 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
 
             if (wasCancelled)
                 return op.fail(QStringLiteral("HTTP 请求已取消。"));
+            if (!timedOut && !handlerError.isEmpty())
+                return op.failOrRecover(QStringLiteral("SSE 子程序 %1：%2").arg(handler, handlerError), stopIfFail,
+                                        {{"statusCode", statusCode}, {"elapsedMs", totalTimer.elapsed()},
+                                         {"responseHeaders", respHeaders}, {"finalUrl", finalUrl}});
             if (writeFailed)
                 return op.failOrRecover(QStringLiteral("写入 HTTP 临时文件失败：%1").arg(responseFile->errorString()),
                                         stopIfFail, {{"statusCode", statusCode}, {"elapsedMs", totalTimer.elapsed()}});
@@ -941,6 +1039,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 }
                 break;
             }
+            // Never replay a line whose handler may already have performed an action.
+            if (delivered) break;
         }
 
         const bool httpSuccess = networkOk && statusCode >= 200 && statusCode < 400;
@@ -953,7 +1053,7 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
             {"isSuccess", httpSuccess}};
         if (resultType == "text") {
             // Preserve the text and JSON outputs for legacy steps, including error responses.
-            outs.insert("bodyOut", decodeNetworkBytes(rawResp, encoding));
+            outs.insert("bodyOut", stream ? QString::fromUtf8(rawResp) : decodeNetworkBytes(rawResp, encoding));
             QVariant jsonValue;
             const auto jsonDoc = QJsonDocument::fromJson(rawResp);
             if (jsonDoc.isObject())

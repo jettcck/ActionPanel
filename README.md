@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.25.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.26.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,14 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.26.0 HTTP 流式响应（SSE）
+
+1. 在组合动作中创建一个子程序，添加名为 `data` 的文本或对象变量并勾选“输入”。
+2. 在“HTTP 请求”中选择“文本”，勾选 **使用 SSE 流式输出响应**，再选择这个子程序。
+3. 子程序每次收到一行 UTF-8 文本。要提取事件内容，可以在子程序里筛选以 `data:` 开头的行。注释和空行也会传入，换行符已去除。
+
+每行使用独立的局部变量。需要保留整段响应时可指定“文本结果”。超时时间包含子程序执行时间。第一行交付后遇到断线不会自动重试，以免重复执行动作。
 
 ### v1.25.0 HTTP 请求的结果类型
 

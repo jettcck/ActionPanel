@@ -1405,3 +1405,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址重新下载后与本地逐字节一致。远端 ZIP 内的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.25.0-remote-verification.json。
 - ActionPanel-1.25.0-win-x64.zip 共 14,902,680 字节，SHA-256 为 28d09ba76ee1db4c9832337d77d88fad565c14f749399ede3b002a95afc0ac6b。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 e3bbdbba3783fa9fdfb04b4365040c5b09204d6e16cc35516ee959d9b188e3af。
+
+## v1.26.0 HTTP SSE 流式响应
+
+- 对照 https://getquicker.net/KC/Help/Doc/http 的子程序 data 输入和逐行调用。当前使用文本输出、UTF-8 解码、总超时、16 层嵌套限制，交付一行后不再重试。
+- Release 构建和 CTest 7/7 通过，用时 93.37 秒。日志见 artifacts/v1.26.0-package.log。Windows 和离屏环境下网络专项各 8 项、工作流各 5 项、界面各 6 项，含初始化与清理，均通过。见 artifacts/v1.26.0-{data,workflow,ui}-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2012 验证首行在连接关闭前交付、分包 BOM、中文与换行、空行、注释、末行、正文、503 重试、断线不重放、处理错误和取消。tests/datamodule_tests.cpp:2107 覆盖选段运行、原样传参、局部作用域、子程序返回、并行、超时与取消。修复前 350 毫秒的分支完成后仍被子程序拖到 2570 毫秒，修复后两种平台均通过 1800 毫秒上限断言。
+- tests/workflow_tests.cpp:475 验证子程序依赖检查、改名、清理、删除保护和导入重名映射。tests/ui_tests.cpp:4728 验证子程序筛选、输入校验、切换模式、保存、取消和序列化。首轮截图发现错误提示在选择后未清除，修复后核对 Windows 截图 artifacts/v1.26.0-http-sse-windows.png。原版布局、多 DPI 和公网长时间推流未验证。
+- 独立解压启动、隔离配置、响应和版本检查通过。包内文档、CRC、EXE 和清单核验通过，URI 注册已恢复。见 artifacts/v1.26.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 14,916,933 字节，SHA-256 为 7e7de9d5d1164002489f6cb098376d968fad20f2e57cd9ae65090b1ba89f9f8e。EXE SHA-256 为 963d2cf7503da138d8fe1671564cd7eacd94bf60fcbe5d47866a7a564d7c9b29。

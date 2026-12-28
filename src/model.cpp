@@ -1074,6 +1074,22 @@ QString validateStep(const Step& step, bool allowDynamic)
     return {};
 }
 
+QString referencedSubprogram(const Step& step)
+{
+    if (step.type == StepType::CallSubprogram) return step.value;
+    if (step.type == StepType::HttpRequest && step.parameters.value("useSse", "false") != "false")
+        return step.parameters.value("sseHandler");
+    return {};
+}
+
+bool acceptsSseLine(const Subprogram& sub)
+{
+    for (const auto& v : sub.variables)
+        if (v.name == "data" && v.input && (v.type == VariableType::Text || v.type == VariableType::Object))
+            return true;
+    return false;
+}
+
 QString validateAction(const Action& action)
 {
     if (action.title.trimmed().isEmpty()) return QStringLiteral("动作名称不能为空。");
@@ -1094,7 +1110,14 @@ QString validateAction(const Action& action)
             const auto& step=steps[i];if(!step.enabled)continue;
             auto message=validateStep(step);if(!message.isEmpty())return QStringLiteral("第 %1 步：%2").arg(i+1).arg(message);
             if((step.type==StepType::Break||step.type==StepType::Continue)&&!loop)return QStringLiteral("跳出/继续步骤必须放在循环内。");
-            if(step.type==StepType::CallSubprogram&&!subs.contains(step.value))return QStringLiteral("子程序不存在：%1").arg(step.value);
+            const auto callee = referencedSubprogram(step);
+            if (!callee.isEmpty() && !subs.contains(callee))
+                return QStringLiteral("子程序不存在：%1").arg(callee);
+            if (step.type == StepType::HttpRequest && !callee.isEmpty()) {
+                for (const auto& sub : action.subprograms)
+                    if (sub.name == callee && !acceptsSseLine(sub))
+                        return QStringLiteral("SSE 子程序 %1 需要名为 data 的文本或对象输入变量。").arg(callee);
+            }
             if(step.type==StepType::CallSubprogram){
                 const Subprogram* target=nullptr;for(const auto& sub:action.subprograms)if(sub.name==step.value){target=&sub;break;}
                 for(int kind=0;kind<2;++kind){const auto& mapping=kind==0?step.inputs:step.outputs;

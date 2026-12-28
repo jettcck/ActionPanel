@@ -472,6 +472,33 @@ private slots:
         QVERIFY(ap::removeUnusedWorkflowSubprograms(test).isEmpty());test.steps.clear();
         QCOMPARE(ap::removeUnusedWorkflowSubprograms(test),QStringList({"A","B"}));QVERIFY(test.subprograms.isEmpty());
     }
+    void sseHandlerReferencesSurviveRenameCleanupAndBundleImport()
+    {
+        auto stream=control(ap::StepType::HttpRequest);
+        stream.parameters={{"url","http://127.0.0.1/events"},{"useSse","true"},{"sseHandler","callback"}};
+        auto source=action({},{control(ap::StepType::CallSubprogram,"fetch")});
+        source.subprograms={{"fetch",{stream},{}},{"callback",{},{{"data",ap::VariableType::Text,{},{},true}}}};
+        QVERIFY2(ap::validateAction(source).isEmpty(),qPrintable(ap::validateAction(source)));
+        auto bad=source;
+        bad.subprograms[1].variables[0].input=false;
+        QVERIFY(ap::validateAction(bad).contains("data"));
+        bad.subprograms.removeLast();
+        QVERIFY(ap::validateAction(bad).contains("callback"));
+        QString error,selected;
+        QVERIFY(ap::unusedWorkflowSubprograms(source).isEmpty());
+        QVERIFY(!ap::removeWorkflowSubprogram(source,"callback",error));
+        QVERIFY(ap::renameWorkflowSubprogram(source,"callback","line",error));
+        QCOMPARE(source.subprograms[0].steps[0].parameters.value("sseHandler"),QString("line"));
+        const auto bundle=ap::workflowSubprogramBundle(source,"fetch",error);
+        QCOMPARE(bundle.value("subprograms").toArray().size(),2);
+        auto dest=action({},{control(ap::StepType::CallSubprogram,"fetch")});
+        dest.subprograms={{"line",{},{}}};
+        QVERIFY2(ap::importWorkflowSubprogramBundle(dest,bundle,selected,error),qPrintable(error));
+        QCOMPARE(dest.subprograms[1].steps[0].parameters.value("sseHandler"),dest.subprograms[2].name);
+        QCOMPARE(ap::removeUnusedWorkflowSubprograms(dest),QStringList({"line"}));
+        dest.subprograms[0].steps[0].parameters["useSse"]="false";
+        QCOMPARE(ap::removeUnusedWorkflowSubprograms(dest).size(),1);
+    }
     void subprogramBundlesPreserveDependencyGraphsAndResolveCollisions()
     {
         auto call=control(ap::StepType::CallSubprogram,"B");

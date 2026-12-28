@@ -9,6 +9,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -59,7 +60,7 @@ bool ActionRunner::setStateDirectory(const QString& directory)
 {
     if(busy_)return false;
     if(stateStore_){if(directory==stateDirectory_)return true;QString error;if(!stateStore_->flush(error)){emit stateFlushFailed(error);return false;}}
-    stateDirectory_=directory;stateStore_=std::make_unique<VariableStateStore>(directory,VariableStateStore::WriteMode::Deferred);
+    stateDirectory_=directory;stateStore_=std::make_shared<VariableStateStore>(directory,VariableStateStore::WriteMode::Deferred);
     connect(stateStore_.get(),&VariableStateStore::flushFailed,this,&ActionRunner::stateFlushFailed);return true;
 }
 bool ActionRunner::clearActionData(const QString& id,QString& error)
@@ -85,7 +86,11 @@ bool ActionRunner::startSelection(const Action& action,const QVector<Step>& step
     // Ignore unrelated draft subprograms, but retain the full reachable call graph.
     QSet<QString> reachable;
     std::function<void(const QVector<Step>&)> visit=[&](const QVector<Step>& sequence){for(const auto& step:sequence){if(!step.enabled)continue;
-        if(step.type==StepType::CallSubprogram&&!reachable.contains(step.value)){reachable.insert(step.value);for(const auto& sub:action.subprograms)if(sub.name==step.value){visit(sub.steps);break;}}
+        const auto callee = referencedSubprogram(step);
+        if (!callee.isEmpty() && !reachable.contains(callee)) {
+            reachable.insert(callee);
+            for (const auto& sub : action.subprograms) if (sub.name == callee) { visit(sub.steps); break; }
+        }
         visit(step.children);visit(step.otherwise);
     }};visit(steps);
     slice.subprograms.clear();for(const auto& sub:action.subprograms)if(reachable.contains(sub.name))slice.subprograms.append(sub);
@@ -124,6 +129,52 @@ bool ActionRunner::startPrepared(const Action& action,platform::Window target,co
     connect(&timer_, &QTimer::timeout, this, &ActionRunner::executeNext);
     timer_.start(0);
     return true;
+}
+
+bool ActionRunner::runSseLine(const QString& name, const QString& line,
+                              const std::function<bool()>& cancelled, QString& error)
+{
+    if (cancelled()) return false;
+    if (streamDepth_ >= 16) {
+        error = QStringLiteral("SSE 子程序嵌套超过 16 层。");
+        return false;
+    }
+    const auto it = std::find_if(action_.subprograms.cbegin(), action_.subprograms.cend(),
+                                 [&](const auto& sub) { return sub.name == name; });
+    if (it == action_.subprograms.cend() || !acceptsSseLine(*it)) {
+        error = QStringLiteral("SSE 子程序 %1 缺少 data 输入。").arg(name);
+        return false;
+    }
+    if (it->steps.isEmpty()) return true;
+
+    // Each invocation gets fresh locals. Assign the received text as a value, never as an expression.
+    Action slice = action_;
+    slice.steps = it->steps;
+    slice.variables = it->variables;
+    ActionRunner child;
+    child.stateStore_ = stateStore_;
+    child.stateDirectory_ = stateDirectory_;
+    child.pageLoader_ = pageLoader_;
+    child.shellLauncher_ = shellLauncher_;
+    child.streamDepth_ = streamDepth_ + 1;
+    connect(&child, &ActionRunner::adornmentChanged, this, &ActionRunner::adornmentChanged);
+    connect(this, &ActionRunner::finished, &child, &ActionRunner::cancel);
+
+    QEventLoop loop;
+    bool ok = false;
+    connect(&child, &ActionRunner::finished, &loop, [&](bool success, const QString& message) {
+        ok = success;
+        if (!success) error = message;
+        loop.quit();
+    });
+    QTimer poll;
+    poll.setInterval(15);
+    connect(&poll, &QTimer::timeout, &child, [&] { if (cancelled()) child.cancel(); });
+    poll.start();
+    if (!child.startPrepared(slice, target_, name, {{"data", line}}, {}, false, false, extraContext_))
+        return false;
+    if (child.busy()) loop.exec();
+    return ok && !cancelled();
 }
 
 void ActionRunner::cancel()
@@ -241,6 +292,10 @@ void ActionRunner::executeNext()
             if (!busy_ || runId_ != run) return;
             reported = true;
             emit networkProgress(stepNumber, count, label, bytes, total, 0);
+        };
+        services.sseLine = [this](const QString& name, const QString& line,
+                                  const std::function<bool()>& cancelled, QString& message) {
+            return runSseLine(name, line, cancelled, message);
         };
         services.targetWindow=target_;
         services.extraContext=&extraContext_;
@@ -380,6 +435,9 @@ void ActionRunner::executeNext()
             futures.reserve(static_cast<size_t>(source_->children.size()));
             // Only the GUI thread touches the runner. Invalidate queued progress before joining workers.
             const auto stopped = std::make_shared<std::atomic_bool>(false);
+            // A nested line handler can keep the outer GUI polling loop suspended.
+            // Publish the winning branch from its worker so the handler can stop immediately.
+            const auto winner = std::make_shared<std::atomic_int>(0);
             const auto stopWorkers = qScopeGuard([stopped] { stopped->store(true); });
             // Access this set only on the GUI thread, including in queued callbacks.
             const auto finishedBranches = std::make_shared<QSet<int>>();
@@ -391,12 +449,27 @@ void ActionRunner::executeNext()
                 if (!child.enabled) continue;
                 const int branch = static_cast<int>(futures.size()) + 1;
                 futures.push_back(std::async(std::launch::async, [this, child, baseCtx, baseTarget, baseExtra,
-                        actId, run, stepNumber, count, stopped, branch, finishedBranches]() -> BranchOutcome {
+                        actId, run, stepNumber, count, stopped, branch, finishedBranches, winner, waitAny]() -> BranchOutcome {
+                    const auto signalCompletion = qScopeGuard([&] {
+                        int first = 0;
+                        if (waitAny) winner->compare_exchange_strong(first, branch);
+                    });
+                    const auto interrupted = [stopped, winner, branch] {
+                        const int completed = winner->load();
+                        return stopped->load() || (completed != 0 && completed != branch);
+                    };
                     BranchOutcome out;
                     ExecutionContext ctx = baseCtx;
                     ctx.clearAssignments();
                     if (child.type == StepType::Wait) {
-                        QThread::msleep(static_cast<unsigned long>(std::clamp(child.value.toInt(), 0, 60000)));
+                        const int delay = std::clamp(child.value.toInt(), 0, 60000);
+                        QElapsedTimer clock;
+                        clock.start();
+                        while (!interrupted()) {
+                            const auto left = delay - clock.elapsed();
+                            if (left <= 0) break;
+                            QThread::msleep(static_cast<unsigned long>(std::min<qint64>(left, 10)));
+                        }
                         return out;
                     }
                     if (child.type == StepType::Assign) {
@@ -415,7 +488,32 @@ void ActionRunner::executeNext()
                         svc.targetWindow = baseTarget;
                         svc.extraContext = &baseExtra;
                         if (child.type == StepType::HttpRequest || child.type == StepType::FileTransfer) {
-                            svc.cancelled = [stopped] { return stopped->load(); };
+                            svc.cancelled = interrupted;
+                            // GUI-dependent steps must run on the runner thread. A worker must also
+                            // be able to leave while the GUI is joining cancelled parallel branches.
+                            svc.sseLine = [this, interrupted, run](const QString& name, const QString& line,
+                                    const std::function<bool()>& cancelled, QString& errorText) {
+                                auto result = std::make_shared<std::promise<QString>>();
+                                auto future = result->get_future();
+                                auto abandoned = std::make_shared<std::atomic_bool>(false);
+                                QMetaObject::invokeMethod(this, [this, interrupted, run, name, line, result, abandoned] {
+                                    const auto stale = [this, interrupted, run, abandoned] {
+                                        return interrupted() || abandoned->load() || !busy_ || runId_ != run;
+                                    };
+                                    QString message;
+                                    if (!runSseLine(name, line, stale, message) && message.isEmpty())
+                                        message = QStringLiteral("SSE 子程序已取消。");
+                                    result->set_value(message);
+                                }, Qt::QueuedConnection);
+                                while (future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+                                    if (cancelled()) {
+                                        abandoned->store(true);
+                                        return false;
+                                    }
+                                }
+                                errorText = future.get();
+                                return errorText.isEmpty();
+                            };
                             svc.networkProgress = [this, stopped, run, stepNumber, count, branch, finishedBranches]
                                 (const QString& label, qint64 bytes, qint64 total) {
                                 QMetaObject::invokeMethod(this, [this, stopped, run, stepNumber, count, branch,
@@ -442,6 +540,7 @@ void ActionRunner::executeNext()
             while (finishedCount < futures.size()) {
                 if (!busy_ || runId_ != run) return;
                 for (size_t i = 0; i < futures.size(); ++i) {
+                    if (waitAny && winner->load() != static_cast<int>(i + 1)) continue;
                     if (!done[i] && futures[i].wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
                         done[i] = true;
                         ++finishedCount;

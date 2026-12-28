@@ -319,7 +319,19 @@ public:
                     if(f.key=="outputList")initial=source.parameters.value("output");
                     if(f.key=="output")initial.clear();
                 }
-                if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
+                if(f.kind==ModuleFieldKind::Subprogram){
+                    auto* choice=new QComboBox;
+                    choice->addItem(QStringLiteral("请选择含 data 输入的子程序"),QString());
+                    for(const auto& sub:action.subprograms)
+                        if(acceptsSseLine(sub))choice->addItem(sub.name,sub.name);
+                    if(choice->count()==1)
+                        choice->setItemText(0,QStringLiteral("请先创建含 data 输入的子程序"));
+                    if(!initial.isEmpty() && choice->findData(initial)<0)
+                        choice->setItemText(0,QStringLiteral("%1 不可用，请重新选择").arg(initial));
+                    choice->setCurrentIndex(std::max(0,choice->findData(initial)));
+                    choice->setToolTip(QStringLiteral("每收到一行就调用一次子程序。data 须为文本或对象输入变量，包含原始行前缀。"));
+                    widget=choice;
+                }else if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
                     auto* choice=new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
                     else {
@@ -484,7 +496,10 @@ public:
                     const bool hasBody=httpMethod!="GET"&&httpMethod!="HEAD";
                     visible("contentType",hasBody);visible("body",hasBody);
                     const auto resultType=qobject_cast<QComboBox*>(fields.value("resultType"))->currentData().toString();
-                    visible("encoding",resultType=="text");
+                    const bool stream=resultType=="text" && qobject_cast<QCheckBox*>(fields.value("useSse"))->isChecked();
+                    visible("useSse",resultType=="text");
+                    visible("sseHandler",stream);
+                    visible("encoding",resultType=="text" && !stream);
                     visible("jsonResult",resultType=="text");
                     visible("bodyOut",resultType!="image");
                     visible("imageOutput",resultType=="image");
@@ -558,6 +573,7 @@ public:
             for(const auto* comboKey:{"operation","type","source","sourceType","kind","base","folder","mode","charset","targetMode","method","engine","resultType"}){
                 if(auto* combo=qobject_cast<QComboBox*>(fields.value(QLatin1String(comboKey))))connect(combo,&QComboBox::currentIndexChanged,this,refreshFields);
             }
+            if(auto* stream=qobject_cast<QCheckBox*>(fields.value("useSse")))connect(stream,&QCheckBox::toggled,this,refreshFields);
             if(auto* prompt=qobject_cast<QCheckBox*>(fields.value("prompt")))connect(prompt,&QCheckBox::toggled,this,refreshFields);
             if(auto* regex=qobject_cast<QCheckBox*>(fields.value("regex")))connect(regex,&QCheckBox::toggled,this,refreshFields);refreshFields();
             if(source.type==StepType::UiAutomation){
@@ -584,6 +600,11 @@ public:
             auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);
             auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
             if (source.type==StepType::HttpRequest) {
+                auto* handler=qobject_cast<QComboBox*>(fields.value("sseHandler"));
+                connect(handler,&QComboBox::currentIndexChanged,error,&QLabel::clear);
+                connect(qobject_cast<QCheckBox*>(fields.value("useSse")),&QCheckBox::toggled,error,&QLabel::clear);
+                connect(qobject_cast<QComboBox*>(fields.value("resultType")),&QComboBox::currentIndexChanged,error,&QLabel::clear);
+                error->setObjectName("httpValidationError");
                 buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
                 buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
             }
@@ -595,6 +616,10 @@ public:
                     else if(auto* check=qobject_cast<QCheckBox*>(widget))value=check->isChecked()?"true":"false";
                     else if(auto* text=qobject_cast<QPlainTextEdit*>(widget))value=text->toPlainText();
                     else value=qobject_cast<QLineEdit*>(widget)->text();next.parameters.insert(f.key,value);
+                }
+                if(next.type==StepType::HttpRequest){
+                    if(next.parameters.value("resultType")!="text")next.parameters["useSse"]="false";
+                    if(next.parameters.value("useSse")=="false")next.parameters.remove("sseHandler");
                 }
                 const auto message=validateDataModule(next);if(!message.isEmpty()){error->setText(message);return;}result=next;accept();
             });resize(650,680);return;
@@ -1101,7 +1126,7 @@ void WorkflowWindow::expandSelected(bool expand)
 void WorkflowWindow::openSelected()
 {
     auto* item=tree_->currentItem();if(!item||item->data(0,BranchRole).isValid())return;const auto step=itemStep(item);
-    if(step.type==StepType::CallSubprogram){const int index=scope_->findData(step.value);if(index>=0)scope_->setCurrentIndex(index);}
+    if(const auto callee=referencedSubprogram(step);!callee.isEmpty()){const int index=scope_->findData(callee);if(index>=0)scope_->setCurrentIndex(index);}
     else if(isContainer(step.type))item->setExpanded(!item->isExpanded());
 }
 void WorkflowWindow::insertWaits()
@@ -1215,7 +1240,7 @@ void WorkflowWindow::updateHighlights()
             const auto step=item->data(0,StepRole).value<Step>();
             match=(!highlightedModule_.isEmpty()&&stepTypeKey(step.type)==highlightedModule_)||
                 (!highlightedVariable_.isEmpty()&&stepUsesVariable(step,highlightedVariable_))||
-                (!highlightedSubprogram_.isEmpty()&&step.type==StepType::CallSubprogram&&step.value==highlightedSubprogram_);
+                (!highlightedSubprogram_.isEmpty()&&referencedSubprogram(step)==highlightedSubprogram_);
             if(match)++count;
         }
         for(int column=0;column<tree_->columnCount();++column)item->setBackground(column,match?QBrush(QColor("#ffe7a0")):QBrush());

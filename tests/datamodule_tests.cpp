@@ -2009,6 +2009,189 @@ private slots:
         ap::ModuleServices cancelledServices;cancelledServices.cancelled=[]{return true;};
         QVERIFY(!ap::executeDataModule(module(ap::StepType::ClipboardWait,{{"operation","waitChange"},{"timeoutMs","1000"}}),context,error,cancelledServices));
     }
+    void httpSseDeliversBeforeCloseAndDoesNotReplay()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto url=QString("http://127.0.0.1:%1/").arg(server.serverPort());
+        const QByteArray payload=QByteArray::fromHex("efbbbf")+QStringLiteral(": hello\r\ndata: 中文\r\n\nid: 2\rtail").toUtf8();
+        const auto split=payload.indexOf(QStringLiteral("中").toUtf8())+1;
+        QTcpSocket* waiting=nullptr;
+        int requests=0;
+        bool eventHeader=false,early=false;
+        connect(&server,&QTcpServer::newConnection,&server,[&]{
+            auto* socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket]{
+                if(!socket->peek(8192).contains("\r\n\r\n"))return;
+                const auto head=socket->readAll();
+                eventHeader=head.toLower().contains("accept: text/event-stream");
+                ++requests;
+                if(requests==1){
+                    socket->write("HTTP/1.1 503 Retry\r\nContent-Length: 5\r\nConnection: close\r\n\r\nskip\n");
+                    socket->disconnectFromHost();
+                    return;
+                }
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n");
+                if(head.startsWith("GET /lines ")){
+                    waiting=socket;
+                    socket->write("Content-Length: "+QByteArray::number(payload.size())+"\r\n\r\n"+payload.left(2));
+                    QTimer::singleShot(15,socket,[&,socket]{socket->write(payload.mid(2,payload.indexOf('\r')-1));});
+                }else{
+                    socket->write(head.startsWith("GET /short ")?"Content-Length: 120\r\n\r\none\npartial":"\r\none\ntwo\n");
+                    socket->disconnectFromHost();
+                }
+            });
+        });
+        QStringList lines;
+        QString error;
+        ap::ExecutionContext ctx;
+        QVERIFY(ctx.initialize({{"body",ap::VariableType::Text,{},{}},{"ok",ap::VariableType::Boolean,"true",{}}},error));
+        auto http=module(ap::StepType::HttpRequest,{{"url",url+"lines"},{"useSse","true"},{"sseHandler","receive"},
+            {"bodyOut","body"},{"timeoutMs","3000"},{"retries","2"},{"isSuccess","ok"}});
+        ap::ModuleServices services;
+        bool cancel=false,reject=false;
+        services.cancelled=[&]{return cancel;};
+        services.sseLine=[&](const QString& name,const QString& line,const std::function<bool()>&,QString& message){
+            if(name!="receive")return false;
+            lines.append(line);
+            if(waiting){
+                auto* socket=waiting;
+                waiting=nullptr;
+                early=socket->state()==QAbstractSocket::ConnectedState;
+                const auto start=payload.indexOf('\r')+1;
+                socket->write(payload.mid(start,split-start));
+                QTimer::singleShot(20,socket,[&,socket]{
+                    socket->write(payload.mid(split));
+                    socket->disconnectFromHost();
+                });
+                QTest::qWait(45); // More readyRead and finished signals during a callback.
+            }
+            if(reject){message="stop here";return false;}
+            if(http.parameters.value("url").endsWith("/cancel"))cancel=true;
+            return true;
+        };
+        QVERIFY2(ap::executeDataModule(http,ctx,error,services),qPrintable(error));
+        QVERIFY(eventHeader && early);
+        QCOMPARE(requests,2);
+        QCOMPARE(lines,QStringList({": hello","data: 中文","","id: 2","tail"}));
+        QCOMPARE(ctx.values().value("body").toString(),QString::fromUtf8(payload));
+        const auto previous=ctx.values();
+        lines.clear();
+        http.parameters["url"]=url+"short";
+        QVERIFY(!ap::executeDataModule(http,ctx,error,services));
+        QCOMPARE(requests,3);
+        QCOMPARE(lines,QStringList({"one"}));
+        QCOMPARE(ctx.values(),previous);
+        lines.clear();
+        reject=true;
+        http.parameters["url"]=url+"reject";
+        QVERIFY(!ap::executeDataModule(http,ctx,error,services));
+        QVERIFY(error.contains("stop here"));
+        QCOMPARE(lines,QStringList({"one"}));
+        QCOMPARE(requests,4);
+        http.parameters["stopIfFail"]="false";
+        QVERIFY(ap::executeDataModule(http,ctx,error,services));
+        QVERIFY(!ctx.values().value("ok").toBool());
+        QCOMPARE(requests,5);
+        reject=false;
+        lines.clear();
+        http.parameters["url"]=url+"cancel";
+        QVERIFY(!ap::executeDataModule(http,ctx,error,services));
+        QVERIFY(error.contains(QStringLiteral("取消")));
+        QCOMPARE(lines,QStringList({"one"}));
+        QCOMPARE(requests,6);
+        http.parameters["resultType"]="image";
+        QVERIFY(!ap::validateDataModule(http).isEmpty());
+    }
+
+    void httpSseRunsSelectionParallelAndCancellation()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server,&QTcpServer::newConnection,&server,[&]{
+            auto* socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[socket]{
+                if(!socket->peek(8192).contains("\r\n\r\n"))return;
+                socket->readAll();
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n$= 2+3\n{data}\nlast");
+                socket->disconnectFromHost();
+            });
+        });
+        const auto http=module(ap::StepType::HttpRequest,{{"url",QString("http://127.0.0.1:%1/").arg(server.serverPort())},
+            {"useSse","true"},{"sseHandler","receive"},{"timeoutMs","4000"}});
+        ap::Step record{ap::StepType::LoadPage,"{data}"};
+        ap::Step stop{ap::StepType::Return,"child"};
+        ap::Action action;
+        action.id=ap::newId();
+        action.title="Stream";
+        action.variables={{"data",ap::VariableType::Text,"parent",{}}};
+        action.steps={http};
+        action.subprograms={{"receive",{record,stop,record},{{"data",ap::VariableType::Text,{},{},true}}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QStringList received;
+        bool cancelOnLine=false;
+        runner.setPageLoader([&](const QString& line,QString&){
+            received.append(line);
+            if(cancelOnLine)QTimer::singleShot(20,&runner,&ap::ActionRunner::cancel);
+            return true;
+        });
+        const QStringList expected={"$= 2+3","{data}","last"};
+        QVERIFY2(runner.startSelection(action,{http},{},{},0),qPrintable(ap::validateAction(action)));
+        QVERIFY(done.wait(5000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(received,expected);
+        QCOMPARE(runner.variables().value("data").toString(),QString("parent"));
+        QVERIFY(runner.returnValue().isEmpty());
+        auto group=module(ap::StepType::Group,{{"executionMode","parallel"}});
+        group.children={http,ap::Step{ap::StepType::Wait,"25"}};
+        action.steps={group};
+        action.subprograms[0].variables[0].type=ap::VariableType::Object;
+        received.clear();
+        done.clear();
+        QVERIFY(runner.start(action,0));
+        QVERIFY(done.wait(5000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(received,expected);
+        action.subprograms[0].steps={record,ap::Step{ap::StepType::Wait,"2500"},record};
+        group.parameters["executionMode"]="waitAny";
+        group.children[1].value="350";
+        action.steps={group};
+        done.clear();
+        received.clear();
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QVERIFY(runner.start(action,0));
+        QVERIFY(done.wait(5000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QVERIFY2(elapsed.elapsed()<1800,qPrintable(QString::number(elapsed.elapsed())));
+        QVERIFY(received.size()<=1);
+        action.steps={http};
+        cancelOnLine=true;
+        received.clear();
+        done.clear();
+        QVERIFY(runner.start(action,0));
+        QVERIFY(done.wait(3000));
+        QVERIFY(!done[0][0].toBool());
+        QCOMPARE(received,QStringList({"$= 2+3"}));
+        cancelOnLine=false;
+        action.steps[0].parameters["timeoutMs"]="250";
+        received.clear();
+        done.clear();
+        QVERIFY(runner.start(action,0));
+        QVERIFY(done.wait(3000));
+        QVERIFY(!done[0][0].toBool());
+        QVERIFY2(done[0][1].toString().contains(QStringLiteral("超时")),qPrintable(done[0][1].toString()));
+        QCOMPARE(received,QStringList({"$= 2+3"}));
+        action.steps={http};
+        stop.parameters["markError"]="true";
+        action.subprograms[0].steps={stop};
+        done.clear();
+        QVERIFY(runner.start(action,0));
+        QVERIFY(done.wait(3000));
+        QVERIFY(!done[0][0].toBool());
+        QVERIFY(done[0][1].toString().contains("child"));
+    }
     void httpResponseTypesReturnImagesAndStreamTemporaryFiles()
     {
         QImage source(23,17,QImage::Format_ARGB32);
