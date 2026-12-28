@@ -529,7 +529,8 @@ ScopedQuery parseScope(const QString& input,const SearchExtensions& settings)
     for (auto it=settings.cbegin();it!=settings.cend();++it) {
         for (const auto& rule:it->triggers) {
             const auto length=rule.prefix.size();
-            if (length<longest || !input.startsWith(rule.prefix,Qt::CaseInsensitive)) continue;
+            const bool webList=it.key()=="web" && query.compare(rule.prefix.trimmed(),Qt::CaseInsensitive)==0;
+            if (length<longest || (!webList && !input.startsWith(rule.prefix,Qt::CaseInsensitive))) continue;
             if (length>longest) {
                 result={SearchScope::Trigger,input.mid(length).trimmed()};
                 longest=length;
@@ -565,6 +566,42 @@ QString suggestedWebsite(const QString& query)
     }
     const QUrl url(target,QUrl::StrictMode);
     return url.isValid() && !url.host().isEmpty() && target.size()<=32766 ? target : QString();
+}
+
+QString webSearchTarget(const WebEngine& engine,const QString& term)
+{
+    if (term.isEmpty()) {
+        const auto end=engine.pattern.indexOf(QRegularExpression(QStringLiteral("[/?#]")),engine.pattern.indexOf("://")+3);
+        auto home=QUrl(engine.pattern.left(end));
+        home.setPath("/");
+        return home.toString();
+    }
+    const auto encoded=QString::fromLatin1(QUrl::toPercentEncoding(term));
+    QString gbk;
+    if (engine.pattern.contains("%{s}")) {
+        const auto text=term.toStdWString();
+        BOOL substituted=FALSE;
+        const int length=static_cast<int>(text.size());
+        const int bytes=WideCharToMultiByte(936,WC_NO_BEST_FIT_CHARS,text.data(),length,nullptr,0,nullptr,&substituted);
+        if (!bytes || substituted) return {};
+        QByteArray buffer(bytes,Qt::Uninitialized);
+        if (WideCharToMultiByte(936,WC_NO_BEST_FIT_CHARS,text.data(),length,buffer.data(),bytes,nullptr,&substituted)!=bytes ||
+            substituted) return {};
+        gbk=QString::fromLatin1(buffer.toPercentEncoding());
+    }
+    static const QRegularExpression token(QStringLiteral(R"(%(?:s|\[s\]|\{s\}))"));
+    auto placeholders=token.globalMatch(engine.pattern);
+    qsizetype start=0;
+    QString url;
+    while (placeholders.hasNext()) {
+        const auto match=placeholders.next();
+        url+=QStringView(engine.pattern).sliced(start,match.capturedStart()-start);
+        url+=match.capturedLength()==2 ? term : match.capturedView()[1]=='{' ? gbk : encoded;
+        if (url.size()>32766) return {};
+        start=match.capturedEnd();
+    }
+    url+=QStringView(engine.pattern).sliced(start);
+    return url.size()<=32766 ? url : QString();
 }
 
 QString expandSearchTemplate(const QString& pattern, const QString& text)
@@ -953,6 +990,31 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 results.append({SearchResultKind::Snippet,snippet.title.left(120),preview,
                                 snippet.body,QStringLiteral("文本"),rank});
             }
+        } else if (key=="web") {
+            const auto space=q.indexOf(' ');
+            const auto word=q.section(' ',0,0).toCaseFolded();
+            // Direct shortcuts participate in global search. Shared extension
+            // triggers (web, or another configured prefix) list all engines.
+            if (global && (space<0 || doc.panel.searchActionWords.contains(word))) continue;
+            const auto found=std::find_if(config.engines.cbegin(),config.engines.cend(),[&](const WebEngine& e) {
+                return e.keyword.compare(word,Qt::CaseInsensitive)==0;
+            });
+            const bool single=found!=config.engines.cend() && space>=0;
+            if (global && !single) continue;
+            const auto text=single ? q.mid(space+1).trimmed() : q;
+            for (const auto& engine:config.engines) {
+                if (single && &engine!=&*found) continue;
+                const auto url=webSearchTarget(engine,text);
+                if (url.isEmpty()) {
+                    if (single) return {};
+                    continue;
+                }
+                const auto title=single && !text.isEmpty() ? text : engine.name;
+                const auto subtitle=text.isEmpty() ? engine.keyword :
+                    QStringLiteral("%1 搜索 “%2”").arg(engine.name,text);
+                results.append({SearchResultKind::WebSearch,title,subtitle,url,QStringLiteral("网络"),single ? 980 : 720});
+                results.last().icon=engine.name.left(1).toUpper();
+            }
         } else if (key=="bookmarks") {
             for (const auto& bm : bookmarks_) {
                 const int rank = matches(bm.name) ? 800 : matches(bm.url) ? 600 : 0;
@@ -1062,7 +1124,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (row.kind==SearchResultKind::LocalFile || row.kind==SearchResultKind::Url ||
                     row.kind==SearchResultKind::Bookmark || row.kind==SearchResultKind::DefaultCommand)
                     targets.insert(row.payload.trimmed());
-                if (row.kind==SearchResultKind::LocalFile || row.kind==SearchResultKind::Url) direct=true;
+                if (row.kind==SearchResultKind::LocalFile || row.kind==SearchResultKind::Url || row.kind==SearchResultKind::WebSearch) direct=true;
             }
             // Do not replace the configured no-match action or silently re-enable it.
             const int score=matchesFound ? config.priority : 1;
@@ -1101,9 +1163,20 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         }
         if (results.isEmpty()) return results;
         // A web suggestion always follows real results, including low-priority hits.
-        const QString searchUrl = QStringLiteral("https://www.bing.com/search?q=%1").arg(QString::fromUtf8(QUrl::toPercentEncoding(q)));
-        if (std::none_of(results.cbegin(),results.cend(),[&](const auto& row){return row.payload==searchUrl;}))
-            results.append({SearchResultKind::WebSearch, QStringLiteral("使用网络搜索 “%1”").arg(q), searchUrl, searchUrl, QStringLiteral("搜索"), 0});
+        const auto web=settings.value("web");
+        if (web.enabled && web.global && q.size()>=web.minimum &&
+            std::none_of(results.cbegin(),results.cend(),[](const auto& row){return row.kind==SearchResultKind::WebSearch;})) {
+            for (const auto& engine:web.engines) {
+                if (engine.keyword.compare("bing",Qt::CaseInsensitive)!=0) continue;
+                const auto url=webSearchTarget(engine,q);
+                if (!url.isEmpty() && std::none_of(results.cbegin(),results.cend(),[&](const auto& row){return row.payload==url;})) {
+                    results.append({SearchResultKind::WebSearch,engine.name,QStringLiteral("%1 搜索 “%2”").arg(engine.name,q),
+                                    url,QStringLiteral("搜索"),0});
+                    results.last().icon=engine.name.left(1).toUpper();
+                }
+                break;
+            }
+        }
     }
 
     limitResults();
@@ -1977,6 +2050,8 @@ void SuperSearchWindow::updateResults()
     else if (missing && (query.sources.contains("snippets") || currentResults_.isEmpty())) setSearchStatus(snippetError_);
     else if (query.sources.contains("snippets") && snippets.snippetFile.isEmpty() && currentResults_.isEmpty())
         setSearchStatus(QStringLiteral("请在搜索设置中选择文本片段数据文件"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::WebSearch)
+        setSearchStatus(QStringLiteral("Enter 打开网址  ·  Ctrl+C 复制网址  ·  → 更多操作"));
     else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::TextCommand)
         setSearchStatus(QStringLiteral("Enter 执行文本指令  ·  Ctrl+C 复制缩写  ·  → 更多操作"));
     else if (currentResults_.isEmpty() && query.sources.contains("textCommands"))
@@ -2055,6 +2130,9 @@ void SuperSearchWindow::renderResults()
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
             lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+        } else if (item.kind==SearchResultKind::WebSearch) {
+            lw->setIcon(searchSymbol(item.icon));
+            SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind==SearchResultKind::Snippet) {
             lw->setIcon(snippetIcon());
             SearchFileDelegate::populate(*lw,item,term,number);
@@ -2246,7 +2324,8 @@ void SuperSearchWindow::updateGroupSummary()
     const int row=results_->currentRow();
     if (row<0 || row>=currentResults_.size() ||
         std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
-            return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet || item.isDefaultOperation();
+            return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet ||
+                   (item.kind==SearchResultKind::WebSearch && item.score>0) || item.isDefaultOperation();
         })) {
         groups_->hide();
         return;

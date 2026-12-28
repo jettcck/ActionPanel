@@ -6422,6 +6422,203 @@ private slots:
         QCOMPARE(QDir::fromNativeSeparators(config.additionalSnippetFiles.first()),dir.filePath("other.tsv"));
     }
 
+    void superSearchWebEngines()
+    {
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["web"];
+        QVERIFY(config.global && config.enabled);
+        QCOMPARE(config.engines.size(),15);
+        QCOMPARE(config.priority,1000);
+        QCOMPARE(config.minimum,2);
+        QString error;
+        QVERIFY2(ap::validSearchExtension("web",config,error),qPrintable(error));
+        ap::SuperSearchEngine engine;
+        const auto hits=[&](const QString& q) {return engine.search(doc,q);};
+        QCOMPARE(hits("web").size(),15);
+        QCOMPARE(hits("web ").size(),15);
+        QCOMPARE(hits("web ").first().payload,QString("https://www.baidu.com/"));
+        QCOMPARE(hits("web ").first().subtitle,QString("bd"));
+        QCOMPARE(hits("web iphone").size(),15);
+        QCOMPARE(hits("iphone @web").first().payload,hits("web iphone").first().payload);
+        QCOMPARE(hits("WEB BD iphone").size(),1);
+        QCOMPARE(hits("web bd iphone").first().payload,QString("https://www.baidu.com/s?wd=iphone"));
+        QCOMPARE(hits("bd iphone").first().title,QString("iphone"));
+        QCOMPARE(hits("bd iphone").first().payload,hits("web bd iphone").first().payload);
+        QCOMPARE(hits("BD iphone").first().kind,ap::SearchResultKind::WebSearch);
+        QCOMPARE(hits("bd iphone").first().score,9800);
+        QCOMPARE(engine.search(doc,"web ",3).size(),3);
+        QCOMPARE(hits(" web bd iphone").first().kind,ap::SearchResultKind::DefaultCommand);
+        QVERIFY(hits("fd zzwebmissing").isEmpty());
+        const auto text=QStringLiteral("中文 & %s %[s]");
+        QCOMPARE(hits("web gg "+text).first().payload,
+                 "https://www.google.com/search?q="+QString::fromLatin1(QUrl::toPercentEncoding(text)));
+        config.engines.append({"test","test","https://example.org/?raw=%s&gb=%{s}&enc=%[s]"});
+        QCOMPARE(hits(QStringLiteral("test 中文")).first().payload,
+                 QStringLiteral("https://example.org/?raw=中文&gb=%D6%D0%CE%C4&enc=%E4%B8%AD%E6%96%87"));
+        QCOMPARE(hits("test %s").first().payload,QString("https://example.org/?raw=%s&gb=%25s&enc=%25s"));
+        config.global=false;
+        QCOMPARE(hits("web test hello").size(),1);
+        QVERIFY(hits("test hello").first().kind!=ap::SearchResultKind::WebSearch);
+        config.enabled=false;
+        QVERIFY(hits("web test hello").isEmpty());
+        config.enabled=true;
+        config.triggers={{"look "}};
+        QCOMPARE(hits("look test hello").size(),1);
+        auto json=ap::serialize(doc);
+        ap::Document loaded;
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QVERIFY(loaded.panel.searchExtensions==doc.panel.searchExtensions);
+        auto panel=json["panel"].toObject();
+        auto extensions=panel["searchExtensions"].toObject();
+        auto web=extensions["web"].toObject();
+        const auto item=web["engines"].toArray().first().toObject();
+        const auto invalid=[&](const QJsonValue& value) {
+            web["engines"]=value;
+            extensions["web"]=web;
+            panel["searchExtensions"]=extensions;
+            json["panel"]=panel;
+            return !ap::deserialize(json,loaded,error) && loaded.panel.searchExtensions==doc.panel.searchExtensions;
+        };
+        QVERIFY(invalid(1));
+        QVERIFY(invalid(QJsonArray{item,item}));
+        for (const auto* bad:{"file:///c:/%s","https://%s.com/","https://example.org/","https://user:pw@example.org/?q=%s","javascript:%s"}) {
+            auto changed=item;
+            changed["pattern"]=bad;
+            QVERIFY(invalid(QJsonArray{changed}));
+        }
+        extensions.remove("web");
+        panel["searchExtensions"]=extensions;
+        panel["searchActionWords"]=QJsonObject{{"web",doc.actions[0].id}};
+        json["panel"]=panel;
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchExtensions.value("web").engines.size(),15);
+        QVERIFY(loaded.panel.searchExtensions.value("web").triggers.isEmpty());
+        QCOMPARE(loaded.panel.searchActionWords.value("web"),doc.actions[0].id);
+    }
+
+    void superSearchWebEditor()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_web");
+        QVERIFY(edit);
+        bool handled=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* add=dialog->findChild<QPushButton*>("webEngineAdd");
+            auto* presets=dialog->findChild<QPushButton*>("webEnginePresets");
+            auto* grid=dialog->findChild<QTableWidget*>("webEngineGrid");
+            auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            QVERIFY(add && presets && grid && reset && save);
+            QCOMPARE(grid->rowCount(),15);
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-web-engines-"+QGuiApplication::platformName()+".png")));
+            auto* remove=grid->cellWidget(0,3)->findChild<QPushButton*>("webEngineDelete");
+            QVERIFY(remove);
+            remove->click();
+            QCOMPARE(grid->rowCount(),14);
+            QTimer::singleShot(0,dialog,[] {
+                auto* catalog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(catalog);
+                const auto guard=qScopeGuard([&]{if (catalog->isVisible()) catalog->reject();});
+                auto* confirm=catalog->findChild<QPushButton*>("webPresetConfirm");
+                QVERIFY(confirm);
+                confirm->click();
+            });
+            presets->click();
+            QCOMPARE(grid->rowCount(),15);
+            QCOMPARE(grid->item(14,1)->text(),QString("bd"));
+            reset->click();
+            QCOMPARE(grid->item(0,1)->text(),QString("bd"));
+            for (int pass=0;pass<2;++pass) {
+                QTimer::singleShot(0,dialog,[&] {
+                    auto* form=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    QVERIFY(form);
+                    const auto end=qScopeGuard([&]{if (form->isVisible()) form->reject();});
+                    auto* name=form->findChild<QLineEdit*>("webName");
+                    auto* word=form->findChild<QLineEdit*>("webKeyword");
+                    auto* pattern=form->findChild<QLineEdit*>("webPattern");
+                    auto* store=form->findChild<QPushButton*>("webEngineSave");
+                    auto* error=form->findChild<QLabel*>("webEngineError");
+                    QVERIFY(name && word && pattern && store && error);
+                    if (pass) QCOMPARE(word->text(),QString("docs"));
+                    name->setText(QStringLiteral("文档查询"));
+                    word->setText("BD");
+                    pattern->setText("https://example.org/search?q=%[s]");
+                    store->click();
+                    QVERIFY(form->isVisible() && !error->text().isEmpty());
+                    word->setText(pass ? "doc" : "docs");
+                    store->click();
+                });
+                if (!pass) add->click();
+                else {
+                    auto* change=grid->cellWidget(15,3)->findChild<QPushButton*>("webEngineEdit");
+                    QVERIFY(change);
+                    change->click();
+                }
+                QCOMPARE(grid->rowCount(),16);
+            }
+            save->click();
+            handled=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(handled && settings.apply());
+        const auto web=doc.panel.searchExtensions.value("web");
+        QCOMPARE(web.engines.last().keyword,QString("doc"));
+        QCOMPARE(web.engines.last().pattern,QString("https://example.org/search?q=%[s]"));
+    }
+
+    void superSearchWebWindow()
+    {
+        ap::SuperSearchWindow search;
+        const auto doc=ap::starterDocument();
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(list && input && pin && groups && menu);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.show();
+        input->setText("web ");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),15);
+        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("网络")));
+        QVERIFY(!list->item(0)->icon().isNull() && list->sizeHintForRow(0)>=54);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://www.baidu.com/"));
+        input->setText("web iphone");
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-web-results-"+QGuiApplication::platformName()+".png")));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(3)).center());
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://www.bing.com/search?q=iphone"));
+        input->setText("web bd a & b");
+        QCOMPARE(list->count(),1);
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制网址"));
+        menu->setActiveAction(menu->actions().last());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),QString("https://www.baidu.com/s?wd=a%20%26%20b"));
+        QVERIFY(opened.isEmpty());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

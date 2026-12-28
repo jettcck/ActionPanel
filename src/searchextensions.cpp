@@ -3,8 +3,54 @@
 #include <QDir>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUrl>
 
 namespace ap {
+const QVector<WebEngine>& webEngineCatalog()
+{
+    static const QVector<WebEngine> catalog{
+        {QStringLiteral("百度"),"bd","https://www.baidu.com/s?wd=%[s]"},
+        {QStringLiteral("360搜索"),"so","https://www.so.com/s?q=%[s]"},
+        {"bilibili","bili","https://search.bilibili.com/all?keyword=%[s]"},
+        {QStringLiteral("必应"),"bing","https://www.bing.com/search?q=%[s]"},
+        {QStringLiteral("谷歌"),"gg","https://www.google.com/search?q=%[s]"},
+        {QStringLiteral("搜狗"),"sg","https://www.sogou.com/web?query=%[s]"},
+        {QStringLiteral("淘宝"),"tb","https://s.taobao.com/search?q=%[s]"},
+        {QStringLiteral("京东"),"jd","https://search.jd.com/Search?keyword=%[s]&enc=utf-8"},
+        {QStringLiteral("必应(国际版)"),"bingen","https://www.bing.com/search?q=%[s]&ensearch=1"},
+        {"Pinterest","pin","https://www.pinterest.com/search/pins/?q=%[s]"},
+        {"zhihu","zhihu","https://www.zhihu.com/search?type=content&q=%[s]"},
+        {QStringLiteral("豆瓣"),"douban","https://www.douban.com/search?q=%[s]"},
+        {"YouTube","yt","https://www.youtube.com/results?search_query=%[s]"},
+        {QStringLiteral("抖音"),"dy","https://www.douyin.com/search/%[s]"},
+        {"Yandex","ya","https://yandex.com/search/?text=%[s]"}
+    };
+    return catalog;
+}
+
+bool validWebEngine(const WebEngine& engine,QString& error)
+{
+    static const QRegularExpression word(QStringLiteral(R"(^[\p{L}\p{N}_.+-]{1,32}\z)"));
+    static const QRegularExpression controls(QStringLiteral(R"([\x00-\x1f])"));
+    static const QRegularExpression token(QStringLiteral(R"(%(?:s|\[s\]|\{s\}))"));
+    if (engine.name.trimmed().isEmpty() || engine.name.size()>64 || engine.name.contains(controls) ||
+        !word.match(engine.keyword).hasMatch()) {
+        error=QStringLiteral("请填写名称和不含空格的触发词，触发词最多 32 个字符。");
+        return false;
+    }
+    const auto& pattern=engine.pattern;
+    const auto position=pattern.indexOf(token);
+    const auto slash=pattern.indexOf(QRegularExpression(QStringLiteral("[/?#]")),pattern.indexOf("://")+3);
+    const auto url=QUrl(QString(pattern).replace(token,"example"),QUrl::StrictMode);
+    if (pattern.size()>4096 || pattern.contains(controls) || slash<0 || position<=slash ||
+        !url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+        (url.scheme()!="http" && url.scheme()!="https")) {
+        error=QStringLiteral("请填写有效的 http 或 https 搜索网址，域名后的路径或参数中需包含 %s、%[s] 或 %{s}。");
+        return false;
+    }
+    return true;
+}
+
 const QVector<SearchSource>& searchSources()
 {
     static const QVector<SearchSource> sources{
@@ -15,6 +61,11 @@ const QVector<SearchSource>& searchSources()
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
+        {"web",QStringLiteral("网络搜索"),QStringLiteral("通过搜索引擎查找内容，支持引擎触发词"),[] {
+            SearchExtension config{true,true,1000,2,{},{{"web "}}};
+            config.engines=webEngineCatalog();
+            return config;
+        }()},
         {"defaultOperations",QStringLiteral("默认操作"),QStringLiteral("搜索结果较少时提供命令、网址和附加操作"),{true,true,20,0}},
         {"textCommands",QStringLiteral("文本指令"),QStringLiteral("搜索本地的缩写、说明和分组"),
             {true,false,100,1,{},{{"`"},{QStringLiteral("·")}}}},
@@ -246,6 +297,18 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
         }
         seen.insert(word.trimmed());
     }
+    if (key=="web") {
+        if (settings.engines.size()>64) { error=QStringLiteral("最多可配置 64 个搜索引擎。"); return false; }
+        for (const auto& engine:settings.engines) {
+            if (!validWebEngine(engine,error)) return false;
+            const auto word=engine.keyword.toCaseFolded();
+            if (seen.contains(word)) {
+                error=QStringLiteral("搜索引擎的触发词不能重复或与网络搜索扩展词相同。");
+                return false;
+            }
+            seen.insert(word);
+        }
+    }
     return true;
 }
 
@@ -269,6 +332,12 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             triggers.append(QJsonObject{{"prefix",rule.prefix},{"condition",rule.condition},{"priority",rule.priority}});
         QJsonObject record{{"enabled",it->enabled},{"global",it->global},{"minimum",it->minimum},
             {"priority",it->priority},{"condition",it->condition},{"triggers",triggers}};
+        if (it.key()=="web") {
+            QJsonArray engines;
+            for (const auto& e:it->engines)
+                engines.append(QJsonObject{{"name",e.name},{"keyword",e.keyword},{"pattern",e.pattern}});
+            record.insert("engines",engines);
+        }
         if (it.key()=="programs") {
             record.insert("indexPath",it->indexPath);
             record.insert("programFolders",it->programFolders);
@@ -306,6 +375,15 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             !obj["condition"].isString() || !obj["triggers"].isArray() || obj["triggers"].toArray().size()>32)
             return invalid();
         auto& s=next[it.key()];
+        if (it.key()=="web" && obj.contains("engines")) {
+            if (!obj["engines"].isArray() || obj["engines"].toArray().size()>64) return invalid();
+            s.engines.clear();
+            const auto engines=obj["engines"].toArray();
+            for (const auto& entry:engines) {
+                const auto engine=entry.toObject();
+                s.engines.append({engine["name"].toString(),engine["keyword"].toString(),engine["pattern"].toString()});
+            }
+        }
         if (it.key()=="programs") {
             if ((obj.contains("indexPath") && !obj["indexPath"].isBool()) ||
                 (obj.contains("programFolders") && !obj["programFolders"].isString())) return invalid();

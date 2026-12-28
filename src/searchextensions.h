@@ -14,6 +14,13 @@ struct SearchTrigger {
     bool operator==(const SearchTrigger&) const = default;
 };
 
+struct WebEngine {
+    QString name, keyword, pattern;
+    bool operator==(const WebEngine&) const = default;
+};
+const QVector<WebEngine>& webEngineCatalog();
+bool validWebEngine(const WebEngine& engine,QString& error);
+
 struct SearchExtension {
     bool enabled=true;
     bool global=false;
@@ -37,6 +44,7 @@ struct SearchExtension {
     bool runCommand=true;
     bool openWebsite=false;
     QString extraCommands;
+    QVector<WebEngine> engines;
     bool operator==(const SearchExtension&) const = default;
 };
 

@@ -1083,6 +1083,9 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         }
         if (panel.contains("searchExtensions") &&
             !deserializeSearchExtensions(panel.value("searchExtensions"),next.panel.searchExtensions,error)) return false;
+        // A pre-existing action word must survive the addition of the web extension.
+        if (!panel.value("searchExtensions").toObject().contains("web") && next.panel.searchActionWords.contains("web"))
+            next.panel.searchExtensions["web"].triggers.clear();
         if (searchWordConflict(next.panel.searchExtensions,next.panel.searchActionWords,error)) return false;
         if (panel.contains("searchImeMode")) {
             const auto mode=panel.value("searchImeMode").toString();

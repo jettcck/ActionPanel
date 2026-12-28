@@ -52,6 +52,186 @@ QDoubleSpinBox* weightBox(int value)
     return box;
 }
 
+bool editWebEngine(QWidget* parent,WebEngine& engine,const QVector<WebEngine>& entries,int editing)
+{
+    QDialog dialog(parent);
+    dialog.setObjectName("webEngineEditor");
+    dialog.setWindowTitle(QStringLiteral("添加/编辑搜索引擎条目"));
+    dialog.resize(qMin(510,parent->screen()->availableGeometry().width()-40),260);
+    auto* rows=new QVBoxLayout(&dialog);
+    auto* form=new QFormLayout;
+    rows->addLayout(form);
+    const auto field=[&](const QString& label,const QString& name,const QString& value,const QString& hint) {
+        auto* box=new QLineEdit(value);
+        box->setObjectName(name);
+        box->setPlaceholderText(hint);
+        form->addRow(label,box);
+        return box;
+    };
+    auto* name=field(QStringLiteral("名称"),"webName",engine.name,QStringLiteral("搜索引擎名称"));
+    auto* word=field(QStringLiteral("触发词"),"webKeyword",engine.keyword,QStringLiteral("如 bd，输入触发词加空格和关键词"));
+    auto* pattern=field(QStringLiteral("搜索网址"),"webPattern",engine.pattern,"https://example.org/search?q=%[s]");
+    auto* hint=new QLabel(QStringLiteral("用 %[s] 插入 UTF-8 编码的关键词，%s 插入原文，%{s} 插入 GBK 编码的关键词。"));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color:#65758b;font-size:12px;");
+    form->addRow("",hint);
+    auto* error=new QLabel;
+    error->setObjectName("webEngineError");
+    error->setStyleSheet("color:#bd3636;");
+    error->setWordWrap(true);
+    rows->addWidget(error);
+    auto* buttons=new QHBoxLayout;
+    auto* save=new QPushButton(QStringLiteral("保存(&S)"));
+    auto* cancel=new QPushButton(QStringLiteral("取消(&C)"));
+    save->setObjectName("webEngineSave");
+    save->setDefault(true);
+    save->setStyleSheet("background:#3269ee;color:white;");
+    buttons->addStretch();
+    buttons->addWidget(save);
+    buttons->addWidget(cancel);
+    buttons->addStretch();
+    rows->addLayout(buttons);
+    QObject::connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
+    QObject::connect(save,&QPushButton::clicked,&dialog,[&] {
+        WebEngine next{name->text().trimmed(),word->text().trimmed(),pattern->text().trimmed()};
+        QString message;
+        if (!validWebEngine(next,message)) { error->setText(message); return; }
+        for (int i=0;i<entries.size();++i) {
+            if (i!=editing && entries.at(i).keyword.compare(next.keyword,Qt::CaseInsensitive)==0) {
+                error->setText(QStringLiteral("触发词已被其他引擎使用。"));
+                return;
+            }
+        }
+        engine=next;
+        dialog.accept();
+    });
+    return dialog.exec()==QDialog::Accepted;
+}
+
+class EngineList final : public QGroupBox {
+public:
+    EngineList() : QGroupBox(QStringLiteral("扩展设置"))
+    {
+        auto* layout=new QVBoxLayout(this);
+        auto* buttons=new QHBoxLayout;
+        auto* add=new QPushButton(QStringLiteral("＋ 添加搜索引擎"));
+        add->setObjectName("webEngineAdd");
+        add->setAutoDefault(false);
+        auto* presets=new QPushButton(QStringLiteral("＋ 从预设添加"));
+        presets->setObjectName("webEnginePresets");
+        presets->setAutoDefault(false);
+        buttons->addWidget(add);
+        buttons->addWidget(presets);
+        buttons->addStretch();
+        layout->addLayout(buttons);
+        grid_=new QTableWidget(0,4);
+        grid_->setObjectName("webEngineGrid");
+        grid_->setHorizontalHeaderLabels({QStringLiteral("搜索引擎"),QStringLiteral("触发词"),QStringLiteral("网址"),QStringLiteral("操作")});
+        grid_->verticalHeader()->hide();
+        grid_->verticalHeader()->setDefaultSectionSize(36);
+        grid_->setColumnWidth(0,104);
+        grid_->setColumnWidth(1,65);
+        grid_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Stretch);
+        grid_->setColumnWidth(3,112);
+        grid_->setShowGrid(false);
+        grid_->setMinimumHeight(190);
+        grid_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        grid_->setSelectionBehavior(QAbstractItemView::SelectRows);
+        grid_->setSelectionMode(QAbstractItemView::SingleSelection);
+        layout->addWidget(grid_);
+        connect(grid_,&QTableWidget::cellDoubleClicked,this,[this](int row,int){edit(row);});
+        connect(add,&QPushButton::clicked,this,[this]{edit(-1);});
+        connect(presets,&QPushButton::clicked,this,[this] {
+            QDialog dialog(this);
+            dialog.setWindowTitle(QStringLiteral("选择搜索引擎"));
+            dialog.setObjectName("webPresetsDialog");
+            dialog.resize(qMin(570,screen()->availableGeometry().width()-40),390);
+            auto* rows=new QVBoxLayout(&dialog);
+            const auto& catalog=webEngineCatalog();
+            auto* table=new QTableWidget(static_cast<int>(catalog.size()),3);
+            table->setObjectName("webPresetsTable");
+            table->setHorizontalHeaderLabels({QStringLiteral("搜索引擎"),QStringLiteral("触发词"),QStringLiteral("网址")});
+            table->verticalHeader()->hide();
+            table->horizontalHeader()->setStretchLastSection(true);
+            table->setSelectionBehavior(QAbstractItemView::SelectRows);
+            table->setSelectionMode(QAbstractItemView::SingleSelection);
+            table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+            for (int i=0;i<catalog.size();++i) {
+                const auto& e=catalog.at(i);
+                table->setItem(i,0,new QTableWidgetItem(e.name));
+                table->setItem(i,1,new QTableWidgetItem(e.keyword));
+                table->setItem(i,2,new QTableWidgetItem(e.pattern));
+            }
+            rows->addWidget(table);
+            auto* confirm=new QPushButton(QStringLiteral("确定(&S)"));
+            confirm->setObjectName("webPresetConfirm");
+            rows->addWidget(confirm,0,Qt::AlignHCenter);
+            table->selectRow(0);
+            connect(confirm,&QPushButton::clicked,&dialog,&QDialog::accept);
+            connect(table,&QTableWidget::cellDoubleClicked,&dialog,&QDialog::accept);
+            if (dialog.exec()!=QDialog::Accepted || table->currentRow()<0) return;
+            const auto& entry=catalog.at(table->currentRow());
+            for (int i=0;i<entries.size();++i) {
+                if (entries.at(i).keyword.compare(entry.keyword,Qt::CaseInsensitive)==0) {
+                    grid_->selectRow(i);
+                    return;
+                }
+            }
+            entries.append(entry);
+            refresh(static_cast<int>(entries.size())-1);
+        });
+    }
+
+    QVector<WebEngine> entries;
+    void refresh(int selected=0)
+    {
+        grid_->setRowCount(0);
+        for (int row=0;row<entries.size();++row) {
+            const auto& engine=entries.at(row);
+            grid_->insertRow(row);
+            grid_->setItem(row,0,new QTableWidgetItem(engine.name));
+            grid_->setItem(row,1,new QTableWidgetItem(engine.keyword));
+            grid_->setItem(row,2,new QTableWidgetItem(engine.pattern));
+            grid_->item(row,2)->setToolTip(engine.pattern.toHtmlEscaped());
+            auto* cell=new QWidget;
+            auto* line=new QHBoxLayout(cell);
+            line->setContentsMargins(0,0,0,0);
+            line->setSpacing(0);
+            auto* change=new QPushButton(QStringLiteral("编辑"));
+            auto* remove=new QPushButton(QStringLiteral("删除"));
+            change->setObjectName("webEngineEdit");
+            remove->setObjectName("webEngineDelete");
+            change->setAutoDefault(false);
+            remove->setAutoDefault(false);
+            change->setStyleSheet("color:#3269ee;border:none;padding:1px;");
+            remove->setStyleSheet("color:#bd3636;border:none;padding:1px;");
+            line->addWidget(change);
+            line->addWidget(remove);
+            grid_->setCellWidget(row,3,cell);
+            connect(change,&QPushButton::clicked,this,[this,row]{edit(row);});
+            connect(remove,&QPushButton::clicked,this,[this,row]{
+                entries.removeAt(row);
+                refresh(qMin(row,static_cast<int>(entries.size())-1));
+            });
+        }
+        if (selected>=0 && selected<entries.size()) grid_->selectRow(selected);
+        findChild<QPushButton*>("webEngineAdd")->setEnabled(entries.size()<64);
+        findChild<QPushButton*>("webEnginePresets")->setEnabled(entries.size()<64);
+    }
+private:
+    void edit(int row)
+    {
+        WebEngine engine=row<0 ? WebEngine{} : entries.at(row);
+        if (!editWebEngine(this,engine,entries,row)) return;
+        if (row<0) {
+            row=static_cast<int>(entries.size());
+            entries.append(engine);
+        } else entries[row]=engine;
+        refresh(row);
+    }
+    QTableWidget* grid_;
+};
+
 bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settings)
 {
     QDialog dialog(owner);
@@ -68,13 +248,14 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     dialog.setWindowTitle(source.title+QStringLiteral(" - 搜索插件设置"));
     const bool files=source.key=="files";
     const bool operations=source.key=="defaultOperations";
+    const bool web=source.key=="web";
     const bool snippets=source.key=="snippets";
     const bool hasConditions=files || snippets;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : snippets ? 750 : 680,available.height()-80));
+    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : web ? 780 : snippets ? 750 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
-    if (hasConditions || operations) {
+    if (hasConditions || operations || web) {
         auto* scroll=new QScrollArea;
         scroll->setObjectName("extensionScroll");
         scroll->setWidgetResizable(true);
@@ -152,7 +333,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setShowGrid(false);
     table->setMinimumHeight(files ? 144 : 100);
-    if (snippets) table->setMaximumHeight(123);
+    if (snippets || web) table->setMaximumHeight(123);
     layout->addWidget(table,1);
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
@@ -189,6 +370,8 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     }
     auto* error=new QLabel;
     error->setTextFormat(Qt::PlainText);
+    auto* engines=web ? new EngineList : nullptr;
+    if (engines) layout->addWidget(engines,2);
     QTableWidget* paths=nullptr;
     const auto addPath=[&](const QString& value) {
         const int row=paths->rowCount();
@@ -415,6 +598,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         weight->setValue(config.priority/100.0);
         minimum->setValue(config.minimum);
         condition->setText(config.condition);
+        if (engines) {
+            engines->entries=config.engines;
+            engines->refresh();
+        }
         if (operations) {
             runCommand->setChecked(config.runCommand);
             openWebsite->setChecked(config.openWebsite);
@@ -468,6 +655,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.includeFolders=includeFolders->isChecked();
             next.fileTypes=types->text().trimmed();
         }
+        if (engines) next.engines=engines->entries;
         if (operations) {
             next.runCommand=runCommand->isChecked();
             next.openWebsite=openWebsite->isChecked();
