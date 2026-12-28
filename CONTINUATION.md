@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.83.0 搜索插件列表与还原默认设置
+
+- 已发布并回下载核验，提交 d7e67cb。https://github.com/jettcck/ActionPanel/releases/tag/v1.83.0 无需重做。
+- 自 v1.60.0 后按标签计 23 轮，距 80 轮检查点还有 57 轮。下一项继续对照搜索设置，核验网络搜索引擎列表的排序、预设仓库和增删改流程。后续包括词典、文档、桌面焦点、多屏及云端。
+
 ## v1.82.0 浏览器连接诊断、权限与标签切换反馈
 
 - 已发布并回下载核验，提交 a6be0fe。https://github.com/jettcck/ActionPanel/releases/tag/v1.82.0 无需重做。
