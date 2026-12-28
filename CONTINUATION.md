@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.72.0 常用文本四栏格式和多行正文
+
+- 已发布并回下载核验，提交 298ca18。https://github.com/jettcck/ActionPanel/releases/tag/v1.72.0 无需重做。
+- 自 v1.60.0 后按标签计 12 轮，距 80 轮检查点还有 68 轮。下一项按搜索框设置手册的常用文本截图，增加多数据文件、文件名关键词和 0/1 匹配条件。编辑器、Everything、浏览器标签与历史、云端和其他页面仍待对照。
+
 ## v1.71.0 搜索默认操作与附加命令
 
 - 已发布并回下载核验，提交 f2b2103。https://github.com/jettcck/ActionPanel/releases/tag/v1.71.0 无需重做。
