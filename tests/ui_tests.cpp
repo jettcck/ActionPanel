@@ -6,6 +6,7 @@
 #include "pinyinsearch.h"
 #include "websuggestions.h"
 #include "everythingsearch.h"
+#include "searchextensioneditor.h"
 #include <QLocalSocket>
 #include <QRadioButton>
 #include "profilemanager.h"
@@ -7581,6 +7582,75 @@ private slots:
         QTRY_COMPARE(confirmations.size(),1);
         QVERIFY(confirmations.first().last().toString().contains(QStringLiteral("已断开")));
         QVERIFY(!bridge.activate(hit));
+    }
+
+    void superSearchPluginList()
+    {
+        ap::SearchExtensionEditor editor;
+        auto custom=ap::defaultSearchExtensions();
+        custom["browserTabs"].triggers.append({"<long> "});
+        custom["files"].indexFolders="C:/example";
+        custom["files"].priority=175;
+        custom["settings"].enabled=false;
+        custom["web"].engines.removeLast();
+        editor.setSettings(custom);
+        editor.resize(416,editor.sizeHint().height());
+        editor.show();
+        QCoreApplication::processEvents();
+        auto* reset=editor.findChild<QPushButton*>("extensionResetAll");
+        auto* global=editor.findChild<QLabel*>("extensionGlobal_settings");
+        auto* weight=editor.findChild<QLabel*>("extensionWeight_files");
+        auto* words=editor.findChild<QLabel*>("extensionTriggers_browserTabs");
+        auto* toggle=editor.findChild<QCheckBox*>("extensionEnabled_settings");
+        QVERIFY(reset && global && weight && words && toggle);
+        QVERIFY(!global->isVisible() && !toggle->isChecked());
+        QCOMPARE(weight->text(),QString("1.75"));
+        QCOMPARE(words->textFormat(),Qt::PlainText);
+        QVERIFY(words->text().contains("<long>"));
+        QVERIFY(words->toolTip().contains("&lt;long&gt;"));
+        QCOMPARE(editor.width(),416);
+        for (const auto& source:ap::searchSources()) {
+            auto* icon=editor.findChild<QLabel*>("extensionIcon_"+source.key);
+            auto* label=editor.findChild<QLabel*>("extensionTitle_"+source.key);
+            auto* tags=editor.findChild<QLabel*>("extensionTriggers_"+source.key);
+            auto* enable=editor.findChild<QCheckBox*>("extensionEnabled_"+source.key);
+            auto* edit=editor.findChild<QPushButton*>("extensionEdit_"+source.key);
+            QVERIFY(icon && label && tags && enable && edit);
+            QVERIFY(!icon->pixmap().isNull());
+            QVERIFY(icon->geometry().right()<label->x());
+            QVERIFY(tags->geometry().right()<enable->x());
+            QVERIFY(enable->geometry().right()<edit->x());
+            QVERIFY(edit->geometry().right()<editor.width());
+        }
+        const auto capture=[&](const QString& name) {
+            return editor.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-plugins-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(capture("narrow"));
+        for (bool accept:{false,true}) {
+            bool shown=false;
+            QTimer::singleShot(0,&editor,[&] {
+                auto* dialog=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                shown=dialog->objectName()=="extensionResetConfirm" &&
+                      dialog->buttonRole(dialog->defaultButton())==QMessageBox::RejectRole;
+                if (accept) {
+                    for (auto* button:dialog->buttons()) {
+                        if (dialog->buttonRole(button)==QMessageBox::AcceptRole) {button->click();return;}
+                    }
+                }
+                dialog->reject();
+            });
+            reset->click();
+            QVERIFY(shown);
+            QVERIFY(editor.settings()==(accept ? ap::defaultSearchExtensions() : custom));
+        }
+        QVERIFY(global->isVisible() && toggle->isChecked());
+        QCOMPARE(weight->text(),QString("1"));
+        QVERIFY(!words->text().contains("long"));
+        editor.resize(620,editor.sizeHint().height());
+        QCoreApplication::processEvents();
+        QVERIFY(capture("default"));
     }
 
     void superSearchRecentActions()

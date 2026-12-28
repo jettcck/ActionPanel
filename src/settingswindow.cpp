@@ -948,7 +948,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     syncPage->addRow(syncHistory_);
 
     auto* searchPage = page();
-    auto* extensionTitle=new QLabel(QStringLiteral("搜索扩展"));
+    auto* extensionTitle=new QLabel(QStringLiteral("插件"));
     extensionTitle->setFont(wsFont);
     searchPage->addRow(extensionTitle);
     extensions_=new SearchExtensionEditor;

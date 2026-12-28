@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -28,6 +29,92 @@
 
 namespace ap {
 namespace {
+QPixmap sourceIcon(const QString& key)
+{
+    QPixmap result(48,48);
+    result.setDevicePixelRatio(2);
+    result.fill(Qt::transparent);
+    QPainter p(&result);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor ink("#71767c");
+    p.setPen(QPen(ink,1.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    if (key=="actions") {
+        p.drawPolygon(QPolygonF{{8,2},{15,2},{12,9},{18,9},{9,22},{11,13},{6,13}});
+    } else if (key=="settings") {
+        p.translate(12,12);
+        p.drawEllipse(QPointF(),3,3);
+        p.drawEllipse(QPointF(),7.3,7.3);
+        p.setPen(QPen(ink,2.5));
+        for (int i=0;i<8;++i) {p.drawLine(0,-7,0,-10);p.rotate(45);}
+    } else if (key=="system" || key=="programs") {
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawPolygon(QPolygonF{{3,5},{10,4},{10,11},{3,11}});
+        p.drawPolygon(QPolygonF{{12,4},{21,2.5},{21,11},{12,11}});
+        p.drawPolygon(QPolygonF{{3,13},{10,13},{10,20},{3,19}});
+        p.drawPolygon(QPolygonF{{12,13},{21,13},{21,21.5},{12,20}});
+    } else if (key=="windows" || key=="browserTabs") {
+        p.drawRoundedRect(QRectF(2,4,20,16),1.5,1.5);
+        p.drawLine(2,10,22,10);
+        if (key=="windows") {
+            for (int x:{11,15,19}) p.drawEllipse(QPointF(x,7),.65,.65);
+        } else p.drawLine(10,4,10,10);
+    } else if (key=="browserHistory") {
+        p.drawArc(QRectF(3,3,18,18),-130*16,286*16);
+        p.drawPolyline(QPolygonF{{3,4},{3,9},{9,9}});
+        p.drawPolyline(QPolygonF{{12,7},{12,12},{16,15}});
+    } else if (key=="bookmarks") {
+        p.drawPolygon(QPolygonF{{5,3},{19,3},{19,22},{12,17},{5,22}});
+    } else if (key=="calculator") {
+        p.drawRoundedRect(QRectF(4,2,16,20),1.5,1.5);
+        p.drawLine(4,9,20,9);
+        p.drawRect(7,12,10,7);
+        p.drawLine(12,12,12,19);
+        p.drawLine(7,15,17,15);
+    } else if (key=="web") {
+        p.drawEllipse(QRectF(2,2,20,20));
+        p.drawEllipse(QRectF(7,2,10,20));
+        for (int y:{9,15}) p.drawLine(3,y,21,y);
+    } else if (key=="defaultOperations") {
+        p.drawPolygon(QPolygonF{{4,2},{21,12},{4,22}});
+    } else if (key=="snippets") {
+        p.drawRoundedRect(QRectF(2,3,20,15),6,6);
+        p.drawPolyline(QPolygonF{{6,18},{4,22},{11,18}});
+        for (int x:{7,12,17}) p.drawEllipse(QPointF(x,10),.6,.6);
+    } else if (key=="textCommands") {
+        p.drawRoundedRect(QRectF(2,5,20,14),1.5,1.5);
+        p.drawPolyline(QPolygonF{{5,9},{9,12},{5,15}});
+        p.drawLine(12,15,18,15);
+    } else {
+        if (key=="everything") p.setPen(QPen(ink,2,Qt::SolidLine,Qt::RoundCap));
+        p.drawEllipse(QRectF(2,2,14,14));
+        p.drawLine(14,14,21,21);
+    }
+    p.end();
+    return result;
+}
+
+// Keep the trigger text literal, including "<", even when it resembles markup.
+class PluginText final : public QLabel {
+public:
+    PluginText(const QString& value,const QString& color,bool title=false):QLabel(value)
+    {
+        setTextFormat(Qt::PlainText);
+        setStyleSheet(QString("font-size:%1px;color:%2;").arg(title ? 14 : 12).arg(color));
+        setSizePolicy(title ? QSizePolicy::Preferred : QSizePolicy::Ignored,QSizePolicy::Preferred);
+        setMinimumWidth(title ? 48 : 0);
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setPen(palette().color(QPalette::WindowText));
+        const auto area=contentsRect();
+        painter.drawText(area,Qt::AlignLeft|Qt::AlignVCenter|Qt::TextSingleLine,
+                         fontMetrics().elidedText(text(),Qt::ElideRight,area.width()));
+    }
+};
+
 class SearchSwitch final : public QCheckBox {
 public:
     SearchSwitch() { setFixedSize(38,24); setCursor(Qt::PointingHandCursor); }
@@ -942,22 +1029,39 @@ SearchExtensionEditor::SearchExtensionEditor(QWidget* parent):QWidget(parent)
         row->setObjectName("extensionRow");
         row->setStyleSheet("QWidget#extensionRow{background:white;border-bottom:1px solid #e4eaf2;}");
         auto* line=new QHBoxLayout(row);
-        line->setContentsMargins(10,5,8,5);
+        line->setContentsMargins(12,6,6,6);
+        line->setSpacing(9);
+        auto* icon=new QLabel;
+        icon->setObjectName("extensionIcon_"+source.key);
+        icon->setFixedSize(24,24);
+        icon->setPixmap(sourceIcon(source.key));
+        icon->setAlignment(Qt::AlignCenter);
+        line->addWidget(icon);
         auto* names=new QVBoxLayout;
         names->setSpacing(2);
         auto* top=new QHBoxLayout;
         top->setSpacing(9);
-        auto* title=new QLabel(source.title);
-        auto* summary=new QLabel;
-        summary->setTextFormat(Qt::PlainText);
-        summary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-        summary->setStyleSheet("color:#3563c1;font-size:12px;");
-        summaries_.insert(source.key,summary);
+        auto* title=new PluginText(source.title,"#1c293a",true);
+        title->setObjectName("extensionTitle_"+source.key);
+        title->setToolTip(source.title);
         top->addWidget(title);
+        auto* global=new QLabel(QStringLiteral("全局"));
+        global->setObjectName("extensionGlobal_"+source.key);
+        global->setStyleSheet("color:#237be0;font-size:12px;");
+        top->addWidget(global);
+        auto* weight=new QLabel;
+        weight->setObjectName("extensionWeight_"+source.key);
+        weight->setStyleSheet("color:#788493;font-size:12px;");
+        top->addWidget(weight);
+        auto* summary=new PluginText({},"#d84216");
+        summary->setMinimumWidth(32);
+        summary->setObjectName("extensionTriggers_"+source.key);
+        summaries_.insert(source.key,summary);
         top->addWidget(summary,1);
         names->addLayout(top);
-        auto* info=new QLabel(source.description);
-        info->setStyleSheet("color:#66758b;font-size:12px;");
+        auto* info=new PluginText(source.description,"#727e8e");
+        info->setObjectName("extensionDescription_"+source.key);
+        info->setToolTip(source.description);
         names->addWidget(info);
         line->addLayout(names,1);
         auto* toggle=new SearchSwitch;
@@ -987,6 +1091,24 @@ SearchExtensionEditor::SearchExtensionEditor(QWidget* parent):QWidget(parent)
         });
         refresh(source);
     }
+    auto* reset=new QPushButton(QStringLiteral("还原默认设置"));
+    reset->setObjectName("extensionResetAll");
+    reset->setAutoDefault(false);
+    reset->setToolTip(QStringLiteral("还原所有搜索插件，不改变动作直达词和基础设置"));
+    layout->addSpacing(6);
+    layout->addWidget(reset,0,Qt::AlignLeft);
+    connect(reset,&QPushButton::clicked,this,[this] {
+        QMessageBox dialog(QMessageBox::Question,QStringLiteral("还原搜索插件"),
+            QStringLiteral("还原所有搜索插件的默认设置？\n自定义触发词、权重、搜索引擎和文件路径等设置将被替换，原文件不受影响。"),
+            QMessageBox::NoButton,this);
+        dialog.setObjectName("extensionResetConfirm");
+        auto* restore=dialog.addButton(QStringLiteral("还原默认设置"),QMessageBox::AcceptRole);
+        auto* cancel=dialog.addButton(QStringLiteral("取消"),QMessageBox::RejectRole);
+        dialog.setDefaultButton(cancel);
+        dialog.setEscapeButton(cancel);
+        dialog.exec();
+        if (dialog.clickedButton()==restore) setSettings(defaultSearchExtensions());
+    });
 }
 
 void SearchExtensionEditor::setSettings(const SearchExtensions& settings)
@@ -1002,10 +1124,21 @@ void SearchExtensionEditor::refresh(const SearchSource& source)
     const QSignalBlocker block(toggle);
     toggle->setChecked(config.enabled);
     auto* label=summaries_.value(source.key);
+    auto* row=toggle->parentWidget();
+    auto* global=row->findChild<QLabel*>("extensionGlobal_"+source.key);
+    auto* weight=row->findChild<QLabel*>("extensionWeight_"+source.key);
+    const bool active=config.enabled && config.global;
+    global->setVisible(active);
+    weight->setVisible(active);
+    weight->setText(QString::number(config.priority/100.0));
     QStringList tags;
-    if (config.global) tags.append(QStringLiteral("全局 %1").arg(config.priority/100.0));
     for (const auto& trigger:config.triggers) tags.append(visibleTrigger(trigger.prefix));
-    label->setText(config.enabled ? tags.join("   ") : QStringLiteral("已停用"));
-    label->setToolTip(tags.join("   ").toHtmlEscaped());
+    const auto words=tags.join("   ");
+    label->setText(config.enabled ? words : QStringLiteral("已停用"));
+    label->setStyleSheet(config.enabled ? "font-size:12px;color:#d84216;" : "font-size:12px;color:#727e8e;");
+    const auto details=(config.global ? QStringLiteral("全局 %1   ").arg(weight->text()) : QString())+words;
+    label->setToolTip("<qt>"+details.trimmed().toHtmlEscaped()+"</qt>");
+    toggle->setAccessibleDescription(details.trimmed());
+    row->findChild<QLabel*>("extensionIcon_"+source.key)->setEnabled(config.enabled);
 }
 } // namespace ap
