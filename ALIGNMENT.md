@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.59.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，为 # 接入 53 个常用 [Windows 设置地址](https://learn.microsoft.com/windows/apps/develop/launch/launch-settings)。按固定清单过滤，实际页面是否可用取决于 Windows 版本和硬件，未逐项启动。
+
 v1.58.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，新增独立搜索框设置页，支持按住提示键、显示行数、重置位置和设置预览。入口与[搜索设置手册](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)对照。键位、行数范围与默认值是本项目选择，扩展配置、直达词和默认处理尚未齐全。
 
 v1.57.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，修正 quicker_show_search 原来只打开面板内动作筛选的问题。无预置词时沿用图钉保留查询规则。面板内 Ctrl+F 继续筛选动作。
@@ -14,7 +16,7 @@ v1.56.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，�
 
 v1.55.0 根据 [搜索框右键菜单](https://getquicker.net/KC/Manual/Doc/searching) 增加 le:、li: 入口。已有 ID 的内容变化视为编辑，新增 ID 视为安装。数据只保存 ID 顺序，首次使用没有历史，不推断旧动作时间。与原版云端安装记录的顺序尚未比对。
 
-v1.54.0 按 [搜索插件与触发词](https://getquicker.net/KC/Manual/Doc/searching) 加入前置和后置触发词、文件类型过滤、拼音首字母、设置页跳转与范围菜单。本地索引有容量和深度上限。Everything、浏览器标签和历史、Windows 设置与用户自定义插件仍有差异。
+v1.54.0 按 [搜索插件与触发词](https://getquicker.net/KC/Manual/Doc/searching) 加入前置和后置触发词、文件类型过滤、拼音首字母、设置页跳转与范围菜单。本地索引有容量和深度上限。Everything、浏览器标签和历史、用户自定义插件仍有差异。部分 Windows 设置见 v1.59.0。
 
 v1.53.0 对照 [搜索框操作](https://getquicker.net/KC/Manual/Doc/searching) 加入两侧拖动、Ctrl+拖动、右键搜索设置和帮助、恢复默认、设置页重置。默认宽度 640，最小宽度 360，显示器缺失时回到鼠标所在屏幕。窗口数据单独写入本机，未实测物理多屏切换。最近编辑与安装入口见 v1.55.0。
 

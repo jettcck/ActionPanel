@@ -4293,6 +4293,55 @@ private slots:
         QTest::keyRelease(input,Qt::Key_F4);
     }
 
+    void superSearchWindowsSettings()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        for (int i=0;i<6;++i) {
+            QFile sample(temp.filePath("display"+QString::number(i)+".exe"));
+            QVERIFY(sample.open(QIODevice::WriteOnly));
+        }
+        ap::SuperSearchWindow search;
+        search.engine().reloadLocalFiles({temp.path()});
+        const auto hits=[&](QString query,int limit=16){return search.engine().search({},query,limit);};
+        const auto both=hits("#",4);
+        QCOMPARE(both.size(),4);
+        QCOMPARE(both.first().kind,ap::SearchResultKind::LocalFile);
+        QCOMPARE(both.last().kind,ap::SearchResultKind::WindowsSetting);
+        QVERIFY(hits("##display").isEmpty());
+        QVERIFY(hits("#nonexistent @fx").isEmpty());
+        QSet<QString> uris;
+        for (const auto& item:hits("#",100)) {
+            if (item.kind!=ap::SearchResultKind::WindowsSetting) continue;
+            QVERIFY(item.payload.startsWith("ms-settings:"));
+            QVERIFY(!uris.contains(item.payload));
+            uris.insert(item.payload);
+        }
+        QVERIFY(uris.size()>=53);
+        for (auto q:QStringList{QStringLiteral("#蓝牙"),QStringLiteral("蓝牙 @#"),"#Bluetooth","#ly"}) {
+            auto result=hits(q);
+            QVERIFY(!result.isEmpty());
+            QCOMPARE(result.first().payload,QString("ms-settings:bluetooth"));
+        }
+        QCOMPARE(hits(QStringLiteral("#屏幕")).value(0).payload,QString("ms-settings:display"));
+        QCOMPARE(hits(QStringLiteral("#鼠标")).value(0).payload,QString("ms-settings:mousetouchpad"));
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        QVERIFY(input && list);
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        search.show();
+        input->setText("#display");
+        QVERIFY(list->count()>6);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QVERIFY(list->currentItem()->text().contains(QStringLiteral("系统设置")));
+        input->setText(QStringLiteral("蓝牙 @#"));
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-system-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(open.size(),1);
+        QCOMPARE(open.first().first().toString(),QString("ms-settings:bluetooth"));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

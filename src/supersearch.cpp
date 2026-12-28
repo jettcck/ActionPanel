@@ -457,6 +457,67 @@ ScopedQuery parseScope(const QString& input)
     return {SearchScope::Global,query};
 }
 
+// Fixed destinations from the Windows Settings URI reference. The query only filters.
+const QVector<SearchSettingsEntry>& windowsSettings()
+{
+    static const QVector<SearchSettingsEntry> pages{
+        {QStringLiteral("显示"),"ms-settings:display",QStringLiteral("屏幕 亮度 缩放 分辨率 多显示器")},
+        {QStringLiteral("高级显示"),"ms-settings:display-advanced",QStringLiteral("刷新率 显示器")},
+        {QStringLiteral("夜间模式"),"ms-settings:nightlight",QStringLiteral("护眼 蓝光")},
+        {QStringLiteral("图形设置"),"ms-settings:display-advancedgraphics",QStringLiteral("显卡 GPU")},
+        {QStringLiteral("声音"),"ms-settings:sound",QStringLiteral("音量 音频 扬声器 麦克风 耳机")},
+        {QStringLiteral("音量合成器"),"ms-settings:apps-volume",QStringLiteral("应用音量 混音器")},
+        {QStringLiteral("通知"),"ms-settings:notifications",QStringLiteral("免打扰")},
+        {QStringLiteral("电源和睡眠"),"ms-settings:powersleep",QStringLiteral("待机 电池")},
+        {QStringLiteral("存储"),"ms-settings:storagesense",QStringLiteral("磁盘 空间 清理")},
+        {QStringLiteral("多任务处理"),"ms-settings:multitasking",QStringLiteral("分屏 贴靠")},
+        {QStringLiteral("剪贴板"),"ms-settings:clipboard",QStringLiteral("剪切板 历史")},
+        {QStringLiteral("系统信息"),"ms-settings:about",QStringLiteral("关于 设备规格 版本")},
+        {QStringLiteral("远程桌面"),"ms-settings:remotedesktop",QStringLiteral("RDP")},
+        {QStringLiteral("投影到此电脑"),"ms-settings:project",QStringLiteral("无线投屏")},
+        {QStringLiteral("蓝牙和设备"),"ms-settings:bluetooth",QStringLiteral("蓝牙 配对")},
+        {QStringLiteral("鼠标"),"ms-settings:mousetouchpad",QStringLiteral("指针 滚轮")},
+        {QStringLiteral("触摸板"),"ms-settings:devices-touchpad",QStringLiteral("手势")},
+        {QStringLiteral("打印机和扫描仪"),"ms-settings:printers",QStringLiteral("打印 扫描")},
+        {QStringLiteral("摄像头"),"ms-settings:camera",QStringLiteral("相机")},
+        {QStringLiteral("自动播放"),"ms-settings:autoplay",QStringLiteral("移动设备")},
+        {QStringLiteral("网络状态"),"ms-settings:network-status",QStringLiteral("互联网 IP")},
+        {QStringLiteral("无线网络"),"ms-settings:network-wifi",QStringLiteral("WiFi WLAN Wi-Fi")},
+        {QStringLiteral("以太网"),"ms-settings:network-ethernet",QStringLiteral("有线网络")},
+        {QStringLiteral("移动热点"),"ms-settings:network-mobilehotspot",QStringLiteral("共享网络")},
+        {QStringLiteral("飞行模式"),"ms-settings:network-airplanemode",QStringLiteral("无线")},
+        {QStringLiteral("代理"),"ms-settings:network-proxy",QStringLiteral("网络代理")},
+        {QStringLiteral("VPN"),"ms-settings:network-vpn",QStringLiteral("虚拟专用网络")},
+        {QStringLiteral("个性化"),"ms-settings:personalization",QStringLiteral("外观")},
+        {QStringLiteral("背景"),"ms-settings:personalization-background",QStringLiteral("壁纸 桌面")},
+        {QStringLiteral("颜色"),"ms-settings:colors",QStringLiteral("深色 浅色 模式")},
+        {QStringLiteral("锁屏界面"),"ms-settings:lockscreen",QStringLiteral("屏保")},
+        {QStringLiteral("主题"),"ms-settings:themes",QStringLiteral("桌面")},
+        {QStringLiteral("字体"),"ms-settings:fonts",QStringLiteral("字库")},
+        {QStringLiteral("开始菜单"),"ms-settings:personalization-start",QStringLiteral("开始屏幕")},
+        {QStringLiteral("任务栏"),"ms-settings:taskbar",QStringLiteral("托盘")},
+        {QStringLiteral("已安装的应用"),"ms-settings:appsfeatures",QStringLiteral("卸载 程序 软件")},
+        {QStringLiteral("默认应用"),"ms-settings:defaultapps",QStringLiteral("文件关联 浏览器")},
+        {QStringLiteral("启动应用"),"ms-settings:startupapps",QStringLiteral("开机启动 自启")},
+        {QStringLiteral("可选功能"),"ms-settings:optionalfeatures",QStringLiteral("组件")},
+        {QStringLiteral("账户信息"),"ms-settings:yourinfo",QStringLiteral("账号 用户")},
+        {QStringLiteral("登录选项"),"ms-settings:signinoptions",QStringLiteral("密码 PIN 指纹")},
+        {QStringLiteral("日期和时间"),"ms-settings:dateandtime",QStringLiteral("时钟 时区")},
+        {QStringLiteral("区域和语言"),"ms-settings:regionlanguage",QStringLiteral("语言包")},
+        {QStringLiteral("输入"),"ms-settings:typing",QStringLiteral("键盘 拼写")},
+        {QStringLiteral("高级键盘设置"),"ms-settings:keyboard-advanced",QStringLiteral("输入法")},
+        {QStringLiteral("放大镜"),"ms-settings:easeofaccess-magnifier",QStringLiteral("缩放")},
+        {QStringLiteral("辅助键盘"),"ms-settings:easeofaccess-keyboard",QStringLiteral("粘滞键 筛选键")},
+        {QStringLiteral("隐私"),"ms-settings:privacy",QStringLiteral("权限")},
+        {QStringLiteral("游戏模式"),"ms-settings:gaming-gamemode",QStringLiteral("游戏")},
+        {QStringLiteral("Windows 更新"),"ms-settings:windowsupdate",QStringLiteral("更新 检查更新")},
+        {QStringLiteral("更新历史记录"),"ms-settings:windowsupdate-history",QStringLiteral("补丁")},
+        {QStringLiteral("恢复"),"ms-settings:recovery",QStringLiteral("重置")},
+        {QStringLiteral("疑难解答"),"ms-settings:troubleshoot",QStringLiteral("故障排除")},
+    };
+    return pages;
+}
+
 bool acceptsFile(SearchScope scope, const LocalFileEntry& file)
 {
     if (scope==SearchScope::Files) return true;
@@ -519,6 +580,18 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (rank) results.append({SearchResultKind::Bookmark,bm.name,bm.url,bm.url,bm.source,rank});
             }
         } else {
+            if (query.scope==SearchScope::Programs) {
+                for (const auto& page : windowsSettings()) {
+                    const int rank = q.isEmpty() ? 500 :
+                        page.title.compare(q,Qt::CaseInsensitive)==0 ? 960 :
+                        page.title.startsWith(q,Qt::CaseInsensitive) ? 900 :
+                        matches(page.title) ? 830 :
+                        matches(page.description) || matches(page.identifier.sliced(12)) ? 770 :
+                        matches(pinyinInitials(page.title)) ? 700 : 0;
+                    if (rank) results.append({SearchResultKind::WindowsSetting,page.title,page.identifier,
+                                              page.identifier,QStringLiteral("系统设置"),rank});
+                }
+            }
             for (const auto& file : localFiles_) {
                 if (!acceptsFile(query.scope,file)) continue;
                 const int rank = file.name.compare(q,Qt::CaseInsensitive)==0 ? 950 :
@@ -529,6 +602,12 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                     query.scope==SearchScope::Programs ? QStringLiteral("程序") : QStringLiteral("文件");
                 results.append({SearchResultKind::LocalFile,file.name,file.path,file.path,badge,rank});
             }
+        }
+        if (query.scope==SearchScope::Programs && q.isEmpty() && maxResults>=2) {
+            // Leave space for both groups on a bare # even on a full Start Menu.
+            const auto programs = results.size()-windowsSettings().size();
+            const int reserve = std::min(maxResults/2,static_cast<int>(windowsSettings().size()));
+            if (programs>maxResults-reserve) results.resize(windowsSettings().size()+maxResults-reserve);
         }
         limitResults();
         return results;
@@ -783,7 +862,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         "sz␣  设置页      le:  最近编辑      li:  最近安装\n"
         "f␣  文件和目录      fd␣  文件夹      fi␣  文件\n"
         "fw␣  Word      fx␣  Excel      fpdf␣  PDF\n"
-        "#  程序      @  书签      =  计算      ␣ 表示空格"),results_->viewport());
+        "#  程序和系统设置    @  书签    =  计算    ␣ 表示空格"),results_->viewport());
     hintPanel_->setObjectName("searchHintPanel");
     hintPanel_->setTextFormat(Qt::PlainText);
     hintPanel_->setStyleSheet("background:white;color:#1e3a5f;font-size:13px;padding:10px 14px;");
@@ -834,7 +913,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     auto* scopes = windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
     scopes->setObjectName("searchWindowScopes");
     const QVector<QPair<QString,QString>> shortcuts{
-        {QStringLiteral("设置页"),"sz "},{QStringLiteral("书签"),"##"},{QStringLiteral("本地程序"),"#"},
+        {QStringLiteral("设置页"),"sz "},{QStringLiteral("书签"),"##"},{QStringLiteral("程序和 Windows 设置"),"#"},
         {QStringLiteral("本地文件和文件夹"),"f "},{QStringLiteral("仅文件夹"),"fd "},{QStringLiteral("仅文件"),"fi "},
         {QStringLiteral("Word 文档"),"fw "},{QStringLiteral("Excel 文档"),"fx "},{QStringLiteral("PDF 文档"),"fpdf "},
         {QStringLiteral("文件名或拼音首字母"),"ff "},{QStringLiteral("Word 文件名或拼音首字母"),"ffw "}
@@ -1222,6 +1301,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         if (item.payload.startsWith("settings/")) emit settingsPageRequested(item.payload.mid(9));
         else emit commandActivated(item.payload);
         break;
+    case SearchResultKind::WindowsSetting:
     case SearchResultKind::Bookmark:
     case SearchResultKind::LocalFile:
     case SearchResultKind::WebSearch:
@@ -1382,6 +1462,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     if (item.kind != SearchResultKind::Calculator) {
         const auto copy = item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
+                          item.kind == SearchResultKind::WindowsSetting ? QStringLiteral("复制设置地址") :
                           item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
                           QStringLiteral("复制网址");
         resultMenu_->addAction(copy,this,[value=item.payload] {

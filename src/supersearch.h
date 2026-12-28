@@ -22,6 +22,7 @@ enum class SearchResultKind {
     Bookmark,
     LocalFile,
     SystemCommand,
+    WindowsSetting,
     WebSearch,
     Url,
     Realtime
