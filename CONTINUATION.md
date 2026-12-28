@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.77.0 常用文本粘贴到原输入框
+
+- 已发布并回下载核验，提交 43ca7a3。https://github.com/jettcck/ActionPanel/releases/tag/v1.77.0 无需重做。
+- 自 v1.60.0 后按标签计 17 轮，距 80 轮检查点还有 63 轮。下一项按搜索手册核对浏览器书签的范围、触发词和过滤条件。其余待核包括 Everything、浏览器标签与历史、搜索引擎仓库和排序、云端和其他页面。
+
 ## v1.76.0 网络搜索自动补全
 
 - 已发布并回下载核验，提交 47f957a。https://github.com/jettcck/ActionPanel/releases/tag/v1.76.0 无需重做。
