@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.70.0 搜索并执行本地文本指令
+
+- 已发布并回下载核验，提交 7cf4019。https://github.com/jettcck/ActionPanel/releases/tag/v1.70.0 无需重做。
+- 自 v1.60.0 后按标签计 10 轮，距 80 轮检查点还有 70 轮。下一项继续对照搜索手册里默认操作的“作为命令打开”“作为网址打开”和自定义附加命令。Everything、浏览器标签与历史、多屏 DPI、跨应用焦点、云端和其他页面仍待对照。
+
 ## v1.69.0 文本片段搜索扩展
 
 - 已发布并回下载核验，提交 afd13df。https://github.com/jettcck/ActionPanel/releases/tag/v1.69.0 无需重做。
