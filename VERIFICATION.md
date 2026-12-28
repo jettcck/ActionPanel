@@ -1609,3 +1609,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 中继 5 组测试、两个本机离屏实例及 Chromium 手机视口回归通过。离屏插件取自构建目录。未做真实跨设备、多 DPI 对照，独立手机 APP 协议待补。
 - 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.38.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,128,947 字节，SHA-256 为 c370d01d09e77326b787770ca7610cc9f6b585a77e153e00b389676e5525e64e。EXE SHA-256 为 2b3f609cd3a05774ef64b6f882334369234020f8228da513269cd91d2897582d。
+
+## v1.38.0 GitHub 发布核验
+
+- 发布提交 fc25ad1，已核对远端 main 和 v1.38.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.38.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.38.0-remote-verification.json。
+- ActionPanel-1.38.0-win-x64.zip 共 15,128,947 字节，SHA-256 为 c370d01d09e77326b787770ca7610cc9f6b585a77e153e00b389676e5525e64e。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 a5be6295556243222c3200ea1ecce3e345398030392665c41f384fe29218c459。
