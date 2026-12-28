@@ -70,6 +70,7 @@
 | 推送回执 | 推送网页、POST 接口 | 文字、设备、等待上限、纯文本选项 | 成功数、耗时、各设备明细 | 超时与断线标明未知，不自动重发 | `src/pushclient.cpp`、`examples/push_relay.py`、`examples/push.html` | `test_outcomes_and_text_response`、`test_timeout_disconnect_and_reply_correlation` | 仅复制文字，动作回执待补 |
 | 超级搜索历史与复制 | Alt+←、Alt+→、Ctrl+C、Ctrl+Shift+C、F1 | 查询、选区、文件、文件夹 | 恢复草稿、复制文本或文件、快捷键提示 | 文件失效不覆盖剪贴板，排除动作参数 | 进程内 50 条 | `src/supersearch.cpp` | `superSearchHistoryAndShortcuts` | 文件对话框联动见 Ctrl+G |
 | 文件对话框 | Ctrl+G | 文件或目录 | 填写原对话框的文件名栏 | 目标或路径失效时提示，不自动确认 | 当前窗口 | src/supersearch.cpp、src/platform.cpp、src/controller.cpp | superSearchFileDialogJump | 非标准对话框待测 |
+| 预置搜索词 | quicker_show_search | 快速操作参数 | 定位到末尾，保留尾部空格 | 退出旧参数模式，不自动执行 | 快速操作参数 | src/controller.cpp、src/supersearch.cpp | superSearchPresetTriggers、circleQuickOperationsReachControllerAndShareExecutionCancellation | 多触发规则编辑界面待核验 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |

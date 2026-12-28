@@ -891,27 +891,37 @@ void SuperSearchWindow::refreshIndexes()
     indexed_ = true;
 }
 
-void SuperSearchWindow::presentCentered()
+void SuperSearchWindow::presentCentered(const QString& preset)
 {
     if (!indexed_) refreshIndexes();
     if (isVisible() && pin_->isChecked()) {
         raise();
         activateWindow();
         input_->setFocus();
-        input_->selectAll();
-        return;
+        if (preset.isEmpty()) {
+            input_->selectAll();
+            return;
+        }
     }
     leaveParameters();
     historyIndex_ = -1;
     keepAfterMiddleClick_ = false;
-    input_->clear();
+    {
+        const QSignalBlocker block(input_);
+        input_->setText(preset);
+        input_->setCursorPosition(input_->text().size());
+    }
     updateResults();
     adjustSize();
     applyPlacement();
     show();
     raise();
     activateWindow();
-    input_->setFocus();
+    input_->setFocus(Qt::OtherFocusReason);
+    if (!preset.isEmpty()) {
+        input_->deselect();
+        input_->setCursorPosition(input_->text().size());
+    }
 }
 
 void SuperSearchWindow::setPlacementFile(const QString& fileName)

@@ -1775,7 +1775,7 @@ bool Controller::runApplicationOperation(const QuickAction& action,quint64 reque
         success=circle_.presentAt(point,profileId,true);
         if(!success){error=QStringLiteral("该场景未启用轮盘菜单。");status(error);}
     }
-    else if(operation=="quicker_show_search"){showPalette();palette_.showSearch(action.parameters,true);success=true;}
+    else if(operation=="quicker_show_search"){showSearchWithPreset(action.parameters);success=true;}
     else if(operation=="toggle_lock_panel"){palette_.toggleContextLock();success=true;}
     else if(operation=="quicker_disable"&&pauseAction_){pauseAction_->toggle();success=true;}
     else if(operation=="operation_show_context_menu"||operation=="operation_copy_and_show_contextmenu"){
@@ -2219,13 +2219,18 @@ void Controller::showCredentialVault()
 
 void Controller::showSuperSearch()
 {
+    showSearchWithPreset({});
+}
+
+void Controller::showSearchWithPreset(const QString& preset)
+{
     const auto foreground = platform::foregroundWindow();
     if (platform::isExternalWindow(foreground) || !superSearch_.isVisible()) {
         searchTarget_ = platform::isExternalWindow(foreground) ? foreground : 0;
         superSearch_.setFileDialogTarget(platform::captureFileDialog(searchTarget_));
     }
     superSearch_.setDocument(document_);
-    superSearch_.presentCentered();
+    superSearch_.presentCentered(preset);
 }
 
 void Controller::applyEnhancedSettings()

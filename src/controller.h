@@ -68,6 +68,7 @@ public:
     CommandReply executeExternal(const ExternalCommand& command);
     CommandReply executeExternalAsync(const ExternalCommand& command, LocalCommandServer::Completion completion);
 private:
+    void showSearchWithPreset(const QString& preset);
     void showPalette();
     void showEditor();
     void showManager();

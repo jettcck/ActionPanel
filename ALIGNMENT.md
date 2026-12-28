@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.57.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，修正 quicker_show_search 原来只打开面板内动作筛选的问题。无预置词时沿用图钉保留查询规则。面板内 Ctrl+F 继续筛选动作。
+
 v1.56.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，加入 Ctrl+G。记录原对话框、进程和文件名栏，写入前复核，保留图钉状态。支持系统文件名组合框和 DirectUI 文件名栏，自绘对话框待验证。
 
 v1.55.0 根据 [搜索框右键菜单](https://getquicker.net/KC/Manual/Doc/searching) 增加 le:、li: 入口。已有 ID 的内容变化视为编辑，新增 ID 视为安装。数据只保存 ID 顺序，首次使用没有历史，不推断旧动作时间。与原版云端安装记录的顺序尚未比对。

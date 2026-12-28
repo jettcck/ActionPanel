@@ -103,7 +103,7 @@ public:
 
     void setDocument(const Document& doc);
     void refreshIndexes();
-    void presentCentered();
+    void presentCentered(const QString& preset = {});
     void setPlacementFile(const QString& fileName);
     void resetPlacement();
     void setFileDialogTarget(const ap::platform::FileDialogTarget& target) { fileDialog_ = target; }

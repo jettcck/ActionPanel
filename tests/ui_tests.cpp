@@ -454,11 +454,12 @@ private slots:
         reply=controller.executeExternalAsync({"run",doc.actions[0].id,"raw-value",0,1000},[&](const auto&){completed=true;});
         QVERIFY(reply.accepted);QTRY_VERIFY(completed);QCOMPARE(QApplication::clipboard()->text(),QString("last:raw-value"));
         QApplication::clipboard()->setText("changed");
-        auto* search=controller.palette().findChild<QLineEdit*>("actionSearch");QVERIFY(search);
-        QVERIFY(!search->isVisibleTo(&controller.palette()));
+        auto* search=controller.superSearchWindow().findChild<QLineEdit*>("superSearchInput");QVERIFY(search);
+        QVERIFY(!controller.superSearchWindow().isVisible());
         wheel->quickActionRequested({ap::QuickActionType::Operation,"quicker_show_search",QStringLiteral("preset query")});
-        QTRY_VERIFY(search->isVisibleTo(&controller.palette()));QVERIFY(controller.palette().isVisible());
+        QTRY_VERIFY(search->isVisible());
         QCOMPARE(search->text(),QStringLiteral("preset query"));
+        controller.superSearchWindow().hide();
         QApplication::clipboard()->setText(QStringLiteral("https://example.com"));
         wheel->quickActionRequested({ap::QuickActionType::Operation,"operation_show_context_menu",{}});
         QTRY_VERIFY(QApplication::activePopupWidget()!=nullptr);
@@ -513,6 +514,8 @@ private slots:
         QTRY_VERIFY(wheel->isVisible());
         QTest::mouseClick(wheel,Qt::LeftButton,Qt::NoModifier,wheel->positionCenter(0).toPoint());
         QTRY_COMPARE(search->text(),QStringLiteral("wheel click query"));
+        QVERIFY(controller.superSearchWindow().isVisible());
+        controller.superSearchWindow().hide();
         const bool locked=controller.palette().contextLocked();
         wheel->quickActionRequested({ap::QuickActionType::Operation,"toggle_lock_panel",{}});
         QTRY_COMPARE(controller.palette().contextLocked(),!locked);
@@ -4168,6 +4171,45 @@ private slots:
         QVERIFY(search.isVisible());
         QVERIFY(!ap::platform::captureFileDialog(search.winId()).edit);
         QVERIFY(!ap::platform::captureFileDialog(0).edit);
+    }
+
+    void superSearchPresetTriggers()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzPresetAction";
+        search.setDocument(doc);
+        search.engine().setSettingsPages(ap::SettingsWindow::searchablePages());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        QVERIFY(input && list && pin && tag);
+        QSignalSpy run(&search,&ap::SuperSearchWindow::actionActivated);
+        search.presentCentered("sz ");
+        QCOMPARE(input->text(),QString("sz "));
+        QCOMPARE(input->cursorPosition(),3);
+        QCOMPARE(list->count(),ap::SettingsWindow::searchablePages().size());
+        QTest::keyClicks(input,"sbss");
+        QVERIFY(list->count() && list->item(0)->text().contains(QStringLiteral("鼠标手势")));
+        pin->click();
+        search.presentCentered("zzPreset");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(tag->isVisible());
+        search.presentCentered("fd ");
+        QVERIFY(!tag->isVisible());
+        QCOMPARE(input->text(),QString("fd "));
+        QCoreApplication::processEvents();
+        QVERIFY(!input->hasSelectedText());
+        QTest::keyClicks(input,"reports");
+        QCOMPARE(input->text(),QString("fd reports"));
+        search.presentCentered();
+        QCOMPARE(input->selectedText(),QString("fd reports"));
+        QVERIFY(run.isEmpty());
+        pin->click();
+        search.hide();
+        search.presentCentered();
+        QVERIFY(input->text().isEmpty());
     }
 
     void superSearchRecentActions()
