@@ -2,6 +2,8 @@
 
 #include "model.h"
 #include "platform.h"
+#include "automationtriggers.h"
+#include <QPointer>
 #include <QDialog>
 #include <QDateTime>
 #include <QString>
@@ -23,6 +25,7 @@ enum class SearchResultKind {
     Action,
     Calculator,
     Snippet,
+    TextCommand,
     Bookmark,
     LocalFile,
     SystemCommand,
@@ -68,6 +71,8 @@ struct SearchResultItem {
     SearchFileDetails file;
     bool program = false;
     int recentRank = 0;
+    qsizetype commandIndex = -1;
+    quint64 commandRevision = 0;
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
         (kind == SearchResultKind::Realtime && dataType == "path"); }
 };
@@ -103,6 +108,8 @@ public:
     static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
 
     static QVector<SearchResultItem> parseRealtimeResults(const QString& result, QString& error);
+    void setTextCommandSource(AutomationTriggerEngine* source,const QString& process);
+    bool resolveTextCommand(const SearchResultItem& item,const QString& term,TextCommandMatch& match) const;
     void setUsageFile(const QString& path);
     bool recordUse(SearchResultKind kind,const QString& payload);
     bool clearUsage();
@@ -125,6 +132,8 @@ public:
     QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = 16) const;
 
 private:
+    QPointer<AutomationTriggerEngine> textSource_;
+    QString textProcess_;
     bool saveUsage() const;
     QString usageFile_;
     QList<QByteArray> usage_;
@@ -163,6 +172,7 @@ signals:
     void actionParametersRequested(const QString& actionId, const QString& parameters);
     void floatActionRequested(const QString& actionId, const QPoint& globalPoint);
     void commandActivated(const QString& commandKey);
+    void textCommandRequested(const ap::TextCommandMatch& match);
     void copyResultRequested(const QString& value);
     void openTargetRequested(const QString& target);
 

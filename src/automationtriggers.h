@@ -142,6 +142,10 @@ public:
     bool feedTextCommandKey(QChar ch, const QString& key, const QString& activeProcess,
                             TextCommandMatch& outMatch, bool dispatchAction = true);
     void dispatchTextCommand(const TextCommandMatch& match);
+    quint64 textCommandRevision() const { return textCommandRevision_; }
+    bool textCommandAvailable(qsizetype index,const QString& activeProcess) const;
+    bool matchSelectedCommand(qsizetype index,const QString& activeProcess,const QString& term,
+                              TextCommandMatch& match) const;
     void resetTextBuffer();
     void resetKeySequence();
 
@@ -182,6 +186,7 @@ private:
     AutomationTriggerConfig config_;
     QString textBuffer_;
     QVector<QRegularExpression> textPatterns_;
+    quint64 textCommandRevision_=0;
     QSet<QString> textCommandExcludedProcesses_;
     QString textBufferProcess_;
     QString lastTapKey_;

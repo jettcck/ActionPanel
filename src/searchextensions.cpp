@@ -15,6 +15,8 @@ const QVector<SearchSource>& searchSources()
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
+        {"textCommands",QStringLiteral("文本指令"),QStringLiteral("搜索本地的缩写、说明和分组"),
+            {true,false,100,1,{},{{"`"},{QStringLiteral("·")}}}},
         {"snippets",QStringLiteral("文本片段"),QStringLiteral("在指定的文本文件中搜索常用片段"),{true,true}},
         {"files",QStringLiteral("文件（指定位置和文件类型）"),QStringLiteral("按名称、路径、拼音或扩展名筛选"),
             {true,true,100,1,{},{{"f "},{"fd ","folder"},{"fi ","file"},{"fw ","ext:doc;docx;docm;dotx"},

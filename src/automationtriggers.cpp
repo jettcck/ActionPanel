@@ -541,6 +541,7 @@ void AutomationTriggerEngine::attachNativeEventWindow(quintptr windowId)
 
 void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
 {
+    ++textCommandRevision_;
     config_ = config;
     config_.textCommandDefaultKey = normalizeTextCommandTriggerKey(config_.textCommandDefaultKey);
     if (config_.textCommandDefaultKey.isEmpty()) config_.textCommandDefaultKey = QStringLiteral("Tab");
@@ -721,6 +722,66 @@ bool AutomationTriggerEngine::feedTypedChar(QChar ch, const QString& activeProce
     return feedTextCommandKey(ch, key, activeProcess, outMatch, dispatchAction);
 }
 
+namespace {
+bool hasTextOperation(const TextCommandRule& rule)
+{
+    return rule.enabled && !rule.keyword.isEmpty() &&
+        (!rule.actionId.isEmpty() || !rule.replacementText.isEmpty() || !rule.shortcut.isEmpty() ||
+         !rule.inputScript.isEmpty() || rule.operation.type!=QuickActionType::None);
+}
+
+bool acceptsTextProcess(const TextCommandRule& rule,const QString& process)
+{
+    if (rule.processFilter.trimmed().isEmpty()) return true;
+    if (process.isEmpty()) return false;
+    const auto allowed=rule.processFilter.split(';',Qt::SkipEmptyParts);
+    return std::any_of(allowed.cbegin(),allowed.cend(),
+                       [&](const QString& value){return normalizedProcess(value)==process;});
+}
+
+TextCommandMatch makeTextMatch(const TextCommandRule& rule,const QString& matched,const QStringList& captures)
+{
+    QString parameters=rule.parameters;
+    if (parameters=="*NULL*") parameters.clear();
+    else if (rule.regularExpression && rule.passFirstCaptureAsParameter && captures.size()>1)
+        parameters=captures.at(1);
+    else if (parameters.isEmpty()) parameters=matched;
+    else if (rule.regularExpression) parameters=expandCaptures(parameters,captures,true);
+    return {rule,0,matched,rule.regularExpression ? expandCaptures(rule.replacementText,captures,false)
+                                                 : rule.replacementText,parameters,false};
+}
+}
+
+bool AutomationTriggerEngine::textCommandAvailable(qsizetype index,const QString& activeProcess) const
+{
+    if (!config_.textCommandsEnabled || index<0 || index>=config_.textCommands.size()) return false;
+    const auto& rule=config_.textCommands.at(index);
+    const auto process=normalizedProcess(activeProcess);
+    if (!textCommandExcludedProcesses_.isEmpty() &&
+        (process.isEmpty() || textCommandExcludedProcesses_.contains(process))) return false;
+    return hasTextOperation(rule) && acceptsTextProcess(rule,process) &&
+           (!rule.regularExpression || textPatterns_.at(index).isValid());
+}
+
+bool AutomationTriggerEngine::matchSelectedCommand(qsizetype index,const QString& activeProcess,
+                                                    const QString& term,TextCommandMatch& match) const
+{
+    if (!textCommandAvailable(index,activeProcess)) return false;
+    const auto& rule=config_.textCommands.at(index);
+    // The abbreviation was entered in the search box, never in the target editor.
+    if (!rule.regularExpression) {
+        const auto cs=rule.caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+        match=makeTextMatch(rule,term.compare(rule.keyword,cs)==0 ? term : rule.keyword,{});
+        return true;
+    }
+    if (term.isEmpty() || term.size()>256) return false;
+    const auto found=textPatterns_.at(index).match(term,0,QRegularExpression::NormalMatch,
+                                                   QRegularExpression::AnchorAtOffsetMatchOption);
+    if (!found.hasMatch() || found.capturedLength()!=term.size()) return false;
+    match=makeTextMatch(rule,term,found.capturedTexts());
+    return true;
+}
+
 bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigger, const QString& activeProcess,
                                                 TextCommandMatch& outMatch, bool dispatchAction)
 {
@@ -742,18 +803,11 @@ bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigge
     const auto matchesRule = [&](bool delimited) {
         for (qsizetype i = 0; i < config_.textCommands.size(); ++i) {
             const auto& rule = config_.textCommands.at(i);
-            if (!rule.enabled || rule.keyword.isEmpty()
-                || (rule.actionId.isEmpty() && rule.replacementText.isEmpty()
-                    && rule.shortcut.isEmpty() && rule.inputScript.isEmpty()
-                    && rule.operation.type == QuickActionType::None)) continue;
+            if (!hasTextOperation(rule)) continue;
             const QString key = rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
                 ? config_.textCommandDefaultKey : rule.triggerKey;
             if (delimited ? key.compare(trigger, Qt::CaseInsensitive) != 0 : !key.isEmpty()) continue;
-            if (!rule.processFilter.trimmed().isEmpty()) {
-                const auto allowed = rule.processFilter.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-                if (process.isEmpty() || std::none_of(allowed.cbegin(), allowed.cend(),
-                    [&](const QString& name) { return normalizedProcess(name) == process; })) continue;
-            }
+            if (!acceptsTextProcess(rule,process)) continue;
 
             QString matched;
             QStringList captures;
@@ -770,17 +824,9 @@ bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigge
                 matched = textBuffer_.right(rule.keyword.size());
             }
 
-            QString parameters = rule.parameters;
-            if (parameters == QStringLiteral("*NULL*")) parameters.clear();
-            else if (rule.regularExpression && rule.passFirstCaptureAsParameter && captures.size() > 1)
-                parameters = captures.at(1);
-            else if (parameters.isEmpty()) parameters = matched;
-            else if (rule.regularExpression) parameters = expandCaptures(parameters, captures, true);
-
-            // The hook eats a matched delimiter before it reaches the editor.
-            outMatch = {rule, static_cast<int>(matched.size()), matched,
-                rule.regularExpression ? expandCaptures(rule.replacementText, captures, false) : rule.replacementText,
-                parameters, delimited};
+            outMatch=makeTextMatch(rule,matched,captures);
+            outMatch.eraseLength=static_cast<int>(matched.size());
+            outMatch.consumesTriggerKey=delimited;
             textBuffer_.clear();
             if (dispatchAction) dispatchTextCommand(outMatch);
             return true;

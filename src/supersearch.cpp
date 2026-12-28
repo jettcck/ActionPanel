@@ -717,6 +717,20 @@ QByteArray usageKey(SearchResultKind kind,const QString& payload)
 }
 }
 
+void SuperSearchEngine::setTextCommandSource(AutomationTriggerEngine* source,const QString& process)
+{
+    textSource_=source;
+    textProcess_=process;
+}
+
+bool SuperSearchEngine::resolveTextCommand(const SearchResultItem& item,const QString& term,TextCommandMatch& match) const
+{
+    return item.kind==SearchResultKind::TextCommand && textSource_ &&
+           item.commandRevision==textSource_->textCommandRevision() &&
+           textSource_->matchSelectedCommand(item.commandIndex,textProcess_,term,match) &&
+           item.title==match.rule.keyword;
+}
+
 void SuperSearchEngine::setUsageFile(const QString& path)
 {
     usageFile_=path;
@@ -870,6 +884,36 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (rank) results.append({SearchResultKind::SystemCommand,page.title,page.description,
                                           "settings/"+page.identifier,QStringLiteral("设置"),rank});
             }
+        } else if (key=="textCommands" && textSource_) {
+            const auto& rules=textSource_->config().textCommands;
+            for (qsizetype i=0;i<rules.size();++i) {
+                if (!textSource_->textCommandAvailable(i,textProcess_)) continue;
+                const auto& rule=rules.at(i);
+                const auto* action=rule.actionId.isEmpty() ? nullptr : findAction(doc,rule.actionId);
+                if (!rule.actionId.isEmpty() && !action) continue;
+                TextCommandMatch match;
+                const bool ready=!rule.regularExpression || textSource_->matchSelectedCommand(i,textProcess_,q,match);
+                const auto info=(rule.group+" "+rule.description).simplified();
+                const int rank=q.isEmpty() ? 500 :
+                    (rule.regularExpression && ready) || rule.keyword.compare(q,Qt::CaseInsensitive)==0 ? 980 :
+                    rule.keyword.startsWith(q,Qt::CaseInsensitive) ? 870 : matches(rule.keyword) ? 790 :
+                    matches(info) || (action && matches(action->title)) ? 740 :
+                    matches(pinyinInitials(info)) ? 670 : 0;
+                if (!rank) continue;
+                const auto type=action ? action->title :
+                    rule.operation.type!=QuickActionType::None ? quickActionTypeLabel(rule.operation.type) :
+                    !rule.shortcut.isEmpty() ? rule.shortcut :
+                    !rule.inputScript.isEmpty() ? QStringLiteral("键入内容") : QStringLiteral("输入文本");
+                QStringList parts;
+                if (!rule.group.isEmpty()) parts.append(rule.group);
+                if (!rule.description.isEmpty()) parts.append(rule.description.simplified());
+                parts.append(type);
+                if (!ready) parts.append(QStringLiteral("请输入匹配内容"));
+                results.append({SearchResultKind::TextCommand,rule.keyword,parts.join(QStringLiteral(" · ")),
+                                rule.keyword,QStringLiteral("文本指令"),rank});
+                results.last().commandIndex=i;
+                results.last().commandRevision=textSource_->textCommandRevision();
+            }
         } else if (key=="snippets") {
             if (config.snippetFile.isEmpty()) continue;
             for (const auto& snippet:snippets_) {
@@ -1021,7 +1065,8 @@ protected:
         } else if (result.kind == SearchResultKind::SystemCommand || result.kind == SearchResultKind::OpenWindow) {
             mime->setText(result.title);
         } else {
-            if (result.kind != SearchResultKind::Calculator && result.kind != SearchResultKind::Snippet) {
+            if (result.kind != SearchResultKind::Calculator && result.kind != SearchResultKind::Snippet &&
+                result.kind != SearchResultKind::TextCommand) {
                 const QUrl url(result.payload);
                 if (url.isValid() && (url.scheme() == "https" || url.scheme() == "http"))
                     mime->setUrls({url});
@@ -1799,6 +1844,10 @@ void SuperSearchWindow::updateResults()
     else if (missing && (query.sources.contains("snippets") || currentResults_.isEmpty())) setSearchStatus(snippetError_);
     else if (query.sources.contains("snippets") && snippets.snippetFile.isEmpty() && currentResults_.isEmpty())
         setSearchStatus(QStringLiteral("请在搜索设置中选择文本片段数据文件"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::TextCommand)
+        setSearchStatus(QStringLiteral("Enter 执行文本指令  ·  Ctrl+C 复制缩写  ·  → 更多操作"));
+    else if (currentResults_.isEmpty() && query.sources.contains("textCommands"))
+        setSearchStatus(QStringLiteral("没有可用的文本指令，请检查缩写、启用状态和进程限制"));
     else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::Snippet)
         setSearchStatus(QStringLiteral("Enter 复制片段正文  ·  Ctrl+C 复制  ·  拖动可传递文本"));
     else if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
@@ -1898,6 +1947,15 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
             return;
         }
     }
+    TextCommandMatch command;
+    if (item.kind==SearchResultKind::TextCommand) {
+        const auto term=parseScope(input_->text(),document_.panel.searchExtensions).term;
+        if (!engine_.resolveTextCommand(item,term,command)) {
+            updateResults();
+            setSearchStatus(QStringLiteral("指令已更新或正则未匹配，请输入完整内容后重试"));
+            return;
+        }
+    }
     rememberResult(item.kind,item.payload);
     rememberQuery(input_->text());
     keepAfterMiddleClick_ = keepOpen;
@@ -1910,6 +1968,9 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         break;
     case SearchResultKind::Action:
         emit actionActivated(item.payload);
+        break;
+    case SearchResultKind::TextCommand:
+        emit textCommandRequested(command);
         break;
     case SearchResultKind::Snippet:
         QApplication::clipboard()->setText(item.payload);
@@ -2097,6 +2158,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     }
     const auto execute = item.kind == SearchResultKind::DefaultAction ? QStringLiteral("传参运行动作") :
                          item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("执行命令") :
+                         item.kind == SearchResultKind::TextCommand ? QStringLiteral("执行文本指令") :
                          item.kind == SearchResultKind::Snippet ? QStringLiteral("复制文本片段") :
                          item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
@@ -2144,6 +2206,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                           item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
                           item.kind == SearchResultKind::WindowsSetting ? QStringLiteral("复制设置地址") :
+                          item.kind == SearchResultKind::TextCommand ? QStringLiteral("复制缩写") :
                           item.kind == SearchResultKind::Snippet ? QStringLiteral("复制片段正文") :
                           item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
                           QStringLiteral("复制网址");

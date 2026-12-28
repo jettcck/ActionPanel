@@ -39,6 +39,8 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QScopeGuard>
+#include <QSaveFile>
+#include <QToolTip>
 #include <QTcpServer>
 #include <QToolButton>
 #include <QWebSocketServer>
@@ -5511,6 +5513,282 @@ private slots:
         search.setDocument(doc);
         QCoreApplication::processEvents();
         QCOMPARE(list->count(),0);
+    }
+
+    void superSearchTextCommands()
+    {
+        ap::AutomationTriggerEngine source;
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule literal;
+        literal.id="alpha";
+        literal.keyword="addr";
+        literal.group=QStringLiteral("常用回复");
+        literal.description=QStringLiteral("收件地址");
+        literal.replacementText="private-replacement";
+        literal.triggerKey="Default";
+        auto capture=literal;
+        capture.id="number";
+        capture.keyword=R"(order-(\d+))";
+        capture.regularExpression=true;
+        capture.description=QStringLiteral("订单编号");
+        capture.replacementText="No. {$1}";
+        capture.parameters="order={$1}";
+        auto disabled=literal;
+        disabled.enabled=false;
+        disabled.keyword="disabled";
+        auto scoped=literal;
+        scoped.processFilter="code.exe;Notepad";
+        scoped.keyword="scope";
+        scoped.shortcut="Ctrl+C";
+        scoped.replacementText.clear();
+        scoped.group.clear();
+        scoped.description.clear();
+        config.textCommands={literal,capture,disabled,scoped};
+        source.setConfig(config);
+        auto doc=ap::starterDocument();
+        ap::SuperSearchWindow search;
+        auto& engine=search.engine();
+        engine.setTextCommandSource(&source,"other");
+        const auto hits=[&](const QString& query){return engine.search(doc,query);};
+        QCOMPARE(hits("`").size(),2);
+        QCOMPARE(hits(QStringLiteral("·addr")).size(),1);
+        QCOMPARE(hits("sjdz @`").value(0).title,QString("addr"));
+        QCOMPARE(hits("`addr").value(0).kind,ap::SearchResultKind::TextCommand);
+        QVERIFY(hits("`disabled").isEmpty());
+        QVERIFY(hits("`scope").isEmpty());
+        QVERIFY(hits("`private-replacement").isEmpty());
+        engine.setTextCommandSource(&source,"NOTEPAD.EXE");
+        QCOMPARE(hits("`scope").size(),1);
+        ap::TextCommandMatch resolved;
+        QVERIFY(engine.resolveTextCommand(hits("`scope").first(),"scope",resolved));
+        QCOMPARE(resolved.rule.shortcut,QString("Ctrl+C"));
+        QCOMPARE(resolved.eraseLength,0);
+        auto old=hits("`addr").first();
+        config.textCommandExcludedProcesses="notepad.exe";
+        source.setConfig(config);
+        QVERIFY(hits("`").isEmpty());
+        QVERIFY(!engine.resolveTextCommand(old,"addr",resolved));
+        config.textCommandExcludedProcesses.clear();
+        config.textCommandsEnabled=false;
+        source.setConfig(config);
+        QVERIFY(hits("`").isEmpty());
+        config.textCommandsEnabled=true;
+        source.setConfig(config);
+        QVERIFY(!engine.resolveTextCommand(old,"addr",resolved));
+        engine.setTextCommandSource(&source,"other");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && pin && footer && menu);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.show();
+        QList<ap::TextCommandMatch> sent;
+        connect(&search,&ap::SuperSearchWindow::textCommandRequested,&search,
+                [&](const ap::TextCommandMatch& match){sent.append(match);});
+        input->setText(QStringLiteral("·常用"));
+        QCOMPARE(list->count(),2);
+        QCoreApplication::processEvents();
+        QVERIFY(!list->item(0)->text().contains("private-replacement"));
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-text-commands-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(sent.size(),1);
+        QCOMPARE(sent.first().parameters,QString("addr"));
+        QCOMPARE(sent.first().replacementText,literal.replacementText);
+        QCOMPARE(sent.first().eraseLength,0);
+        input->setText(QStringLiteral("`订单"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(sent.size(),1);
+        QVERIFY(footer->text().contains(QStringLiteral("正则")));
+        input->setText("`order-452");
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().first()->text(),QStringLiteral("执行文本指令"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(sent.size(),2);
+        QCOMPARE(sent.last().parameters,QString("order=452"));
+        QCOMPARE(sent.last().replacementText,QString("No. 452"));
+        QCOMPARE(sent.last().eraseLength,0);
+        doc.panel.searchExtensions["textCommands"].global=true;
+        doc.panel.searchExtensions["textCommands"].triggers={{"tc "}};
+        QCOMPARE(hits("addr").value(0).kind,ap::SearchResultKind::TextCommand);
+        QCOMPARE(hits("tc order-42").size(),1);
+        doc.panel.searchExtensions["textCommands"].enabled=false;
+        QVERIFY(hits("tc order-42").isEmpty());
+    }
+
+    void superSearchTextCommandActions()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        const auto profile=temp.filePath("profile.json");
+        const auto out=temp.filePath("result.txt");
+        ap::Step write{ap::StepType::WriteTextFile};
+        write.parameters={{"path",out},{"content","$= 'received:' + quicker_in_param"}};
+        doc.actions[0].steps={write};
+        QString error;
+        QVERIFY2(ap::ActionStore(profile).save(doc,error),qPrintable(error));
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule command;
+        command.id=ap::newId();
+        command.keyword=R"(sum(\d+))";
+        command.regularExpression=true;
+        command.passFirstCaptureAsParameter=true;
+        command.actionId=doc.actions[0].id;
+        config.textCommands={command};
+        QFile sidecar(temp.filePath("automation-triggers.json"));
+        QVERIFY(sidecar.open(QIODevice::WriteOnly));
+        sidecar.write(QJsonDocument(ap::serializeAutomationConfig(config)).toJson());
+        sidecar.close();
+        ap::Controller ctrl(profile);
+        QVERIFY(ctrl.initialize(false,true));
+        auto& search=ctrl.superSearchWindow();
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        QVERIFY(input && list);
+        search.show();
+        input->setText("`sum159");
+        QCOMPARE(list->count(),1);
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(out),3000);
+        QFile result(out);
+        QVERIFY(result.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(result.readAll()),QString("received:159"));
+        const auto completed=[&]{
+            QFile log(temp.filePath("activity.log"));
+            return log.open(QIODevice::ReadOnly) && log.readAll().contains(" OK ");
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(completed(),3000);
+        search.show();
+        config.textCommands[0].enabled=false;
+        ctrl.settingsWindow().automationConfigChanged(config);
+        QCOMPARE(list->count(),0);
+        ctrl.shutdown();
+    }
+
+    void superSearchTextCommandWindow()
+    {
+        if (QGuiApplication::platformName()!="windows" || !qEnvironmentVariableIsSet("AP_TEST_SEARCH_INPUT")) return;
+        const auto report=qEnvironmentVariable("AP_TEXT_SEARCH_REPORT");
+        if (!report.isEmpty()) {
+            QLineEdit editor;
+            editor.setWindowTitle("ActionPanel Search Input Probe");
+            editor.setWindowFlag(Qt::WindowStaysOnTopHint);
+            editor.resize(380,44);
+            editor.setText(QStringLiteral("原文"));
+            editor.show();
+            editor.activateWindow();
+            editor.setFocus();
+            editor.end(false);
+            const auto snapshot=[&] {
+                QSaveFile file(report);
+                if (!file.open(QIODevice::WriteOnly)) return;
+                file.write(QByteArray::number(qulonglong(editor.winId()))+'\n'+editor.text().toUtf8());
+                file.commit();
+            };
+            connect(&editor,&QLineEdit::textChanged,&editor,snapshot);
+            const auto parentId=qEnvironmentVariable("AP_TEXT_SEARCH_PARENT").toULong();
+            QTimer::singleShot(250,&editor,[&] {
+                editor.end(false);
+                snapshot();
+            });
+            QTimer allow;
+            connect(&allow,&QTimer::timeout,&editor,[&] {
+                if (ap::platform::isForeground(editor.winId()))
+                    AllowSetForegroundWindow(parentId);
+            });
+            allow.start(30);
+            QTest::qWait(20000);
+            return;
+        }
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto data=temp.filePath("editor.txt");
+        const auto profile=temp.filePath("profile.json");
+        auto doc=ap::starterDocument();
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        QString error;
+        QVERIFY(ap::ActionStore(profile).save(doc,error));
+        ap::Controller ctrl(profile);
+        QVERIFY(ctrl.initialize(false,true));
+        auto& search=ctrl.superSearchWindow();
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        QVERIFY(input && list);
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule rule;
+        rule.id=ap::newId();
+        rule.keyword="phrase";
+        rule.replacementText=QStringLiteral("已收到");
+        rule.processFilter="ActionPanelUiTests.exe";
+        rule.imeBackspace=false;
+        config.textCommands={rule};
+        ctrl.automationEngine().setConfig(config);
+        QProcess child;
+        const auto cleanup=qScopeGuard([&]{if(child.state()!=QProcess::NotRunning){child.kill();child.waitForFinished();}});
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.insert("AP_TEXT_SEARCH_PARENT",QString::number(QCoreApplication::applicationPid()));
+        env.insert("AP_TEXT_SEARCH_REPORT",data);
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(),{"superSearchTextCommandWindow","-o","-,txt"});
+        QVERIFY(child.waitForStarted());
+        const auto read=[&] {
+            QFile file(data);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(read().contains(QStringLiteral("原文")),5000);
+        const auto target=static_cast<quintptr>(read().section('\n',0,0).toULongLong());
+        QVERIFY(target);
+        DWORD pid=0;
+        GetWindowThreadProcessId(reinterpret_cast<HWND>(target),&pid);
+        QCOMPARE(qint64(pid),child.processId());
+        // The opt-in desktop test only interacts with its own verified child editor.
+        if (!ap::platform::isForeground(target) && !ap::platform::restoreWindow(target)) {
+            const auto hwnd=reinterpret_cast<HWND>(target);
+            RECT area{};
+            POINT saved{};
+            QVERIFY(GetClientRect(hwnd,&area) && GetCursorPos(&saved));
+            const auto restore=qScopeGuard([&]{SetCursorPos(saved.x,saved.y);});
+            POINT point{area.right-25,area.bottom/2};
+            QVERIFY(ClientToScreen(hwnd,&point) && WindowFromPoint(point)==hwnd);
+            QVERIFY(SetCursorPos(point.x,point.y));
+            POINT actual{};
+            QVERIFY(GetCursorPos(&actual) && WindowFromPoint(actual)==hwnd);
+            INPUT click[2]{};
+            click[0].type=click[1].type=INPUT_MOUSE;
+            click[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
+            click[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+            QCOMPARE(SendInput(2,click,sizeof(INPUT)),2u);
+            QTRY_VERIFY_WITH_TIMEOUT(ap::platform::isForeground(target),1500);
+        }
+        QTRY_VERIFY(ap::platform::isForeground(target) && ap::platform::focusedControl(target));
+        QTest::qWait(120);
+        ctrl.showSuperSearch();
+        QTRY_VERIFY(search.isActiveWindow());
+        input->setText("`phrase");
+        QCOMPARE(list->count(),1);
+        bool requested=false;
+        connect(&search,&ap::SuperSearchWindow::textCommandRequested,this,
+                [&](const ap::TextCommandMatch& m){requested=m.eraseLength==0 && m.replacementText==rule.replacementText;});
+        QTest::keyClick(input,Qt::Key_Return);
+        QVERIFY(requested);
+        QTest::qWait(450);
+        qInfo()<<"Windows editor foreground"<<ap::platform::isForeground(target)
+               <<"focus matches"<<(ap::platform::focusedControl(target)==target)
+               <<"modifiers released"<<ap::platform::modifiersReleased()<<"status"<<QToolTip::text();
+        QTRY_COMPARE_WITH_TIMEOUT(read().section('\n',1),QStringLiteral("原文已收到"),3000);
+        qInfo("Search text command inserted at the caret in a separate Windows process without erasing existing text");
+        ctrl.shutdown();
     }
 
     void superSearchRecentActions()

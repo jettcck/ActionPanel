@@ -110,6 +110,8 @@ private:
     void loadSidecarConfigs();
     bool saveAutomationConfig(const AutomationTriggerConfig& config, QString& error);
     void refreshAutomationKeyboard();
+    void runSearchTextCommand(const TextCommandMatch& match);
+    void executeTextCommand(const TextCommandMatch& match,platform::Window target,platform::Window focus);
     bool handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus);
     bool saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     void resetTextNotes();
@@ -192,6 +194,8 @@ private:
     ActionRunner searchRunner_;
     quint64 searchRequest_ = 0;
     platform::Window searchTarget_ = 0;
+    platform::Window searchFocus_ = 0;
+    quint32 searchProcessId_ = 0;
     SuperSearchWindow superSearch_;
     RemoteDashboardServer remoteDashboard_;
     UpdateChecker updateChecker_;

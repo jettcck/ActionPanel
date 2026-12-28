@@ -57,6 +57,7 @@
 #include <QUuid>
 #include <functional>
 #include <utility>
+#include <windows.h>
 
 namespace ap {
 class TransferWindow final : public QDialog {
@@ -824,6 +825,7 @@ Controller::Controller(QString configPath, QObject* parent)
         }
         automation_.setConfig(cfg);
         refreshAutomationKeyboard();
+        if (superSearch_.isVisible()) superSearch_.setDocument(document_);
         bool needSched = false;
         for (const auto& t : cfg.autoTriggers)
             if (t.enabled && (t.kind == AutoTriggerKind::Interval || t.kind == AutoTriggerKind::DailyTime
@@ -1039,6 +1041,8 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&settings_, &SettingsWindow::syncFolderNowRequested, this, &Controller::startFolderSync);
     connect(&settings_, &SettingsWindow::openVaultRequested, this, &Controller::showCredentialVault);
     superSearch_.engine().setSettingsPages(SettingsWindow::searchablePages());
+    superSearch_.engine().setTextCommandSource(&automation_,{});
+    connect(&superSearch_,&SuperSearchWindow::textCommandRequested,this,&Controller::runSearchTextCommand);
     connect(&superSearch_,&SuperSearchWindow::settingsPageRequested,this,[this](const QString& id) {
         showSettings();
         QString error;
@@ -1997,30 +2001,91 @@ bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr tar
     QMetaObject::invokeMethod(this, [this, target, focus, generation, match] {
         if (quitting_ || trigger_.isPaused() || generation != textCommandGeneration_) return;
         if (!match.rule.actionId.isEmpty() && (busy() || !findAction(document_, match.rule.actionId))) return;
-        QString error;
-        if (match.rule.operation.type != QuickActionType::None) {
-            if (busy()) return;
-            target_ = target;
-            if (quickRunner_.startTextCommand(match.rule.operation, target, focus, match.eraseLength,
-                                              match.rule.imeBackspace, error))
-                setBusy(true);
-            else status(error);
-            return;
-        }
-        if (!platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText,
-                                        match.rule.imeBackspace, match.rule.shortcut,
-                                        match.rule.inputScript, error)) {
-            status(error);
-            return;
-        }
-        if (!match.rule.actionId.isEmpty()) {
-            target_ = target;
-            if (!startAction(match.rule.actionId, match.parameters, false, error, false)) status(error);
-        }
+        executeTextCommand(match,target,focus);
     }, Qt::QueuedConnection);
     // Let the final character of an immediate match reach the target. If the
     // queued replacement is cancelled, the user's original text is preserved.
     return match.consumesTriggerKey;
+}
+
+void Controller::runSearchTextCommand(const TextCommandMatch& match)
+{
+    if (quitting_) return;
+    const auto report=[this](const QString& reason) {
+        status(reason);
+        QToolTip::showText(QCursor::pos(),reason);
+    };
+    if (busy()) { report(QStringLiteral("已有动作正在运行，请稍后再试")); return; }
+    if (!match.rule.actionId.isEmpty() && !findAction(document_,match.rule.actionId)) {
+        report(QStringLiteral("文本指令关联的动作已删除"));
+        return;
+    }
+    const bool needsFocus=match.rule.operation.type!=QuickActionType::None ||
+        !match.rule.shortcut.isEmpty() || !match.rule.inputScript.isEmpty() || !match.replacementText.isEmpty();
+    if (searchTarget_ || needsFocus || !match.rule.processFilter.trimmed().isEmpty()) {
+        DWORD pid=0;
+        if (searchTarget_) GetWindowThreadProcessId(reinterpret_cast<HWND>(searchTarget_),&pid);
+        if (!pid || pid!=searchProcessId_ || !platform::isExternalWindow(searchTarget_)) {
+            report(QStringLiteral("原输入窗口已失效，请从目标窗口重新打开搜索框"));
+            return;
+        }
+        if (needsFocus) {
+            const auto target=searchTarget_;
+            const auto focus=searchFocus_;
+            const auto revision=automation_.textCommandRevision();
+            if (!focus || (!platform::isForeground(target) && !platform::restoreWindow(target))) {
+                report(QStringLiteral("无法返回原输入窗口，已取消文本指令"));
+                return;
+            }
+            // Window activation across UI threads can finish after SetForegroundWindow returns.
+            // Request activation once and only wait for the original control.
+            auto* timer=new QTimer(this);
+            connect(timer,&QTimer::timeout,this,[this,timer,target,focus,pid,revision,match,report,remaining=20]() mutable {
+                DWORD owner=0;
+                GetWindowThreadProcessId(reinterpret_cast<HWND>(target),&owner);
+                const bool valid=!quitting_ && !busy() && owner==pid && searchTarget_==target &&
+                    searchFocus_==focus && automation_.textCommandRevision()==revision;
+                const bool foreground=valid && platform::isForeground(target);
+                const auto current=foreground ? platform::focusedControl(target) : 0;
+                if (valid && !current && --remaining>0) return;
+                timer->stop();
+                timer->deleteLater();
+                if (!valid || current!=focus) {
+                    if (!quitting_) report(QStringLiteral("原输入框的焦点已变化，已取消文本指令"));
+                    return;
+                }
+                executeTextCommand(match,target,focus);
+            });
+            timer->start(15);
+            return;
+        }
+    }
+    executeTextCommand(match,searchTarget_,searchFocus_);
+}
+
+void Controller::executeTextCommand(const TextCommandMatch& match,platform::Window target,platform::Window focus)
+{
+    QString error;
+    if (match.rule.operation.type != QuickActionType::None) {
+        if (busy()) return;
+        target_ = target;
+        if (quickRunner_.startTextCommand(match.rule.operation, target, focus, match.eraseLength,
+                                          match.rule.imeBackspace, error))
+            setBusy(true);
+        else status(error);
+        return;
+    }
+    if ((match.eraseLength || !match.replacementText.isEmpty() || !match.rule.shortcut.isEmpty() ||
+         !match.rule.inputScript.isEmpty()) && !platform::replaceTypedText(target, focus, match.eraseLength, match.replacementText,
+                                    match.rule.imeBackspace, match.rule.shortcut,
+                                    match.rule.inputScript, error)) {
+        status(error);
+        return;
+    }
+    if (!match.rule.actionId.isEmpty()) {
+        target_ = target;
+        if (!startAction(match.rule.actionId, match.parameters, false, error, false)) status(error);
+    }
 }
 
 bool Controller::saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs)
@@ -2228,6 +2293,11 @@ void Controller::showSearchWithPreset(const QString& preset)
     const auto foreground = platform::foregroundWindow();
     if (platform::isExternalWindow(foreground) || !superSearch_.isVisible()) {
         searchTarget_ = platform::isExternalWindow(foreground) ? foreground : 0;
+        searchFocus_=searchTarget_ ? platform::focusedControl(searchTarget_) : 0;
+        DWORD process=0;
+        if (searchTarget_) GetWindowThreadProcessId(reinterpret_cast<HWND>(searchTarget_),&process);
+        searchProcessId_=process;
+        superSearch_.engine().setTextCommandSource(&automation_,searchTarget_ ? platform::processName(searchTarget_) : QString());
         superSearch_.setFileDialogTarget(platform::captureFileDialog(searchTarget_));
     }
     superSearch_.setDocument(document_);
