@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.68.0 同分搜索结果按最近使用排序
+
+- 已发布并回下载核验，提交 e40fcd4。https://github.com/jettcck/ActionPanel/releases/tag/v1.68.0 无需重做。
+- 自 v1.60.0 后按标签计 8 轮，距 80 轮检查点还有 72 轮。下一项对照搜索手册里的常用文本片段扩展和设置。Everything、浏览器标签与历史、多屏 DPI、跨应用焦点、云端和其他页面仍待对照。
+
 ## v1.67.0 文件搜索结果双行显示
 
 - 已发布并回下载核验，提交 1b63926。https://github.com/jettcck/ActionPanel/releases/tag/v1.67.0 无需重做。
