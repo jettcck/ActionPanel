@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.53.0 搜索框位置与宽度
+
+- 已发布并回下载核验，提交 fe6a969。https://github.com/jettcck/ActionPanel/releases/tag/v1.53.0 无需重做。
+- 自 v0.80.0 后按标签计 73 轮，距 80 轮检查点还有 7 轮。下一轮补搜索插件前后置触发词及设置入口，Ctrl+G 对话框联动、最近编辑与安装、跨应用输入焦点、图标和实机多 DPI 待核验。
+
 ## v1.52.0 动作实时搜索
 
 - 已发布并回下载核验，提交 7a4bd37。https://github.com/jettcck/ActionPanel/releases/tag/v1.52.0 无需重做。
