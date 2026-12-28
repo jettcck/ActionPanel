@@ -5791,6 +5791,180 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchDefaultOperations()
+    {
+        using Kind=ap::SearchResultKind;
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["defaultOperations"];
+        QVERIFY(config.enabled && config.global && config.runCommand && !config.openWebsite);
+        QCOMPARE(config.priority,20);
+        QCOMPARE(config.minimum,0);
+        ap::SuperSearchEngine engine;
+        const auto hits=[&](const QString& query){return engine.search(doc,query);};
+        const auto term=QStringLiteral("zzOnlyDomain");
+        config.openWebsite=true;
+        config.extraCommands=QStringLiteral("[fa:search]查 %s|https://example.org/?q=%[s]\n重复|https://example.org/?q=%[s]\n调用|demo.exe \"%s\"\n原文|%s");
+        const auto rows=hits(term);
+        QCOMPARE(rows.size(),5);
+        QCOMPARE(rows[0].kind,Kind::DefaultCommand);
+        QVERIFY(rows[0].isDefaultOperation());
+        QCOMPARE(rows[1].payload,"https://"+term+".com");
+        QCOMPARE(rows[2].title,QStringLiteral("查 ")+term);
+        QCOMPARE(rows[2].icon,QString("fa:search"));
+        QCOMPARE(rows[3].payload,"demo.exe \""+term+"\"");
+        QCOMPARE(rows.last().kind,Kind::WebSearch);
+        QCOMPARE(engine.search(doc,term,2).size(),2);
+        const auto raw=QStringLiteral("中文 %s&%[s]  ");
+        const auto encoded=hits(raw);
+        QCOMPARE(encoded[1].payload,"https://example.org/?q="+QString::fromLatin1(QUrl::toPercentEncoding(raw)));
+        QCOMPARE(encoded[1].title,QStringLiteral("查 ")+raw);
+        QCOMPARE(encoded[2].payload,"demo.exe \""+raw+"\"");
+        QCOMPARE(hits("example.org:8080/x?y=1")[1].payload,QString("https://example.org:8080/x?y=1"));
+        QCOMPARE(hits("localhost:3000/test")[1].payload,QString("https://localhost:3000/test"));
+        QCOMPARE(hits("https://example.org/").first().kind,Kind::Url);
+        QCOMPARE(hits(" "+term).size(),1);
+        for (const auto& prefix:QStringList{"fd ","le:","li:",">","`"}) QVERIFY(hits(prefix+term).isEmpty());
+        config.extraCommands.clear();
+        doc.panel.searchDefaultMode="none";
+        QCOMPARE(hits(term).first().payload,"https://"+term+".com");
+        for (const auto& bad:QStringList{"zz two","user@host","foo:bar","x:81234","C:\\dir\\file","127#x"})
+            QVERIFY(hits(bad).isEmpty());
+        config.openWebsite=false;
+        QVERIFY(hits(term).isEmpty());
+        doc.actions[0].title=term;
+        QCOMPARE(hits(term).size(),3);
+        QCOMPARE(hits(term)[1].kind,Kind::DefaultOperation);
+        config.runCommand=false;
+        QCOMPARE(hits(term).size(),2);
+        config.runCommand=true;
+        config.minimum=50;
+        QCOMPARE(hits(term).size(),2);
+        config.minimum=0;
+        config.global=false;
+        QCOMPARE(hits(term).size(),2);
+        config.global=true;
+        config.enabled=false;
+        QCOMPARE(hits(term).size(),2);
+        config.enabled=true;
+        config.priority=5000;
+        QCOMPARE(hits(term).first().kind,Kind::DefaultOperation);
+        doc.actions[1].title=term+"2";
+        QCOMPARE(hits(term).size(),3);
+        QCOMPARE(hits(term).first().kind,Kind::Action);
+    }
+
+    void superSearchOperationSettings()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel; return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_defaultOperations");
+        QVERIFY(edit);
+        const auto extra=QStringLiteral("[fa:search]百度搜索 %s|https://www.baidu.com/s?wd=%[s]\n[★]文档 %s|https://example.org/?q=%[s]");
+        for (int pass=0;pass<2;++pass) {
+            bool handled=false;
+            QTimer::singleShot(0,&settings,[&] {
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+                auto* field=dialog->findChild<QPlainTextEdit*>("extensionExtraCommands");
+                auto* run=dialog->findChild<QCheckBox*>("extensionRunCommand");
+                auto* url=dialog->findChild<QCheckBox*>("extensionOpenWebsite");
+                auto* save=dialog->findChild<QPushButton*>("extensionSave");
+                auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+                auto* problem=dialog->findChild<QLabel*>("extensionError");
+                QVERIFY(field && run && url && save && reset && problem);
+                if (!pass) {
+                    for (const auto& bad:QStringList{"test","|%s","test|","[]Title|a","[a|x","[x]|abc",QString("x|y\n").repeated(33)}) {
+                        field->setPlainText(bad);
+                        save->click();
+                        QVERIFY(dialog->isVisible() && !problem->text().isEmpty());
+                    }
+                    reset->click();
+                    field->setPlainText(extra);
+                    url->click();
+                    run->click();
+                    QCoreApplication::processEvents();
+                    QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                        "../artifacts/ws-search-operations-"+QGuiApplication::platformName()+".png")));
+                    save->click();
+                } else {
+                    QCOMPARE(field->toPlainText(),extra);
+                    QVERIFY(url->isChecked() && !run->isChecked());
+                    reset->click();
+                    QVERIFY(field->toPlainText().isEmpty() && run->isChecked() && !url->isChecked());
+                    dialog->reject();
+                }
+                handled=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(handled && settings.apply());
+            QCOMPARE(doc.panel.searchExtensions.value("defaultOperations").extraCommands,extra);
+        }
+        auto json=ap::serializeSearchExtensions(doc.panel.searchExtensions);
+        ap::SearchExtensions loaded;
+        QString error;
+        QVERIFY(ap::deserializeSearchExtensions(json,loaded,error));
+        QVERIFY(loaded==doc.panel.searchExtensions);
+        const QString key="defaultOperations";
+        for (const auto* field:{"runCommand","openWebsite","extraCommands"}) {
+            auto bad=json;
+            auto item=bad[key].toObject();
+            item[field]=42;
+            bad[key]=item;
+            QVERIFY(!ap::deserializeSearchExtensions(bad,loaded,error));
+            QVERIFY(loaded==doc.panel.searchExtensions);
+        }
+        json.remove(key);
+        QVERIFY(ap::deserializeSearchExtensions(json,loaded,error));
+        QVERIFY(loaded.value(key)==ap::defaultSearchExtensions().value(key));
+    }
+
+    void superSearchOperationRows()
+    {
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["defaultOperations"];
+        config.openWebsite=true;
+        config.extraCommands=QStringLiteral("百度搜索 %s|https://www.baidu.com/s?wd=%[s]\n[★]文档 %s|https://example.org/?q=%[s]");
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && pin && menu && groups);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("whatismyipaddress");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),5);
+        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("默认操作")) && groups->text().contains(">4<"));
+        QVERIFY(!list->item(0)->icon().isNull() && list->sizeHintForRow(1)>=54);
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-operation-rows-"+QGuiApplication::platformName()+".png")));
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://whatismyipaddress.com"));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(2)).center());
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://www.baidu.com/s?wd=whatismyipaddress"));
+        QTest::mouseClick(list->viewport(),Qt::RightButton,{},list->visualItemRect(list->item(3)).center());
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().last()->text(),QStringLiteral("复制网址"));
+        menu->setActiveAction(menu->actions().last());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),QString("https://example.org/?q=whatismyipaddress"));
+        QVERIFY(opened.isEmpty());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

@@ -66,11 +66,12 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         "QPushButton#extensionSave{color:white;background:#3269ee;border:1px solid #3269ee;}"));
     dialog.setWindowTitle(source.title+QStringLiteral(" - 搜索插件设置"));
     const bool files=source.key=="files";
+    const bool operations=source.key=="defaultOperations";
     const auto available=owner->screen()->availableGeometry();
     dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
-    if (files) {
+    if (files || operations) {
         auto* scroll=new QScrollArea;
         scroll->setObjectName("extensionScroll");
         scroll->setWidgetResizable(true);
@@ -207,6 +208,39 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         hint->setWordWrap(true);
         layout->addWidget(hint);
     }
+    QCheckBox* runCommand=nullptr;
+    QCheckBox* openWebsite=nullptr;
+    QPlainTextEdit* extraCommands=nullptr;
+    if (operations) {
+        info->setText(QStringLiteral("默认操作只参与全局搜索，无需触发词。无匹配时的首项由「默认处理」单独设置。"));
+        table->hide();
+        add->hide();
+        auto* options=new QGroupBox(QStringLiteral("扩展设置"));
+        auto* rows=new QVBoxLayout(options);
+        rows->addWidget(new QLabel(QStringLiteral("内置命令")));
+        runCommand=new QCheckBox(QStringLiteral("作为命令运行"));
+        runCommand->setObjectName("extensionRunCommand");
+        openWebsite=new QCheckBox(QStringLiteral("作为网址打开"));
+        openWebsite->setObjectName("extensionOpenWebsite");
+        rows->addWidget(runCommand);
+        rows->addWidget(openWebsite);
+        rows->addSpacing(8);
+        auto* label=new QLabel(QStringLiteral("附加命令"));
+        rows->addWidget(label);
+        extraCommands=new QPlainTextEdit;
+        extraCommands->setObjectName("extensionExtraCommands");
+        extraCommands->setAccessibleName(label->text());
+        label->setBuddy(extraCommands);
+        extraCommands->setTabChangesFocus(true);
+        extraCommands->setMinimumHeight(105);
+        extraCommands->setPlaceholderText(QStringLiteral("[fa:search]百度搜索 %s|https://www.baidu.com/s?wd=%[s]"));
+        rows->addWidget(extraCommands,1);
+        auto* tip=new QLabel(QStringLiteral("每行一条，格式为 [图标]标题|命令模板。图标可省略，最多 32 行。\n%s 表示输入原文，%[s] 表示 URL 编码后的内容。"));
+        tip->setStyleSheet("color:#60728a;font-size:12px;");
+        tip->setWordWrap(true);
+        rows->addWidget(tip);
+        layout->addWidget(options,1);
+    }
     QPlainTextEdit* roots=nullptr;
     QPlainTextEdit* exclusions=nullptr;
     QLineEdit* types=nullptr;
@@ -281,6 +315,11 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         weight->setValue(config.priority/100.0);
         minimum->setValue(config.minimum);
         condition->setText(config.condition);
+        if (operations) {
+            runCommand->setChecked(config.runCommand);
+            openWebsite->setChecked(config.openWebsite);
+            extraCommands->setPlainText(config.extraCommands);
+        }
         if (snippetFile) snippetFile->setText(config.snippetFile);
         if (indexPath) {
             indexPath->setChecked(config.indexPath);
@@ -322,6 +361,11 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.excludedFolders=exclusions->toPlainText().trimmed();
             next.includeFolders=includeFolders->isChecked();
             next.fileTypes=types->text().trimmed();
+        }
+        if (operations) {
+            next.runCommand=runCommand->isChecked();
+            next.openWebsite=openWebsite->isChecked();
+            next.extraCommands=extraCommands->toPlainText().trimmed();
         }
         if (snippetFile) next.snippetFile=snippetFile->text().trimmed();
         QString problem;

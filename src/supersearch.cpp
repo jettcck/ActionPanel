@@ -549,6 +549,23 @@ ScopedQuery parseScope(const QString& input,const SearchExtensions& settings)
     return result;
 }
 
+QString suggestedWebsite(const QString& query)
+{
+    // Complete a hostname, never reinterpret a command, path or protocol.
+    static const QRegularExpression hostPattern(QStringLiteral(
+        R"(^([\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*)(?::[0-9]{1,5})?(?:[/?#][^\s\\]*)?\z)"));
+    const auto match=hostPattern.match(query);
+    if (!match.hasMatch()) return {};
+    const auto host=match.captured(1);
+    QString target="https://"+query;
+    if (!host.contains('.') && host.compare("localhost",Qt::CaseInsensitive)!=0) {
+        if (!host.contains(QRegularExpression(QStringLiteral(R"(\p{L})")))) return {};
+        target.insert(8+host.size(),".com");
+    }
+    const QUrl url(target,QUrl::StrictMode);
+    return url.isValid() && !url.host().isEmpty() && target.size()<=32766 ? target : QString();
+}
+
 QString expandSearchTemplate(const QString& pattern, const QString& text)
 {
     // Only interpret placeholders in the template, never in the inserted text.
@@ -843,7 +860,8 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     for (const auto& source:searchSources()) {
         const auto& key=source.key;
         const auto config=settings.value(key);
-        if (command || !config.enabled) continue;
+        // Default operations depend on the number of matches from all other sources.
+        if (command || !config.enabled || key=="defaultOperations") continue;
         if (global) {
             if (!config.global || (!q.isEmpty() && q.size()<config.minimum)) continue;
             if (q.isEmpty() && key!="actions") continue;
@@ -1024,14 +1042,58 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     }
 
     if (!cmdMode) {
-        // A web suggestion is not a match. Keep it secondary when a default is configured.
-        if (results.isEmpty()) {
-            appendDefault(rawQuery);
-            if (results.isEmpty()) return results;
+        const auto matchesFound=results.size();
+        if (!matchesFound) appendDefault(rawQuery);
+        const auto config=settings.value("defaultOperations");
+        if (config.enabled && config.global && q.size()>=config.minimum && matchesFound<2) {
+            QSet<QString> targets;
+            bool direct=false;
+            for (const auto& row:std::as_const(results)) {
+                if (row.kind==SearchResultKind::LocalFile || row.kind==SearchResultKind::Url ||
+                    row.kind==SearchResultKind::Bookmark || row.kind==SearchResultKind::DefaultCommand)
+                    targets.insert(row.payload.trimmed());
+                if (row.kind==SearchResultKind::LocalFile || row.kind==SearchResultKind::Url) direct=true;
+            }
+            // Do not replace the configured no-match action or silently re-enable it.
+            const int score=matchesFound ? config.priority : 1;
+            const auto add=[&](const QString& title,const QString& detail,const QString& target,const QString& icon) {
+                if (target.trimmed().isEmpty() || target.size()>32766 || title.trimmed().isEmpty() ||
+                    targets.contains(target.trimmed())) return;
+                targets.insert(target.trimmed());
+                results.append({SearchResultKind::DefaultOperation,title,detail,target,QStringLiteral("默认操作"),score});
+                results.last().icon=icon;
+            };
+            if (config.runCommand && !direct && !results.isEmpty()) {
+                const auto title=QStringLiteral("作为命令运行");
+                const auto detail=QStringLiteral("运行命令 ")+rawQuery;
+                if (!matchesFound && results.first().kind==SearchResultKind::DefaultCommand &&
+                    results.first().payload==rawQuery) {
+                    auto& row=results.first();
+                    row.title=title;
+                    row.subtitle=detail;
+                    row.badge=QStringLiteral("默认操作");
+                    row.icon="play";
+                    row.operation="run";
+                } else add(title,detail,rawQuery,"play");
+            }
+            if (config.openWebsite && !direct) {
+                const auto url=suggestedWebsite(q);
+                add(QStringLiteral("打开网址 ")+url,QStringLiteral("作为网址打开"),url,"globe");
+            }
+            QVector<SearchOperation> extra;
+            QString error;
+            if (parseSearchOperations(config.extraCommands,extra,error)) {
+                for (const auto& op:extra) {
+                    const auto target=expandSearchTemplate(op.target,rawQuery);
+                    add(expandSearchTemplate(op.title,rawQuery),target,target,op.icon);
+                }
+            }
         }
+        if (results.isEmpty()) return results;
         // A web suggestion always follows real results, including low-priority hits.
         const QString searchUrl = QStringLiteral("https://www.bing.com/search?q=%1").arg(QString::fromUtf8(QUrl::toPercentEncoding(q)));
-        results.append({SearchResultKind::WebSearch, QStringLiteral("使用网络搜索 “%1”").arg(q), searchUrl, searchUrl, QStringLiteral("搜索"), 0});
+        if (std::none_of(results.cbegin(),results.cend(),[&](const auto& row){return row.payload==searchUrl;}))
+            results.append({SearchResultKind::WebSearch, QStringLiteral("使用网络搜索 “%1”").arg(q), searchUrl, searchUrl, QStringLiteral("搜索"), 0});
     }
 
     limitResults();
@@ -1108,6 +1170,33 @@ QIcon searchResultIcon(const SearchResultItem& item)
     badge.paint(&painter,QRect(16,16,16,16));
     painter.end();
     return QIcon(canvas);
+}
+
+QIcon operationIcon(const SearchResultItem& item)
+{
+    if (item.icon!="play" && item.icon!="globe") {
+        const auto symbol=searchSymbol(item.icon);
+        if (!symbol.isNull()) return symbol;
+    }
+    QPixmap pixmap(64,64);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(2,2);
+    painter.setPen(QPen(QColor("#d49000"),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    if (item.icon=="globe") {
+        painter.drawEllipse(QPointF(16,16),14,14);
+        painter.drawEllipse(QPointF(16,16),6,14);
+        painter.drawLine(3,11,29,11);
+        painter.drawLine(3,21,29,21);
+    } else if (item.icon=="play") {
+        painter.drawPolygon(QPolygonF{{5,2},{29,16},{5,30}});
+    } else {
+        painter.drawEllipse(QPointF(13,13),10,10);
+        painter.drawLine(20,20,29,29);
+    }
+    painter.end();
+    return QIcon(pixmap);
 }
 
 QIcon searchPinIcon(bool pinned)
@@ -1853,7 +1942,9 @@ void SuperSearchWindow::updateResults()
     else if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                      currentResults_.first().kind==SearchResultKind::DefaultCommand))
         setSearchStatus(forced ? QStringLiteral("已跳过匹配  ·  Enter 执行默认处理") :
-                                 QStringLiteral("没有匹配项  ·  Enter 执行默认处理  ·  ↓ 切换到网络搜索"));
+                                 QStringLiteral("没有匹配项  ·  Enter 执行默认处理  ·  ↓ 选择其他操作"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().isDefaultOperation())
+        setSearchStatus(QStringLiteral("Enter 打开  ·  Ctrl+C 复制目标  ·  → 更多操作"));
     else if (forced && document_.panel.searchDefaultMode=="none")
         setSearchStatus(QStringLiteral("默认处理已停用  ·  可在搜索框设置中开启"));
     else if (forced && input_->text().trimmed().isEmpty())
@@ -1920,6 +2011,9 @@ void SuperSearchWindow::renderResults()
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
             lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+        } else if (item.isDefaultOperation()) {
+            lw->setIcon(operationIcon(item));
+            SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind==SearchResultKind::LocalFile) {
             SearchFileDelegate::populate(*lw,item,term,number);
         } else lw->setToolTip(item.subtitle);
@@ -1988,6 +2082,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     case SearchResultKind::Bookmark:
     case SearchResultKind::LocalFile:
     case SearchResultKind::DefaultCommand:
+    case SearchResultKind::DefaultOperation:
     case SearchResultKind::WebSearch:
     case SearchResultKind::Url:
         emit openTargetRequested(item.payload);
@@ -2094,6 +2189,7 @@ using SearchGroup=QPair<SearchResultKind,bool>;
 
 SearchGroup groupOf(const SearchResultItem& item)
 {
+    if (item.isDefaultOperation()) return {SearchResultKind::DefaultOperation,false};
     return {item.kind,item.program};
 }
 }
@@ -2103,7 +2199,7 @@ void SuperSearchWindow::updateGroupSummary()
     const int row=results_->currentRow();
     if (row<0 || row>=currentResults_.size() ||
         std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
-            return item.kind==SearchResultKind::LocalFile;
+            return item.kind==SearchResultKind::LocalFile || item.isDefaultOperation();
         })) {
         groups_->hide();
         return;
@@ -2156,7 +2252,10 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         showRealtimeMenu(item,globalPoint);
         return;
     }
-    const auto execute = item.kind == SearchResultKind::DefaultAction ? QStringLiteral("传参运行动作") :
+    const bool operationCommand=item.isDefaultOperation() &&
+        !item.payload.startsWith("https://",Qt::CaseInsensitive) && !item.payload.startsWith("http://",Qt::CaseInsensitive);
+    const auto execute = operationCommand ? QStringLiteral("执行命令") :
+                         item.kind == SearchResultKind::DefaultAction ? QStringLiteral("传参运行动作") :
                          item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("执行命令") :
                          item.kind == SearchResultKind::TextCommand ? QStringLiteral("执行文本指令") :
                          item.kind == SearchResultKind::Snippet ? QStringLiteral("复制文本片段") :
@@ -2201,7 +2300,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
             QApplication::clipboard()->setText(process);
         })->setObjectName("searchMenuProcess");
     } else if (item.kind != SearchResultKind::Calculator) {
-        const auto copy = item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("复制命令") :
+        const auto copy = (operationCommand || item.kind == SearchResultKind::DefaultCommand) ? QStringLiteral("复制命令") :
                           item.kind == SearchResultKind::DefaultAction ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :

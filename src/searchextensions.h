@@ -28,6 +28,9 @@ struct SearchExtension {
     bool includeFolders=true;
     QString fileTypes = QStringLiteral("*");
     QString snippetFile;
+    bool runCommand=true;
+    bool openWebsite=false;
+    QString extraCommands;
     bool operator==(const SearchExtension&) const = default;
 };
 
@@ -47,6 +50,10 @@ struct FileIndexFilter {
     bool allFiles=false;
     bool folders=false;
 };
+struct SearchOperation {
+    QString icon, title, target;
+};
+bool parseSearchOperations(const QString& text,QVector<SearchOperation>& out,QString& error);
 bool parseFileIndex(const SearchExtension& settings,FileIndexFilter& filter,QString& error);
 bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error);
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error);

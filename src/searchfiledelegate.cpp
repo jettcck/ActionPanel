@@ -75,7 +75,7 @@ QFont rowFont(QFont font,int pixels)
 
 void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& item,const QString& term,int number)
 {
-    const auto path=QDir::toNativeSeparators(item.payload);
+    const auto path=item.isDefaultOperation() ? item.subtitle : QDir::toNativeSeparators(item.payload);
     const auto size=fileSize(item.file.bytes);
     const auto modified=item.file.modified.toString("yyyy/M/d HH:mm:ss");
     const auto shortcut=number<=9 ? QStringLiteral("Alt + %1").arg(number) : QString();
@@ -87,7 +87,7 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Shortcut,shortcut);
     row.setData(Term,term);
     const auto details=(size+"  "+modified).trimmed();
-    row.setToolTip(path+(details.isEmpty() ? QString() : "\n"+details));
+    row.setToolTip(item.isDefaultOperation() ? item.payload : path+(details.isEmpty() ? QString() : "\n"+details));
     row.setData(Qt::AccessibleDescriptionRole,(details+"  "+shortcut).trimmed());
 }
 
@@ -129,7 +129,9 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     const bool selected=option.state.testFlag(QStyle::State_Selected);
     painter->fillRect(rect,selected ? QColor("#efefef") : QColor(Qt::white));
     const auto path=index.data(Path).toString();
-    fileIcon(path,index.data(Folder).toBool()).paint(painter,QRect(rect.left()+9,rect.top()+(rect.height()-32)/2,32,32));
+    auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+    if (icon.isNull()) icon=fileIcon(path,index.data(Folder).toBool());
+    icon.paint(painter,QRect(rect.left()+9,rect.top()+(rect.height()-32)/2,32,32));
     const auto titleFont=rowFont(option.font,16);
     const auto detailFont=rowFont(option.font,13);
     const auto keyFont=rowFont(option.font,11);

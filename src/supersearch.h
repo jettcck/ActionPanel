@@ -32,6 +32,7 @@ enum class SearchResultKind {
     WindowsSetting,
     OpenWindow,
     DefaultCommand,
+    DefaultOperation,
     DefaultAction,
     WebSearch,
     Url,
@@ -73,6 +74,8 @@ struct SearchResultItem {
     int recentRank = 0;
     qsizetype commandIndex = -1;
     quint64 commandRevision = 0;
+    bool isDefaultOperation() const { return kind==SearchResultKind::DefaultOperation ||
+        (kind==SearchResultKind::DefaultCommand && operation=="run"); }
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
         (kind == SearchResultKind::Realtime && dataType == "path"); }
 };

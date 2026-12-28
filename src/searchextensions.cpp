@@ -15,6 +15,7 @@ const QVector<SearchSource>& searchSources()
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
+        {"defaultOperations",QStringLiteral("默认操作"),QStringLiteral("搜索结果较少时提供命令、网址和附加操作"),{true,true,20,0}},
         {"textCommands",QStringLiteral("文本指令"),QStringLiteral("搜索本地的缩写、说明和分组"),
             {true,false,100,1,{},{{"`"},{QStringLiteral("·")}}}},
         {"snippets",QStringLiteral("文本片段"),QStringLiteral("在指定的文本文件中搜索常用片段"),{true,true}},
@@ -139,8 +140,51 @@ bool parseFileIndex(const SearchExtension& settings,FileIndexFilter& filter,QStr
     return true;
 }
 
+bool parseSearchOperations(const QString& text,QVector<SearchOperation>& out,QString& error)
+{
+    if (text.size()>65536 || text.count('\n')>=32 || text.contains(QChar::Null)) {
+        error=QStringLiteral("附加命令最多 32 行、65536 个字符，请检查内容。");
+        return false;
+    }
+    QVector<SearchOperation> parsed;
+    const auto lines=text.split('\n');
+    for (int i=0;i<lines.size();++i) {
+        auto line=lines.at(i).trimmed();
+        if (line.isEmpty()) continue;
+        const auto invalid=[&] {
+            error=QStringLiteral("附加命令第 %1 行格式有误，请填写 [图标]标题|命令模板，图标可省略。").arg(i+1);
+            return false;
+        };
+        SearchOperation op;
+        if (line.startsWith('[')) {
+            const auto end=line.indexOf(']');
+            if (end<2 || end>129) return invalid();
+            op.icon=line.mid(1,end-1).trimmed();
+            if (op.icon.isEmpty() || op.icon.contains('|')) return invalid();
+            line.remove(0,end+1);
+        }
+        const auto separator=line.indexOf('|');
+        if (separator<=0 || line.contains('\r')) return invalid();
+        op.title=line.left(separator).trimmed();
+        op.target=line.mid(separator+1).trimmed();
+        if (op.title.isEmpty() || op.title.size()>256 || op.target.isEmpty() || op.target.size()>4096)
+            return invalid();
+        parsed.append(std::move(op));
+    }
+    out=std::move(parsed);
+    return true;
+}
+
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error)
 {
+    if (key=="defaultOperations") {
+        if (!settings.triggers.isEmpty()) {
+            error=QStringLiteral("默认操作无需触发词，请移除触发词。");
+            return false;
+        }
+        QVector<SearchOperation> parsed;
+        if (!parseSearchOperations(settings.extraCommands,parsed,error)) return false;
+    }
     if (key=="files") {
         FileIndexFilter filter;
         if (!parseFileIndex(settings,filter,error)) return false;
@@ -217,6 +261,11 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             record.insert("includeFolders",it->includeFolders);
             record.insert("fileTypes",it->fileTypes);
         }
+        if (it.key()=="defaultOperations") {
+            record.insert("runCommand",it->runCommand);
+            record.insert("openWebsite",it->openWebsite);
+            record.insert("extraCommands",it->extraCommands);
+        }
         if (it.key()=="snippets") record.insert("snippetFile",it->snippetFile);
         result.insert(it.key(),record);
     }
@@ -249,6 +298,14 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             s.excludedFolders=obj["excludedFolders"].toString(s.excludedFolders);
             s.fileTypes=obj["fileTypes"].toString(s.fileTypes);
             s.includeFolders=obj["includeFolders"].toBool(true);
+        }
+        if (it.key()=="defaultOperations") {
+            if ((obj.contains("runCommand") && !obj["runCommand"].isBool()) ||
+                (obj.contains("openWebsite") && !obj["openWebsite"].isBool()) ||
+                (obj.contains("extraCommands") && !obj["extraCommands"].isString())) return invalid();
+            s.runCommand=obj["runCommand"].toBool(true);
+            s.openWebsite=obj["openWebsite"].toBool();
+            s.extraCommands=obj["extraCommands"].toString();
         }
         if (it.key()=="snippets") {
             if (obj.contains("snippetFile") && !obj["snippetFile"].isString()) return invalid();
