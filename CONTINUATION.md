@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.71.0 搜索默认操作与附加命令
+
+- 已发布并回下载核验，提交 f2b2103。https://github.com/jettcck/ActionPanel/releases/tag/v1.71.0 无需重做。
+- 自 v1.60.0 后按标签计 11 轮，距 80 轮检查点还有 69 轮。下一项按搜索框设置手册补齐常用文本的标题、说明、格式和正文四栏，以及 E 编码换行。多文件、条件筛选、Everything、浏览器标签与历史、多屏 DPI、跨应用焦点、云端和其他页面仍待对照。
+
 ## v1.70.0 搜索并执行本地文本指令
 
 - 已发布并回下载核验，提交 7cf4019。https://github.com/jettcck/ActionPanel/releases/tag/v1.70.0 无需重做。
