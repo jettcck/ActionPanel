@@ -5717,6 +5717,16 @@ private slots:
         const auto data=temp.filePath("editor.txt");
         const auto profile=temp.filePath("profile.json");
         auto doc=ap::starterDocument();
+        const auto body=QStringLiteral("FILE:中文{clipboard}");
+        const auto snippets=temp.filePath("snippet.txt");
+        {
+            QFile file(snippets);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            const auto record="literal|||"+body.toUtf8();
+            QCOMPARE(file.write(record),record.size());
+        }
+        doc.panel.searchExtensions["snippets"].snippetFile=snippets;
+        doc.panel.searchExtensions["snippets"].triggers={{"sn "}};
         doc.panel.autoCheckUpdates=false;
         doc.panel.middleButton=false;
         doc.hotkey="Ctrl+Alt+Shift+F19";
@@ -5791,6 +5801,28 @@ private slots:
                <<"modifiers released"<<ap::platform::modifiersReleased()<<"status"<<QToolTip::text();
         QTRY_COMPARE_WITH_TIMEOUT(read().section('\n',1),QStringLiteral("原文已收到"),3000);
         qInfo("Search text command inserted at the caret in a separate Windows process without erasing existing text");
+        QSignalSpy paste(&search,&ap::SuperSearchWindow::snippetPasteRequested);
+        for (int pass=0;pass<2;++pass) {
+            QTRY_VERIFY(ap::platform::isForeground(target) && ap::platform::focusedControl(target));
+            QTest::qWait(100);
+            ctrl.showSuperSearch();
+            QTRY_VERIFY(search.isActiveWindow());
+            input->setText("sn literal");
+            QTRY_COMPARE(list->count(),1);
+            QTest::keyClick(input,Qt::Key_Return);
+            QCOMPARE(paste.size(),1);
+            QCOMPARE(paste.takeFirst().first().toString(),body);
+            if (!pass) {
+                QTRY_COMPARE_WITH_TIMEOUT(read().section('\n',1),QStringLiteral("原文已收到")+body,3000);
+                qInfo("Snippet literal text pasted into the original external editor");
+            } else {
+                QApplication::clipboard()->setText("replacement clipboard");
+                QTRY_VERIFY(QToolTip::text().contains(QStringLiteral("剪贴板内容已变化")));
+                QTest::qWait(150);
+                QCOMPARE(read().section('\n',1),QStringLiteral("原文已收到")+body);
+                qInfo("Snippet paste cancelled after a clipboard change");
+            }
+        }
         ctrl.shutdown();
     }
 
@@ -6775,6 +6807,69 @@ private slots:
         QTRY_COMPARE(requests.size(),6);
         search.hide();
         QTRY_COMPARE(aborted,3);
+        QVERIFY(opened.isEmpty());
+    }
+
+    void superSearchSnippetInput()
+    {
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["snippets"];
+        config.triggers={{"sn "}};
+        config.snippetFile="test.txt";
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && menu && pin && footer && list);
+        const auto body=QStringLiteral("第一行\r\nFILE:{clipboard} + %s");
+        QSignalSpy paste(&search,&ap::SuperSearchWindow::snippetPasteRequested);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.engine().setSnippets({{QStringLiteral("常用回复"),body,"cyhf",QStringLiteral("多行正文")}});
+        search.show();
+        input->setText("sn ");
+        QCOMPARE(list->count(),1);
+        QVERIFY(footer->text().contains(QStringLiteral("复制片段正文")));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),body);
+        QVERIFY(paste.isEmpty());
+        search.setSnippetTargetAvailable(true);
+        input->setText(QStringLiteral("sn 回复"));
+        QCOMPARE(list->count(),1);
+        QVERIFY(footer->text().contains(QStringLiteral("粘贴到原输入框")));
+        if (QGuiApplication::platformName()=="windows") {
+            QVERIFY(OpenClipboard(reinterpret_cast<HWND>(search.winId())));
+            const auto release=qScopeGuard([] { CloseClipboard(); });
+            QTest::keyClick(input,Qt::Key_Return);
+            QVERIFY(paste.isEmpty());
+            QVERIFY(footer->text().contains(QStringLiteral("剪贴板不可用")));
+        }
+        input->setText("sn cyhf");
+        input->setText(QStringLiteral("sn 回复"));
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-snippet-input-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QVERIFY(paste.isEmpty());
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().first()->text(),QStringLiteral("粘贴到原输入框"));
+        menu->setActiveAction(menu->actions().last());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QVERIFY(paste.isEmpty());
+        QCOMPARE(QApplication::clipboard()->text(),body);
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(0)).center());
+        QCOMPARE(paste.size(),1);
+        QCOMPARE(paste.takeFirst()[0].toString(),body);
+        QVERIFY(search.isVisible());
+        pin->setChecked(false);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(paste.size(),1);
+        QCOMPARE(paste.takeFirst()[0].toString(),body);
+        QVERIFY(!search.isVisible());
         QVERIFY(opened.isEmpty());
     }
 

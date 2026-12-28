@@ -164,6 +164,7 @@ public:
     void presentCentered(const QString& preset = {});
     void setPlacementFile(const QString& fileName);
     void resetPlacement();
+    void setSnippetTargetAvailable(bool available) { snippetTargetAvailable_=available; }
     void setFileDialogTarget(const ap::platform::FileDialogTarget& target) { fileDialog_ = target; }
     void setRealtimeResults(quint64 generation, const QString& value, const QString& error = {});
     SuperSearchEngine& engine() { return engine_; }
@@ -181,6 +182,7 @@ signals:
     void floatActionRequested(const QString& actionId, const QPoint& globalPoint);
     void commandActivated(const QString& commandKey);
     void textCommandRequested(const ap::TextCommandMatch& match);
+    void snippetPasteRequested(const QString& text);
     void copyResultRequested(const QString& value);
     void openTargetRequested(const QString& target);
 
@@ -217,6 +219,7 @@ private:
     void rememberQuery(const QString& query);
     void rememberResult(SearchResultKind kind,const QString& payload);
     void browseHistory(int direction);
+    bool copySnippet(const QString& text);
     void copySelection(bool file);
     void showHints(bool show);
     void renderResults();
@@ -268,6 +271,7 @@ private:
     quintptr imeLayout_=0;
     void refreshSnippets();
     quint64 snippetGeneration_=0;
+    bool snippetTargetAvailable_=false;
     bool loadingSnippets_=false;
     QString snippetError_;
     void refreshFileIndex();

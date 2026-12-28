@@ -38,6 +38,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QToolTip>
+#include <QThread>
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -2077,7 +2078,9 @@ void SuperSearchWindow::updateResults()
     else if (currentResults_.isEmpty() && query.sources.contains("textCommands"))
         setSearchStatus(QStringLiteral("没有可用的文本指令，请检查缩写、启用状态和进程限制"));
     else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::Snippet)
-        setSearchStatus(QStringLiteral("Enter 复制片段正文  ·  Ctrl+C 复制  ·  拖动可传递文本"));
+        setSearchStatus(snippetTargetAvailable_ ?
+            QStringLiteral("Enter 粘贴到原输入框  ·  Ctrl+C 复制  ·  拖动可传递文本") :
+            QStringLiteral("Enter 复制片段正文  ·  Ctrl+C 复制  ·  拖动可传递文本"));
     else if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                      currentResults_.first().kind==SearchResultKind::DefaultCommand))
         setSearchStatus(forced ? QStringLiteral("已跳过匹配  ·  Enter 执行默认处理") :
@@ -2193,6 +2196,25 @@ void SuperSearchWindow::renderResults()
     fitResultRows();
 }
 
+bool SuperSearchWindow::copySnippet(const QString& text)
+{
+    auto* clipboard=QApplication::clipboard();
+    const auto sequence=GetClipboardSequenceNumber();
+    // On Windows a clipboard listener can briefly lock the previous value.
+    // Retry only while that value is unchanged. Never paste after a failed write.
+    for (int attempt=0;attempt<6;++attempt) {
+        if (attempt) QThread::msleep(5);
+        if (GetClipboardSequenceNumber()!=sequence) break;
+        if (GetOpenClipboardWindow()) continue;
+        clipboard->setText(text);
+        if (clipboard->text()==text) return true;
+    }
+    const auto reason=QStringLiteral("剪贴板不可用或已变化，请重新复制文本片段");
+    if (isVisible()) setSearchStatus(reason);
+    else QToolTip::showText(QCursor::pos(),reason);
+    return false;
+}
+
 void SuperSearchWindow::activateCurrent(bool keepOpen)
 {
     const int row = results_->currentRow();
@@ -2237,8 +2259,9 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         emit textCommandRequested(command);
         break;
     case SearchResultKind::Snippet:
-        QApplication::clipboard()->setText(item.payload);
-        if (isVisible()) setSearchStatus(QStringLiteral("已复制文本片段"));
+        if (!copySnippet(item.payload)) break;
+        if (snippetTargetAvailable_) emit snippetPasteRequested(item.payload);
+        else if (isVisible()) setSearchStatus(QStringLiteral("已复制文本片段"));
         break;
     case SearchResultKind::Calculator:
         QApplication::clipboard()->setText(item.payload);
@@ -2314,7 +2337,8 @@ void SuperSearchWindow::copySelection(bool file)
     }
     const auto text = item.kind==SearchResultKind::Action || item.kind==SearchResultKind::SystemCommand
         ? item.title : item.isPath() ? QDir::toNativeSeparators(item.payload) : item.payload;
-    QApplication::clipboard()->setText(text);
+    if (item.kind==SearchResultKind::Snippet) copySnippet(text);
+    else QApplication::clipboard()->setText(text);
 }
 
 int SuperSearchWindow::hintKey() const
@@ -2429,7 +2453,8 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                          item.kind == SearchResultKind::DefaultAction ? QStringLiteral("传参运行动作") :
                          item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("执行命令") :
                          item.kind == SearchResultKind::TextCommand ? QStringLiteral("执行文本指令") :
-                         item.kind == SearchResultKind::Snippet ? QStringLiteral("复制文本片段") :
+                         item.kind == SearchResultKind::Snippet ? (snippetTargetAvailable_ ?
+                             QStringLiteral("粘贴到原输入框") : QStringLiteral("复制文本片段")) :
                          item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
@@ -2445,8 +2470,9 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         activateCurrent(true);
     })->setObjectName("searchMenuKeep");
     resultMenu_->addSeparator();
-    resultMenu_->addAction(QStringLiteral("复制标题"),this,[title=item.title] {
-        QApplication::clipboard()->setText(title);
+    resultMenu_->addAction(QStringLiteral("复制标题"),this,[this,kind=item.kind,title=item.title] {
+        if (kind==SearchResultKind::Snippet) copySnippet(title);
+        else QApplication::clipboard()->setText(title);
     })->setObjectName("searchMenuTitle");
     if (item.kind == SearchResultKind::LocalFile) {
         resultMenu_->addAction(QStringLiteral("复制为动作"),this,[this,item] {
@@ -2480,8 +2506,9 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                           item.kind == SearchResultKind::Snippet ? QStringLiteral("复制片段正文") :
                           item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
                           QStringLiteral("复制网址");
-        resultMenu_->addAction(copy,this,[value=item.payload] {
-            QApplication::clipboard()->setText(value);
+        resultMenu_->addAction(copy,this,[this,kind=item.kind,value=item.payload] {
+            if (kind==SearchResultKind::Snippet) copySnippet(value);
+            else QApplication::clipboard()->setText(value);
         })->setObjectName("searchMenuValue");
     }
     resultMenu_->popup(globalPoint);

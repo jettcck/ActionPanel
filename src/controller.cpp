@@ -1043,6 +1043,7 @@ Controller::Controller(QString configPath, QObject* parent)
     superSearch_.engine().setSettingsPages(SettingsWindow::searchablePages());
     superSearch_.engine().setTextCommandSource(&automation_,{});
     connect(&superSearch_,&SuperSearchWindow::textCommandRequested,this,&Controller::runSearchTextCommand);
+    connect(&superSearch_,&SuperSearchWindow::snippetPasteRequested,this,&Controller::pasteSearchSnippet);
     connect(&superSearch_,&SuperSearchWindow::settingsPageRequested,this,[this](const QString& id) {
         showSettings();
         QString error;
@@ -2008,6 +2009,62 @@ bool Controller::handleTextCommandKey(QChar ch, const QString& key, quintptr tar
     return match.consumesTriggerKey;
 }
 
+void Controller::withSearchFocus(std::function<void(platform::Window,platform::Window)> operation,
+                                 std::function<void()> cancelled)
+{
+    if (quitting_) return;
+    const auto target=searchTarget_;
+    const auto focus=searchFocus_;
+    const auto pid=searchProcessId_;
+    const auto valid=[this,target,focus,pid] {
+        DWORD owner=0;
+        GetWindowThreadProcessId(reinterpret_cast<HWND>(target),&owner);
+        return !quitting_ && !busy() && pid && owner==pid && searchTarget_==target && searchFocus_==focus &&
+               focus && platform::isExternalWindow(target);
+    };
+    if (!valid() || (!platform::isForeground(target) && !platform::restoreWindow(target))) {
+        cancelled();
+        return;
+    }
+    // Activation across UI threads may complete after SetForegroundWindow returns.
+    // Request it once. Stop immediately if a different control gets focus.
+    auto* timer=new QTimer(this);
+    connect(timer,&QTimer::timeout,this,[this,timer,valid,target,focus,operation,cancelled,remaining=20]() mutable {
+        const bool alive=valid();
+        const auto current=alive && platform::isForeground(target) ? platform::focusedControl(target) : 0;
+        if (alive && !current && --remaining>0) return;
+        timer->stop();
+        timer->deleteLater();
+        if (quitting_) return;
+        if (current==focus) operation(target,focus);
+        else cancelled();
+    });
+    timer->start(15);
+}
+
+void Controller::pasteSearchSnippet(const QString& text)
+{
+    const auto report=[this](const QString& reason) {
+        status(reason);
+        QToolTip::showText(QCursor::pos(),reason);
+    };
+    const auto copied=GetClipboardSequenceNumber();
+    withSearchFocus([report,text,copied](platform::Window target,platform::Window focus) {
+        // Read back the literal text. A clipboard change while focus was being
+        // restored must not paste unrelated data into the original application.
+        if (QApplication::clipboard()->text()!=text || GetClipboardSequenceNumber()!=copied) {
+            report(QStringLiteral("剪贴板内容已变化，已取消粘贴"));
+            return;
+        }
+        if (platform::focusedControl(target)!=focus) {
+            report(QStringLiteral("原输入框已变化，已取消粘贴"));
+            return;
+        }
+        QString error;
+        if (!platform::paste(target,error)) report(error);
+    },[report] { report(QStringLiteral("原输入框不可用，已取消粘贴")); });
+}
+
 void Controller::runSearchTextCommand(const TextCommandMatch& match)
 {
     if (quitting_) return;
@@ -2030,33 +2087,14 @@ void Controller::runSearchTextCommand(const TextCommandMatch& match)
             return;
         }
         if (needsFocus) {
-            const auto target=searchTarget_;
-            const auto focus=searchFocus_;
             const auto revision=automation_.textCommandRevision();
-            if (!focus || (!platform::isForeground(target) && !platform::restoreWindow(target))) {
-                report(QStringLiteral("无法返回原输入窗口，已取消文本指令"));
-                return;
-            }
-            // Window activation across UI threads can finish after SetForegroundWindow returns.
-            // Request activation once and only wait for the original control.
-            auto* timer=new QTimer(this);
-            connect(timer,&QTimer::timeout,this,[this,timer,target,focus,pid,revision,match,report,remaining=20]() mutable {
-                DWORD owner=0;
-                GetWindowThreadProcessId(reinterpret_cast<HWND>(target),&owner);
-                const bool valid=!quitting_ && !busy() && owner==pid && searchTarget_==target &&
-                    searchFocus_==focus && automation_.textCommandRevision()==revision;
-                const bool foreground=valid && platform::isForeground(target);
-                const auto current=foreground ? platform::focusedControl(target) : 0;
-                if (valid && !current && --remaining>0) return;
-                timer->stop();
-                timer->deleteLater();
-                if (!valid || current!=focus) {
-                    if (!quitting_) report(QStringLiteral("原输入框的焦点已变化，已取消文本指令"));
+            withSearchFocus([this,match,report,revision](platform::Window target,platform::Window focus) {
+                if (automation_.textCommandRevision()!=revision) {
+                    report(QStringLiteral("文本指令已更新，请重新搜索"));
                     return;
                 }
                 executeTextCommand(match,target,focus);
-            });
-            timer->start(15);
+            },[report] { report(QStringLiteral("原输入框的焦点已变化，已取消文本指令")); });
             return;
         }
     }
@@ -2299,6 +2337,8 @@ void Controller::showSearchWithPreset(const QString& preset)
         searchProcessId_=process;
         superSearch_.engine().setTextCommandSource(&automation_,searchTarget_ ? platform::processName(searchTarget_) : QString());
         superSearch_.setFileDialogTarget(platform::captureFileDialog(searchTarget_));
+        superSearch_.setSnippetTargetAvailable(searchFocus_ && searchProcessId_ &&
+                                                platform::windowSurface(searchTarget_).isEmpty());
     }
     superSearch_.setDocument(document_);
     superSearch_.presentCentered(preset);

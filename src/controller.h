@@ -29,6 +29,7 @@
 #include <QTimer>
 #include <QPointer>
 #include <optional>
+#include <functional>
 
 class QMenu;
 class QProgressDialog;
@@ -110,6 +111,9 @@ private:
     void loadSidecarConfigs();
     bool saveAutomationConfig(const AutomationTriggerConfig& config, QString& error);
     void refreshAutomationKeyboard();
+    void pasteSearchSnippet(const QString& text);
+    void withSearchFocus(std::function<void(platform::Window,platform::Window)> operation,
+                         std::function<void()> cancelled);
     void runSearchTextCommand(const TextCommandMatch& match);
     void executeTextCommand(const TextCommandMatch& match,platform::Window target,platform::Window focus);
     bool handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus);
