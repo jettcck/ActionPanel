@@ -1,0 +1,101 @@
+"""Run with python -B tests/push_relay_tests.py after installing aiohttp."""
+
+import asyncio
+import sys
+import unittest
+from pathlib import Path
+
+from aiohttp.test_utils import AioHTTPTestCase
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+from push_relay import create_app
+
+
+class PushRelayTests(AioHTTPTestCase):
+    async def get_application(self):
+        return create_app("测试", "确认")
+
+    async def login(self, device, code="确认", expected=True):
+        ws = await self.client.ws_connect("/ws")
+        self.addAsyncCleanup(ws.close)
+        await ws.send_json(dict(messageType=5, serial=1, toDevice=device, toUser="测试", data=code))
+        answer = await ws.receive_json(timeout=2)
+        self.assertEqual((answer["messageType"], answer["replyTo"]), (6, 1))
+        self.assertIs(answer["isSuccess"], expected)
+        if not expected:
+            await ws.close()
+            return answer
+        return ws
+
+    async def post(self, status=200, **options):
+        body = dict(toUser="测试", code="确认", data="文字 ✓")
+        body.update(options)
+        async with self.client.post("/to/quicker", json=body) as response:
+            self.assertEqual(response.status, status)
+            if status == 200:
+                return await response.json()
+
+    async def route(self, name, deliveries):
+        task = asyncio.create_task(self.post(toDevice=name))
+        expected = {}
+        for key, ws, success in deliveries:
+            packet = await ws.receive_json(timeout=2)
+            self.assertEqual(packet["operation"], "copy")
+            self.assertEqual(packet["data"], "文字 ✓")
+            self.assertEqual(packet["messageType"], 2)
+            await ws.send_json(dict(messageType=4, replyTo=packet["serial"], isSuccess=success))
+            expected[key] = success
+        self.assertEqual(await task, dict(devices=expected, isSuccess=any(expected.values()),
+                                          successCount=sum(expected.values())))
+
+    async def test_form_and_authentication(self):
+        async with self.client.get("/") as page:
+            self.assertIn("发送到剪贴板", await page.text())
+            self.assertEqual(page.headers["Cache-Control"], "no-store")
+        await self.login("one", "wrong", False)
+        await self.login("*", expected=False)
+        await self.post(401, code="wrong")
+        await self.post(401, toUser="other")
+        await self.post(400, data="")
+        await self.post(400, data="a\x00b")
+        await self.post(400, operation="other")
+        await self.post(400, toDevice="!")
+        await self.post(400, maxWaitMs=True)
+        await self.post(413, data="x" * 30720)
+        await self.route("", [])
+
+    async def test_routing_and_duplicate_names(self):
+        one = await self.login("one")
+        two = await self.login("two")
+        duplicate = await self.login("one", expected=False)
+        self.assertEqual(duplicate["reason"], "deviceInUse")
+        await self.route("", [("two", two, True)])
+        await self.route("one", [("one", one, True)])
+        await self.route("*", [("one", one, False), ("two", two, True)])
+        await self.route("!two", [("one", one, True)])
+        await self.route("missing", [])
+        await two.close()
+        await self.route("", [("one", one, True)])
+        replacement = await self.login("two")
+        await self.route("", [("two", replacement, True)])
+
+    async def test_timeout_disconnect_and_reply_correlation(self):
+        one = await self.login("one")
+        two = await self.login("two")
+        task = asyncio.create_task(self.post(toDevice="one", maxWaitMs=150))
+        packet = await one.receive_json(timeout=2)
+        reply = dict(messageType=4, replyTo=packet["serial"], isSuccess=True)
+        await two.send_json(reply)
+        await one.send_json(dict(reply, replyTo=packet["serial"] + 1))
+        self.assertEqual((await task)["devices"], {"one": False})
+        await one.send_json(reply)
+        task = asyncio.create_task(self.post(toDevice="one"))
+        await one.receive_json(timeout=2)
+        await one.close()
+        self.assertEqual((await asyncio.wait_for(task, 1))["devices"], {"one": False})
+        await self.route("one", [])
+        await self.route("*", [("two", two, True)])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

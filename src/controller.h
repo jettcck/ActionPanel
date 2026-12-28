@@ -1,5 +1,6 @@
 #pragma once
 #include "websocketservice.h"
+#include "pushclient.h"
 #include "actionrunner.h"
 #include "actionstore.h"
 #include "hotkey.h"
@@ -110,6 +111,8 @@ private:
     void applyEnhancedSettings();
     void toggleRemoteDashboard();
     void showPhoneConnection();
+    void showPushProfile(bool connectNow);
+    void refreshPushMenu();
     void refreshRemoteDashboard(const QString& error = {});
     QString detectBrowserUrl(platform::Window hwnd) const;
     void refreshMaintenanceViews();
@@ -132,6 +135,9 @@ private:
     platform::Window pendingHotkeyTarget_ = 0;
     QStringList pendingWebSocketClosures_;
     WebSocketService webSocketService_;
+    PushClient pushClient_;
+    PushProfile pushProfile_;
+    QPointer<QDialog> pushDialog_;
     ActionRunner runner_;
     QuickActionRunner quickRunner_;
     QuickCaptureWindow quickCapture_;

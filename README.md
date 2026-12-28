@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.34.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.35.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,24 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.35.0 头像菜单与文字推送
+
+从图钉左侧的头像打开“用户中心”“推送服务”或“连接手机APP”。绿点表示已经通过推送验证，橙点表示连接中或等待重连。推送服务使用独立中继，仅支持复制文字。请为中继设置独立的用户和验证码，无需填写 Quicker 账号。
+
+在解压目录用 PowerShell 启动本机示例，需 Python 3.10 或更高版本。以下命令生成本次中继的随机验证码，并在本机终端显示一次。
+
+```powershell
+python -m pip install "aiohttp>=3.12,<4"
+$env:ACTIONPANEL_USER = "me"
+$env:ACTIONPANEL_CODE = python -c "import secrets; print(secrets.token_urlsafe(24))"
+Write-Output $env:ACTIONPANEL_CODE
+python -B examples/push_relay.py
+```
+
+1. 用户中心填入 `ws://127.0.0.1:18777/ws`、用户 `me`、唯一设备名和刚生成的验证码。若要接收文字，勾选“允许推送文字替换本机剪贴板内容”，点“保存并连接”。写入和启动时连接默认关闭。Windows 使用当前用户的 DPAPI 保存配置到主配置旁的 `.push.dpapi` 文件。手动断开会停止重连，保留下次启动偏好。
+2. 头像 → 推送服务 → 推送工具，打开中继首页。填写相同的用户与验证码，输入文字并发送。留空发给最近连接的在线设备，填设备名指定目标，`*` 发给所有在线设备，`!office` 排除名为 office 的设备。设备重名时，先连接的电脑保持在线，后连接的电脑需改名。收到成功回执代表剪贴板已写入，超时只表示未及时收到回执。
+3. 示例只监听本机，可通过 `ACTIONPANEL_PORT` 改端口。手机访问时需自行将 `/`、`/to/quicker` 和支持 WebSocket 升级的 `/ws` 反向代理到同一 HTTPS 站点，电脑填 `wss://域名/ws`，手机打开该站点首页。中继可读取传输的内容，仅连接自己信任的服务。HTTP 请求体和 WebSocket 消息均需小于 30 KiB，含 JSON 开销。默认等待 3 秒。该服务与局域网手机扫码遥控分别配置。
 
 ### v1.34.0 手机扫码与地址切换
 

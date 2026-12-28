@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ActionPanel · 推送工具</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff3f8;color:#14243f;font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:510px;margin:clamp(12px,6vh,60px) auto;padding:16px}
+form{padding:24px;border:1px solid #dce5f0;border-radius:18px;background:white;box-shadow:0 12px 38px #2138560d}
+header{display:flex;align-items:center;gap:10px;color:#1760bf;font-weight:700}
+h1{font-size:25px;margin:14px 0 0}p{color:#536480;font-size:14px;margin:4px 0 16px}
+label{display:block;margin:12px 0;font-weight:600;font-size:14px}input,textarea,button{display:block;width:100%;padding:11px 12px;line-height:1.5;font-family:inherit;font-size:16px;color:inherit;border:1px solid #c3d0e0;border-radius:9px;margin-top:5px}
+input:focus,textarea:focus{outline:2px solid #a4cdff;border-color:#1e6bd0}textarea{resize:vertical;min-height:120px}
+button{background:#155ecd;color:white;border-color:transparent;cursor:pointer;font-weight:bold}
+button:disabled{opacity:.6}output{display:block;margin-top:12px;color:#164a9f;font-size:14px}
+</style>
+<main>
+<form id="push" autocomplete="off">
+<header><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 11 22 2 16 22 10 15 2 11ZM10 15 22 2"/></svg>ActionPanel</header>
+<h1>推送文字到电脑</h1>
+<p>接收设备需要已连接，并允许写入剪贴板。</p>
+<label>用户<input name="toUser" maxlength="128" required></label>
+<label>推送验证码<input name="code" type="password" maxlength="256" required></label>
+<label>目标设备<input name="toDevice" maxlength="129" placeholder="留空发到最近连接的设备"></label>
+<label>文字<textarea name="data" required placeholder="输入或粘贴需要复制的文字"></textarea></label>
+<button type="submit">发送到剪贴板</button>
+<output aria-live="polite"></output>
+</form>
+</main>
+<script>
+const form = document.querySelector('form');
+const output = document.querySelector('output');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+  if (new TextEncoder().encode(body).length >= 30720) {
+    output.textContent = '请求过长，请缩短文字后重试。';
+    return;
+  }
+  const submit = form.querySelector('button');
+  submit.disabled = true;
+  output.textContent = '等待电脑确认…';
+  try {
+    const response = await fetch('/to/quicker', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body, redirect:'error'
+    });
+    if (!response.ok) {
+      output.textContent = response.status === 401 ? '用户或验证码不正确。' : '发送失败，请检查推送设置。';
+      return;
+    }
+    const result = await response.json();
+    const count = Object.keys(result.devices).length;
+    output.textContent = count ? '已写入 ' + result.successCount + ' / ' + count + ' 台电脑的剪贴板。' : '未找到在线设备。';
+  } catch {
+    output.textContent = '未能连接到中继，请检查网络。';
+  } finally {
+    submit.disabled = false;
+  }
+});
+</script>
+</html>

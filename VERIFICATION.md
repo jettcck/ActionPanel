@@ -1552,3 +1552,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.34.0-remote-verification.json。
 - ActionPanel-1.34.0-win-x64.zip 共 15,102,941 字节，SHA-256 为 5e047dc4409cf6fb3468d9e84b2e19418daf1fbd15b6d01986113a725a30040a。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 ee62097e16c4bd6426b7da6981638daa2d3f95b5588962e1aa522473072f6b0a。
+
+## v1.35.0 头像菜单与文字推送
+
+- 对照 [主面板](https://getquicker.net/KC/Manual/Doc/panel-window) 和 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 增加头像、用户中心、手机入口、推送子菜单、连接状态和独立中继。仅支持复制文字，原版云服务、活动设备切换及其他操作待补。
+- 完整 CTest 7/7 通过，用时 99.19 秒。Windows 与离屏各 19 项通过，1、1.25、1.5、2 模拟缩放各 6 项通过，含初始化和清理。见 artifacts/v1.35.0-package.log 和 artifacts/v1.35.0-ui-{windows,offscreen}.txt。ZXing 解码 18 份样本通过。Windows 手机连接页快速切换仍有尺寸调整警告，离屏模式中文字形受限。
+- tests/ui_tests.cpp:3069 核对头像与菜单，3136 核对 DPAPI 和地址，3168 核对重连、验证、重名拒绝及离屏剪贴板内容，3242 核对配置窗口和启动连接。Windows 截图见 artifacts/v1.35.0-ws-user-*-windows-1.png 和 artifacts/ws-user-center-windows.png。
+- python -B tests/push_relay_tests.py 通过 3 组，覆盖认证、设备分发、同名、超时、断线和回执匹配。独立包的 Python 中继、Chromium 375 像素视口、Qt 离屏 EXE 回环验证错误验证码、无设备、未授权拒绝、允许后写入和过长提示。离屏平台插件取自构建目录。见 artifacts/v1.35.0-relay-smoke.json。未做跨设备和真实多 DPI 实测。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.35.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,123,920 字节，SHA-256 为 d59970602fa451d2520d6292b0f26e4031c1c6bf074dcddc18827e787eefd17b。EXE SHA-256 为 dc149a20ea52bd1afbebee6d038c789951d40c994822bfd216db113c942c6c7f。

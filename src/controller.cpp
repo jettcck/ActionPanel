@@ -30,6 +30,8 @@
 #include <QProgressBar>
 #include <QProgressDialog>
 #include <QHBoxLayout>
+#include <QFormLayout>
+#include <QLineEdit>
 #include <QLocale>
 #include <QPainter>
 #include <QProcess>
@@ -1006,6 +1008,18 @@ Controller::Controller(QString configPath, QObject* parent)
             toggleRemoteDashboard();
         }
     });
+    connect(&pushClient_,&PushClient::stateChanged,this,&Controller::refreshPushMenu);
+    connect(&palette_,&PaletteWindow::userCenterRequested,this,[this] { showPushProfile(false); });
+    connect(&palette_,&PaletteWindow::pushToggleRequested,this,[this] {
+        if (pushClient_.active()) pushClient_.stop();
+        else if (pushProfile_.endpoint.isEmpty()) showPushProfile(true);
+        else pushClient_.start(pushProfile_);
+    });
+    connect(&palette_,&PaletteWindow::pushToolRequested,this,[this] {
+        if (pushProfile_.endpoint.isEmpty()) showPushProfile(false);
+        else if (!QDesktopServices::openUrl(pushProfile_.toolUrl()))
+            status(QStringLiteral("无法打开推送工具网页。"));
+    });
     connect(&palette_,&PaletteWindow::phoneConnectionRequested,this,&Controller::showPhoneConnection);
     connect(&settings_,&SettingsWindow::phoneConnectionRequested,this,&Controller::showPhoneConnection);
     connect(&settings_,&SettingsWindow::copyRemoteAddressRequested,this,[this] {
@@ -1163,6 +1177,13 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     }
     superSearch_.setDocument(document_);
     applyEnhancedSettings();
+    const auto pushPath=store_.filePath()+".push.dpapi";
+    if (QFileInfo::exists(pushPath)) {
+        QString pushError;
+        if (!pushProfile_.load(pushPath,pushError)) status(pushError);
+        else if (pushProfile_.autoConnect) pushClient_.start(pushProfile_);
+    }
+    refreshPushMenu();
     refreshAutomationKeyboard();
     automation_.attachNativeEventWindow(static_cast<quintptr>(palette_.winId()));
     settings_.setDataFolderPath(QFileInfo(store_.filePath()).absolutePath());
@@ -1683,6 +1704,7 @@ void Controller::shutdown()
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     selectionAssist_.hide();
+    pushClient_.stop();
     webSocketService_.stop();
     remoteDashboard_.stop();
     CredentialVault::setActiveVault(nullptr);
@@ -1990,6 +2012,97 @@ void Controller::refreshRemoteDashboard(const QString& error)
             state += QStringLiteral("（临时切换）");
     }
     settings_.setRemoteDashboardStatus(state,running);
+}
+
+void Controller::refreshPushMenu()
+{
+    palette_.setPushStatus(pushProfile_.account,pushClient_.description(),pushClient_.active(),
+                           pushClient_.state()==PushClient::State::Online);
+    if (pushDialog_) {
+        if (auto* state=pushDialog_->findChild<QLabel*>("pushProfileStatus"))
+            state->setText(pushClient_.description());
+    }
+}
+
+void Controller::showPushProfile(bool connectNow)
+{
+    if (!palette_.pinned()) palette_.hide();
+    if (pushDialog_ && pushDialog_->isVisible()) {
+        pushDialog_->raise();
+        pushDialog_->activateWindow();
+        return;
+    }
+    auto* dialog=new QDialog(&editor_);
+    pushDialog_=dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName("pushProfile");
+    dialog->setWindowTitle(QStringLiteral("用户中心 · 推送服务"));
+    dialog->setMinimumWidth(470);
+    auto* layout=new QVBoxLayout(dialog);
+    layout->setContentsMargins(22,20,22,18);
+    layout->setSpacing(12);
+    auto* info=new QLabel(QStringLiteral("连接自己的 ActionPanel 中继，从手机网页向这台电脑推送文字。"));
+    info->setWordWrap(true);
+    layout->addWidget(info);
+    auto* form=new QFormLayout;
+    auto field=[form](const QString& label,const char* name,const QString& value) {
+        auto* edit=new QLineEdit(value);
+        edit->setObjectName(name);
+        form->addRow(label,edit);
+        return edit;
+    };
+    auto* endpoint=field(QStringLiteral("服务地址"),"pushEndpoint",pushProfile_.endpoint.toString());
+    endpoint->setPlaceholderText("wss://example.org/ws");
+    auto* user=field(QStringLiteral("用户"),"pushUser",pushProfile_.account);
+    auto* device=field(QStringLiteral("设备"),"pushDevice",pushProfile_.device.isEmpty()
+                        ? QSysInfo::machineHostName() : pushProfile_.device);
+    auto* code=field(QStringLiteral("推送验证码"),"pushCode",pushProfile_.code);
+    code->setEchoMode(QLineEdit::Password);
+    layout->addLayout(form);
+    auto* allow=new QCheckBox(QStringLiteral("允许推送文字替换本机剪贴板内容"));
+    allow->setObjectName("pushAllowCopy");
+    allow->setChecked(pushProfile_.allowCopy);
+    layout->addWidget(allow);
+    auto* reopen=new QCheckBox(QStringLiteral("启动 ActionPanel 时自动连接"));
+    reopen->setObjectName("pushAutoConnect");
+    reopen->setChecked(pushProfile_.autoConnect);
+    layout->addWidget(reopen);
+    auto* state=new QLabel(pushClient_.description());
+    state->setTextFormat(Qt::PlainText);
+    state->setWordWrap(true);
+    state->setObjectName("pushProfileStatus");
+    for (auto* edit : {endpoint,user,device,code})
+        connect(edit,&QLineEdit::textChanged,state,[this,state]{ state->setText(pushClient_.description()); });
+    layout->addWidget(state);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    auto* save=buttons->addButton(QStringLiteral("保存"),QDialogButtonBox::AcceptRole);
+    auto* open=buttons->addButton(QStringLiteral("保存并连接"),QDialogButtonBox::ActionRole);
+    save->setObjectName("pushSave");
+    open->setObjectName("pushSaveConnect");
+    open->setProperty("accentRole","primary");
+    (connectNow?open:save)->setDefault(true);
+    connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
+    const auto commit=[=,this](bool start) {
+        const PushProfile next{QUrl(endpoint->text().trimmed(),QUrl::StrictMode),user->text().trimmed(),
+            device->text().trimmed(),code->text(),allow->isChecked(),reopen->isChecked()};
+        QString error;
+        if (!next.save(store_.filePath()+".push.dpapi",error)) {
+            state->setText(error);
+            return;
+        }
+        const bool reconnect=pushClient_.active() && next!=pushProfile_;
+        pushProfile_=next;
+        if (start || reconnect) pushClient_.start(pushProfile_);
+        else refreshPushMenu();
+        dialog->accept();
+    };
+    connect(save,&QPushButton::clicked,dialog,[commit]{ commit(false); });
+    connect(open,&QPushButton::clicked,dialog,[commit]{ commit(true); });
+    layout->addWidget(buttons);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
 }
 
 void Controller::showPhoneConnection()

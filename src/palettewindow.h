@@ -31,6 +31,7 @@ public:
     bool loadPage(const QString& id, QString& error);
     void setBusy(bool busy);
     void setStatus(const QString& message);
+    void setPushStatus(const QString& account, const QString& state, bool active, bool connected);
     void setAdornments(const QMap<QString,ActionAdornment>& adornments);
     void setAdornment(const QString& id,const ActionAdornment& adornment);
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
@@ -54,6 +55,9 @@ signals:
     void settingsRequested();
     void guideRequested();
     void phoneConnectionRequested();
+    void userCenterRequested();
+    void pushToggleRequested();
+    void pushToolRequested();
     void quitRequested();
     void documentEdited(const ap::Document& document);
     void cancelRequested();
@@ -104,6 +108,8 @@ private:
     QHBoxLayout* globalDots_;
     QHBoxLayout* contextDots_;
     QLabel* status_;
+    QPushButton* userButton_;
+    QAction *userCenter_, *pushStatus_, *pushToggle_;
     QPushButton* contextTitle_;
     QPushButton* returnToSceneButton_;
     QPushButton* lock_;

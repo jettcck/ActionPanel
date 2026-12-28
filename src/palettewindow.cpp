@@ -215,7 +215,49 @@ private:
     }
     QPointer<QLabel> zoom_;
 };
-enum class PanelSymbol { Settings, Guide, Menu, Pin, Close, Search, Lock, Tools, Back, Editor };
+enum class PanelSymbol { Settings, Guide, Menu, User, Pin, Close, Search, Lock, Tools, Back, Editor };
+
+enum class UserGlyph { Home, Phone, Connect, Disconnect, Send, State };
+
+QIcon userIcon(UserGlyph glyph, const QColor& color = QColor("#252525"))
+{
+    QPixmap icon(64,64);
+    icon.fill(Qt::transparent);
+    QPainter p(&icon);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(3.2,3.2);
+    p.setPen(QPen(color,1.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    if (glyph==UserGlyph::State) {
+        p.setBrush(color);
+        p.drawEllipse(QPointF(10,10),6.5,6.5);
+    } else if (glyph==UserGlyph::Home) {
+        p.drawPolyline(QPolygonF{{1,9},{10,1.5},{19,9}});
+        p.drawPolyline(QPolygonF{{3,8},{3,18},{8,18},{8,12},{12,12},{12,18},{17,18},{17,8}});
+    } else if (glyph==UserGlyph::Phone) {
+        for (const auto& origin : {QPoint(2,2),QPoint(2,12),QPoint(12,2)}) {
+            p.drawRect(QRect(origin,QSize(6,6)));
+            p.fillRect(QRect(origin+QPoint(2,2),QSize(2,2)),color);
+        }
+        p.fillRect(11,11,3,3,color);
+        p.fillRect(16,11,3,6,color);
+        p.fillRect(11,16,5,3,color);
+    } else if (glyph==UserGlyph::Send) {
+        p.drawPolygon(QPolygonF{{1,10},{19,1},{14,19},{8,13},{8,17},{6,12}});
+        p.drawLine(6,12,18,2);
+    } else {
+        p.translate(10,10);
+        p.rotate(45);
+        p.drawRoundedRect(QRectF(-3.2,-10,6.4,9),3,3);
+        p.drawRoundedRect(QRectF(-3.2,1,6.4,9),3,3);
+        if (glyph==UserGlyph::Connect) p.drawLine(0,-5,0,5);
+        else p.drawLine(-10,0,10,0);
+    }
+    p.end();
+    QIcon result;
+    result.addPixmap(icon, QIcon::Normal);
+    result.addPixmap(icon, QIcon::Disabled);
+    return result;
+}
 
 class PanelIconButton final : public QPushButton {
 public:
@@ -268,6 +310,18 @@ protected:
             break;
         case PanelSymbol::Menu:
             for(int x:{4,10,16})dot(x,10,1.55);
+            break;
+        case PanelSymbol::User:
+            painter.drawEllipse(QPointF(10,10),8.7,8.7);
+            painter.drawEllipse(QPointF(10,7.2),2.7,2.7);
+            path.moveTo(4.5,16.1);
+            path.cubicTo(5.8,10.4,14.2,10.4,15.5,16.1);
+            painter.drawPath(path);
+            if (property("pushActive").toBool()) {
+                painter.setBrush(property("pushOnline").toBool()?QColor("#22a146"):QColor("#dd9220"));
+                painter.setPen(QPen(Qt::white,1));
+                painter.drawEllipse(QPointF(17.1,16.7),3.5,3.5);
+            }
             break;
         case PanelSymbol::Pin:
             path.moveTo(5,3);path.lineTo(15,3);path.lineTo(13.4,5);
@@ -361,6 +415,8 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     auto* header = new QHBoxLayout(headerWidget); header->setContentsMargins(0,0,0,0); header->setSpacing(1);
     headerWidget->setFixedHeight(30);
     auto* brand = new QLabel("ActionPanel"); brand->setAttribute(Qt::WA_TransparentForMouseEvents);
+    brand->setMinimumWidth(0);
+    brand->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
     header->addWidget(brand);
     connect(iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"panelSettings",header), &QPushButton::clicked, this, &PaletteWindow::settingsRequested);
     connect(iconTool(PanelSymbol::Guide,QStringLiteral("使用与配置教程"),"panelGuide",header), &QPushButton::clicked, this, &PaletteWindow::guideRequested);
@@ -378,6 +434,34 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         menu.exec(more->mapToGlobal(QPoint(0,more->height())));
     });
     header->addStretch();
+    userButton_=iconTool(PanelSymbol::User,QStringLiteral("用户中心与推送服务"),"panelUser",header);
+    auto* userMenu=new QMenu(this);
+    userMenu->setObjectName("panelUserMenu");
+    userMenu->setStyleSheet(QStringLiteral(
+        "QMenu { background:white; color:#202020; border:1px solid #e5e5e5; padding:4px 0; }"
+        "QMenu::item { padding:7px 34px 7px 35px; min-width:138px; }"
+        "QMenu::icon { padding-left:9px; }"
+        "QMenu::item:selected { background:#ededed; }"
+        "QMenu::item:disabled { color:#777; }"));
+    userCenter_=userMenu->addAction(userIcon(UserGlyph::Home),QStringLiteral("用户中心"),this,&PaletteWindow::userCenterRequested);
+    userCenter_->setObjectName("panelUserCenter");
+    auto* push=userMenu->addMenu(QStringLiteral("推送服务"));
+    push->setObjectName("panelPushMenu");
+    push->setToolTipsVisible(true);
+    pushStatus_=push->addAction(QStringLiteral("未连接"));
+    pushStatus_->setObjectName("panelPushStatus");
+    pushStatus_->setEnabled(false);
+    pushToggle_=push->addAction(QStringLiteral("连接到推送服务"),this,&PaletteWindow::pushToggleRequested);
+    pushToggle_->setObjectName("panelPushToggle");
+    auto* pushTool=push->addAction(userIcon(UserGlyph::Send),QStringLiteral("推送工具"),this,&PaletteWindow::pushToolRequested);
+    pushTool->setObjectName("panelPushTool");
+    pushTool->setToolTip(QStringLiteral("打开推送工具网页，从手机推送内容到电脑"));
+    userMenu->addAction(userIcon(UserGlyph::Phone),QStringLiteral("连接手机APP"),this,&PaletteWindow::phoneConnectionRequested)
+        ->setObjectName("panelUserPhone");
+    connect(userButton_,&QPushButton::clicked,this,[this,userMenu] {
+        userMenu->popup(userButton_->mapToGlobal(QPoint(0,userButton_->height())));
+    });
+    setPushStatus({},QStringLiteral("未连接"),false,false);
     auto* pin = iconTool(PanelSymbol::Pin,QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
     connect(pin,&QPushButton::toggled,this,[this,pin](bool on){
         pin->setToolTip(on?QStringLiteral("取消钉住面板"):QStringLiteral("钉住面板"));
@@ -847,6 +931,22 @@ void PaletteWindow::setBusy(bool busy)
     if(applications_)applications_->setBusy(busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
 }
+void PaletteWindow::setPushStatus(const QString& account, const QString& state, bool active, bool connected)
+{
+    const auto label=account.isEmpty()?QStringLiteral("用户中心"):QStringLiteral("用户中心：%1").arg(account);
+    userCenter_->setText(fontMetrics().elidedText(label,Qt::ElideRight,205).replace("&","&&"));
+    pushStatus_->setText(state);
+    pushStatus_->setIcon(userIcon(UserGlyph::State,connected ? QColor("#078317") :
+                                  active ? QColor("#dd9220") : QColor("#777777")));
+    pushToggle_->setText(active?QStringLiteral("断开推送服务连接"):QStringLiteral("连接到推送服务"));
+    pushToggle_->setIcon(userIcon(active?UserGlyph::Disconnect:UserGlyph::Connect));
+    userButton_->setProperty("pushOnline",connected);
+    userButton_->setProperty("pushActive",active);
+    userButton_->setToolTip(QStringLiteral("推送服务 · %1").arg(state));
+    userButton_->setAccessibleName(QStringLiteral("用户中心与推送服务，%1").arg(state));
+    userButton_->update();
+}
+
 void PaletteWindow::setStatus(const QString& message){status_->setText(message);footer_->setToolTip(message);setToolTip(message);}
 void PaletteWindow::showSearch(const QString& initialQuery,bool replaceQuery)
 {

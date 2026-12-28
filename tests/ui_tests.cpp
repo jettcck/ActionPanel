@@ -3066,6 +3066,250 @@ private slots:
         QVERIFY(!QApplication::activePopupWidget());
     }
 
+    void paletteUserMenuReflectsPushAndRoutesPhone()
+    {
+        ap::PaletteWindow panel;
+        auto doc=ap::starterDocument();
+        doc.panel.tileWidth=64;
+        doc.panel.frameWidth=0;
+        panel.setDocument(doc);
+        panel.present();
+        QCoreApplication::processEvents();
+        auto* user=panel.findChild<QPushButton*>("panelUser");
+        auto* pin=panel.findChild<QPushButton*>("pinPanel");
+        auto* menu=panel.findChild<QMenu*>("panelUserMenu");
+        auto* push=panel.findChild<QMenu*>("panelPushMenu");
+        auto* toggle=panel.findChild<QAction*>("panelPushToggle");
+        auto* state=panel.findChild<QAction*>("panelPushStatus");
+        QVERIFY(user && pin && menu && push && toggle && state);
+        QVERIFY(user->geometry().right()<pin->geometry().left());
+        for (const auto* name : {"panelUser","panelSettings","panelGuide","panelMenu","pinPanel","closePanel"}) {
+            auto* button=panel.findChild<QPushButton*>(name);
+            QVERIFY(button && panel.rect().contains(QRect(button->mapTo(&panel,QPoint()),button->size())));
+        }
+        QCOMPARE(menu->actions().size(),3);
+        QCOMPARE(menu->actions().at(1)->menu(),push);
+        QCOMPARE(push->actions().size(),3);
+        QCOMPARE(state->text(),QStringLiteral("未连接"));
+        QVERIFY(!state->isEnabled());
+        const auto idle=user->grab().toImage();
+        QSignalSpy phone(&panel,&ap::PaletteWindow::phoneConnectionRequested);
+        QSignalSpy center(&panel,&ap::PaletteWindow::userCenterRequested);
+        QSignalSpy tool(&panel,&ap::PaletteWindow::pushToolRequested);
+        QSignalSpy connectPush(&panel,&ap::PaletteWindow::pushToggleRequested);
+        menu->actions().first()->trigger();
+        menu->actions().last()->trigger();
+        toggle->trigger();
+        push->actions().last()->trigger();
+        QCOMPARE(center.size(),1);
+        QCOMPARE(phone.size(),1);
+        QCOMPARE(connectPush.size(),1);
+        QCOMPARE(tool.size(),1);
+        panel.setPushStatus("A&B",QStringLiteral("已连接（活动）"),true,true);
+        QVERIFY(user->property("pushOnline").toBool());
+        QVERIFY(user->grab().toImage()!=idle);
+        QVERIFY(menu->actions().first()->text().contains("A&&B"));
+        QCOMPARE(toggle->text(),QStringLiteral("断开推送服务连接"));
+        doc.panel.tileWidth=76;
+        panel.setDocument(doc);
+        QCoreApplication::processEvents();
+        const auto screen=[](QWidget* widget,const QString& title) {
+            return widget->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-"+title+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(screen(panel.findChild<QWidget*>("panelHeader"),"user-header"));
+        user->click();
+        QTRY_VERIFY(menu->isVisible());
+        menu->setActiveAction(push->menuAction());
+        QTest::keyClick(menu,Qt::Key_Right);
+        QTRY_VERIFY(push->isVisible());
+        QVERIFY(screen(menu,"user-menu"));
+        QVERIFY(screen(push,"user-push"));
+        QTest::keyClick(push,Qt::Key_Escape);
+        QTRY_VERIFY(!push->isVisible());
+        menu->hide();
+        panel.setPushStatus({},QStringLiteral("未连接"),false,false);
+        QVERIFY(!user->property("pushOnline").toBool());
+        QCOMPARE(toggle->text(),QStringLiteral("连接到推送服务"));
+    }
+
+    void pushProfileChecksAddressAndProtectsSavedOptions()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::PushProfile profile{QUrl("wss://example.org:8443/ws"),"test","pc","private-test-value",true,true};
+        QCOMPARE(profile.toolUrl(),QUrl("https://example.org:8443/"));
+        const auto path=dir.filePath("push.dpapi");
+        QString error;
+        QVERIFY2(profile.save(path,error),qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("private-test-value"));
+        file.close();
+        ap::PushProfile loaded;
+        QVERIFY2(loaded.load(path,error),qPrintable(error));
+        QVERIFY(loaded==profile);
+        for(const auto* address:{"http://localhost/ws","ws://example.org/ws","wss://u:p@host/ws",
+                                 "wss://host/ws?q=x","wss://host/ws#x","wss://host:0/ws"}) {
+            profile.endpoint=QUrl(address);
+            QVERIFY(!profile.validate(error));
+        }
+        profile.endpoint=QUrl("ws://127.0.0.1:18777/ws");
+        QVERIFY(profile.validate(error));
+        profile.device="*";
+        QVERIFY(!profile.validate(error));
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        file.write("invalid");
+        file.close();
+        QVERIFY(!loaded.load(path,error));
+        QCOMPARE(loaded.account,QString("test"));
+    }
+
+    void pushClientRequiresConfirmationAndReconnects()
+    {
+        QWebSocketServer server("relay",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        auto url=server.serverUrl();
+        url.setPath("/ws");
+        ap::PushProfile profile{url,"test","pc","demo",false,false};
+        QList<QWebSocket*> sockets;
+        QList<QJsonObject> messages;
+        connect(&server,&QWebSocketServer::newConnection,&server,[&]{
+            auto* peer=server.nextPendingConnection();
+            sockets.append(peer);
+            connect(peer,&QWebSocket::textMessageReceived,&server,[&](const QString& text) {
+                messages.append(QJsonDocument::fromJson(text.toUtf8()).object());
+            });
+        });
+        ap::PushClient client;
+        using State=ap::PushClient::State;
+        client.start(profile);
+        QTRY_COMPARE(messages.size(),1);
+        QCOMPARE(client.state(),State::Connecting);
+        QCOMPARE(messages.last()["messageType"].toInt(),5);
+        QCOMPARE(messages.last()["toDevice"].toString(),QString("pc"));
+        QCOMPARE(messages.last()["data"].toString(),QString("demo"));
+        const auto command=QStringLiteral(R"({"messageType":2,"operation":"copy","data":"测试传输","serial":8})");
+        const auto ok=QStringLiteral(R"({"messageType":6,"replyTo":1,"isSuccess":true})");
+        sockets.last()->sendTextMessage(command);
+        QTRY_COMPARE(client.state(),State::Failed);
+        QVERIFY(!client.active());
+        client.start(profile);
+        QTRY_COMPARE(messages.size(),2);
+        sockets.last()->sendTextMessage(ok);
+        QTRY_COMPARE(client.state(),State::Online);
+        sockets.last()->sendTextMessage(command);
+        QTRY_COMPARE(messages.size(),3);
+        QCOMPARE(messages.last()["replyTo"].toInt(),8);
+        QCOMPARE(messages.last()["isSuccess"],QJsonValue(false));
+        sockets.last()->close();
+        QTRY_COMPARE(client.state(),State::Retrying);
+        QTRY_COMPARE_WITH_TIMEOUT(messages.size(),4,4000);
+        sockets.last()->sendTextMessage(ok);
+        QTRY_COMPARE(client.state(),State::Online);
+        sockets.last()->sendTextMessage(QStringLiteral(R"({"messageType":2,"serial":9,"operation":"other","data":"text"})"));
+        QTRY_COMPARE(messages.size(),5);
+        QCOMPARE(messages.last()["isSuccess"],QJsonValue(false));
+        sockets.last()->close();
+        QTRY_COMPARE(client.state(),State::Retrying);
+        client.stop();
+        QTest::qWait(1150);
+        QCOMPARE(sockets.size(),3);
+        QCOMPARE(client.state(),State::Offline);
+        QVERIFY(!client.active());
+        client.start(profile);
+        QTRY_COMPARE(messages.size(),6);
+        sockets.last()->sendTextMessage(QStringLiteral(
+            R"({"messageType":6,"replyTo":1,"isSuccess":false,"reason":"deviceInUse"})"));
+        QTRY_COMPARE(client.state(),State::Failed);
+        QVERIFY(client.description().contains(QStringLiteral("设备名已被占用")));
+        QVERIFY(!client.active());
+        if (QGuiApplication::platformName()=="offscreen") {
+            profile.allowCopy=true;
+            client.start(profile);
+            QTRY_COMPARE(messages.size(),7);
+            sockets.last()->sendTextMessage(ok);
+            QTRY_COMPARE(client.state(),State::Online);
+            sockets.last()->sendTextMessage(command);
+            QTRY_COMPARE(messages.size(),8);
+            QVERIFY(messages.last()["isSuccess"].toBool());
+            QCOMPARE(QApplication::clipboard()->text(),QStringLiteral("测试传输"));
+            QApplication::clipboard()->clear();
+            client.stop();
+        }
+    }
+
+    void pushUserCenterConnectsAndUpdatesAvatar()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("actions.json");
+        auto doc=ap::starterDocument();
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        QWebSocketServer server("push",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        auto url=server.serverUrl();
+        url.setPath("/ws");
+        connect(&server,&QWebSocketServer::newConnection,&server,[&] {
+            auto* peer=server.nextPendingConnection();
+            connect(peer,&QWebSocket::textMessageReceived,peer,[peer](const QString& text) {
+                const auto data=QJsonDocument::fromJson(text.toUtf8()).object();
+                if(data["messageType"].toInt()==5 && data["data"].toString()=="demo")
+                    peer->sendTextMessage(QStringLiteral(R"({"messageType":6,"replyTo":1,"isSuccess":true})"));
+            });
+        });
+        {
+            ap::Controller controller(path);
+            QVERIFY(controller.initialize(false,true));
+            auto& panel=controller.palette();
+            auto* user=panel.findChild<QPushButton*>("panelUser");
+            auto* toggle=panel.findChild<QAction*>("panelPushToggle");
+            QVERIFY(user && toggle);
+            toggle->trigger();
+            auto* dialog=controller.editor().findChild<QDialog*>("pushProfile");
+            QVERIFY(dialog && dialog->isVisible());
+            auto* endpoint=dialog->findChild<QLineEdit*>("pushEndpoint");
+            auto* account=dialog->findChild<QLineEdit*>("pushUser");
+            auto* device=dialog->findChild<QLineEdit*>("pushDevice");
+            auto* code=dialog->findChild<QLineEdit*>("pushCode");
+            auto* autoConnect=dialog->findChild<QCheckBox*>("pushAutoConnect");
+            auto* allow=dialog->findChild<QCheckBox*>("pushAllowCopy");
+            auto* save=dialog->findChild<QPushButton*>("pushSaveConnect");
+            QVERIFY(endpoint && account && device && code && save && autoConnect && allow);
+            QVERIFY(!autoConnect->isChecked() && !allow->isChecked());
+            QCOMPARE(code->echoMode(),QLineEdit::Password);
+            save->click();
+            QVERIFY(dialog->isVisible());
+            endpoint->setText(url.toString());
+            account->setText("example");
+            device->setText("office");
+            code->setText("demo");
+            auto* state=dialog->findChild<QLabel*>("pushProfileStatus");
+            QVERIFY(state);
+            QCOMPARE(state->text(),QStringLiteral("未连接"));
+            autoConnect->setChecked(true);
+            QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-user-center-"+QGuiApplication::platformName()+".png")));
+            save->click();
+            QTRY_VERIFY(user->property("pushOnline").toBool());
+            QVERIFY(QFileInfo::exists(path+".push.dpapi"));
+            toggle->trigger();
+            QTRY_VERIFY(!user->property("pushActive").toBool());
+        }
+        ap::Controller restarted(path);
+        QVERIFY(restarted.initialize(false,true));
+        auto* user=restarted.palette().findChild<QPushButton*>("panelUser");
+        QVERIFY(user);
+        QTRY_VERIFY(user->property("pushOnline").toBool());
+        restarted.palette().pushToggleRequested();
+        QVERIFY(!user->property("pushActive").toBool());
+    }
+
     void paletteToolbarStateAndRendering()
     {
         auto doc=ap::starterDocument();
