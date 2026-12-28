@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.78.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)补齐本地书签读取开关、进程名、注释、指定路径和 %LOCALAPPDATA% 展开。沿用原有默认范围和全局设置，内置 Chrome、Edge、Brave、Vivaldi 和 360ChromeX 路径。异步刷新，配置变化后丢弃旧结果。仅支持本机 Chromium 格式文件，单个文件上限 32 MiB，最多 5 万项。浏览器扩展连接、在线标签和历史待核。
+
 v1.77.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)中常用文本的快速输入用途，选择按回车或单击复制正文并粘贴回原输入框。右键提供复制标题和正文。未捕获外部焦点时沿用复制行为。粘贴前再次核对窗口、进程、控件和剪贴板。原版的具体菜单、剪贴板保留方式及各应用焦点行为待实测。
 
 v1.76.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)补齐引擎编辑器的请求网址和 JSONPath。仅指定单个已配置引擎时请求，等待 180 毫秒合并输入，换词、切换模式或隐藏窗口时取消。支持 JSON、标准回调形式的 JSONP，路径支持根、对象字段、数组下标和数组通配符，不支持过滤表达式或脚本。响应上限 256 KiB，超时 3 秒。使用本机 HTTP 服务测试，内置引擎未预填第三方请求。原版图标、排序和在线仓库待核。

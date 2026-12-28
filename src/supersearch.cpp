@@ -292,8 +292,10 @@ bool tryUnitConversion(const QString& q, QString& outFormatted, QString& outCopy
     return true;
 }
 
-void collectBookmarkNode(const QJsonObject& node, const QString& source, QVector<BookmarkEntry>& out)
+constexpr int MaxBookmarks=50000;
+void collectBookmarkNode(const QJsonObject& node, const QString& source, QVector<BookmarkEntry>& out,int depth=0)
 {
+    if (depth>128 || out.size()>=MaxBookmarks) return;
     const QString type = node.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("url")) {
         const QString name = node.value(QStringLiteral("name")).toString().trimmed();
@@ -303,7 +305,8 @@ void collectBookmarkNode(const QJsonObject& node, const QString& source, QVector
         }
     } else {
         for (const auto& child : node.value(QStringLiteral("children")).toArray()) {
-            if (child.isObject()) collectBookmarkNode(child.toObject(), source, out);
+            if (out.size()>=MaxBookmarks) break;
+            if (child.isObject()) collectBookmarkNode(child.toObject(), source, out,depth+1);
         }
     }
 }
@@ -363,31 +366,34 @@ bool SuperSearchEngine::evaluateQuickCalc(const QString& input, QString& outForm
 
 void SuperSearchEngine::reloadBookmarks(const QStringList& customPaths)
 {
-    bookmarks_.clear();
-    QVector<QPair<QString, QString>> files;
-    if (!customPaths.isEmpty()) {
-        for (const auto& p : customPaths) files.append({p, QStringLiteral("书签")});
+    QVector<BookmarkFile> files;
+    if (customPaths.isEmpty()) {
+        QString error;
+        parseBookmarkFiles(defaultSearchExtensions().value("bookmarks").bookmarkBrowsers,
+                           qEnvironmentVariable("LOCALAPPDATA"),files,error);
     } else {
-        const QString localApp = qEnvironmentVariable("LOCALAPPDATA");
-        if (!localApp.isEmpty()) {
-            files.append({localApp + QStringLiteral("/Google/Chrome/User Data/Default/Bookmarks"), QStringLiteral("Chrome")});
-            files.append({localApp + QStringLiteral("/Microsoft/Edge/User Data/Default/Bookmarks"), QStringLiteral("Edge")});
-            files.append({localApp + QStringLiteral("/BraveSoftware/Brave-Browser/User Data/Default/Bookmarks"), QStringLiteral("Brave")});
-        }
+        for (const auto& path:customPaths) files.append({path,QStringLiteral("书签")});
     }
+    bookmarks_=scanBookmarks(files);
+}
 
-    for (const auto& pair : files) {
-        QFile f(pair.first);
-        if (!f.exists() || !f.open(QIODevice::ReadOnly)) continue;
-        const auto doc = QJsonDocument::fromJson(f.readAll());
-        if (!doc.isObject()) continue;
-        const auto roots = doc.object().value(QStringLiteral("roots")).toObject();
-        for (const auto& rootKey : {QStringLiteral("bookmark_bar"), QStringLiteral("other"), QStringLiteral("synced")}) {
-            if (roots.contains(rootKey) && roots.value(rootKey).isObject()) {
-                collectBookmarkNode(roots.value(rootKey).toObject(), pair.second, bookmarks_);
-            }
+QVector<BookmarkEntry> SuperSearchEngine::scanBookmarks(const QVector<BookmarkFile>& files)
+{
+    constexpr int maxBytes=32*1024*1024;
+    QVector<BookmarkEntry> entries;
+    for (const auto& file:files) {
+        if (entries.size()>=MaxBookmarks) break;
+        QFile f(file.path);
+        if (!QFileInfo(f).isFile() || !f.open(QIODevice::ReadOnly) || f.size()>maxBytes) continue;
+        const auto bytes=f.read(maxBytes+1);
+        if (bytes.size()>maxBytes) continue;
+        const auto roots=QJsonDocument::fromJson(bytes).object().value("roots").toObject();
+        for (const auto* key:{"bookmark_bar","other","synced"}) {
+            const auto node=roots.value(key);
+            if (node.isObject()) collectBookmarkNode(node.toObject(),file.source,entries);
         }
     }
+    return entries;
 }
 
 namespace {
@@ -1562,6 +1568,8 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool changed = realtime_ && (!before || !after || !(*before==*after));
     if (doc.panel.searchHintKey!=document_.panel.searchHintKey) showHints(false);
     const bool updated=doc.panel.searchExtensions!=document_.panel.searchExtensions;
+    const bool bookmarksChanged=updated && doc.panel.searchExtensions.value("bookmarks")!=
+                                           document_.panel.searchExtensions.value("bookmarks");
     const bool programsChanged=updated && doc.panel.searchExtensions.value("programs")!=
                                           document_.panel.searchExtensions.value("programs");
     const bool snippetsChanged=updated && doc.panel.searchExtensions.value("snippets")!=
@@ -1573,6 +1581,7 @@ void SuperSearchWindow::setDocument(const Document& doc)
     if (indexed_ && snippetsChanged) refreshSnippets();
     if (indexed_ && filesChanged) refreshFileIndex();
     if (indexed_ && programsChanged) refreshPrograms();
+    if (indexed_ && bookmarksChanged) refreshBookmarks();
     fitResultRows();
     if (!parameterAction_.isEmpty()) {
         const auto* selected = findAction(document_,parameterAction_);
@@ -1582,6 +1591,29 @@ void SuperSearchWindow::setDocument(const Document& doc)
         return;
     }
     if (isVisible()) updateResults();
+}
+
+void SuperSearchWindow::refreshBookmarks()
+{
+    const auto generation=++bookmarkGeneration_;
+    loadingBookmarks_=false;
+    engine_.setBookmarks({});
+    const auto config=document_.panel.searchExtensions.value("bookmarks");
+    QVector<BookmarkFile> files;
+    QString error;
+    if (!config.enabled || !config.readBookmarkFiles ||
+        !parseBookmarkFiles(config.bookmarkBrowsers,qEnvironmentVariable("LOCALAPPDATA"),files,error) ||
+        files.isEmpty()) return;
+    loadingBookmarks_=true;
+    auto* watcher=new QFutureWatcher<QVector<BookmarkEntry>>(this);
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,generation] {
+        watcher->deleteLater();
+        if (generation!=bookmarkGeneration_) return;
+        loadingBookmarks_=false;
+        engine_.setBookmarks(watcher->result());
+        updateIndexedResults("bookmarks");
+    });
+    watcher->setFuture(QtConcurrent::run(&SuperSearchEngine::scanBookmarks,files));
 }
 
 void SuperSearchWindow::refreshPrograms()
@@ -1735,7 +1767,7 @@ void SuperSearchWindow::refreshIndexes()
 {
     refreshSnippets();
     refreshPrograms();
-    engine_.reloadBookmarks();
+    refreshBookmarks();
     engine_.reloadLocalFiles();
     refreshFileIndex();
     indexed_ = true;
@@ -2063,11 +2095,21 @@ void SuperSearchWindow::updateResults()
          !query.term.isEmpty() && query.term.size()>=snippets.minimum));
     const bool pending=wantsSnippets && loadingSnippets_;
     const bool missing=wantsSnippets && !snippetError_.isEmpty();
-    if ((waiting || pending) && !currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
+    const auto bookmarks=document_.panel.searchExtensions.value("bookmarks");
+    const bool scopedBookmarks=query.sources.contains("bookmarks");
+    const bool reading=loadingBookmarks_ && !forced && (scopedBookmarks ||
+        (scope==SearchScope::Global && bookmarks.global && !query.term.startsWith('>') &&
+         !query.term.isEmpty() && query.term.size()>=bookmarks.minimum));
+    if ((waiting || pending || reading) && !currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                                 currentResults_.first().kind==SearchResultKind::DefaultCommand))
         currentResults_.clear();
     if (waiting) setSearchStatus(QStringLiteral("正在索引文件，完成后自动刷新搜索结果"));
     else if (pending) setSearchStatus(QStringLiteral("正在加载文本片段…"));
+    else if (reading) setSearchStatus(QStringLiteral("正在加载浏览器书签…"));
+    else if (scopedBookmarks && currentResults_.isEmpty() && !bookmarks.readBookmarkFiles)
+        setSearchStatus(QStringLiteral("本地书签读取已关闭，可在浏览器书签设置中开启"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::Bookmark)
+        setSearchStatus(QStringLiteral("Enter 打开书签  ·  Ctrl+C 复制网址  ·  → 更多操作"));
     else if (missing && (query.sources.contains("snippets") || currentResults_.isEmpty())) setSearchStatus(snippetError_);
     else if (query.sources.contains("snippets") && snippets.snippetFile.isEmpty() && currentResults_.isEmpty())
         setSearchStatus(QStringLiteral("请在搜索设置中选择文本片段数据文件"));

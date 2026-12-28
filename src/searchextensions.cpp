@@ -105,6 +105,61 @@ QString visibleTrigger(QString value)
     return value.replace(' ',QChar(0x23B5));
 }
 
+bool parseBookmarkFiles(const QString& text,const QString& localAppData,QVector<BookmarkFile>& files,QString& error)
+{
+    if (text.size()>65536 || text.count('\n')>=128 || text.contains(QChar::Null)) {
+        error=QStringLiteral("包含的浏览器最多填写 128 行，共 65536 个字符。");
+        return false;
+    }
+    static const QMap<QString,QPair<QString,QString>> known{
+        {"chrome",{"Chrome","Google/Chrome/User Data"}},
+        {"msedge",{"Edge","Microsoft/Edge/User Data"}},
+        {"brave",{"Brave","BraveSoftware/Brave-Browser/User Data"}},
+        {"vivaldi",{"Vivaldi","Vivaldi/User Data"}},
+        {"360chromex",{"360ChromeX","360ChromeX/Chrome/User Data"}}
+    };
+    static const QRegularExpression process(QStringLiteral(R"(^[\p{L}\p{N}_.-]{1,128}\z)"));
+    static const QRegularExpression drive(QStringLiteral(R"(^[A-Za-z]:/[^<>:"|?*\x00-\x1f]+$)"));
+    const auto local=QDir::fromNativeSeparators(localAppData);
+    const auto variable=QStringLiteral("%LOCALAPPDATA%/");
+    QSet<QString> seen;
+    QVector<BookmarkFile> parsed;
+    const auto lines=text.split('\n');
+    for (int i=0;i<lines.size();++i) {
+        const auto line=lines.at(i).trimmed();
+        if (line.isEmpty() || line.startsWith('#')) continue;
+        const auto colon=line.indexOf(':');
+        const auto name=line.left(colon).trimmed().toLower();
+        if (!process.match(name).hasMatch() || name.endsWith(".exe") || name=="." || name=="..") {
+            error=QStringLiteral("第 %1 行请填写浏览器进程名，省略 .exe。").arg(i+1);
+            return false;
+        }
+        const auto preset=known.value(name);
+        QString path;
+        if (colon>=0) path=QDir::fromNativeSeparators(line.mid(colon+1).trimmed());
+        else if (!preset.second.isEmpty()) path=variable+preset.second+"/Default/Bookmarks";
+        else {
+            error=QStringLiteral("第 %1 行的浏览器没有预设路径，请填写 进程名:书签文件绝对路径。").arg(i+1);
+            return false;
+        }
+        const bool portable=path.startsWith(variable,Qt::CaseInsensitive);
+        if (!drive.match(portable ? "C:/"+path.mid(variable.size()) : path).hasMatch() || path.endsWith('/')) {
+            error=QStringLiteral("第 %1 行请指定本地书签文件的完整路径，支持 %LOCALAPPDATA%。").arg(i+1);
+            return false;
+        }
+        if (portable) {
+            if (local.isEmpty()) continue;
+            path=local+"/"+path.mid(variable.size());
+        }
+        path=QDir::cleanPath(path);
+        if (seen.contains(path.toCaseFolded())) continue;
+        seen.insert(path.toCaseFolded());
+        parsed.append({path,preset.first.isEmpty() ? name : preset.first});
+    }
+    files=std::move(parsed);
+    return true;
+}
+
 bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error)
 {
     if (text.size()>65536 || text.count('\n')>=128 || text.contains(QChar::Null)) {
@@ -252,6 +307,10 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
         FileIndexFilter filter;
         if (!parseFileIndex(settings,filter,error)) return false;
     }
+    if (key=="bookmarks") {
+        QVector<BookmarkFile> files;
+        if (!parseBookmarkFiles(settings.bookmarkBrowsers,{},files,error)) return false;
+    }
     if (key=="programs") {
         QVector<QPair<QString,int>> roots;
         if (!parseProgramFolders(settings.programFolders,roots,error)) return false;
@@ -344,6 +403,10 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             triggers.append(QJsonObject{{"prefix",rule.prefix},{"condition",rule.condition},{"priority",rule.priority}});
         QJsonObject record{{"enabled",it->enabled},{"global",it->global},{"minimum",it->minimum},
             {"priority",it->priority},{"condition",it->condition},{"triggers",triggers}};
+        if (it.key()=="bookmarks") {
+            record.insert("readBookmarkFiles",it->readBookmarkFiles);
+            record.insert("bookmarkBrowsers",it->bookmarkBrowsers);
+        }
         if (it.key()=="web") {
             QJsonArray engines;
             for (const auto& e:it->engines) {
@@ -391,6 +454,12 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             !obj["condition"].isString() || !obj["triggers"].isArray() || obj["triggers"].toArray().size()>32)
             return invalid();
         auto& s=next[it.key()];
+        if (it.key()=="bookmarks") {
+            if ((obj.contains("readBookmarkFiles") && !obj["readBookmarkFiles"].isBool()) ||
+                (obj.contains("bookmarkBrowsers") && !obj["bookmarkBrowsers"].isString())) return invalid();
+            s.readBookmarkFiles=obj["readBookmarkFiles"].toBool(s.readBookmarkFiles);
+            s.bookmarkBrowsers=obj["bookmarkBrowsers"].toString(s.bookmarkBrowsers);
+        }
         if (it.key()=="web" && obj.contains("engines")) {
             if (!obj["engines"].isArray() || obj["engines"].toArray().size()>64) return invalid();
             s.engines.clear();

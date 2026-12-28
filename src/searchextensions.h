@@ -46,6 +46,8 @@ struct SearchExtension {
     bool openWebsite=false;
     QString extraCommands;
     QVector<WebEngine> engines;
+    bool readBookmarkFiles=true;
+    QString bookmarkBrowsers=QStringLiteral("chrome\nmsedge\nbrave");
     bool operator==(const SearchExtension&) const = default;
 };
 
@@ -68,6 +70,10 @@ struct FileIndexFilter {
 struct SearchOperation {
     QString icon, title, target;
 };
+struct BookmarkFile {
+    QString path,source;
+};
+bool parseBookmarkFiles(const QString& text,const QString& localAppData,QVector<BookmarkFile>& files,QString& error);
 bool parseSearchOperations(const QString& text,QVector<SearchOperation>& out,QString& error);
 bool parseFileIndex(const SearchExtension& settings,FileIndexFilter& filter,QString& error);
 bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error);

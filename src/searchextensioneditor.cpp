@@ -264,13 +264,14 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool files=source.key=="files";
     const bool operations=source.key=="defaultOperations";
     const bool web=source.key=="web";
+    const bool bookmarks=source.key=="bookmarks";
     const bool snippets=source.key=="snippets";
     const bool hasConditions=files || snippets;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : web ? 780 : snippets ? 750 : 680,available.height()-80));
+    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 715 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
-    if (hasConditions || operations || web) {
+    if (hasConditions || operations || web || bookmarks) {
         auto* scroll=new QScrollArea;
         scroll->setObjectName("extensionScroll");
         scroll->setWidgetResizable(true);
@@ -348,7 +349,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setShowGrid(false);
     table->setMinimumHeight(files ? 144 : 100);
-    if (snippets || web) table->setMaximumHeight(123);
+    if (snippets || web || bookmarks) table->setMaximumHeight(123);
     layout->addWidget(table,1);
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
@@ -387,6 +388,33 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     error->setTextFormat(Qt::PlainText);
     auto* engines=web ? new EngineList : nullptr;
     if (engines) layout->addWidget(engines,2);
+    QCheckBox* readBookmarks=nullptr;
+    QPlainTextEdit* browsers=nullptr;
+    if (bookmarks) {
+        auto* box=new QGroupBox(QStringLiteral("扩展设置"));
+        auto* rows=new QVBoxLayout(box);
+        readBookmarks=new QCheckBox(QStringLiteral("未连接浏览器扩展时，尝试读取 Bookmarks 文件"));
+        readBookmarks->setObjectName("extensionReadBookmarks");
+        rows->addWidget(readBookmarks);
+        auto* label=new QLabel(QStringLiteral("包含的浏览器"));
+        browsers=new QPlainTextEdit;
+        browsers->setObjectName("extensionBookmarkBrowsers");
+        browsers->setAccessibleName(label->text());
+        browsers->setTabChangesFocus(true);
+        browsers->setFixedHeight(92);
+        browsers->setPlaceholderText(QStringLiteral("chrome\n#msedge\nvivaldi:%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Bookmarks"));
+        label->setBuddy(browsers);
+        rows->addWidget(label);
+        rows->addWidget(browsers);
+        auto* hint=new QLabel(QStringLiteral(
+            "每行填写一个进程名，省略 .exe。# 开头的行不生效。留空不读取本机书签。\n"
+            "已内置 chrome、msedge、brave、vivaldi 和 360chromex 的默认路径。\n"
+            "指定文件可填写 进程名:完整路径，如 chrome:%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Bookmarks。当前仅支持本地文件。"));
+        hint->setWordWrap(true);
+        hint->setStyleSheet("font-size:12px;color:#68778c;");
+        rows->addWidget(hint);
+        layout->addWidget(box);
+    }
     QTableWidget* paths=nullptr;
     const auto addPath=[&](const QString& value) {
         const int row=paths->rowCount();
@@ -608,6 +636,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     outer->addLayout(buttons);
     bool enabled=settings.enabled;
     const auto populate=[&](const SearchExtension& config) {
+        if (bookmarks) {
+            readBookmarks->setChecked(config.readBookmarkFiles);
+            browsers->setPlainText(config.bookmarkBrowsers);
+        }
         enabled=config.enabled;
         group->setChecked(config.global);
         weight->setValue(config.priority/100.0);
@@ -669,6 +701,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.excludedFolders=exclusions->toPlainText().trimmed();
             next.includeFolders=includeFolders->isChecked();
             next.fileTypes=types->text().trimmed();
+        }
+        if (bookmarks) {
+            next.readBookmarkFiles=readBookmarks->isChecked();
+            next.bookmarkBrowsers=browsers->toPlainText();
         }
         if (engines) next.engines=engines->entries;
         if (operations) {

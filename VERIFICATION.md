@@ -2111,3 +2111,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 43ca7a3，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.77.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.77.0-remote-verification.json。
+
+## v1.78.0 浏览器书签搜索范围
+
+- 完整 CTest 7/7 通过，耗时 96.96 秒。Windows 和离屏搜索专项各 57 项通过，含初始化与清理。日志见 artifacts/v1.78.0-package.log、artifacts/v1.78.0-search-windows.txt 和 artifacts/v1.78.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.78.0-package-smoke.json。Windows 原生截图已核对书签设置，windeployqt 提示翻译文件不可用。以临时 Chromium 格式文件验证范围、路径解析、重载和关闭读取，未连接真实浏览器扩展。未执行物理多屏和第三方应用焦点测试。
+- ActionPanel-1.78.0-win-x64.zip 共 15,441,808 字节，SHA-256 为 e0c1902b91450ff30a2013aa64e8525002a7d6d40e2ae0a47921f7fc856ad5c3。EXE SHA-256 为 1c8c8b4e9567a7a447494e9e9325b156b62391d31ee2df7e42496c07c745dcaf。

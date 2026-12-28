@@ -6873,6 +6873,147 @@ private slots:
         QVERIFY(opened.isEmpty());
     }
 
+    void superSearchBookmarkSettings()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_bookmarks");
+        QVERIFY(edit);
+        const auto custom=QStringLiteral("chrome\n#msedge\nwork:%LOCALAPPDATA%\\Work\\Profile 1\\Bookmarks");
+        bool handled=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* field=dialog->findChild<QPlainTextEdit*>("extensionBookmarkBrowsers");
+            auto* read=dialog->findChild<QCheckBox*>("extensionReadBookmarks");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+            auto* problem=dialog->findChild<QLabel*>("extensionError");
+            QVERIFY(field && read && save && reset && problem);
+            QVERIFY(read->isChecked());
+            field->setPlainText("chrome\nbad:relative");
+            save->click();
+            QVERIFY(dialog->isVisible() && problem->text().contains(QStringLiteral("第 2 行")));
+            read->setChecked(false);
+            reset->click();
+            QVERIFY(read->isChecked());
+            QCOMPARE(field->toPlainText(),QString("chrome\nmsedge\nbrave"));
+            field->setPlainText(custom);
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-bookmarks-"+QGuiApplication::platformName()+".png")));
+            read->setChecked(false);
+            save->click();
+            handled=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(handled && settings.apply());
+        QString error;
+        auto json=ap::serializeSearchExtensions(doc.panel.searchExtensions);
+        ap::SearchExtensions loaded;
+        QVERIFY2(ap::deserializeSearchExtensions(json,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.value("bookmarks").bookmarkBrowsers,custom);
+        QVERIFY(!loaded.value("bookmarks").readBookmarkFiles);
+        auto item=json["bookmarks"].toObject();
+        item["readBookmarkFiles"]="no";
+        json["bookmarks"]=item;
+        QVERIFY(!ap::deserializeSearchExtensions(json,loaded,error));
+        QVERIFY(!loaded.value("bookmarks").readBookmarkFiles);
+        item.remove("readBookmarkFiles");
+        item.remove("bookmarkBrowsers");
+        json["bookmarks"]=item;
+        QVERIFY(ap::deserializeSearchExtensions(json,loaded,error));
+        QCOMPARE(loaded.value("bookmarks").bookmarkBrowsers,QString("chrome\nmsedge\nbrave"));
+        QVERIFY(loaded.value("bookmarks").readBookmarkFiles);
+    }
+
+    void superSearchBookmarkSources()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QVector<ap::BookmarkFile> files;
+        QString error;
+        const auto parse=[&](const QString& value) { return ap::parseBookmarkFiles(value,temp.path(),files,error); };
+        QVERIFY(parse("chrome\nmsedge\nBrave\nvivaldi\n360chromex\n#firefox\nchrome"));
+        QCOMPARE(files.size(),5);
+        QCOMPARE(files.first().path,temp.filePath("Google/Chrome/User Data/Default/Bookmarks"));
+        QCOMPARE(files.last().path,temp.filePath("360ChromeX/Chrome/User Data/Default/Bookmarks"));
+        for (const auto* bad:{"test:relative","chrome.exe","test:","test:http://example.org","foo://host/share","test:C:/a*"})
+            QVERIFY(!parse(bad));
+        QCOMPARE(files.size(),5);
+        QVERIFY(parse("  # ignore\n\n"));
+        QVERIFY(files.isEmpty());
+        QVERIFY(parse("work:%LOCALAPPDATA%\\Bookmarks\nwork:%localappdata%/bookmarks"));
+        QCOMPARE(files.size(),1);
+        QCOMPARE(files.first().path,temp.filePath("Bookmarks"));
+        const auto make=[&](const QString& fileName,const QString& label) {
+            QFile file(fileName);
+            const QJsonObject bookmark{{"type","url"},{"name",label},{"url","https://example.org/"+label}};
+            const QJsonObject script{{"type","url"},{"name","ignore"},{"url","javascript:void(0)"}};
+            const QJsonObject folder{{"children",QJsonArray{bookmark,script}}};
+            const QJsonObject other{{"children",QJsonArray{folder}}};
+            const QJsonObject roots{{"other",other}};
+            const auto bytes=QJsonDocument(QJsonObject{{"roots",roots}}).toJson();
+            return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size();
+        };
+        const auto a=temp.filePath("Bookmarks"),b=temp.filePath("Profile 1 Bookmarks");
+        QVERIFY(make(a,"one"));
+        QVERIFY(make(b,"two"));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].bookmarkBrowsers="chrome:"+a+"\n#edge:"+b+"\ncustom:"+b+"\nmissing:"+temp.filePath("none");
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* refresh=search.findChild<QAction*>("searchRefreshIndexes");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(list && input && pin && refresh && footer);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("##example");
+        QTRY_COMPARE(list->count(),2);
+        QCOMPARE(search.engine().bookmarks().first().source,QString("Chrome"));
+        QCOMPARE(search.engine().bookmarks().last().source,QString("custom"));
+        input->setText("@one");
+        QCOMPARE(list->count(),1);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://example.org/one"));
+        input->setText("two @##");
+        QCOMPARE(list->count(),1);
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        search.setDocument(doc);
+        QCOMPARE(list->count(),0);
+        QVERIFY(search.engine().bookmarks().isEmpty());
+        QVERIFY(footer->text().contains(QStringLiteral("已关闭")));
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=true;
+        search.setDocument(doc);
+        doc.panel.searchExtensions["bookmarks"].bookmarkBrowsers="msedge:"+b;
+        search.setDocument(doc);
+        QTRY_COMPARE(list->count(),1);
+        QCOMPARE(search.engine().bookmarks().size(),1);
+        QCOMPARE(search.engine().bookmarks().first().source,QString("Edge"));
+        QVERIFY(make(b,"updated"));
+        input->setText("##updated");
+        QCOMPARE(list->count(),0);
+        refresh->trigger();
+        QTRY_COMPARE(list->count(),1);
+        doc.panel.searchExtensions["bookmarks"].bookmarkBrowsers.clear();
+        search.setDocument(doc);
+        QCOMPARE(list->count(),0);
+        QVERIFY(search.engine().bookmarks().isEmpty());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

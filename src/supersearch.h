@@ -124,6 +124,8 @@ public:
     { editedIds_ = edited; addedIds_ = added; }
     void setSettingsPages(const QVector<SearchSettingsEntry>& pages) { settingsPages_ = pages; }
     void setSnippets(QVector<SearchSnippet> rows) { snippets_=std::move(rows); }
+    static QVector<BookmarkEntry> scanBookmarks(const QVector<BookmarkFile>& files);
+    void setBookmarks(QVector<BookmarkEntry> rows) { bookmarks_=std::move(rows); }
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
 
@@ -277,6 +279,9 @@ private:
     void refreshFileIndex();
     void updateIndexedResults(const QString& source);
     std::shared_ptr<std::atomic_bool> fileScan_;
+    void refreshBookmarks();
+    quint64 bookmarkGeneration_=0;
+    bool loadingBookmarks_=false;
     void refreshPrograms();
     quint64 programGeneration_=0;
     bool indexed_ = false;
