@@ -22,6 +22,7 @@ namespace ap {
 enum class SearchResultKind {
     Action,
     Calculator,
+    Snippet,
     Bookmark,
     LocalFile,
     SystemCommand,
@@ -91,6 +92,12 @@ struct LocalFileEntry {
     SearchFileDetails details;
 };
 
+struct SearchSnippet {
+    QString title;
+    QString body;
+    QString initials;
+};
+
 class SuperSearchEngine {
 public:
     static bool evaluateQuickCalc(const QString& input, QString& outFormatted, QString& outCopyValue);
@@ -102,6 +109,7 @@ public:
     void setRecentActions(const QStringList& edited, const QStringList& added)
     { editedIds_ = edited; addedIds_ = added; }
     void setSettingsPages(const QVector<SearchSettingsEntry>& pages) { settingsPages_ = pages; }
+    void setSnippets(QVector<SearchSnippet> rows) { snippets_=std::move(rows); }
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
 
@@ -124,6 +132,7 @@ private:
     QStringList addedIds_;
     QVector<SearchSettingsEntry> settingsPages_;
     QVector<BookmarkEntry> bookmarks_;
+    QVector<SearchSnippet> snippets_;
     QVector<LocalFileEntry> localFiles_, programs_;
     std::optional<QVector<LocalFileEntry>> indexedFiles_;
 };
@@ -236,6 +245,10 @@ private:
     std::optional<bool> previousIme_;
     quintptr imeContext_=0;
     quintptr imeLayout_=0;
+    void refreshSnippets();
+    quint64 snippetGeneration_=0;
+    bool loadingSnippets_=false;
+    QString snippetError_;
     void refreshFileIndex();
     void updateIndexedResults(const QString& source);
     std::shared_ptr<std::atomic_bool> fileScan_;

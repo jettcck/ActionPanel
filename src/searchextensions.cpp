@@ -15,6 +15,7 @@ const QVector<SearchSource>& searchSources()
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
+        {"snippets",QStringLiteral("文本片段"),QStringLiteral("在指定的文本文件中搜索常用片段"),{true,true}},
         {"files",QStringLiteral("文件（指定位置和文件类型）"),QStringLiteral("按名称、路径、拼音或扩展名筛选"),
             {true,true,100,1,{},{{"f "},{"fd ","folder"},{"fi ","file"},{"fw ","ext:doc;docx;docm;dotx"},
                                 {"fx ","ext:xls;xlsx;xlsm;xlsb;csv"},{"fpdf ","ext:pdf"},
@@ -146,6 +147,15 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
         QVector<QPair<QString,int>> roots;
         if (!parseProgramFolders(settings.programFolders,roots,error)) return false;
     }
+    if (key=="snippets" && !settings.snippetFile.isEmpty()) {
+        const auto path=QDir::fromNativeSeparators(settings.snippetFile);
+        static const QRegularExpression local(QStringLiteral(R"(^[A-Za-z]:/[^:*?"<>|\x00-\x1f]+\z)"));
+        if (path.size()>4096 || !local.match(path).hasMatch() || path.endsWith('/') ||
+            !(path.endsWith(".txt",Qt::CaseInsensitive) || path.endsWith(".tsv",Qt::CaseInsensitive))) {
+            error=QStringLiteral("请填写本地 .txt 或 .tsv 文件的完整路径，留空可取消加载。");
+            return false;
+        }
+    }
     const auto validCondition=[&](const QString& condition) {
         static const QRegularExpression filter(QStringLiteral(
             R"(^(?:pinyin(?: |$))?(?:file:?|folder:?|ext:\.?[\p{L}\p{N}_+-]+(?:;\.?[\p{L}\p{N}_+-]+)*;?)?\z)"),
@@ -205,6 +215,7 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             record.insert("includeFolders",it->includeFolders);
             record.insert("fileTypes",it->fileTypes);
         }
+        if (it.key()=="snippets") record.insert("snippetFile",it->snippetFile);
         result.insert(it.key(),record);
     }
     return result;
@@ -236,6 +247,10 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             s.excludedFolders=obj["excludedFolders"].toString(s.excludedFolders);
             s.fileTypes=obj["fileTypes"].toString(s.fileTypes);
             s.includeFolders=obj["includeFolders"].toBool(true);
+        }
+        if (it.key()=="snippets") {
+            if (obj.contains("snippetFile") && !obj["snippetFile"].isString()) return invalid();
+            s.snippetFile=obj["snippetFile"].toString();
         }
         s.enabled=obj["enabled"].toBool();
         s.global=obj["global"].toBool();

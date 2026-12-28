@@ -5389,6 +5389,130 @@ private slots:
         QCOMPARE(again.search(doc,"f zzRec",1).first().title,QString("zzRecB.txt"));
     }
 
+    void superSearchSnippetSettings()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_snippets");
+        QVERIFY(edit);
+        const auto path=QStringLiteral("D:\\资料\\常用回复.tsv");
+        bool handled=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* field=dialog->findChild<QLineEdit*>("extensionSnippetFile");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+            auto* problem=dialog->findChild<QLabel*>("extensionError");
+            QVERIFY(field && save && reset && problem && dialog->findChild<QPushButton*>("extensionBrowseSnippets"));
+            QVERIFY(field->text().isEmpty());
+            for (const auto& bad:QStringList{"relative.txt","C:/x*.txt","D:/output.exe","https://example.org/x.txt"}) {
+                field->setText(bad);
+                save->click();
+                QVERIFY(dialog->isVisible() && !problem->text().isEmpty());
+            }
+            reset->click();
+            QVERIFY(field->text().isEmpty());
+            field->setText(path);
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-snippets-"+QGuiApplication::platformName()+".png")));
+            save->click();
+            handled=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(handled && settings.apply());
+        QString error;
+        auto json=ap::serializeSearchExtensions(doc.panel.searchExtensions);
+        ap::SearchExtensions loaded;
+        QVERIFY(ap::deserializeSearchExtensions(json,loaded,error));
+        QCOMPARE(loaded.value("snippets").snippetFile,path);
+        auto item=json["snippets"].toObject();
+        item["snippetFile"]=false;
+        json["snippets"]=item;
+        QVERIFY(!ap::deserializeSearchExtensions(json,loaded,error));
+        QCOMPARE(loaded.value("snippets").snippetFile,path);
+        json.remove("snippets");
+        QVERIFY(ap::deserializeSearchExtensions(json,loaded,error));
+        QVERIFY(loaded.value("snippets").snippetFile.isEmpty());
+    }
+
+    void superSearchSnippets()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath(QStringLiteral("回复 模板.tsv"));
+        const auto body=QStringLiteral("  已收到。\t稍后回复  ");
+        const auto store=[&](const QByteArray& bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size();
+        };
+        QVERIFY(store(QByteArray::fromHex("efbbbf")+QStringLiteral("确认收到\t").toUtf8()+body.toUtf8()+
+            "\r\n\r\nzzSingleSnippet\r\nLink\thttps://example.org/test\nEmpty\t   \n"));
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["snippets"];
+        config.snippetFile=path;
+        config.triggers={{"sn "}};
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* refresh=search.findChild<QAction*>("searchRefreshIndexes");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && pin && refresh && footer);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("sn qrsd");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,5000);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("确认收到")));
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),body);
+        input->setText(QStringLiteral("稍后 @sn"));
+        QCOMPARE(list->count(),1);
+        input->setText("sn ");
+        QCOMPARE(list->count(),3);
+        input->setText("zzSingleSnip");
+        QVERIFY(list->item(0)->text().contains("zzSingleSnippet"));
+        input->setText("sn Link");
+        QScopedPointer<QMimeData> data(list->model()->mimeData({list->model()->index(0,0)}));
+        QVERIFY(data && !data->hasUrls());
+        QCOMPARE(data->text(),QString("https://example.org/test"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QVERIFY(open.isEmpty());
+        QCOMPARE(QApplication::clipboard()->text(),data->text());
+        QVERIFY(store(QByteArray::fromHex("fffe00")));
+        refresh->trigger();
+        QCOMPARE(list->count(),0);
+        QTRY_VERIFY_WITH_TIMEOUT(footer->text().contains("UTF-8"),5000);
+        QVERIFY(store(QByteArray(2*1024*1024+1,'x')));
+        refresh->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(footer->text().contains("2 MiB"),5000);
+        QVERIFY(store("Link\tUpdated"));
+        refresh->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,5000);
+        QVERIFY(list->item(0)->text().contains("Updated"));
+        doc.panel.searchExtensions["snippets"].snippetFile=temp.filePath("missing.txt");
+        search.setDocument(doc);
+        QTRY_VERIFY_WITH_TIMEOUT(footer->text().contains(QStringLiteral("无法读取")),5000);
+        QCOMPARE(list->count(),0);
+        doc.panel.searchExtensions["snippets"].snippetFile=path;
+        search.setDocument(doc);
+        doc.panel.searchExtensions["snippets"].enabled=false;
+        search.setDocument(doc);
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),0);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

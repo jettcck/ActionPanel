@@ -40,6 +40,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QStringTokenizer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -869,6 +870,17 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (rank) results.append({SearchResultKind::SystemCommand,page.title,page.description,
                                           "settings/"+page.identifier,QStringLiteral("设置"),rank});
             }
+        } else if (key=="snippets") {
+            if (config.snippetFile.isEmpty()) continue;
+            for (const auto& snippet:snippets_) {
+                const int rank=snippet.title.compare(q,Qt::CaseInsensitive)==0 ? 960 :
+                    snippet.title.startsWith(q,Qt::CaseInsensitive) ? 850 :
+                    matches(snippet.title) ? 780 : matches(snippet.initials) ? 680 : matches(snippet.body) ? 570 : 0;
+                if (!rank) continue;
+                auto preview=snippet.title==snippet.body ? QString() : snippet.body.left(120).simplified();
+                results.append({SearchResultKind::Snippet,snippet.title.left(120),preview,
+                                snippet.body,QStringLiteral("片段"),rank});
+            }
         } else if (key=="bookmarks") {
             for (const auto& bm : bookmarks_) {
                 const int rank = matches(bm.name) ? 800 : matches(bm.url) ? 600 : 0;
@@ -1009,7 +1021,7 @@ protected:
         } else if (result.kind == SearchResultKind::SystemCommand || result.kind == SearchResultKind::OpenWindow) {
             mime->setText(result.title);
         } else {
-            if (result.kind != SearchResultKind::Calculator) {
+            if (result.kind != SearchResultKind::Calculator && result.kind != SearchResultKind::Snippet) {
                 const QUrl url(result.payload);
                 if (url.isValid() && (url.scheme() == "https" || url.scheme() == "http"))
                     mime->setUrls({url});
@@ -1288,10 +1300,13 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool updated=doc.panel.searchExtensions!=document_.panel.searchExtensions;
     const bool programsChanged=updated && doc.panel.searchExtensions.value("programs")!=
                                           document_.panel.searchExtensions.value("programs");
+    const bool snippetsChanged=updated && doc.panel.searchExtensions.value("snippets")!=
+                                          document_.panel.searchExtensions.value("snippets");
     const bool filesChanged=updated && doc.panel.searchExtensions.value("files")!=
                                        document_.panel.searchExtensions.value("files");
     document_ = doc;
     if (updated) refreshSearchScopes();
+    if (indexed_ && snippetsChanged) refreshSnippets();
     if (indexed_ && filesChanged) refreshFileIndex();
     if (indexed_ && programsChanged) refreshPrograms();
     fitResultRows();
@@ -1388,8 +1403,67 @@ void SuperSearchWindow::refreshFileIndex()
     watcher->setFuture(QtConcurrent::run(&SuperSearchEngine::scanFileIndex,filter,cancelled));
 }
 
+namespace {
+struct SnippetIndex {
+    QVector<SearchSnippet> rows;
+    QString error;
+};
+
+SnippetIndex loadSnippets(const QString& path)
+{
+    constexpr int maxBytes=2*1024*1024;
+    const auto unavailable=QStringLiteral("无法读取文本片段文件，请检查路径后刷新本地索引");
+    QFile file(path);
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) return {{},unavailable};
+    const auto bytes=file.read(maxBytes+1);
+    if (file.error()!=QFileDevice::NoError) return {{},unavailable};
+    if (bytes.size()>maxBytes) return {{},QStringLiteral("文本片段文件超过 2 MiB")};
+    if (bytes.contains('\0') || !bytes.isValidUtf8()) return {{},QStringLiteral("文本片段需要 UTF-8 编码的纯文本文件")};
+    auto contents=QString::fromUtf8(bytes);
+    if (contents.startsWith(QChar(0xfeff))) contents.remove(0,1);
+    SnippetIndex result;
+    for (QStringView line:QStringTokenizer{contents,QChar('\n')}) {
+        if (line.endsWith('\r')) line=line.chopped(1);
+        if (line.trimmed().isEmpty()) continue;
+        const auto tab=line.indexOf('\t');
+        const auto body=line.sliced(tab+1);
+        if (body.trimmed().isEmpty()) continue;
+        if (result.rows.size()>=10000) return {{},QStringLiteral("文本片段超过 1 万条，请拆分文件")};
+        auto title=tab<0 ? QStringView() : line.first(tab).trimmed();
+        if (title.isEmpty()) title=body.trimmed();
+        const auto label=title.left(256).toString();
+        result.rows.append({label,body.toString(),pinyinInitials(label)});
+    }
+    return result;
+}
+}
+
+void SuperSearchWindow::refreshSnippets()
+{
+    const auto generation=++snippetGeneration_;
+    loadingSnippets_=false;
+    snippetError_.clear();
+    engine_.setSnippets({});
+    const auto config=document_.panel.searchExtensions.value("snippets");
+    if (!config.enabled || config.snippetFile.isEmpty() ||
+        !validSearchExtension("snippets",config,snippetError_)) return;
+    loadingSnippets_=true;
+    auto* watcher=new QFutureWatcher<SnippetIndex>(this);
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,generation] {
+        watcher->deleteLater();
+        if (generation!=snippetGeneration_) return;
+        loadingSnippets_=false;
+        auto index=watcher->result();
+        snippetError_=index.error;
+        engine_.setSnippets(std::move(index.rows));
+        updateIndexedResults("snippets");
+    });
+    watcher->setFuture(QtConcurrent::run(loadSnippets,config.snippetFile));
+}
+
 void SuperSearchWindow::refreshIndexes()
 {
+    refreshSnippets();
     refreshPrograms();
     engine_.reloadBookmarks();
     engine_.reloadLocalFiles();
@@ -1711,10 +1785,22 @@ void SuperSearchWindow::updateResults()
     const bool waiting=fileScan_ && !forced && (query.sources.contains("files") ||
         (scope==SearchScope::Global && files.global && !query.term.startsWith('>') &&
          !query.term.isEmpty() && query.term.size()>=files.minimum));
-    if (waiting && !currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
+    const auto snippets=document_.panel.searchExtensions.value("snippets");
+    const bool wantsSnippets=snippets.enabled && !forced && (query.sources.contains("snippets") ||
+        (scope==SearchScope::Global && snippets.global && !query.term.startsWith('>') &&
+         !query.term.isEmpty() && query.term.size()>=snippets.minimum));
+    const bool pending=wantsSnippets && loadingSnippets_;
+    const bool missing=wantsSnippets && !snippetError_.isEmpty();
+    if ((waiting || pending) && !currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                                 currentResults_.first().kind==SearchResultKind::DefaultCommand))
         currentResults_.clear();
     if (waiting) setSearchStatus(QStringLiteral("正在索引文件，完成后自动刷新搜索结果"));
+    else if (pending) setSearchStatus(QStringLiteral("正在加载文本片段…"));
+    else if (missing && (query.sources.contains("snippets") || currentResults_.isEmpty())) setSearchStatus(snippetError_);
+    else if (query.sources.contains("snippets") && snippets.snippetFile.isEmpty() && currentResults_.isEmpty())
+        setSearchStatus(QStringLiteral("请在搜索设置中选择文本片段数据文件"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::Snippet)
+        setSearchStatus(QStringLiteral("Enter 复制片段正文  ·  Ctrl+C 复制  ·  拖动可传递文本"));
     else if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                      currentResults_.first().kind==SearchResultKind::DefaultCommand))
         setSearchStatus(forced ? QStringLiteral("已跳过匹配  ·  Enter 执行默认处理") :
@@ -1824,6 +1910,10 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         break;
     case SearchResultKind::Action:
         emit actionActivated(item.payload);
+        break;
+    case SearchResultKind::Snippet:
+        QApplication::clipboard()->setText(item.payload);
+        if (isVisible()) setSearchStatus(QStringLiteral("已复制文本片段"));
         break;
     case SearchResultKind::Calculator:
         QApplication::clipboard()->setText(item.payload);
@@ -2007,6 +2097,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     }
     const auto execute = item.kind == SearchResultKind::DefaultAction ? QStringLiteral("传参运行动作") :
                          item.kind == SearchResultKind::DefaultCommand ? QStringLiteral("执行命令") :
+                         item.kind == SearchResultKind::Snippet ? QStringLiteral("复制文本片段") :
                          item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
@@ -2053,6 +2144,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                           item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
                           item.kind == SearchResultKind::WindowsSetting ? QStringLiteral("复制设置地址") :
+                          item.kind == SearchResultKind::Snippet ? QStringLiteral("复制片段正文") :
                           item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
                           QStringLiteral("复制网址");
         resultMenu_->addAction(copy,this,[value=item.payload] {

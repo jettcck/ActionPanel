@@ -3,6 +3,8 @@
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QFileDialog>
+#include <QDir>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
@@ -108,6 +110,32 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     form->addRow(QStringLiteral("条件参数"),condition);
     form->setRowVisible(condition,files);
     layout->addWidget(group);
+    QLineEdit* snippetFile=nullptr;
+    if (source.key=="snippets") {
+        auto* box=new QGroupBox(QStringLiteral("文本片段数据文件"));
+        auto* rows=new QVBoxLayout(box);
+        auto* path=new QHBoxLayout;
+        snippetFile=new QLineEdit;
+        snippetFile->setObjectName("extensionSnippetFile");
+        snippetFile->setClearButtonEnabled(true);
+        snippetFile->setPlaceholderText(QStringLiteral("选择 .txt 或 .tsv 文件，留空不加载"));
+        auto* browse=new QPushButton(QStringLiteral("浏览…"));
+        browse->setObjectName("extensionBrowseSnippets");
+        browse->setAutoDefault(false);
+        QObject::connect(browse,&QPushButton::clicked,&dialog,[&dialog,snippetFile] {
+            const auto selected=QFileDialog::getOpenFileName(&dialog,QStringLiteral("选择文本片段数据文件"),
+                snippetFile->text(),QStringLiteral("文本文件 (*.txt *.tsv)"));
+            if (!selected.isEmpty()) snippetFile->setText(QDir::toNativeSeparators(selected));
+        });
+        path->addWidget(snippetFile,1);
+        path->addWidget(browse);
+        rows->addLayout(path);
+        auto* hint=new QLabel(QStringLiteral("UTF-8 编码，每行一条。可用 Tab 分隔标题和正文，回车复制正文。最多 2 MiB、1 万条。"));
+        hint->setWordWrap(true);
+        hint->setStyleSheet("color:#60728a;font-size:12px;");
+        rows->addWidget(hint);
+        layout->addWidget(box);
+    }
     QCheckBox* indexPath=nullptr;
     QPlainTextEdit* folders=nullptr;
     if (source.key=="programs") {
@@ -253,6 +281,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         weight->setValue(config.priority/100.0);
         minimum->setValue(config.minimum);
         condition->setText(config.condition);
+        if (snippetFile) snippetFile->setText(config.snippetFile);
         if (indexPath) {
             indexPath->setChecked(config.indexPath);
             folders->setPlainText(config.programFolders);
@@ -294,6 +323,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.includeFolders=includeFolders->isChecked();
             next.fileTypes=types->text().trimmed();
         }
+        if (snippetFile) next.snippetFile=snippetFile->text().trimmed();
         QString problem;
         if (!validSearchExtension(source.key,next,problem)) {error->setText(problem);return;}
         settings=next;

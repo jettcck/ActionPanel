@@ -82,6 +82,7 @@
 | 文件索引目录与类型 | 目录、排除名、文件夹开关、扩展名 | 目录留空沿用原范围 | 递归检索及拼音匹配 | 路径重复或嵌套时拒绝，保留离线目录 | panel.searchExtensions.files | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchFileIndex、superSearchFileIndexOptions | 网络共享盘与超大目录待测 |
 | 文件搜索结果 | 文件名、图标、大小、修改时间、路径 | 前九项显示 Alt + 数字 | 双行结果、分组计数 | 窄窗省略长路径，悬停查看全文 | 无 | src/supersearch.cpp、src/searchfiledelegate.cpp | superSearchFileRows、superSearchDragAndCopy | 原版同 DPI 像素待测 |
 | 搜索最近使用排序 | 匹配分数、优先级、最后执行顺序 | 同分按最近执行优先 | 本机最多 256 条 | 写入失败保留内存顺序并提示 | 配置文件名.search-usage.json | src/supersearch.cpp、src/controller.cpp | superSearchUsageRanking | 原版排序公式未公开 |
+| 文本片段搜索 | 数据文件、全局开关、触发词 | 空路径 | 标题、正文、拼音首字母、复制 | 读取失败清空旧结果并提示 | panel.searchExtensions.snippets.snippetFile | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchSnippets、superSearchSnippetSettings | 原版文件格式待核 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |

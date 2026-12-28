@@ -27,6 +27,7 @@ struct SearchExtension {
     QString excludedFolders = QStringLiteral(".git;.svn;node_modules;tmp;obj");
     bool includeFolders=true;
     QString fileTypes = QStringLiteral("*");
+    QString snippetFile;
     bool operator==(const SearchExtension&) const = default;
 };
 
