@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.55.0 最近编辑和安装的动作
+
+- 已发布并回下载核验，提交 33f6026。https://github.com/jettcck/ActionPanel/releases/tag/v1.55.0 无需重做。
+- 自 v0.80.0 后按标签计 75 轮，距 80 轮检查点还有 5 轮。下一项核对 Ctrl+G 对话框联动。继续补搜索设置、Everything、浏览器扩展、云端、第三方输入焦点和实机多屏。
+
 ## v1.54.0 搜索范围与设置页直达
 
 - 已发布并回下载核验，提交 e02e085。https://github.com/jettcck/ActionPanel/releases/tag/v1.54.0 无需重做。
