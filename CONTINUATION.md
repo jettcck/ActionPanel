@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.63.0 搜索扩展设置
+
+- 已发布并回下载核验，提交 1acc1c2。https://github.com/jettcck/ActionPanel/releases/tag/v1.63.0 无需重做。
+- 自 v1.60.0 后按标签计 3 轮，距 80 轮检查点还有 77 轮。继续搜索扩展的程序索引与自定义目录、Everything 对接、输入法状态、浏览器标签和历史。原版像素、使用时间加权、跨应用焦点、多屏 DPI 和云端仍待核对。
+
 ## v1.62.0 搜索默认处理
 
 - 已发布并回下载核验，提交 22aa337。https://github.com/jettcck/ActionPanel/releases/tag/v1.62.0 无需重做。
