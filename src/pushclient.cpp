@@ -124,7 +124,7 @@ void PushClient::resetSocket()
 {
     deadline_.stop();
     heartbeat_.stop();
-    activeDevice_=false;
+    activeDevice_.reset();
     if (socket_) {
         socket_->disconnect(this);
         socket_->abort();
@@ -151,7 +151,9 @@ void PushClient::setState(State state)
 QString PushClient::description() const
 {
     switch(state_) {
-    case State::Online: return activeDevice_ ? QStringLiteral("已连接（活动）") : QStringLiteral("已连接（非活动）");
+    case State::Online:
+        if (!activeDevice_.has_value()) return QStringLiteral("已连接（活动状态未知）");
+        return *activeDevice_ ? QStringLiteral("已连接（活动）") : QStringLiteral("已连接（非活动）");
     case State::Connecting: return QStringLiteral("正在连接…");
     case State::Retrying: return QStringLiteral("连接中断，等待重连");
     case State::Failed: return failure_;
@@ -199,7 +201,7 @@ void PushClient::open()
 
 void PushClient::requestActivation()
 {
-    if (!socket_ || state_!=State::Online || activeDevice_) return;
+    if (!socket_ || state_!=State::Online || activeDevice_!=false) return;
     if (socket_->bytesToWrite()>maxMessage ||
         socket_->sendTextMessage(compact({{"messageType",8},{"operation","activate"}}))<=0)
         retry();
@@ -219,8 +221,8 @@ void PushClient::receive(const QString& text)
         }
         backoff_=1000;
         deadline_.start(45000);
-        // Older relays do not report activity and always route to the latest connection.
-        activeDevice_=data["active"].toBool(true);
+        // Authentication alone does not tell us which device receives unaddressed pushes.
+        if (data["active"].isBool()) activeDevice_=data["active"].toBool();
         heartbeat_.start(15000);
         setState(State::Online);
         return;

@@ -2014,13 +2014,14 @@ void Controller::refreshRemoteDashboard(const QString& error)
         if (remoteOverride_.has_value() && *remoteOverride_ != document_.panel.remoteDashboardEnabled)
             state += QStringLiteral("（临时切换）");
     }
+    palette_.setPhoneConnectionAvailable(running);
     settings_.setRemoteDashboardStatus(state,running);
 }
 
 void Controller::refreshPushMenu()
 {
     palette_.setPushStatus(pushProfile_.account,pushClient_.description(),pushClient_.active(),
-                           pushClient_.state()==PushClient::State::Online,pushClient_.isActiveDevice());
+                           pushClient_.state()==PushClient::State::Online,pushClient_.deviceActivity());
     if (pushDialog_) {
         if (auto* state=pushDialog_->findChild<QLabel*>("pushProfileStatus"))
             state->setText(pushClient_.description());

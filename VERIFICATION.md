@@ -1647,3 +1647,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.40.0-remote-verification.json。
 - ActionPanel-1.40.0-win-x64.zip 共 15,133,557 字节，SHA-256 为 0a7d0d6de2af44390d6080b7c2858e7139dbdf691a187b77d09a6ea19485e299。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 8f012c479418950ca36cc9e27fb8efc83b57d2e6e6b53e5a8021292bf7a49589。
+
+## v1.41.0 标题栏扫码与推送状态
+
+- 参照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 和 [推送服务](https://getquicker.net/KC/Manual/Doc/connection)。src/palettewindow.cpp:433 添加标题栏扫码入口，src/controller.cpp:2017 依据实际监听状态更新。src/pushclient.cpp:155 区分未报告和已确认的活动状态。
+- tests/ui_tests.cpp:3153 核对 64 像素按钮宽度下标题栏各控件顺序与边界、空心圆和菜单状态。3355 覆盖缺失或错误类型、迟到通知、拒绝未知状态切换、断线及重新认证。5484 验证端口占用、临时开关、窗口复用及更新令牌。见 artifacts/v1.41.0-ws-phone-toolbar-windows-1.png。
+- 完整 CTest 7/7 通过，用时 100.34 秒。Windows 与离屏各 24 项，1、1.25、1.5、2 模拟缩放各 9 项通过，含初始化和清理。见 artifacts/v1.41.0-package.log 和 artifacts/v1.41.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.41.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,134,671 字节，SHA-256 为 544ab0aa190d2f83a1390f4ef4080887acd400a2fd5ed904119df84494d16648。EXE SHA-256 为 5de2a4bef62d2a3b11604835c029a18be64c05cc8b279120b20f87c24cc16644。

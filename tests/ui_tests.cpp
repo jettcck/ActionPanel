@@ -3150,6 +3150,54 @@ private slots:
         QCOMPARE(toggle->text(),QStringLiteral("连接到推送服务"));
     }
 
+    void palettePhoneToolbarAndUnknownActivity()
+    {
+        ap::PaletteWindow panel;
+        auto doc=ap::starterDocument();
+        doc.panel.tileWidth=64;
+        doc.panel.frameWidth=0;
+        doc.panel.buttonSpacing=0;
+        panel.setDocument(doc);
+        panel.present();
+        auto* header=panel.findChild<QWidget*>("panelHeader");
+        auto* scan=panel.findChild<QPushButton*>("panelPhoneQr");
+        auto* avatar=panel.findChild<QPushButton*>("panelUser");
+        auto* activate=panel.findChild<QAction*>("panelPushActivate");
+        auto* status=panel.findChild<QAction*>("panelPushStatus");
+        QVERIFY(header && scan && avatar && activate && status);
+        QVERIFY(scan->isHidden());
+        panel.setPhoneConnectionAvailable(true);
+        QTRY_VERIFY(scan->isVisible());
+        QVERIFY(scan->accessibleName().contains(QStringLiteral("扫码")));
+        QSignalSpy opened(&panel,&ap::PaletteWindow::phoneConnectionRequested);
+        scan->click();
+        QCOMPARE(opened.size(),1);
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        int right=-1;
+        for(const auto* name:{"panelSettings","panelPhoneQr","panelGuide","panelMenu","panelUser","pinPanel","closePanel"}) {
+            auto* tool=panel.findChild<QPushButton*>(name);
+            QVERIFY2(tool && header->rect().contains(tool->geometry()),name);
+            QVERIFY2(tool->geometry().left()>right,name);
+            right=tool->geometry().right();
+        }
+        panel.setPushStatus("test",QStringLiteral("已连接（活动状态未知）"),true,true,std::nullopt);
+        QVERIFY(!activate->isVisible());
+        QVERIFY(!avatar->property("pushActivityKnown").toBool());
+        QVERIFY(!avatar->property("pushActiveDevice").toBool());
+        QVERIFY(avatar->accessibleName().contains(status->text()));
+        const auto pending=avatar->grab().toImage();
+        QVERIFY(header->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-phone-toolbar-"+QGuiApplication::platformName()+".png")));
+        panel.setPushStatus("test",QStringLiteral("已连接（非活动）"),true,true,false);
+        QVERIFY(activate->isVisible());
+        QVERIFY(avatar->grab().toImage()!=pending);
+        panel.setPushStatus("test",QStringLiteral("已连接（活动）"),true,true,true);
+        QVERIFY(!activate->isVisible());
+        QVERIFY(avatar->grab().toImage()!=pending);
+        panel.setPhoneConnectionAvailable(false);
+        QVERIFY(scan->isHidden());
+    }
+
     void pushProfileChecksAddressAndProtectsSavedOptions()
     {
         QTemporaryDir dir;
@@ -3300,6 +3348,53 @@ private slots:
         peer->close();
         QTRY_COMPARE(client.state(),State::Retrying);
         QVERIFY(!client.isActiveDevice());
+        client.stop();
+        peer->deleteLater();
+    }
+
+    void pushActivityNeedsAnExplicitBoolean()
+    {
+        QWebSocketServer server("legacy",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        auto url=server.serverUrl();
+        url.setPath("/ws");
+        QWebSocket* peer=nullptr;
+        QList<QJsonObject> messages;
+        ap::PushClient client;
+        connect(&server,&QWebSocketServer::newConnection,&client,[&] {
+            peer=server.nextPendingConnection();
+            connect(peer,&QWebSocket::textMessageReceived,&client,[&](const QString& text) {
+                messages.append(QJsonDocument::fromJson(text.toUtf8()).object());
+            });
+        });
+        client.start({url,"user","test","demo",false,false});
+        QTRY_COMPARE(messages.size(),1);
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":6,"replyTo":1,"isSuccess":true})"));
+        QTRY_COMPARE(client.state(),ap::PushClient::State::Online);
+        QVERIFY(!client.deviceActivity().has_value() && !client.isActiveDevice());
+        QCOMPARE(client.description(),QStringLiteral("已连接（活动状态未知）"));
+        client.requestActivation();
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":7,"active":"true"})"));
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":2,"serial":19,"data":"sample"})"));
+        QTRY_COMPARE(messages.size(),2);
+        QCOMPARE(messages.last()["replyTo"].toInt(),19);
+        QVERIFY(!client.deviceActivity().has_value());
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":7,"active":false})"));
+        QTRY_VERIFY(client.deviceActivity().has_value());
+        QVERIFY(!client.isActiveDevice());
+        client.requestActivation();
+        QTRY_COMPARE(messages.size(),3);
+        QCOMPARE(messages.last()["operation"].toString(),QString("activate"));
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":7,"active":true})"));
+        QTRY_VERIFY(client.isActiveDevice());
+        peer->close();
+        QTRY_COMPARE(client.state(),ap::PushClient::State::Retrying);
+        QVERIFY(!client.deviceActivity().has_value());
+        peer->deleteLater();
+        QTRY_COMPARE_WITH_TIMEOUT(messages.size(),4,4000);
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":6,"replyTo":1,"isSuccess":true,"active":1})"));
+        QTRY_COMPARE(client.state(),ap::PushClient::State::Online);
+        QVERIFY(!client.deviceActivity().has_value());
         client.stop();
         peer->deleteLater();
     }
@@ -3515,7 +3610,10 @@ private slots:
                 "../artifacts/ws-user-center-"+QGuiApplication::platformName()+".png")));
             save->click();
             QTRY_VERIFY(user->property("pushOnline").toBool());
-            QVERIFY(user->property("pushActiveDevice").toBool());
+            QVERIFY(!user->property("pushActivityKnown").toBool());
+            QVERIFY(!user->property("pushActiveDevice").toBool());
+            QVERIFY(user->toolTip().contains(QStringLiteral("活动状态未知")));
+            QVERIFY(!panel.findChild<QAction*>("panelPushActivate")->isVisible());
             QVERIFY(QFileInfo::exists(path+".push.dpapi"));
             toggle->trigger();
             QTRY_VERIFY(!user->property("pushActive").toBool());
@@ -3525,6 +3623,7 @@ private slots:
         auto* user=restarted.palette().findChild<QPushButton*>("panelUser");
         QVERIFY(user);
         QTRY_VERIFY(user->property("pushOnline").toBool());
+        QVERIFY(!user->property("pushActivityKnown").toBool());
         restarted.palette().pushToggleRequested();
         QVERIFY(!user->property("pushActive").toBool());
     }
@@ -5407,7 +5506,9 @@ private slots:
         QVERIFY(settings.selectPageByIdentifier("websocketservice"));
         auto* pair=controller.editor().findChild<QAction*>("trayPhoneConnection");
         auto* scan=settings.findChild<QPushButton*>("settingsRemoteConnect");
+        auto* toolbar=controller.palette().findChild<QPushButton*>("panelPhoneQr");
         QVERIFY(pair && scan && !scan->isEnabled());
+        QVERIFY(toolbar && toolbar->isHidden());
         auto* toggle=controller.editor().findChild<QAction*>("trayRemoteToggle");
         auto* copyAction=controller.editor().findChild<QAction*>("trayRemoteCopy");
         auto* status=settings.findChild<QLabel*>("settingsRemoteStatus");
@@ -5424,6 +5525,7 @@ private slots:
         toggle->trigger();
         QVERIFY(!dashboard.isRunning() && !toggle->isChecked() && !copy->isEnabled());
         QVERIFY(status->text().contains(QStringLiteral("失败")));
+        QVERIFY(toolbar->isHidden());
         reserve.close();
         toggle->trigger();
         QVERIFY(dashboard.isRunning() && toggle->isChecked() && copyAction->isEnabled() && copy->isEnabled());
@@ -5440,6 +5542,7 @@ private slots:
             QVERIFY(client.readLine().contains(QByteArray::number(expected)));
         };
         QVERIFY(scan->isEnabled());
+        QVERIFY(!toolbar->isHidden());
         scan->click();
         auto* connection=controller.editor().findChild<ap::PhoneConnectionDialog*>();
         QVERIFY(connection && connection->isVisible());
@@ -5465,7 +5568,9 @@ private slots:
         connection->close();
         pair->trigger();
         QVERIFY(connection->isVisible());
-        controller.palette().phoneConnectionRequested();
+        connection->close();
+        toolbar->click();
+        QVERIFY(connection->isVisible());
         QCOMPARE(controller.editor().findChildren<ap::PhoneConnectionDialog*>().size(),1);
         check(doc.panel.remoteDashboardToken,200);
         check("",401);
@@ -5501,6 +5606,7 @@ private slots:
         controller.superSearchWindow().commandActivated("remote");
         QVERIFY(!dashboard.isRunning() && !toggle->isChecked() && !copyAction->isEnabled());
         QVERIFY(!copy->isEnabled() && enabled->isChecked());
+        QVERIFY(toolbar->isHidden());
         auto* wsPort=settings.findChild<QSpinBox*>("settingsWebSocketPort");
         QVERIFY(wsPort);
         wsPort->setValue(5670);
@@ -5508,6 +5614,7 @@ private slots:
         QVERIFY(!dashboard.isRunning());
         controller.superSearchWindow().commandActivated("remote");
         QVERIFY(dashboard.isRunning() && toggle->isChecked() && copy->isEnabled());
+        QVERIFY(!toolbar->isHidden());
         ap::Document restored;
         QVERIFY(store.load(restored,error));
         QCOMPARE(restored.panel.remoteDashboardToken,QString("new-test-value"));

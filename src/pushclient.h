@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QTimer>
 #include <QUrl>
+#include <optional>
 
 class QWebSocket;
 
@@ -34,7 +35,8 @@ public:
     void stop();
     State state() const { return state_; }
     bool active() const { return socket_ || retry_.isActive(); }
-    bool isActiveDevice() const { return state_==State::Online && activeDevice_; }
+    std::optional<bool> deviceActivity() const { return activeDevice_; }
+    bool isActiveDevice() const { return activeDevice_.value_or(false); }
     void requestActivation();
     QString description() const;
 signals:
@@ -51,7 +53,7 @@ private:
     QWebSocket* socket_ = nullptr;
     State state_ = State::Offline;
     int backoff_ = 1000;
-    bool activeDevice_ = false;
+    std::optional<bool> activeDevice_;
     QString failure_;
 };
 

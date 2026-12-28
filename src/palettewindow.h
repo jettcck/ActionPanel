@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QImage>
 #include <QDateTime>
+#include <optional>
 class QGridLayout;
 class QHBoxLayout;
 class QLabel;
@@ -31,7 +32,9 @@ public:
     bool loadPage(const QString& id, QString& error);
     void setBusy(bool busy);
     void setStatus(const QString& message);
-    void setPushStatus(const QString& account, const QString& state, bool active, bool connected, bool activeDevice);
+    void setPhoneConnectionAvailable(bool available);
+    void setPushStatus(const QString& account, const QString& state, bool active, bool connected,
+                       std::optional<bool> deviceActivity);
     void setAdornments(const QMap<QString,ActionAdornment>& adornments);
     void setAdornment(const QString& id,const ActionAdornment& adornment);
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
@@ -109,7 +112,7 @@ private:
     QHBoxLayout* globalDots_;
     QHBoxLayout* contextDots_;
     QLabel* status_;
-    QPushButton* userButton_;
+    QPushButton *userButton_, *phoneButton_;
     QAction *userCenter_, *pushStatus_, *pushToggle_, *pushActivate_;
     QPushButton* contextTitle_;
     QPushButton* returnToSceneButton_;

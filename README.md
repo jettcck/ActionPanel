@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.40.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.41.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.41.0 标题栏扫码与推送状态
+
+开启局域网手机遥控后，主面板设置按钮右侧会出现二维码图标。点击即可选择本机地址或打开扫码窗口。通过托盘或超级搜索临时开启也会显示，服务停止或端口被占用时隐藏。二维码使用手机浏览器遥控地址，含已配置的令牌，请勿分享。
+
+推送中继确认本机活动时头像显示绿点，明确非活动时显示灰点并可选择“设为活动客户端”。旧中继未报告活动状态时，头像显示空心圆，菜单和用户中心提示“已连接（活动状态未知）”。此时仍可接收文字或断开连接，活动切换需等中继确认设备状态。
 
 ### v1.40.0 清除本机推送配置
 

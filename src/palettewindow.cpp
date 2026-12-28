@@ -215,9 +215,20 @@ private:
     }
     QPointer<QLabel> zoom_;
 };
-enum class PanelSymbol { Settings, Guide, Menu, User, Pin, Close, Search, Lock, Tools, Back, Editor };
+enum class PanelSymbol { Settings, Phone, Guide, Menu, User, Pin, Close, Search, Lock, Tools, Back, Editor };
 
-enum class UserGlyph { Home, Phone, Connect, Disconnect, Send, State };
+enum class UserGlyph { Home, Phone, Connect, Disconnect, Send, State, Unknown };
+
+void drawPhoneSymbol(QPainter& painter,const QColor& color)
+{
+    for (const auto& origin : {QPoint(2,2),QPoint(2,12),QPoint(12,2)}) {
+        painter.drawRect(QRect(origin,QSize(6,6)));
+        painter.fillRect(QRect(origin+QPoint(2,2),QSize(2,2)),color);
+    }
+    painter.fillRect(11,11,3,3,color);
+    painter.fillRect(16,11,3,6,color);
+    painter.fillRect(11,16,5,3,color);
+}
 
 QIcon userIcon(UserGlyph glyph, const QColor& color = QColor("#252525"))
 {
@@ -227,20 +238,14 @@ QIcon userIcon(UserGlyph glyph, const QColor& color = QColor("#252525"))
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(3.2,3.2);
     p.setPen(QPen(color,1.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-    if (glyph==UserGlyph::State) {
-        p.setBrush(color);
+    if (glyph==UserGlyph::State || glyph==UserGlyph::Unknown) {
+        if (glyph==UserGlyph::State) p.setBrush(color);
         p.drawEllipse(QPointF(10,10),6.5,6.5);
     } else if (glyph==UserGlyph::Home) {
         p.drawPolyline(QPolygonF{{1,9},{10,1.5},{19,9}});
         p.drawPolyline(QPolygonF{{3,8},{3,18},{8,18},{8,12},{12,12},{12,18},{17,18},{17,8}});
     } else if (glyph==UserGlyph::Phone) {
-        for (const auto& origin : {QPoint(2,2),QPoint(2,12),QPoint(12,2)}) {
-            p.drawRect(QRect(origin,QSize(6,6)));
-            p.fillRect(QRect(origin+QPoint(2,2),QSize(2,2)),color);
-        }
-        p.fillRect(11,11,3,3,color);
-        p.fillRect(16,11,3,6,color);
-        p.fillRect(11,16,5,3,color);
+        drawPhoneSymbol(p,color);
     } else if (glyph==UserGlyph::Send) {
         p.drawPolygon(QPolygonF{{1,10},{19,1},{14,19},{8,13},{8,17},{6,12}});
         p.drawLine(6,12,18,2);
@@ -300,6 +305,9 @@ protected:
             }
             painter.restore();
             break;
+        case PanelSymbol::Phone:
+            drawPhoneSymbol(painter,color);
+            break;
         case PanelSymbol::Guide:
             painter.drawEllipse(QPointF(10,10),8,8);
             path.moveTo(7.6,7.4);
@@ -318,9 +326,11 @@ protected:
             path.cubicTo(5.8,10.4,14.2,10.4,15.5,16.1);
             painter.drawPath(path);
             if (property("pushActive").toBool()) {
-                painter.setBrush(!property("pushOnline").toBool() ? QColor("#dd9220") :
+                const bool online=property("pushOnline").toBool();
+                const bool unknown=online && !property("pushActivityKnown").toBool();
+                painter.setBrush(!online ? QColor("#dd9220") : unknown ? QColor(Qt::white) :
                                  property("pushActiveDevice").toBool() ? QColor("#22a146") : QColor("#888888"));
-                painter.setPen(QPen(Qt::white,1));
+                painter.setPen(QPen(unknown ? color : QColor(Qt::white),1));
                 painter.drawEllipse(QPointF(17.1,16.7),3.5,3.5);
             }
             break;
@@ -420,6 +430,9 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     brand->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
     header->addWidget(brand);
     connect(iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"panelSettings",header), &QPushButton::clicked, this, &PaletteWindow::settingsRequested);
+    phoneButton_=iconTool(PanelSymbol::Phone,QStringLiteral("连接手机APP · 扫码打开手机遥控"),"panelPhoneQr",header);
+    phoneButton_->hide();
+    connect(phoneButton_,&QPushButton::clicked,this,&PaletteWindow::phoneConnectionRequested);
     connect(iconTool(PanelSymbol::Guide,QStringLiteral("使用与配置教程"),"panelGuide",header), &QPushButton::clicked, this, &PaletteWindow::guideRequested);
     auto* more = iconTool(PanelSymbol::Menu,QStringLiteral("主菜单"),"panelMenu",header);
     connect(more, &QPushButton::clicked, this, [this,more] {
@@ -465,7 +478,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     connect(userButton_,&QPushButton::clicked,this,[this,userMenu] {
         userMenu->popup(userButton_->mapToGlobal(QPoint(0,userButton_->height())));
     });
-    setPushStatus({},QStringLiteral("未连接"),false,false,false);
+    setPushStatus({},QStringLiteral("未连接"),false,false,std::nullopt);
     auto* pin = iconTool(PanelSymbol::Pin,QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
     connect(pin,&QPushButton::toggled,this,[this,pin](bool on){
         pin->setToolTip(on?QStringLiteral("取消钉住面板"):QStringLiteral("钉住面板"));
@@ -935,15 +948,25 @@ void PaletteWindow::setBusy(bool busy)
     if(applications_)applications_->setBusy(busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
 }
-void PaletteWindow::setPushStatus(const QString& account, const QString& state, bool active, bool connected, bool activeDevice)
+void PaletteWindow::setPhoneConnectionAvailable(bool available)
 {
+    phoneButton_->setVisible(available);
+}
+
+void PaletteWindow::setPushStatus(const QString& account, const QString& state, bool active, bool connected,
+                                  std::optional<bool> deviceActivity)
+{
+    const bool activeDevice=connected && deviceActivity.value_or(false);
+    const bool known=connected && deviceActivity.has_value();
     const auto label=account.isEmpty()?QStringLiteral("用户中心"):QStringLiteral("用户中心：%1").arg(account);
     userCenter_->setText(fontMetrics().elidedText(label,Qt::ElideRight,205).replace("&","&&"));
     pushStatus_->setText(state);
-    pushStatus_->setIcon(userIcon(UserGlyph::State,connected && activeDevice ? QColor("#078317") :
+    pushStatus_->setIcon(userIcon(connected && !known ? UserGlyph::Unknown : UserGlyph::State,
+                                  activeDevice ? QColor("#078317") :
                                   active && !connected ? QColor("#dd9220") : QColor("#777777")));
-    pushActivate_->setVisible(connected && !activeDevice);
-    userButton_->setProperty("pushActiveDevice",connected && activeDevice);
+    pushActivate_->setVisible(known && !activeDevice);
+    userButton_->setProperty("pushActivityKnown",known);
+    userButton_->setProperty("pushActiveDevice",activeDevice);
     pushToggle_->setText(active?QStringLiteral("断开推送服务连接"):QStringLiteral("连接到推送服务"));
     pushToggle_->setIcon(userIcon(active?UserGlyph::Disconnect:UserGlyph::Connect));
     userButton_->setProperty("pushOnline",connected);
