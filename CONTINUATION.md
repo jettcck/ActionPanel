@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.74.0 常用文本表格编辑器
+
+- 已发布并回下载核验，提交 6bb9d7a。https://github.com/jettcck/ActionPanel/releases/tag/v1.74.0 无需重做。
+- 自 v1.60.0 后按标签计 14 轮，距 80 轮检查点还有 66 轮。下一项对照网络搜索扩展的引擎列表、web 和单引擎触发词、自定义网址模板。其余待对照包括常用文本直接输入、Everything、浏览器书签范围、标签与历史、多屏 DPI、跨应用焦点、云端和其他页面。
+
 ## v1.73.0 常用文本多文件和匹配条件
 
 - 已发布并回下载核验，提交 f194c8a。https://github.com/jettcck/ActionPanel/releases/tag/v1.73.0 无需重做。
