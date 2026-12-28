@@ -90,10 +90,14 @@ public:
     void setDocument(const Document& doc);
     void refreshIndexes();
     void presentCentered();
+    void setPlacementFile(const QString& fileName);
+    void resetPlacement();
     void setRealtimeResults(quint64 generation, const QString& value, const QString& error = {});
     SuperSearchEngine& engine() { return engine_; }
 
 signals:
+    void searchSettingsRequested();
+    void placementSaveFailed(const QString& reason);
     void actionActivated(const QString& actionId);
     void realtimeSearchRequested(const QString& actionId, const QString& query, quint64 generation);
     void realtimeSearchCancelled();
@@ -111,6 +115,18 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
+    enum class DragMode { None, Move, Resize };
+    bool handleWindowDrag(QObject* watched, QEvent* event);
+    void cancelWindowDrag();
+    void applyPlacement();
+    bool storePlacement(int width, std::optional<QPoint> position);
+    QString placementFile_;
+    std::optional<QPoint> savedPosition_;
+    int savedWidth_ = 640;
+    DragMode windowDrag_ = DragMode::None;
+    QRect startRect_;
+    QPoint startPointer_;
+    QMenu* windowMenu_ = nullptr;
     void updateResults();
     void activateCurrent(bool keepOpen = false);
     void showResultMenu(int row, const QPoint& globalPoint);

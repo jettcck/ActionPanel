@@ -72,6 +72,7 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSpinBox>
@@ -4138,6 +4139,127 @@ private slots:
         QVERIFY(!user->property("pushActivityKnown").toBool());
         restarted.palette().pushToggleRequested();
         QVERIFY(!user->property("pushActive").toBool());
+    }
+
+    void superSearchPlacementAndReset()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto profile = tmp.filePath("profile.json");
+        const auto placement = tmp.filePath("search-window.json");
+        auto doc = ap::starterDocument();
+        doc.panel.autoCheckUpdates = false;
+        doc.panel.middleButton = false;
+        doc.hotkey = "Ctrl+Alt+Shift+F19";
+        QString error;
+        QVERIFY2(ap::ActionStore(profile).save(doc,error),qPrintable(error));
+        const auto drag = [](QWidget* widget,QPoint local,QPoint delta,Qt::KeyboardModifiers mods=Qt::NoModifier) {
+            const auto start = widget->mapToGlobal(local);
+            const auto end = start+delta;
+            QMouseEvent press(QEvent::MouseButtonPress,QPointF(local),QPointF(start),Qt::LeftButton,Qt::LeftButton,mods);
+            QCoreApplication::sendEvent(widget,&press);
+            QMouseEvent move(QEvent::MouseMove,QPointF(local+delta),QPointF(end),Qt::NoButton,Qt::LeftButton,mods);
+            QCoreApplication::sendEvent(widget,&move);
+            QMouseEvent release(QEvent::MouseButtonRelease,QPointF(widget->mapFromGlobal(end)),QPointF(end),
+                                Qt::LeftButton,Qt::NoButton,mods);
+            QCoreApplication::sendEvent(widget,&release);
+        };
+        QRect saved;
+        {
+            ap::Controller ctrl(profile);
+            QVERIFY(ctrl.initialize(false,true));
+            ctrl.showSuperSearch();
+            auto& search = ctrl.superSearchWindow();
+            auto* input = search.findChild<QLineEdit*>("superSearchInput");
+            auto* pin = search.findChild<QPushButton*>("superSearchPin");
+            QVERIFY(input && pin);
+            pin->click();
+            QCoreApplication::processEvents();
+            const auto original = search.geometry();
+            QCOMPARE(search.width(),640);
+            input->setText("=2+2");
+            drag(&search,{search.width()-3,32},{-100,0});
+            QCOMPARE(search.width(),540);
+            QVERIFY(QFileInfo::exists(placement));
+            drag(&search,{3,32},{35,20});
+            QCOMPARE(search.pos(),original.topLeft()+QPoint(35,20));
+            drag(input,input->rect().center(),{-20,12},Qt::ControlModifier);
+            QCOMPARE(search.pos(),original.topLeft()+QPoint(15,32));
+            QCOMPARE(input->text(),QString("=2+2"));
+            saved = search.geometry();
+            QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-placement-"+QGuiApplication::platformName()+".png")));
+            search.hide();
+            ctrl.shutdown();
+        }
+        ap::Controller ctrl(profile);
+        QVERIFY(ctrl.initialize(false,true));
+        ctrl.showSuperSearch();
+        auto& search = ctrl.superSearchWindow();
+        auto* input = search.findChild<QLineEdit*>("superSearchInput");
+        auto* menu = search.findChild<QMenu*>("superSearchWindowMenu");
+        auto* pin = search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && menu && pin);
+        pin->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(search.geometry(),saved);
+        input->setText("=1+3");
+        const auto pt=input->rect().center();
+        QContextMenuEvent context(QContextMenuEvent::Mouse,pt,input->mapToGlobal(pt));
+        QCoreApplication::sendEvent(input,&context);
+        QTRY_VERIFY(menu->isVisible());
+        auto* reset=menu->findChild<QAction*>("searchWindowReset");
+        QVERIFY(reset);
+        menu->hide();
+        reset->trigger();
+        QCOMPARE(search.width(),640);
+        QCOMPARE(input->text(),QString("=1+3"));
+        const auto center=search.screen()->availableGeometry().center();
+        QVERIFY((search.geometry().center()-center).manhattanLength()<=2);
+        drag(&search,{search.width()-3,32},{-500,0});
+        QCOMPARE(search.width(),360);
+        auto* button=ctrl.settingsWindow().findChild<QPushButton*>("settingsResetSuperSearch");
+        QVERIFY(button);
+        button->click();
+        QCOMPARE(search.width(),640);
+        QFile file(placement);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto obj=QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(obj.value("width").toInt(),640);
+        QVERIFY(!obj.contains("x") && !obj.contains("y"));
+        file.close();
+        search.setPlacementFile(tmp.filePath("missing/window.json"));
+        QSignalSpy failure(&search,&ap::SuperSearchWindow::placementSaveFailed);
+        const auto before=search.geometry();
+        drag(&search,{3,32},{12,18});
+        QCOMPARE(failure.size(),1);
+        QCOMPARE(search.geometry(),before);
+        search.hide();
+        ctrl.shutdown();
+    }
+
+    void superSearchPlacementMissingMonitor()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QFile file(tmp.filePath("placement.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"width":26000,"x":-98321,"y":98032})");
+        file.close();
+        ap::SuperSearchWindow search;
+        search.setPlacementFile(file.fileName());
+        search.presentCentered();
+        QCoreApplication::processEvents();
+        const auto area=search.screen()->availableGeometry();
+        QVERIFY(area.contains(search.geometry()));
+        QCOMPARE(search.width(),area.width());
+        search.hide();
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        file.write("{bad");
+        file.close();
+        search.setPlacementFile(file.fileName());
+        search.presentCentered();
+        QCOMPARE(search.width(),640);
     }
 
     void superSearchRealtimeConfiguration()

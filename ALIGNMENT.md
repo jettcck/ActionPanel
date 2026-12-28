@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.53.0 对照 [搜索框操作](https://getquicker.net/KC/Manual/Doc/searching) 加入两侧拖动、Ctrl+拖动、右键搜索设置和帮助、恢复默认、设置页重置。默认宽度 640，最小宽度 360，显示器缺失时回到鼠标所在屏幕。窗口数据单独写入本机，未实测物理多屏切换。最近编辑与安装动作入口待补。
+
 v1.52.0 按[动作搜索说明](https://getquicker.net/KC/Help/Doc/search-adv)、[自定义菜单](https://getquicker.net/KC/Help/Doc/action-custom-context-menu)与[操作类型讨论](https://getquicker.net/Common/Topics/ViewTopic/41535)接入实时搜索。支持多行与 JSON、评分、保留窗口、文字与路径菜单、嵌套回调，未知操作只提示。150 毫秒防抖、5 秒超时、最多 256 行、菜单最多 8 层为本项目实现。图标使用本地符号，完整图标库、所有文本菜单项、直接从动作进入实时搜索及跨应用输入焦点待核验。
 
 v1.51.0 参照 [搜索](https://getquicker.net/KC/Manual/Doc/searching) 补充 Alt+方向键浏览历史、Ctrl+C、Ctrl+Shift+C 与按住 F1 显示提示。历史按执行顺序在内存保存，重复查询只保留最新一次，退出即清空。自定义提示键和 Ctrl+G 文件对话框联动待补。

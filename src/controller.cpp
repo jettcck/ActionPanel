@@ -1038,6 +1038,17 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&settings_, &SettingsWindow::syncFolderNowRequested, this, &Controller::startFolderSync);
     connect(&settings_, &SettingsWindow::openVaultRequested, this, &Controller::showCredentialVault);
+    superSearch_.setPlacementFile(QFileInfo(store_.filePath()).absolutePath()+"/search-window.json");
+    connect(&settings_,&SettingsWindow::resetSuperSearchRequested,&superSearch_,&SuperSearchWindow::resetPlacement);
+    connect(&superSearch_,&SuperSearchWindow::searchSettingsRequested,this,[this] {
+        showSettings();
+        settings_.openSection(SettingsWindow::Section::SuperSearch);
+    });
+    connect(&superSearch_,&SuperSearchWindow::placementSaveFailed,this,[this](const QString& reason) {
+        const auto message = QStringLiteral("搜索框位置未保存 · ")+reason;
+        status(message);
+        QToolTip::showText(QCursor::pos(),message);
+    });
     connect(&settings_, &SettingsWindow::openSuperSearchRequested, this, &Controller::showSuperSearch);
     connect(&settings_, &SettingsWindow::checkUpdatesRequested, this, &Controller::checkUpdatesNow);
     connect(&superSearch_,&SuperSearchWindow::realtimeSearchCancelled,this,[this] {

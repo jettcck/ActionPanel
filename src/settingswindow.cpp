@@ -689,7 +689,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     edgeHotCorner_->setObjectName("settingsEdgeHotCorner");ecoPage->addRow(edgeHotCorner_);
     superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
     superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
-    ecoPage->addRow(QStringLiteral("全局超级搜索快捷键"),superSearchHotkey_);
+    auto* searchRow = new QHBoxLayout;
+    searchRow->addWidget(superSearchHotkey_,1);
+    auto* resetSearch = new QPushButton(QStringLiteral("重置搜索框位置"));
+    resetSearch->setObjectName("settingsResetSuperSearch");
+    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
+    searchRow->addWidget(resetSearch);
+    ecoPage->addRow(QStringLiteral("全局超级搜索快捷键"),searchRow);
+    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
     clipboardExcludedProcesses_=new QLineEdit;clipboardExcludedProcesses_->setObjectName("settingsClipboardBlacklist");
     clipboardExcludedProcesses_->setPlaceholderText(QStringLiteral("keepass;keepassxc;1password;bitwarden"));
     ecoPage->addRow(QStringLiteral("剪贴板隐私排除进程"),clipboardExcludedProcesses_);
@@ -2224,6 +2231,7 @@ bool SettingsWindow::openSection(Section section)
     case Section::SyncHistory: page="data-sync"; target=syncHistory_; break;
     case Section::RecycleBin: page="backup"; target=recycleList_; break;
     case Section::About: page="define-quicker"; break;
+    case Section::SuperSearch: page="ecosystem"; target=superSearchHotkey_; break;
     }
     if (!selectPageByIdentifier(page)) return false;
     if (target) {

@@ -56,7 +56,7 @@ public:
     void setMaintenanceStatus(const QString& text);
     void setDataFolderPath(const QString& path);
     void showGuidePage();
-    enum class Section { ExtendedHotkeys, TextCommands, SyncFolder, SyncHistory, RecycleBin, About };
+    enum class Section { ExtendedHotkeys, TextCommands, SyncFolder, SyncHistory, RecycleBin, About, SuperSearch };
     bool openSection(Section section);
     bool selectPageByIdentifier(const QString& identifier, QString* error = nullptr);
     bool apply();
@@ -76,6 +76,7 @@ signals:
     void syncFolderNowRequested(const QString& folder);
     void openVaultRequested();
     void openSuperSearchRequested();
+    void resetSuperSearchRequested();
     void checkUpdatesRequested();
     void copyRemoteAddressRequested();
     void phoneConnectionRequested();

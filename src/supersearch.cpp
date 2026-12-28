@@ -2,6 +2,8 @@
 #include "actionclipboard.h"
 #include "actionicon.h"
 #include <QSignalBlocker>
+#include <QSaveFile>
+#include <QContextMenuEvent>
 #include <functional>
 #include "pinyinsearch.h"
 #include "platform.h"
@@ -615,7 +617,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         "QLabel#superSearchFooter { color:#6b7280; font-size:11px; padding:6px 14px; background:#f9fafb; border-bottom-left-radius:12px; border-bottom-right-radius:12px; }"));
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(6, 0, 6, 0);
     layout->setSpacing(0);
 
     input_ = new QLineEdit;
@@ -694,6 +696,25 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         setSearchStatus(QStringLiteral("搜索超时，修改关键词重试  ·  Esc 返回"));
     });
     layout->addWidget(footer_);
+    windowMenu_ = new QMenu(this);
+    windowMenu_->setObjectName("superSearchWindowMenu");
+    windowMenu_->setStyleSheet(resultMenu_->styleSheet());
+    windowMenu_->addAction(QStringLiteral("搜索设置"),this,[this] {
+        if (!pin_->isChecked()) hide();
+        emit searchSettingsRequested();
+    })->setObjectName("searchWindowSettings");
+    windowMenu_->addAction(QStringLiteral("恢复默认位置和宽度"),this,&SuperSearchWindow::resetPlacement)
+        ->setObjectName("searchWindowReset");
+    windowMenu_->addSeparator();
+    windowMenu_->addAction(QStringLiteral("搜索帮助"),this,[this] {
+        emit openTargetRequested(QStringLiteral("https://getquicker.net/KC/Manual/Doc/searching"));
+    })->setObjectName("searchWindowHelp");
+    installEventFilter(this);
+    setMouseTracking(true);
+    footer_->installEventFilter(this);
+    pin_->installEventFilter(this);
+    parameterTag_->installEventFilter(this);
+
 
     connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
     connect(input_, &QLineEdit::textEdited, this, [this] { historyIndex_ = -1; });
@@ -742,18 +763,142 @@ void SuperSearchWindow::presentCentered()
     input_->clear();
     updateResults();
     adjustSize();
-    const QPoint cursor = QCursor::pos();
-    const QScreen* scr = QGuiApplication::screenAt(cursor);
-    if (!scr) scr = QGuiApplication::primaryScreen();
-    if (scr) {
-        const QRect avail = scr->availableGeometry();
-        const QPoint desired(avail.center().x() - width() / 2, avail.top() + std::max(60, avail.height() / 5));
-        move(platform::clampWindowToScreen(desired, size(), avail));
-    }
+    applyPlacement();
     show();
     raise();
     activateWindow();
     input_->setFocus();
+}
+
+void SuperSearchWindow::setPlacementFile(const QString& fileName)
+{
+    placementFile_ = fileName;
+    savedWidth_ = 640;
+    savedPosition_.reset();
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly) || file.size()>4096) return;
+    const auto obj = QJsonDocument::fromJson(file.readAll()).object();
+    const int width = obj.value("width").toInt();
+    if (width<360 || width>32768) return;
+    savedWidth_ = width;
+    const auto x = obj.value("x").toInt(1000000);
+    const auto y = obj.value("y").toInt(1000000);
+    if (x>=-100000 && x<=100000 && y>=-100000 && y<=100000) savedPosition_ = QPoint(x,y);
+}
+
+bool SuperSearchWindow::storePlacement(int width, std::optional<QPoint> position)
+{
+    if (!placementFile_.isEmpty()) {
+        QJsonObject obj{{"width",width}};
+        if (position) {
+            obj.insert("x",position->x());
+            obj.insert("y",position->y());
+        }
+        const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+        QSaveFile file(placementFile_);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit()) {
+            emit placementSaveFailed(file.errorString());
+            return false;
+        }
+    }
+    savedWidth_ = width;
+    savedPosition_ = position;
+    return true;
+}
+
+void SuperSearchWindow::applyPlacement()
+{
+    QScreen* screen = savedPosition_ ? QGuiApplication::screenAt(*savedPosition_) : nullptr;
+    const bool fixed = screen!=nullptr;
+    if (!screen) screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (!screen) return;
+    const auto area = screen->availableGeometry();
+    setFixedWidth(std::min(savedWidth_,area.width()));
+    const auto desired = fixed ? *savedPosition_ : area.center()-QPoint(width()/2,height()/2);
+    move(platform::clampWindowToScreen(desired,size(),area));
+}
+
+void SuperSearchWindow::resetPlacement()
+{
+    cancelWindowDrag();
+    if (storePlacement(640,std::nullopt)) applyPlacement();
+}
+
+void SuperSearchWindow::cancelWindowDrag()
+{
+    if (windowDrag_==DragMode::None) return;
+    windowDrag_ = DragMode::None;
+    setFixedWidth(startRect_.width());
+    move(startRect_.topLeft());
+    unsetCursor();
+}
+
+bool SuperSearchWindow::handleWindowDrag(QObject* watched, QEvent* event)
+{
+    if (event->type()==QEvent::KeyPress && windowDrag_!=DragMode::None &&
+        static_cast<QKeyEvent*>(event)->key()==Qt::Key_Escape) {
+        cancelWindowDrag();
+        return true;
+    }
+    if (event->type()==QEvent::ContextMenu && (watched==this || watched==footer_ || watched==input_)) {
+        auto* context = static_cast<QContextMenuEvent*>(event);
+        const auto where = context->reason()==QContextMenuEvent::Keyboard
+            ? input_->mapToGlobal(input_->rect().bottomLeft()) : context->globalPos();
+        windowMenu_->popup(where);
+        return true;
+    }
+    if (event->type()!=QEvent::MouseButtonPress && event->type()!=QEvent::MouseButtonRelease &&
+        event->type()!=QEvent::MouseMove) return false;
+    auto* mouse = static_cast<QMouseEvent*>(event);
+    const auto point = mouse->globalPosition().toPoint();
+    const auto x = mapFromGlobal(point).x();
+    const bool left = x>=0 && x<6;
+    const bool right = x>=width()-6 && x<width();
+    if (windowDrag_==DragMode::None) {
+        if (event->type()==QEvent::MouseMove && watched==this) {
+            if (right) setCursor(Qt::SizeHorCursor);
+            else if (left) setCursor(Qt::SizeAllCursor);
+            else unsetCursor();
+        }
+        if (event->type()!=QEvent::MouseButtonPress || mouse->button()!=Qt::LeftButton ||
+            (!left && !right && !mouse->modifiers().testFlag(Qt::ControlModifier))) return false;
+        windowDrag_ = right ? DragMode::Resize : DragMode::Move;
+        startRect_ = geometry();
+        startPointer_ = point;
+        cancelActionDrag();
+        setCursor(right ? Qt::SizeHorCursor : Qt::SizeAllCursor);
+        return true;
+    }
+    const bool released = event->type()==QEvent::MouseButtonRelease && mouse->button()==Qt::LeftButton;
+    if (!released && !(mouse->buttons() & Qt::LeftButton)) { cancelWindowDrag(); return true; }
+    const auto delta = point-startPointer_;
+    auto* screen = QGuiApplication::screenAt(windowDrag_==DragMode::Resize ? startRect_.topLeft() : point);
+    if (!screen) screen = this->screen();
+    if (screen) {
+        const auto area = screen->availableGeometry();
+        if (windowDrag_==DragMode::Resize) {
+            const auto maximum = std::min(32768,std::max(360,area.right()-startRect_.x()+1));
+            setFixedWidth(std::clamp(startRect_.width()+delta.x(),360,maximum));
+        } else {
+            setFixedWidth(std::min(savedWidth_,area.width()));
+            move(platform::clampWindowToScreen(startRect_.topLeft()+delta,size(),area));
+        }
+    }
+    if (released) {
+        const bool moved = windowDrag_==DragMode::Move;
+        windowDrag_ = DragMode::None;
+        unsetCursor();
+        if (geometry()!=startRect_) {
+            const bool saved = storePlacement(moved ? savedWidth_ : width(),
+                                              moved ? std::optional<QPoint>(pos()) : savedPosition_);
+            if (!saved) {
+                setFixedWidth(startRect_.width());
+                move(startRect_.topLeft());
+            }
+        }
+    }
+    return true;
 }
 
 void SuperSearchWindow::beginParameters(int row)
@@ -1135,6 +1280,8 @@ void SuperSearchWindow::cancelActionDrag()
 
 void SuperSearchWindow::hideEvent(QHideEvent* event)
 {
+    cancelWindowDrag();
+    windowMenu_->hide();
     cancelActionDrag();
     showHints(false);
     if (realtime_) leaveParameters();
@@ -1143,6 +1290,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
 
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (handleWindowDrag(watched,event)) return true;
     if (showingHints_ && (event->type()==QEvent::KeyRelease || event->type()==QEvent::FocusOut)) {
         if (event->type()==QEvent::FocusOut) showHints(false);
         else {
@@ -1308,7 +1456,8 @@ void SuperSearchWindow::changeEvent(QEvent* event)
 {
     if (event->type() == QEvent::ActivationChange) {
         if (isActiveWindow()) keepAfterMiddleClick_=false;
-        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_ && !(resultMenu_ && resultMenu_->isVisible())) hide();
+        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_ && !(resultMenu_ && resultMenu_->isVisible())
+                 && !(windowMenu_ && windowMenu_->isVisible())) hide();
     }
     QDialog::changeEvent(event);
 }
