@@ -20,6 +20,7 @@ class QPushButton;
 class QMenu;
 
 namespace ap {
+class WebSuggestions;
 
 enum class SearchResultKind {
     Action,
@@ -74,6 +75,7 @@ struct SearchResultItem {
     int recentRank = 0;
     qsizetype commandIndex = -1;
     quint64 commandRevision = 0;
+    QString webKeyword;
     bool isDefaultOperation() const { return kind==SearchResultKind::DefaultOperation ||
         (kind==SearchResultKind::DefaultCommand && operation=="run"); }
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
@@ -134,7 +136,8 @@ public:
     const QVector<BookmarkEntry>& bookmarks() const { return bookmarks_; }
     const QVector<LocalFileEntry>& localFiles() const { return localFiles_; }
 
-    QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = 16) const;
+    static constexpr int DefaultLimit=16;
+    QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = DefaultLimit) const;
 
 private:
     QPointer<AutomationTriggerEngine> textSource_;
@@ -184,6 +187,7 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 
 private:
@@ -216,6 +220,8 @@ private:
     void copySelection(bool file);
     void showHints(bool show);
     void renderResults();
+    void updateSuggestions();
+    WebSuggestions* suggestions_ = nullptr;
     void invalidateRealtime();
     void setSearchStatus(const QString& text);
     void showRealtimeMenu(const SearchResultItem& item, const QPoint& point);

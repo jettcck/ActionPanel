@@ -57,24 +57,38 @@ bool editWebEngine(QWidget* parent,WebEngine& engine,const QVector<WebEngine>& e
     QDialog dialog(parent);
     dialog.setObjectName("webEngineEditor");
     dialog.setWindowTitle(QStringLiteral("添加/编辑搜索引擎条目"));
-    dialog.resize(qMin(510,parent->screen()->availableGeometry().width()-40),260);
+    dialog.setStyleSheet(QStringLiteral(
+        "QDialog#webEngineEditor{background:white;}"
+        "QLineEdit:focus{border:1px solid #3269ee;}"
+        "QPushButton{padding:6px 12px;background:white;border:1px solid #cbd5e1;border-radius:5px;}"));
+    dialog.resize(qMin(580,parent->screen()->availableGeometry().width()-40),410);
     auto* rows=new QVBoxLayout(&dialog);
+    rows->setContentsMargins(18,16,18,16);
     auto* form=new QFormLayout;
+    form->setLabelAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setVerticalSpacing(5);
     rows->addLayout(form);
     const auto field=[&](const QString& label,const QString& name,const QString& value,const QString& hint) {
         auto* box=new QLineEdit(value);
         box->setObjectName(name);
-        box->setPlaceholderText(hint);
+        box->setAccessibleName(label.simplified());
+        box->setCursorPosition(0);
         form->addRow(label,box);
+        auto* note=new QLabel(hint);
+        note->setWordWrap(true);
+        note->setStyleSheet("color:#69788c;font-size:12px;padding-bottom:4px;");
+        form->addRow("",note);
         return box;
     };
-    auto* name=field(QStringLiteral("名称"),"webName",engine.name,QStringLiteral("搜索引擎名称"));
-    auto* word=field(QStringLiteral("触发词"),"webKeyword",engine.keyword,QStringLiteral("如 bd，输入触发词加空格和关键词"));
-    auto* pattern=field(QStringLiteral("搜索网址"),"webPattern",engine.pattern,"https://example.org/search?q=%[s]");
-    auto* hint=new QLabel(QStringLiteral("用 %[s] 插入 UTF-8 编码的关键词，%s 插入原文，%{s} 插入 GBK 编码的关键词。"));
-    hint->setWordWrap(true);
-    hint->setStyleSheet("color:#65758b;font-size:12px;");
-    form->addRow("",hint);
+    auto* name=field(QStringLiteral("名称"),"webName",engine.name,QStringLiteral("搜索引擎名称。"));
+    auto* word=field(QStringLiteral("触发词"),"webKeyword",engine.keyword,QStringLiteral("例如设置为 bd 后，在搜索框输入 bd 空格 关键词。"));
+    auto* pattern=field(QStringLiteral("搜索网址"),"webPattern",engine.pattern,
+        QStringLiteral("用 %[s] 插入 UTF-8 编码的关键词，%s 插入原文，%{s} 插入 GBK 编码的关键词。"));
+    auto* request=field(QStringLiteral("补全请求网址"),"webSuggestUrl",engine.suggestUrl,
+        QStringLiteral("可选。指定此引擎搜索时会将关键词发给该网址。支持上述占位符，返回 JSON 或 JSONP。"));
+    auto* path=field(QStringLiteral("补全提取\nJSONPath"),"webSuggestPath",engine.suggestPath,
+        QStringLiteral("例如 .s、$[1] 或 $.items[*].name。返回字符串数组时可留空。"));
     auto* error=new QLabel;
     error->setObjectName("webEngineError");
     error->setStyleSheet("color:#bd3636;");
@@ -93,7 +107,8 @@ bool editWebEngine(QWidget* parent,WebEngine& engine,const QVector<WebEngine>& e
     rows->addLayout(buttons);
     QObject::connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     QObject::connect(save,&QPushButton::clicked,&dialog,[&] {
-        WebEngine next{name->text().trimmed(),word->text().trimmed(),pattern->text().trimmed()};
+        WebEngine next{name->text().trimmed(),word->text().trimmed(),pattern->text().trimmed(),
+                       request->text().trimmed(),path->text().trimmed()};
         QString message;
         if (!validWebEngine(next,message)) { error->setText(message); return; }
         for (int i=0;i<entries.size();++i) {

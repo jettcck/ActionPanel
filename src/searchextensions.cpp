@@ -1,4 +1,5 @@
 #include "searchextensions.h"
+#include "websuggestions.h"
 #include <QJsonArray>
 #include <QDir>
 #include <QRegularExpression>
@@ -38,14 +39,25 @@ bool validWebEngine(const WebEngine& engine,QString& error)
         error=QStringLiteral("请填写名称和不含空格的触发词，触发词最多 32 个字符。");
         return false;
     }
-    const auto& pattern=engine.pattern;
-    const auto position=pattern.indexOf(token);
-    const auto slash=pattern.indexOf(QRegularExpression(QStringLiteral("[/?#]")),pattern.indexOf("://")+3);
-    const auto url=QUrl(QString(pattern).replace(token,"example"),QUrl::StrictMode);
-    if (pattern.size()>4096 || pattern.contains(controls) || slash<0 || position<=slash ||
-        !url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
-        (url.scheme()!="http" && url.scheme()!="https")) {
+    const auto validTemplate=[&](const QString& pattern) {
+        if (pattern.size()>4096 || pattern.contains(controls)) return false;
+        const auto position=pattern.indexOf(token);
+        const auto slash=pattern.indexOf(QRegularExpression(QStringLiteral("[/?#]")),pattern.indexOf("://")+3);
+        const auto url=QUrl(QString(pattern).replace(token,"example"),QUrl::StrictMode);
+        return slash>=0 && position>slash && url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty() &&
+               (url.scheme()=="http" || url.scheme()=="https");
+    };
+    if (!validTemplate(engine.pattern)) {
         error=QStringLiteral("请填写有效的 http 或 https 搜索网址，域名后的路径或参数中需包含 %s、%[s] 或 %{s}。");
+        return false;
+    }
+    if ((!engine.suggestUrl.isEmpty() && !validTemplate(engine.suggestUrl)) ||
+        (engine.suggestUrl.isEmpty() && !engine.suggestPath.isEmpty())) {
+        error=QStringLiteral("请填写含关键词占位符的 HTTP 或 HTTPS 补全请求网址，或清空两个补全字段。");
+        return false;
+    }
+    if (!validSuggestionPath(engine.suggestPath)) {
+        error=QStringLiteral("补全提取路径无效。可填写 .s、$[1] 或 $.items[*].name 等。");
         return false;
     }
     return true;
@@ -334,8 +346,12 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             {"priority",it->priority},{"condition",it->condition},{"triggers",triggers}};
         if (it.key()=="web") {
             QJsonArray engines;
-            for (const auto& e:it->engines)
-                engines.append(QJsonObject{{"name",e.name},{"keyword",e.keyword},{"pattern",e.pattern}});
+            for (const auto& e:it->engines) {
+                QJsonObject item{{"name",e.name},{"keyword",e.keyword},{"pattern",e.pattern}};
+                if (!e.suggestUrl.isEmpty()) item.insert("suggestUrl",e.suggestUrl);
+                if (!e.suggestPath.isEmpty()) item.insert("suggestPath",e.suggestPath);
+                engines.append(item);
+            }
             record.insert("engines",engines);
         }
         if (it.key()=="programs") {
@@ -381,7 +397,10 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             const auto engines=obj["engines"].toArray();
             for (const auto& entry:engines) {
                 const auto engine=entry.toObject();
-                s.engines.append({engine["name"].toString(),engine["keyword"].toString(),engine["pattern"].toString()});
+                for (const auto* key:{"suggestUrl","suggestPath"})
+                    if (engine.contains(key) && !engine[key].isString()) return invalid();
+                s.engines.append({engine["name"].toString(),engine["keyword"].toString(),engine["pattern"].toString(),
+                                  engine["suggestUrl"].toString(),engine["suggestPath"].toString()});
             }
         }
         if (it.key()=="programs") {

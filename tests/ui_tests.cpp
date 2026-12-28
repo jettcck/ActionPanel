@@ -4,6 +4,7 @@
 #include "palettewindow.h"
 #include "paneltools.h"
 #include "pinyinsearch.h"
+#include "websuggestions.h"
 #include "profilemanager.h"
 #include "workflowwindow.h"
 #include "actionrunner.h"
@@ -6551,14 +6552,27 @@ private slots:
                     auto* pattern=form->findChild<QLineEdit*>("webPattern");
                     auto* store=form->findChild<QPushButton*>("webEngineSave");
                     auto* error=form->findChild<QLabel*>("webEngineError");
-                    QVERIFY(name && word && pattern && store && error);
-                    if (pass) QCOMPARE(word->text(),QString("docs"));
+                    auto* request=form->findChild<QLineEdit*>("webSuggestUrl");
+                    auto* path=form->findChild<QLineEdit*>("webSuggestPath");
+                    QVERIFY(name && word && pattern && store && error && request && path);
+                    if (pass) {
+                        QCOMPARE(word->text(),QString("docs"));
+                        QCOMPARE(request->text(),QString("https://example.org/suggest?q=%[s]"));
+                        QCOMPARE(path->text(),QString(".s"));
+                        QVERIFY(form->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                            "../artifacts/ws-search-web-editor-"+QGuiApplication::platformName()+".png")));
+                    }
                     name->setText(QStringLiteral("文档查询"));
                     word->setText("BD");
                     pattern->setText("https://example.org/search?q=%[s]");
                     store->click();
                     QVERIFY(form->isVisible() && !error->text().isEmpty());
                     word->setText(pass ? "doc" : "docs");
+                    request->setText("https://example.org/suggest?q=%[s]");
+                    path->setText("$..bad");
+                    store->click();
+                    QVERIFY(form->isVisible() && error->text().contains(QStringLiteral("路径")));
+                    path->setText(".s");
                     store->click();
                 });
                 if (!pass) add->click();
@@ -6576,6 +6590,8 @@ private slots:
         QVERIFY(handled && settings.apply());
         const auto web=doc.panel.searchExtensions.value("web");
         QCOMPARE(web.engines.last().keyword,QString("doc"));
+        QCOMPARE(web.engines.last().suggestPath,QString(".s"));
+        QCOMPARE(web.engines.last().suggestUrl,QString("https://example.org/suggest?q=%[s]"));
         QCOMPARE(web.engines.last().pattern,QString("https://example.org/search?q=%[s]"));
     }
 
@@ -6616,6 +6632,149 @@ private slots:
         menu->setActiveAction(menu->actions().last());
         QTest::keyClick(menu,Qt::Key_Return);
         QCOMPARE(QApplication::clipboard()->text(),QString("https://www.baidu.com/s?wd=a%20%26%20b"));
+        QVERIFY(opened.isEmpty());
+    }
+
+    void superSearchWebCompletionData()
+    {
+        using ap::extractSuggestions;
+        QCOMPARE(extractSuggestions(R"({"s":["Hi"," hi ","","one","ONE",42,null,"two","bad\nline"]})",".s","hi"),
+                 QStringList({"one","two"}));
+        QCOMPARE(extractSuggestions(R"(app.cb(["q",["hello","world"]]);)","$[1]","q"),QStringList({"hello","world"}));
+        QCOMPARE(extractSuggestions(R"({"rows":[{"x":"A"},{"x":"B"},null]})","$.rows[*].x",""),
+                 QStringList({"A","B"}));
+        QCOMPARE(extractSuggestions(R"({"a.b":["yes"]})","$['a.b'][0]",""),QStringList{"yes"});
+        QCOMPARE(extractSuggestions(R"(["a","b"])","",""),QStringList({"a","b"}));
+        QCOMPARE(extractSuggestions(R"(["0","1","2","3","4","5","6","7","8","9","10"])","$","").size(),10);
+        QVERIFY(extractSuggestions(R"(cb(["x"]);cb(["y"]);)","$","").isEmpty());
+        QVERIFY(extractSuggestions(R"(cb({invalid:true}))","$","").isEmpty());
+        QVERIFY(extractSuggestions(QByteArray(262145,' ')+R"(["x"])","$","").isEmpty());
+        QVERIFY(extractSuggestions(R"({"s":[{"n":1}]})",".missing","").isEmpty());
+        auto data=ap::defaultSearchExtensions();
+        auto& e=data["web"].engines.first();
+        e.suggestUrl="https://example.org/suggest?q=%[s]";
+        e.suggestPath="$.items[*].name";
+        QString error;
+        ap::SearchExtensions out;
+        auto raw=ap::serializeSearchExtensions(data);
+        QVERIFY2(ap::deserializeSearchExtensions(raw,out,error),qPrintable(error));
+        QCOMPARE(out.value("web").engines.first().suggestPath,e.suggestPath);
+        QVERIFY(data==out);
+        auto web=raw["web"].toObject();
+        auto item=web["engines"].toArray().first().toObject();
+        item["suggestPath"]=42;
+        web["engines"]=QJsonArray{item};
+        raw["web"]=web;
+        QVERIFY(!ap::deserializeSearchExtensions(raw,out,error));
+        QVERIFY(data==out);
+        for (const auto* bad:{"$..name","[1:2]","$$","$[?(@.id)]","$.x.","$[-1]","$.[*]"}) {
+            e.suggestPath=bad;
+            QVERIFY(!ap::validWebEngine(e,error));
+        }
+        e.suggestPath=".s";
+        for (const auto* bad:{"","https://example.org/","file:///c:/%s","http://%s.org/s?q=%[s]"}) {
+            e.suggestUrl=bad;
+            QVERIFY(!ap::validWebEngine(e,error));
+        }
+    }
+
+    void superSearchWebCompletionWindow()
+    {
+        QList<QByteArray> requests;
+        int aborted=0;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            while (auto* socket=server.nextPendingConnection()) {
+                connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+                connect(socket,&QTcpSocket::readyRead,socket,[&,socket,raw=QByteArray()]() mutable {
+                    raw+=socket->readAll();
+                    if (!raw.contains("\r\n\r\n")) return;
+                    const auto target=raw.split(' ').value(1);
+                    requests.append(target);
+                    if (target.contains("delay")) {
+                        connect(socket,&QTcpSocket::disconnected,&server,[&] { ++aborted; });
+                        return;
+                    }
+                    const auto body=target.contains("iphone") ?
+                        QStringLiteral("cb({\"s\":[\"iphone\",\"iphone官网\",\"iphone官网\",\"iphone 15\"]});").toUtf8() :
+                        QByteArray(R"({"s":["a & b"]})");
+                    const QByteArray status=target.contains("error") ? "503 Busy" : "200 OK";
+                    socket->write("HTTP/1.1 "+status+"\r\nContent-Length: "+QByteArray::number(body.size())+
+                                  "\r\nConnection: close\r\n\r\n"+body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        auto doc=ap::starterDocument();
+        auto& engines=doc.panel.searchExtensions["web"].engines;
+        const auto endpoint=QStringLiteral("http://127.0.0.1:%1/suggest?q=%[s]").arg(server.serverPort());
+        for (auto& engine:engines) {
+            engine.suggestUrl=endpoint;
+            engine.suggestPath=".s";
+        }
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && pin && menu);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        input->setText("bd hidden");
+        QTest::qWait(250);
+        QVERIFY(requests.isEmpty());
+        input->setText("ordinary search");
+        search.show();
+        QTest::qWait(250);
+        input->setText("web iphone");
+        QTest::qWait(250);
+        QCOMPARE(list->count(),15);
+        QVERIFY(requests.isEmpty());
+        input->setText("bd i");
+        input->setText("bd ip");
+        input->setText("web bd iphone");
+        QCOMPARE(list->count(),1);
+        QTRY_COMPARE(list->count(),3);
+        QCOMPARE(requests.size(),1);
+        QCOMPARE(requests.first(),QByteArray("/suggest?q=iphone"));
+        QCOMPARE(list->currentRow(),0);
+        QVERIFY(list->item(1)->text().contains(QStringLiteral("iphone官网")));
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-web-suggestions-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_Down);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://www.baidu.com/s?wd=iphone%E5%AE%98%E7%BD%91"));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(2)).center());
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),QString("https://www.baidu.com/s?wd=iphone%2015"));
+        input->setText("bd delay");
+        QTRY_COMPARE(requests.size(),2);
+        input->setText(QStringLiteral("bd 中文 & @web"));
+        QTRY_COMPARE(aborted,1);
+        QTRY_COMPARE(list->count(),2);
+        QCOMPARE(requests.last(),QByteArray("/suggest?q=%E4%B8%AD%E6%96%87%20%26"));
+        QTest::keyClick(input,Qt::Key_Down);
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        menu->setActiveAction(menu->actions().last());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),QString("https://www.baidu.com/s?wd=a%20%26%20b"));
+        input->setText("web bd error");
+        QTRY_COMPARE(requests.size(),4);
+        QTest::qWait(80);
+        QCOMPARE(list->count(),1);
+        input->setText("bd delay2");
+        QTRY_COMPARE(requests.size(),5);
+        input->setText("web");
+        QTRY_COMPARE(aborted,2);
+        QCOMPARE(list->count(),15);
+        input->setText("web bd delay3");
+        QTRY_COMPARE(requests.size(),6);
+        search.hide();
+        QTRY_COMPARE(aborted,3);
         QVERIFY(opened.isEmpty());
     }
 

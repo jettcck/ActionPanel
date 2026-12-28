@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.76.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)补齐引擎编辑器的请求网址和 JSONPath。仅指定单个已配置引擎时请求，等待 180 毫秒合并输入，换词、切换模式或隐藏窗口时取消。支持 JSON、标准回调形式的 JSONP，路径支持根、对象字段、数组下标和数组通配符，不支持过滤表达式或脚本。响应上限 256 KiB，超时 3 秒。使用本机 HTTP 服务测试，内置引擎未预填第三方请求。原版图标、排序和在线仓库待核。
+
 v1.75.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的网络搜索示例实现 web、引擎直达词、组合输入、后置触发词和自定义网址。预设 15 个引擎，使用本地文字图标，按配置顺序显示。全局优先级 10.00，最少 2 个字符。普通搜索继续提供低优先级的必应入口。旧配置中的同名动作直达词优先。在线补全、仓库同步和原版动态排序待核。
 
 v1.74.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的常用文本截图实现三列表格、双击编辑、保存、排序和帮助。支持创建和添加文件，新增和删除行。多行内容自动转成 E 格式。原版排序细节、图标和跨屏尺寸未实测。

@@ -16,6 +16,7 @@ struct SearchTrigger {
 
 struct WebEngine {
     QString name, keyword, pattern;
+    QString suggestUrl, suggestPath;
     bool operator==(const WebEngine&) const = default;
 };
 const QVector<WebEngine>& webEngineCatalog();

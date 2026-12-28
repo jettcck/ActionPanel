@@ -1,4 +1,5 @@
 #include "supersearch.h"
+#include "websuggestions.h"
 #include "searchfiledelegate.h"
 #include "snippetfile.h"
 #include "snippeteditor.h"
@@ -568,17 +569,17 @@ QString suggestedWebsite(const QString& query)
     return url.isValid() && !url.host().isEmpty() && target.size()<=32766 ? target : QString();
 }
 
-QString webSearchTarget(const WebEngine& engine,const QString& term)
+QString webSearchTarget(const QString& pattern,const QString& term)
 {
     if (term.isEmpty()) {
-        const auto end=engine.pattern.indexOf(QRegularExpression(QStringLiteral("[/?#]")),engine.pattern.indexOf("://")+3);
-        auto home=QUrl(engine.pattern.left(end));
+        const auto end=pattern.indexOf(QRegularExpression(QStringLiteral("[/?#]")),pattern.indexOf("://")+3);
+        auto home=QUrl(pattern.left(end));
         home.setPath("/");
         return home.toString();
     }
     const auto encoded=QString::fromLatin1(QUrl::toPercentEncoding(term));
     QString gbk;
-    if (engine.pattern.contains("%{s}")) {
+    if (pattern.contains("%{s}")) {
         const auto text=term.toStdWString();
         BOOL substituted=FALSE;
         const int length=static_cast<int>(text.size());
@@ -590,17 +591,17 @@ QString webSearchTarget(const WebEngine& engine,const QString& term)
         gbk=QString::fromLatin1(buffer.toPercentEncoding());
     }
     static const QRegularExpression token(QStringLiteral(R"(%(?:s|\[s\]|\{s\}))"));
-    auto placeholders=token.globalMatch(engine.pattern);
+    auto placeholders=token.globalMatch(pattern);
     qsizetype start=0;
     QString url;
     while (placeholders.hasNext()) {
         const auto match=placeholders.next();
-        url+=QStringView(engine.pattern).sliced(start,match.capturedStart()-start);
+        url+=QStringView(pattern).sliced(start,match.capturedStart()-start);
         url+=match.capturedLength()==2 ? term : match.capturedView()[1]=='{' ? gbk : encoded;
         if (url.size()>32766) return {};
         start=match.capturedEnd();
     }
-    url+=QStringView(engine.pattern).sliced(start);
+    url+=QStringView(pattern).sliced(start);
     return url.size()<=32766 ? url : QString();
 }
 
@@ -1004,7 +1005,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             const auto text=single ? q.mid(space+1).trimmed() : q;
             for (const auto& engine:config.engines) {
                 if (single && &engine!=&*found) continue;
-                const auto url=webSearchTarget(engine,text);
+                const auto url=webSearchTarget(engine.pattern,text);
                 if (url.isEmpty()) {
                     if (single) return {};
                     continue;
@@ -1013,6 +1014,8 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 const auto subtitle=text.isEmpty() ? engine.keyword :
                     QStringLiteral("%1 搜索 “%2”").arg(engine.name,text);
                 results.append({SearchResultKind::WebSearch,title,subtitle,url,QStringLiteral("网络"),single ? 980 : 720});
+                if (single && !text.isEmpty() && !engine.suggestUrl.isEmpty())
+                    results.last().webKeyword=engine.keyword;
                 results.last().icon=engine.name.left(1).toUpper();
             }
         } else if (key=="bookmarks") {
@@ -1168,7 +1171,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             std::none_of(results.cbegin(),results.cend(),[](const auto& row){return row.kind==SearchResultKind::WebSearch;})) {
             for (const auto& engine:web.engines) {
                 if (engine.keyword.compare("bing",Qt::CaseInsensitive)!=0) continue;
-                const auto url=webSearchTarget(engine,q);
+                const auto url=webSearchTarget(engine.pattern,q);
                 if (!url.isEmpty() && std::none_of(results.cbegin(),results.cend(),[&](const auto& row){return row.payload==url;})) {
                     results.append({SearchResultKind::WebSearch,engine.name,QStringLiteral("%1 搜索 “%2”").arg(engine.name,q),
                                     url,QStringLiteral("搜索"),0});
@@ -1425,6 +1428,21 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     footer_->setTextFormat(Qt::PlainText);
     footer_->setMinimumWidth(0);
     footer_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    suggestions_=new WebSuggestions(this);
+    connect(suggestions_,&WebSuggestions::ready,this,[this] {
+        if (!isVisible() || !parameterAction_.isEmpty() || resultMenu_->isVisible() ||
+            middleRow_>=0 || actionPressRow_>=0 || results_->viewport()->mouseGrabber()) return;
+        const auto selected=currentResults_.value(results_->currentRow());
+        updateSuggestions();
+        renderResults();
+        for (int i=0;i<currentResults_.size();++i) {
+            const auto& row=currentResults_.at(i);
+            if (row.kind==selected.kind && row.payload==selected.payload) {
+                results_->setCurrentRow(i);
+                break;
+            }
+        }
+    });
     debounce_.setSingleShot(true);
     debounce_.setInterval(150);
     deadline_.setSingleShot(true);
@@ -1966,6 +1984,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     cancelActionDrag();
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
+    suggestions_->cancel();
     previousQuery_ = previous;
     realtime_ = action.supportsRealtimeSearch;
     parameterAction_ = action.id;
@@ -2029,6 +2048,7 @@ void SuperSearchWindow::updateResults()
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
+    if (isVisible()) updateSuggestions();
     const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
     const auto scope=query.scope;
     const bool forced=input_->text().startsWith(' ');
@@ -2079,6 +2099,31 @@ void SuperSearchWindow::updateResults()
         setSearchStatus(QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引"));
     else setSearchStatus(defaultFooter_);
     renderResults();
+}
+
+void SuperSearchWindow::updateSuggestions()
+{
+    for (int i=0;i<currentResults_.size();++i) {
+        if (currentResults_.at(i).webKeyword.isEmpty()) continue;
+        const auto base=currentResults_.at(i);
+        const auto web=document_.panel.searchExtensions.value("web");
+        for (const auto& engine:web.engines) {
+            if (base.webKeyword!=engine.keyword) continue;
+            suggestions_->schedule(QUrl(webSearchTarget(engine.suggestUrl,base.title)),engine.suggestPath,base.title);
+            for (const auto& term:suggestions_->values()) {
+                if (i>=SuperSearchEngine::DefaultLimit-1) break;
+                const auto url=webSearchTarget(engine.pattern,term);
+                if (url.isEmpty()) continue;
+                SearchResultItem row{SearchResultKind::WebSearch,term,QStringLiteral("%1 搜索 “%2”").arg(engine.name,term),
+                                     url,base.badge,base.score};
+                row.icon=base.icon;
+                currentResults_.insert(++i,row);
+            }
+            if (currentResults_.size()>SuperSearchEngine::DefaultLimit) currentResults_.resize(SuperSearchEngine::DefaultLimit);
+            return;
+        }
+    }
+    suggestions_->cancel();
 }
 
 void SuperSearchWindow::invalidateRealtime()
@@ -2526,6 +2571,13 @@ void SuperSearchWindow::cancelActionDrag()
     if (dragPreview_) dragPreview_->hide();
 }
 
+void SuperSearchWindow::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);
+    if (parameterAction_.isEmpty() && std::any_of(currentResults_.cbegin(),currentResults_.cend(),
+        [](const auto& row) { return !row.webKeyword.isEmpty(); })) updateResults();
+}
+
 void SuperSearchWindow::hideEvent(QHideEvent* event)
 {
     restoreOpeningIme();
@@ -2534,6 +2586,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     cancelActionDrag();
     showHints(false);
     if (realtime_) leaveParameters();
+    suggestions_->cancel();
     QDialog::hideEvent(event);
 }
 
