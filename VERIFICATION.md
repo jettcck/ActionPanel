@@ -1482,3 +1482,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - tests/ui_tests.cpp:4788 检查控制器切换服务、显示证书指纹、导出按钮可见性和停用后清理。tests/ui_tests.cpp:4865 覆盖安全开关、地址预览、配置往返和旧配置默认值。两种平台模拟缩放 1、1.25、1.5、2 均通过。见 artifacts/v1.30.0-ws-settings-windows-*.png。未手工操作系统另存为窗口。
 - 独立 ZIP 清环境启动、版本、配置、文档、CRC、Schannel 插件与校验清单通过。另以 OpenSSL 3.0.15 3 Sep 2024 连接独立包的本地临时端口。先获取本次临时服务公开证书，再作为客户端独立信任源，校验 IP 地址、TLSv1.3 握手、WebSocket 升级、验证码响应与重启指纹。未修改系统信任列表。见 artifacts/v1.30.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,074,669 字节，SHA-256 为 e0ba72f3c28ba3bb0050a9fbbbbf52faf853b3acc73f8afafaed471d402baaa6。EXE SHA-256 为 b29e03a801d2e7604237ef8b6be4152d539562d0add1cda241f20437e8a2e4c0。
+
+## v1.30.0 GitHub 发布核验
+
+- 发布提交 5160e1e，已核对远端 main 和 v1.30.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.30.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.30.0-remote-verification.json。
+- ActionPanel-1.30.0-win-x64.zip 共 15,074,669 字节，SHA-256 为 e0ba72f3c28ba3bb0050a9fbbbbf52faf853b3acc73f8afafaed471d402baaa6。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 bf731c2bca1bc0b61858b7a3b1ef3a3d3024c297e5b74d58e2a42c9b95f5b283。
