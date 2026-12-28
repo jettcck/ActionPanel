@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.73.0 常用文本多文件和匹配条件
+
+- 已发布并回下载核验，提交 f194c8a。https://github.com/jettcck/ActionPanel/releases/tag/v1.73.0 无需重做。
+- 自 v1.60.0 后按标签计 13 轮，距 80 轮检查点还有 67 轮。下一项继续常用文本文件的新建、表格编辑与保存。其余待对照包括 Everything、浏览器书签范围、标签与历史、多屏 DPI、跨应用焦点、云端和其他页面。
+
 ## v1.72.0 常用文本四栏格式和多行正文
 
 - 已发布并回下载核验，提交 298ca18。https://github.com/jettcck/ActionPanel/releases/tag/v1.72.0 无需重做。
