@@ -1600,3 +1600,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.37.0-remote-verification.json。
 - ActionPanel-1.37.0-win-x64.zip 共 15,128,397 字节，SHA-256 为 c7f453f4532ec0f48e3f16dc0b3efb1c3d1df5774a58aeb4546d07a9f3a0a88b。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 2c0aa0e63e5238a40b4e78e9fcf9eefa8936feeecd983b090f627bf2c3d7046a。
+
+## v1.38.0 手机连接窗口与键盘焦点
+
+- src/phoneconnection.cpp:145 根据可见页面调整窗口，避免隐藏扫码页限制高度。切到二维码后聚焦复制，返回列表后聚焦当前 IP。tests/ui_tests.cpp:5101 增加连续五次往返、焦点、当前行、原生窗口高度和尺寸警告回归检查。
+- 完整 CTest 7/7 通过，用时 99.43 秒。Windows 与离屏各 20 项通过，1、1.25、1.5、2 模拟缩放各 6 项通过，含初始化和清理。见 artifacts/v1.38.0-package.log 和 artifacts/v1.38.0-ui-{windows,offscreen}.txt。
+- 上一版可复现的 phoneConnectionDialogWindow 尺寸警告在本版 Windows 专项和四档缩放中未复现。两个平台的 8 组初始和返回列表截图尺寸均一致，扫码页高度均更大。见 artifacts/v1.38.0-ws-phone-return-windows-1.png。ZXing 独立解码 18 份样本通过。离屏插件仍报告尺寸提示支持限制，中文显示以 Windows 为准。
+- 中继 5 组测试、两个本机离屏实例及 Chromium 手机视口回归通过。离屏插件取自构建目录。未做真实跨设备、多 DPI 对照，独立手机 APP 协议待补。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.38.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,128,947 字节，SHA-256 为 c370d01d09e77326b787770ca7610cc9f6b585a77e153e00b389676e5525e64e。EXE SHA-256 为 2b3f609cd3a05774ef64b6f882334369234020f8228da513269cd91d2897582d。

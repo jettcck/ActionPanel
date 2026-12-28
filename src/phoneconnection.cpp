@@ -8,7 +8,6 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QKeyEvent>
-#include <QStackedWidget>
 #include <QVBoxLayout>
 
 namespace ap {
@@ -34,11 +33,9 @@ PhoneConnectionDialog::PhoneConnectionDialog(QWidget* parent) : QDialog(parent)
     layout->setContentsMargins(16,16,16,16);
     // Each page has a different minimum. Do not let the hidden page constrain the native window.
     layout->setSizeConstraint(QLayout::SetNoConstraint);
-    pages_ = new QStackedWidget;
-    layout->addWidget(pages_);
-    auto* pick = new QWidget;
-    pages_->addWidget(pick);
-    auto* picker = new QVBoxLayout(pick);
+    pickerPage_ = new QWidget;
+    layout->addWidget(pickerPage_);
+    auto* picker = new QVBoxLayout(pickerPage_);
     picker->setContentsMargins(0,0,0,0);
     picker->setSpacing(14);
     addressHint_ = new QLabel;
@@ -67,9 +64,10 @@ PhoneConnectionDialog::PhoneConnectionDialog(QWidget* parent) : QDialog(parent)
     connect(confirm_,&QPushButton::clicked,this,[this]{ chooseRow(addresses_->currentRow()); });
     connect(addresses_,&QListWidget::itemClicked,this,[this](QListWidgetItem* item){ chooseRow(addresses_->row(item)); });
 
-    auto* details = new QWidget;
-    pages_->addWidget(details);
-    auto* column = new QVBoxLayout(details);
+    detailsPage_ = new QWidget;
+    layout->addWidget(detailsPage_);
+    detailsPage_->hide();
+    auto* column = new QVBoxLayout(detailsPage_);
     column->setContentsMargins(0,0,0,0);
     auto* info = new QGroupBox(QStringLiteral("手机连接信息"));
     column->addWidget(info);
@@ -103,14 +101,14 @@ PhoneConnectionDialog::PhoneConnectionDialog(QWidget* parent) : QDialog(parent)
     hint_->setObjectName("phoneQrHint");
     body->addWidget(hint_);
     auto* tools = new QHBoxLayout;
-    auto* copy = new QPushButton(QStringLiteral("复制连接地址"));
-    copy->setObjectName("phoneCopy");
+    copy_ = new QPushButton(QStringLiteral("复制连接地址"));
+    copy_->setObjectName("phoneCopy");
     auto* close = new QPushButton(QStringLiteral("关闭"));
-    tools->addWidget(copy);
+    tools->addWidget(copy_);
     tools->addStretch();
     tools->addWidget(close);
     column->addLayout(tools);
-    connect(copy,&QPushButton::clicked,this,&PhoneConnectionDialog::copyRequested);
+    connect(copy_,&QPushButton::clicked,this,&PhoneConnectionDialog::copyRequested);
     connect(close,&QPushButton::clicked,this,&QDialog::accept);
     for (auto* button : findChildren<QPushButton*>()) button->setAutoDefault(false);
     confirm_->setDefault(false);
@@ -122,7 +120,7 @@ PhoneConnectionDialog::PhoneConnectionDialog(QWidget* parent) : QDialog(parent)
 
 bool PhoneConnectionDialog::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched==addresses_ && event->type()==QEvent::KeyPress && pages_->currentIndex()==0) {
+    if (watched==addresses_ && event->type()==QEvent::KeyPress && !pickerPage_->isHidden()) {
         const auto* key=static_cast<QKeyEvent*>(event);
         if (!(key->modifiers() & (Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier|Qt::ShiftModifier))) {
             if (key->key()>=Qt::Key_1 && key->key()<=Qt::Key_9) {
@@ -140,8 +138,17 @@ bool PhoneConnectionDialog::eventFilter(QObject* watched, QEvent* event)
 
 void PhoneConnectionDialog::chooseRow(int row)
 {
-    if (pages_->currentIndex()!=0 || row<0 || row>=addresses_->count()) return;
+    if (pickerPage_->isHidden() || row<0 || row>=addresses_->count()) return;
     emit addressChosen(addresses_->item(row)->data(Qt::UserRole).toString());
+}
+
+void PhoneConnectionDialog::fitPage(const QSize& minimum, const QSize& preferred)
+{
+    // Only the visible page should contribute a height-for-width constraint on Windows.
+    layout()->invalidate();
+    layout()->activate();
+    setMinimumSize(minimum);
+    resize(preferred.expandedTo(minimum));
 }
 
 void PhoneConnectionDialog::setAddresses(const QStringList& addresses, const QString& current, bool choose)
@@ -153,7 +160,8 @@ void PhoneConnectionDialog::setAddresses(const QStringList& addresses, const QSt
         auto* item = new QListWidgetItem(QStringLiteral("%1    %2").arg(addresses_->count()+1).arg(address),addresses_);
         item->setData(Qt::UserRole,address);
     }
-    pages_->setCurrentIndex(0);
+    detailsPage_->hide();
+    pickerPage_->show();
     if (!choose && addresses.size()==1) return chooseRow(0);
     setWindowTitle(QStringLiteral("选择手机连接地址"));
     addressHint_->setText(addresses.isEmpty()
@@ -161,15 +169,15 @@ void PhoneConnectionDialog::setAddresses(const QStringList& addresses, const QSt
         : QStringLiteral("请选择与手机在同一网络的 IP。\n单击或按数字键，也可以用方向键选择后按回车。"));
     confirm_->setEnabled(!addresses.isEmpty());
     if (!addresses.isEmpty()) addresses_->setCurrentRow(qMax(0,int(addresses.indexOf(current))));
-    addresses_->setFocus();
-    setMinimumSize(400,300);
-    resize(534,304);
+    fitPage(QSize(400,300),QSize(534,304));
+    addresses_->setFocus(Qt::OtherFocusReason);
 }
 
 void PhoneConnectionDialog::showConnection(const QString& address, quint16 port, const QString& link, bool hasToken)
 {
     displayedAddress_=address;
-    pages_->setCurrentIndex(1);
+    pickerPage_->hide();
+    detailsPage_->show();
     setWindowTitle(QStringLiteral("手机连接参数"));
     ip_->setText(QStringLiteral("IP  %1").arg(address));
     port_->setText(QStringLiteral("端口  %1").arg(port));
@@ -184,8 +192,8 @@ void PhoneConnectionDialog::showConnection(const QString& address, quint16 port,
         ? QStringLiteral("手机与电脑连接同一局域网后，扫码在浏览器打开。二维码含访问令牌，请勿分享。")
         : QStringLiteral("手机与电脑连接同一局域网后，扫码在浏览器打开。当前未设置访问令牌。"));
     hint_->setMinimumHeight(hint_->fontMetrics().lineSpacing()*3+8);
-    const int height=qMax(585,pages_->currentWidget()->minimumSizeHint().height()+46);
-    resize(415,height);
-    setMinimumSize(400,height);
+    const int height=qMax(585,detailsPage_->minimumSizeHint().height()+46);
+    fitPage(QSize(400,height),QSize(415,height));
+    copy_->setFocus(Qt::OtherFocusReason);
 }
 } // namespace ap

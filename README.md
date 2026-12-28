@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.37.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.38.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,10 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.38.0 手机连接窗口与键盘焦点
+
+从“手机连接参数”点“更改…”后，窗口恢复为紧凑的 IP 列表，保留仍然可用的选中地址。此时可直接用方向键和回车重选。进入扫码页后焦点移到“复制连接地址”，可按空格复制。设置了令牌时请勿分享二维码或复制的链接。
 
 ### v1.37.0 推送回执与设备明细
 

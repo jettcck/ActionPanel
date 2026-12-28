@@ -6,7 +6,6 @@
 class QLabel;
 class QListWidget;
 class QPushButton;
-class QStackedWidget;
 
 namespace ap {
 class PhoneConnectionDialog final : public QDialog {
@@ -22,11 +21,12 @@ signals:
     void copyRequested();
 private:
     void chooseRow(int row);
+    void fitPage(const QSize& minimum, const QSize& preferred);
     bool eventFilter(QObject* watched, QEvent* event) override;
-    QStackedWidget* pages_;
+    QWidget *pickerPage_, *detailsPage_;
     QListWidget* addresses_;
     QLabel *addressHint_, *ip_, *port_, *token_, *code_, *hint_;
-    QPushButton* confirm_;
+    QPushButton *confirm_, *copy_;
     QString displayedAddress_;
 };
 } // namespace ap

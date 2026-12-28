@@ -40,6 +40,8 @@
 #include <QTcpServer>
 #include <QToolButton>
 #include <QWebSocketServer>
+#include <QWindow>
+#include <QRegularExpression>
 #include <QWebSocket>
 #include <QTcpSocket>
 #include <QElapsedTimer>
@@ -5098,6 +5100,7 @@ private slots:
 
     void phoneConnectionChoosesChangesAndClearsQr()
     {
+        QTest::failOnWarning(QRegularExpression("Unable to set geometry.*phoneConnectionDialogWindow"));
         ap::PhoneConnectionDialog dialog;
         const QStringList hosts{"192.0.2.19","198.51.100.42","203.0.113.91"};
         const auto link=[](const QString& ip) {
@@ -5130,6 +5133,7 @@ private slots:
         QVERIFY(confirm->isEnabled());
         QCOMPARE(list->currentRow(),0);
         QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        QCOMPARE(dialog.focusWidget(),list);
         QVERIFY(dialog.grab().save(path("phone-picker")));
         QTest::keyClick(list,Qt::Key_Down);
         QCOMPARE(list->currentRow(),1);
@@ -5142,11 +5146,29 @@ private slots:
         auto* hint=dialog.findChild<QLabel*>("phoneQrHint");
         QVERIFY(hint && hint->geometry().top()>qr->geometry().bottom());
         QVERIFY(qr->height()>=qr->pixmap().height());
+        QCOMPARE(dialog.focusWidget(),copy);
         QVERIFY(dialog.grab().save(path("phone-qr")));
         for (const auto* label : dialog.findChildren<QLabel*>()) QVERIFY(!label->text().contains("sample"));
         change->click();
         QCOMPARE(list->currentRow(),1);
+        QCOMPARE(dialog.focusWidget(),list);
         QVERIFY(dialog.height()<400);
+        for (int round=0;round<5;++round) {
+            QTest::keyClick(list,Qt::Key_Return);
+            QCOMPARE(dialog.focusWidget(),copy);
+            QVERIFY(dialog.height()>=585);
+            change->click();
+            QCOMPARE(dialog.focusWidget(),list);
+            QCOMPARE(list->currentRow(),1);
+            QVERIFY(dialog.height()<400);
+        }
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        QCOMPARE(dialog.focusWidget(),list);
+        QVERIFY(dialog.height()<400);
+        QVERIFY(list->height()>=148);
+        QVERIFY(dialog.windowHandle());
+        QTRY_VERIFY(dialog.windowHandle()->height()<400);
+        QVERIFY(dialog.grab().save(path("phone-return")));
         QVERIFY(qr->pixmap().isNull());
         QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(2)).center());
         QCOMPARE(dialog.displayedAddress(),hosts.at(2));
