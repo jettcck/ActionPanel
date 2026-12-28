@@ -723,6 +723,7 @@ QJsonObject serialize(const Document& document)
             {"remoteDashboardToken",document.panel.remoteDashboardToken},
             {"webSocketEnabled",document.panel.webSocketEnabled},
             {"webSocketLan",document.panel.webSocketLan},
+            {"webSocketSecure",document.panel.webSocketSecure},
             {"webSocketPort",document.panel.webSocketPort},
             {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
@@ -959,6 +960,9 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             return fail(QStringLiteral("WebSocket 验证码必须为文本。"));
         next.panel.webSocketEnabled = panel.value("webSocketEnabled").toBool();
         next.panel.webSocketLan = panel.value("webSocketLan").toBool();
+        if (panel.contains("webSocketSecure") && !panel.value("webSocketSecure").isBool())
+            return fail(QStringLiteral("WSS 安全连接开关必须为布尔值。"));
+        next.panel.webSocketSecure = panel.value("webSocketSecure").toBool();
         next.panel.webSocketCode = panel.value("webSocketCode").toString();
         if (panel.contains("webSocketPort")) {
             const int port = panel.value("webSocketPort").toInt();

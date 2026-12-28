@@ -265,6 +265,7 @@ struct PanelSettings {
     QString remoteDashboardToken;
     bool webSocketEnabled = false;
     bool webSocketLan = false;
+    bool webSocketSecure = false;
     int webSocketPort = 668;
     QString webSocketCode;
     QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");

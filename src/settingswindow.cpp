@@ -1,4 +1,9 @@
 #include "settingswindow.h"
+#include "websocketidentity.h"
+#include <QCryptographicHash>
+#include <QSaveFile>
+#include <QSslCertificate>
+#include <QClipboard>
 #include "quickcapture.h"
 #include "hotkey.h"
 #include "panelappearance.h"
@@ -741,6 +746,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     webSocketPort_->setFixedWidth(220);
     wsPage->addRow(webSocketPort_);
     auto* endpoint = new QLabel;
+    endpoint->setObjectName("settingsWebSocketEndpoint");
     endpoint->setTextInteractionFlags(Qt::TextSelectableByMouse);
     endpoint->setWordWrap(true);
     wsPage->addRow(endpoint);
@@ -754,22 +760,68 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* codeHint = new QLabel(QStringLiteral("验证码保存在本地配置中。网页和局域网连接需要验证码，请勿使用账号密码。"));
     codeHint->setWordWrap(true);
     wsPage->addRow(codeHint);
+    webSocketSecure_ = new ServiceSwitch(QStringLiteral("启用安全连接 (wss)"));
+    webSocketSecure_->setObjectName("settingsWebSocketSecure");
+    wsPage->addRow(webSocketSecure_);
     webSocketLan_ = new ServiceSwitch(QStringLiteral("允许局域网连接（监听所有 IPv4 网卡）"));
     webSocketLan_->setObjectName("settingsWebSocketLan");
     wsPage->addRow(webSocketLan_);
-    auto* hint = new QLabel(QStringLiteral("仅支持明文 ws。请在可信网络中使用。连接后可通过 WebSocket 动作发送文本和文件。"));
+    auto* hint = new QLabel;
     hint->setWordWrap(true);
     wsPage->addRow(hint);
     webSocketStatus_ = new QLabel(QStringLiteral("服务已停止"));
     webSocketStatus_->setObjectName("settingsWebSocketStatus");
     webSocketStatus_->setWordWrap(true);
     wsPage->addRow(webSocketStatus_);
-    const auto updateEndpoint = [this,endpoint] {
-        endpoint->setText((webSocketLan_->isChecked()
-            ? QStringLiteral("ws://电脑的局域网IP:%1/ws")
-            : QStringLiteral("ws://127.0.0.1:%1/ws")).arg(webSocketPort_->value()));
+    auto* certRow = new QWidget;
+    certRow->setObjectName("settingsWebSocketCertificate");
+    auto* certBox = new QVBoxLayout(certRow);
+    certBox->setContentsMargins(0,0,0,0);
+    webSocketFingerprint_ = new QLabel;
+    webSocketFingerprint_->setObjectName("settingsWebSocketFingerprint");
+    webSocketFingerprint_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    webSocketFingerprint_->setWordWrap(true);
+    certBox->addWidget(webSocketFingerprint_);
+    auto* certButtons = new QHBoxLayout;
+    auto* copy = new QPushButton(QStringLiteral("复制指纹"));
+    copy->setObjectName("settingsWebSocketCopyFingerprint");
+    auto* exportCert = new QPushButton(QStringLiteral("导出公钥证书…"));
+    exportCert->setObjectName("settingsWebSocketExport");
+    certButtons->addWidget(copy);
+    certButtons->addWidget(exportCert);
+    certButtons->addStretch();
+    certBox->addLayout(certButtons);
+    wsPage->addRow(certRow);
+    certRow->hide();
+    connect(copy,&QPushButton::clicked,this,[this] {
+        if (webSocketCertificate_.isEmpty()) return;
+        QApplication::clipboard()->setText(QString::fromLatin1(
+            QSslCertificate(webSocketCertificate_).digest(QCryptographicHash::Sha256).toHex().toUpper()));
+    });
+    connect(exportCert,&QPushButton::clicked,this,[this] {
+        const auto pem = webSocketCertificate_;
+        if (pem.isEmpty()) return;
+        const auto path = QFileDialog::getSaveFileName(this,QStringLiteral("导出 WSS 公钥证书"),
+                                                       "ActionPanel.crt",QStringLiteral("PEM 证书 (*.crt *.pem)"));
+        if (path.isEmpty()) return;
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(pem)!=pem.size() || !file.commit())
+            status_->setText(QStringLiteral("证书导出失败，%1").arg(file.errorString()));
+        else status_->setText(QStringLiteral("已导出公钥证书。"));
+    });
+    const auto updateEndpoint = [this,endpoint,hint] {
+        const bool secure = webSocketSecure_->isChecked();
+        const auto scheme = secure ? QStringLiteral("wss") : QStringLiteral("ws");
+        QStringList urls;
+        for (const auto& ip : webSocketAddresses(webSocketLan_->isChecked()))
+            urls.append(QStringLiteral("%1://%2:%3/ws").arg(scheme,ip).arg(webSocketPort_->value()));
+        endpoint->setText(urls.join('\n'));
+        hint->setText(secure
+            ? QStringLiteral("应用后自动生成本机证书。连接前请在客户端核对指纹并信任该证书。")
+            : QStringLiteral("ws 使用明文传输。请仅在可信网络中使用。"));
     };
     connect(webSocketLan_, &QCheckBox::toggled, this, updateEndpoint);
+    connect(webSocketSecure_, &QCheckBox::toggled, this, updateEndpoint);
     connect(webSocketPort_, &QSpinBox::valueChanged, this, updateEndpoint);
     updateEndpoint();
 
@@ -814,6 +866,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketPort_->setValue(displayPanel.webSocketPort);
     webSocketCode_->setText(displayPanel.webSocketCode);
     webSocketLan_->setChecked(displayPanel.webSocketLan);
+    webSocketSecure_->setChecked(displayPanel.webSocketSecure);
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     autoCheckUpdates_->setChecked(displayPanel.autoCheckUpdates);
@@ -991,6 +1044,7 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketPort = webSocketPort_->value();
     panel.webSocketCode = webSocketCode_->text();
     panel.webSocketLan = webSocketLan_->isChecked();
+    panel.webSocketSecure = webSocketSecure_->isChecked();
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.autoCheckUpdates=autoCheckUpdates_->isChecked();
@@ -1084,9 +1138,17 @@ bool SettingsWindow::selectActionHotkey(const QString& id)
     }
     return false;
 }
-void SettingsWindow::setWebSocketStatus(const QString& message)
+void SettingsWindow::setWebSocketStatus(const QString& message, const QByteArray& certificate)
 {
     webSocketStatus_->setText(message);
+    if (webSocketCertificate_ == certificate) return;
+    webSocketCertificate_ = certificate;
+    const QSslCertificate cert(certificate);
+    webSocketFingerprint_->setText(cert.isNull() ? QString()
+        : QStringLiteral("当前证书 SHA-256 指纹（有效期至 %1）\n%2")
+            .arg(cert.expiryDate().toLocalTime().date().toString(Qt::ISODate),
+                 QString::fromLatin1(cert.digest(QCryptographicHash::Sha256).toHex(' ').toUpper())));
+    webSocketFingerprint_->parentWidget()->setVisible(!cert.isNull());
 }
 
 bool SettingsWindow::apply()

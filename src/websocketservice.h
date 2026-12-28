@@ -16,7 +16,9 @@ public:
     ~WebSocketService() override;
 
     // Port zero selects an ephemeral port for local tests.
-    bool start(quint16 port, bool lan, const QString& code, QString& error);
+    bool start(quint16 port, bool lan, const QString& code, QString& error, const QString& identityPath = {});
+    QByteArray publicCertificate() const;
+    bool secure() const { return !identityPath_.isEmpty(); }
     void stop();
     quint16 port() const;
     qsizetype clientCount() const { return ready_.size(); }
@@ -33,6 +35,7 @@ private:
     std::unique_ptr<QWebSocketServer> server_;
     QSet<QWebSocket*> peers_, ready_;
     QString code_;
+    QString identityPath_;
     bool lan_ = false;
     qint64 serial_ = 0;
 };

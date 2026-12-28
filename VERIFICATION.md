@@ -1472,3 +1472,13 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.29.0-remote-verification.json。
 - ActionPanel-1.29.0-win-x64.zip 共 15,063,941 字节，SHA-256 为 c5d4558387dd4c35ead5f677cf6d639f584c5570de933392c2061604644c2c8b。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 2625a354defa1f7b228d8f12a4cc9f16e46f776b07d95f9ffdda4a3c6ba0f71c。
+
+## v1.30.0 WebSocket 安全连接
+
+- 对照 https://getquicker.net/KC/Manual/Doc/websocketservice 补齐安全连接开关与 /ws 地址。本项目使用 Windows CNG 生成本机证书，DPAPI 保护本地身份文件。与手册中的 lan.quicker.cc 公共信任链有差异，客户端需要独立信任证书。
+- 首次 CTest 的 UI 组达到 60 秒上限。保留用例时限和断言单跑，229 项通过、3 项因子进程、交互桌面与隔离 Explorer 环境条件跳过、0 项失败，耗时 59.636 秒。整组超时上限改为 90 秒。诊断见 artifacts/v1.30.0-ui-direct.txt 和同名 XML。
+- 完整 Release CTest 7/7 通过，耗时 96.33 秒。Windows 和离屏网络专项各 12 项、界面各 11 项，计数含初始化和清理。见 artifacts/v1.30.0-package.log 和 artifacts/v1.30.0-{data,ui}-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2718 验证 Qt Schannel 传输本机证书、验证码响应、中文广播、切回 ws、重启后复用和未受信任拒绝。Schannel 对自签名证书报告未信任，测试客户端仅接受与本次证书完全匹配的自签名错误。tests/datamodule_tests.cpp:2783 检查损坏身份文件和保存失败时停止监听、明文客户端连接失败。
+- tests/ui_tests.cpp:4788 检查控制器切换服务、显示证书指纹、导出按钮可见性和停用后清理。tests/ui_tests.cpp:4865 覆盖安全开关、地址预览、配置往返和旧配置默认值。两种平台模拟缩放 1、1.25、1.5、2 均通过。见 artifacts/v1.30.0-ws-settings-windows-*.png。未手工操作系统另存为窗口。
+- 独立 ZIP 清环境启动、版本、配置、文档、CRC、Schannel 插件与校验清单通过。另以 OpenSSL 3.0.15 3 Sep 2024 连接独立包的本地临时端口。先获取本次临时服务公开证书，再作为客户端独立信任源，校验 IP 地址、TLSv1.3 握手、WebSocket 升级、验证码响应与重启指纹。未修改系统信任列表。见 artifacts/v1.30.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,074,669 字节，SHA-256 为 e0ba72f3c28ba3bb0050a9fbbbbf52faf853b3acc73f8afafaed471d402baaa6。EXE SHA-256 为 b29e03a801d2e7604237ef8b6be4152d539562d0add1cda241f20437e8a2e4c0。

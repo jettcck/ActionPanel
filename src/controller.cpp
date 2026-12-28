@@ -447,9 +447,10 @@ Controller::Controller(QString configPath, QObject* parent)
     runner_.setWebSocketService(&webSocketService_);
     connect(&webSocketService_, &WebSocketService::clientsChanged, &settings_, [this] {
         settings_.setWebSocketStatus(webSocketService_.port()
-            ? QStringLiteral("正在监听 %1  ·  已验证客户端 %2")
+            ? QStringLiteral("%1 正在监听 %2  ·  已验证客户端 %3")
+                .arg(webSocketService_.secure() ? "WSS" : "WS")
                 .arg(webSocketService_.port()).arg(webSocketService_.clientCount())
-            : QStringLiteral("服务已停止"));
+            : QStringLiteral("服务已停止"),webSocketService_.publicCertificate());
     });
     connect(&runner_, &ActionRunner::webSocketServerClosed, this, [this](const QString& id) {
         if (quitting_) return;
@@ -1941,8 +1942,10 @@ void Controller::applyEnhancedSettings()
         settings_.setWebSocketStatus(QStringLiteral("服务已停止"));
     } else {
         QString error;
+        const auto identity = panel.webSocketSecure
+            ? store_.filePath() + QStringLiteral(".wss.dpapi") : QString();
         if (!webSocketService_.start(static_cast<quint16>(panel.webSocketPort),
-                                     panel.webSocketLan, panel.webSocketCode, error)) {
+                                     panel.webSocketLan, panel.webSocketCode, error, identity)) {
             settings_.setWebSocketStatus(error);
             log("WEBSOCKET_SERVICE_ERROR " + error);
         }

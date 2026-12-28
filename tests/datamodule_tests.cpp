@@ -7,6 +7,8 @@
 #include "hostmodules.h"
 #include "actionrunner.h"
 #include "websocketservice.h"
+#include <QSslConfiguration>
+#include <QSslSocket>
 #include "datetimevalue.h"
 #include "workflowrefactor.h"
 #include "variablestate.h"
@@ -2713,6 +2715,109 @@ private slots:
         QCOMPARE(read(dest),QByteArray("preserve"));
         QVERIFY(!QFileInfo::exists(part));
     }
+    void webSocketSecureServiceVerifiesCertificateAndBroadcasts()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("本地身份.dpapi");
+        QString error;
+        ap::WebSocketService service;
+        QVERIFY2(service.start(0,false,"demo",error,path),qPrintable(error));
+        QVERIFY(service.secure());
+        const auto pem = service.publicCertificate();
+        QVERIFY(pem.startsWith("-----BEGIN CERTIFICATE-----"));
+        QVERIFY(!pem.contains("PRIVATE KEY"));
+        const QSslCertificate cert(pem);
+        QVERIFY(!cert.isNull());
+        QVERIFY(cert.subjectAlternativeNames().values(QSsl::IpAddressEntry).contains("127.0.0.1"));
+        QVERIFY(cert.subjectAlternativeNames().values(QSsl::DnsEntry).contains("localhost"));
+        qInfo() << "WSS backend" << QSslSocket::activeBackend() << QSslSocket::sslLibraryVersionString();
+        const auto port = service.port();
+        const auto url = QUrl(QString("wss://127.0.0.1:%1/ws").arg(port));
+        QWebSocket client("https://example.test");
+        auto tls = QSslConfiguration::defaultConfiguration();
+        tls.setCaCertificates({cert});
+        tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+        client.setSslConfiguration(tls);
+        // Schannel reports self-signed leaves even when included in the in-memory CA list.
+        // Trust this exact generated certificate only. Other certificate errors remain fatal.
+        const QSslError pinned(QSslError::SelfSignedCertificate,cert);
+        client.ignoreSslErrors({pinned});
+        QSignalSpy messages(&client,&QWebSocket::textMessageReceived);
+        QList<QSslError> unexpected;
+        connect(&client,&QWebSocket::sslErrors,&client,[&](const QList<QSslError>& errors) {
+            for (const auto& error : errors)
+                if (error != pinned) unexpected.append(error);
+        });
+        QSignalSpy connected(&client,&QWebSocket::connected);
+        client.open(url);
+        QTRY_VERIFY_WITH_TIMEOUT(connected.size() || !unexpected.isEmpty() || client.state()==QAbstractSocket::UnconnectedState,4000);
+        QVERIFY2(client.isValid(),qPrintable(client.errorString()));
+        QVERIFY(unexpected.isEmpty());
+        QCOMPARE(client.sslConfiguration().peerCertificate(),cert);
+        QCOMPARE(service.clientCount(),0);
+        client.sendTextMessage(R"({"messageType":5,"serial":32,"data":"demo"})");
+        QTRY_COMPARE(messages.size(),1);
+        const auto reply = QJsonDocument::fromJson(messages[0][0].toByteArray()).object();
+        QCOMPARE(reply.value("replyTo").toInt(),32);
+        QVERIFY(reply.value("isSuccess").toBool());
+        QVERIFY(service.broadcast(ap::WebSocketService::Format::Text,"加密消息",error));
+        QTRY_COMPARE(messages.size(),2);
+        QCOMPARE(messages.last()[0].toString(),QStringLiteral("加密消息"));
+        QVERIFY(service.start(port,false,"demo",error,path));
+        QCOMPARE(service.clientCount(),1);
+        QVERIFY(service.start(port,false,"demo",error));
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(!service.secure());
+        QVERIFY(service.publicCertificate().isEmpty());
+        QVERIFY2(service.start(port,false,"demo",error,path),qPrintable(error));
+        QCOMPARE(service.publicCertificate(),pem);
+        QWebSocket untrusted;
+        QSignalSpy sslErrors(&untrusted,&QWebSocket::sslErrors);
+        untrusted.open(url);
+        QTRY_VERIFY_WITH_TIMEOUT(sslErrors.size()>0,4000);
+        QTRY_COMPARE(untrusted.state(),QAbstractSocket::UnconnectedState);
+        QCOMPARE(service.clientCount(),0);
+    }
+
+    void webSocketSecureServiceFailsClosedOnInvalidIdentity()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("tls.dpapi");
+        QFile file(path);
+        QVERIFY(file.open(QFile::WriteOnly));
+        file.write("corrupt");
+        file.close();
+        QString error;
+        ap::WebSocketService service;
+        QVERIFY(service.start(0,false,{},error));
+        const auto port=service.port();
+        QVERIFY(!service.start(port,false,{},error,path));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!service.secure());
+        QCOMPARE(service.port(),0);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(),QByteArray("corrupt"));
+        file.close();
+        QVERIFY(file.remove());
+        QVERIFY2(service.start(port,false,{},error,path),qPrintable(error));
+        QVERIFY(file.open(QFile::ReadOnly));
+        const auto sealed=file.readAll();
+        QVERIFY(!sealed.isEmpty());
+        QVERIFY(!sealed.contains("PRIVATE KEY") && !sealed.contains("certificate"));
+        file.close();
+        QWebSocket plain;
+        QSignalSpy connected(&plain,&QWebSocket::connected);
+        plain.open(QUrl(QString("ws://127.0.0.1:%1/ws").arg(port)));
+        QTRY_COMPARE_WITH_TIMEOUT(plain.state(),QAbstractSocket::UnconnectedState,4500);
+        QCOMPARE(connected.size(),0);
+        QCOMPARE(service.clientCount(),0);
+        service.stop();
+        QVERIFY(!service.start(port,false,{},error,dir.filePath("missing/file.dpapi")));
+        QCOMPARE(service.port(),0);
+    }
+
     void webSocketServiceAuthenticatesAndIsolatesClients()
     {
         using Format = ap::WebSocketService::Format;

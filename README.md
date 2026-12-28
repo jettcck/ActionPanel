@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.29.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.30.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -19,6 +19,13 @@
 
 ## ✨ 项目简介
 
+### v1.30.0 WebSocket 安全连接
+
+1. 进入“软件设置 → 手机APP/WebSocket”，打开服务，勾选“启用安全连接 (wss)”并应用。默认本机地址为 `wss://127.0.0.1:668/ws`。如需局域网连接，请设置独立验证码并开启局域网选项，选择客户端能访问的网卡地址。
+2. 服务首次启动时生成有效期一年的自签名证书。点击“导出公钥证书…”保存 PEM 文件，使用“复制指纹”核对 SHA-256。仅在客户端信任这张证书后建立连接，原有验证码和广播协议保持不变。应用不会修改系统信任列表。
+3. Windows 当前用户通过 DPAPI 保护证书和私钥，文件与动作配置同目录，名称为配置文件名加 `.wss.dpapi`。请勿分发该文件。证书过期或地址列表变化后，重新启动服务时会重新生成证书，需要重新核对指纹。网络发生变化时请关闭并重新启用服务。
+4. WSS 与 ws 使用同一端口，切换时原连接会断开。WSS 初始化失败会停止监听。旧配置默认保留 ws。验证码仍保存在本地配置中。客户端需支持本地证书信任，此版未提供公共域名或公共 CA 证书。
+
 ### v1.29.0 WebSocket 服务与广播
 
 1. 打开“软件设置 → 手机APP/WebSocket”，勾选“启用 WebSocket 服务”并应用。默认地址为 `ws://127.0.0.1:668/ws`。设置页显示实际监听端口和通过验证的客户端数量。与 HTTP 手机遥控服务分别运行。
@@ -26,7 +33,7 @@
 3. 在“WebSocket 通信”步骤中选择“向客户端发送 文本”或两种文件模式。文本原样发送，词典变量转为 JSON。发送文件时，在“消息内容”填写文件完整路径。二进制模式先发送文件名再发送文件内容，Base64 模式将内容放在同一条 JSON 的 `extData` 中。
 4. “是否成功”表示消息已交给全部已验证客户端的发送队列。没有接收者或文件不可读会失败。文本和原文件各限 32 MiB，最多 32 个连接。该版本仅支持下行广播，未实现客户端发起的动作调用。
 
-服务默认关闭。允许局域网连接会监听所有 IPv4 网卡。局域网和网页连接都需要验证码。验证码保存在本地配置中，ws 明文传输，请使用独立验证码并只在可信网络中开启。WSS 和独立手机 APP 协议待实现。
+服务默认关闭。允许局域网连接会监听所有 IPv4 网卡。局域网和网页连接都需要验证码。验证码保存在本地配置中，ws 明文传输，请使用独立验证码并只在可信网络中开启。v1.30.0 已增加 WSS，独立手机 APP 协议待实现。
 
 ### v1.28.0 WebSocket 客户端
 

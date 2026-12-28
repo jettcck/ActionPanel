@@ -1,4 +1,5 @@
 #include "websocketservice.h"
+#include "websocketidentity.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -28,21 +29,35 @@ quint16 WebSocketService::port() const
     return server_ ? server_->serverPort() : 0;
 }
 
-bool WebSocketService::start(quint16 requested, bool lan, const QString& code, QString& error)
+QByteArray WebSocketService::publicCertificate() const
 {
-    if (server_ && requested == port() && lan == lan_ && code == code_) return true;
+    return secure() ? server_->sslConfiguration().localCertificate().toPem() : QByteArray();
+}
+
+bool WebSocketService::start(quint16 requested, bool lan, const QString& code, QString& error,
+                             const QString& identityPath)
+{
+    if (server_ && requested == port() && lan == lan_ && code == code_ && identityPath == identityPath_)
+        return true;
     stop();
     if (lan && code.trimmed().isEmpty()) {
         error = QStringLiteral("局域网连接需要设置验证码。");
         return false;
     }
-    auto server = std::make_unique<QWebSocketServer>("ActionPanel", QWebSocketServer::NonSecureMode);
+    auto server = std::make_unique<QWebSocketServer>("ActionPanel", identityPath.isEmpty()
+        ? QWebSocketServer::NonSecureMode : QWebSocketServer::SecureMode);
+    if (!identityPath.isEmpty()) {
+        QSslConfiguration tls;
+        if (!loadWebSocketIdentity(identityPath,lan,tls,error)) return false;
+        server->setSslConfiguration(tls);
+    }
     server->setHandshakeTimeout(10000);
     server->setMaxPendingConnections(maxClients);
     if (!server->listen(lan ? QHostAddress::AnyIPv4 : QHostAddress::LocalHost, requested)) {
         error = QStringLiteral("WebSocket 端口 %1 监听失败，%2").arg(requested).arg(server->errorString());
         return false;
     }
+    identityPath_ = identityPath;
     code_ = code;
     lan_ = lan;
     server_ = std::move(server);
@@ -67,6 +82,7 @@ void WebSocketService::stop()
     peers_.clear();
     server_.reset();
     code_.clear();
+    identityPath_.clear();
     emit clientsChanged();
 }
 

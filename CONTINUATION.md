@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.30.0 WebSocket 安全连接
+
+- 已接入 WSS、证书生成、DPAPI、本机指纹与证书导出。独立包 TLS、重启复用与专项验证见 VERIFICATION.md。公共信任链、跨设备和原版实机逐像素对照尚未完成。
+- 下一项按 WebSocket 服务手册核对上行文件传输、接收目录、文件名冲突与响应格式。继续保留独立手机 APP 协议和功能矩阵中的差异。
+
 ## v1.29.0 WebSocket 服务与广播
 
 - v1.29.0 已发布，提交 bea64f7。公开 ZIP、清单及 EXE 回下载核验通过。https://github.com/jettcck/ActionPanel/releases/tag/v1.29.0 无需重做。

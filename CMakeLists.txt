@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.29.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.30.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -47,6 +47,7 @@ add_library(actionpanel_core STATIC
     src/networkmodules.cpp src/networkmodules.h
     src/websocketpool.cpp src/websocketpool.h
     src/websocketservice.cpp src/websocketservice.h
+    src/websocketidentity.cpp src/websocketidentity.h
     src/visionmodules.cpp src/visionmodules.h
     src/hostmodules.cpp src/hostmodules.h
     src/uiamodules.cpp src/uiamodules.h
@@ -75,7 +76,7 @@ add_library(actionpanel_core STATIC
 target_include_directories(actionpanel_core PUBLIC src)
 qt_add_resources(BADGE_RESOURCES assets/badge_icons.qrc)
 target_sources(actionpanel_core PRIVATE ${BADGE_RESOURCES})
-target_link_libraries(actionpanel_core PUBLIC Qt6::Concurrent Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets user32 shell32 advapi32 crypt32 dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject wtsapi32)
+target_link_libraries(actionpanel_core PUBLIC Qt6::Concurrent Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets user32 shell32 advapi32 crypt32 ncrypt dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject wtsapi32)
 
 qt_add_executable(ActionPanel WIN32
     src/main.cpp
@@ -145,7 +146,8 @@ if(BUILD_TESTING)
         src/theme.cpp src/theme.h)
     target_link_libraries(ActionPanelUiTests PRIVATE actionpanel_core Qt6::Test)
     add_test(NAME ui COMMAND ActionPanelUiTests -o -,txt)
-    set_tests_properties(ui PROPERTIES TIMEOUT 60
+    # The full suite includes real preparation timers and takes about 60 s on Windows.
+    set_tests_properties(ui PROPERTIES TIMEOUT 90
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${QT_SDK_PREFIX}/plugins"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_SDK_PREFIX}/bin")
 endif()
@@ -165,7 +167,7 @@ if(WIN32)
                 $<TARGET_FILE_DIR:${runtime_target}>
             COMMAND_EXPAND_LISTS VERBATIM)
         foreach(plugin_target IN ITEMS
-                QWindowsIntegrationPlugin QOffscreenIntegrationPlugin
+                QWindowsIntegrationPlugin QOffscreenIntegrationPlugin QSchannelBackendPlugin
                 QGifPlugin QICOPlugin QJpegPlugin QSvgPlugin QSvgIconPlugin)
             get_target_property(plugin_type Qt6::${plugin_target} QT_PLUGIN_TYPE)
             add_custom_command(TARGET ${runtime_target} POST_BUILD
