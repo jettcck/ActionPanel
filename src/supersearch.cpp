@@ -37,6 +37,8 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <windows.h>
+#include <dwmapi.h>
 
 namespace ap {
 namespace {
@@ -417,7 +419,7 @@ void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int max
 }
 
 namespace {
-enum class SearchScope { Global, Edited, Added, Files, Folders, Documents, Word, Excel, Pdf, Programs, Bookmarks, Settings };
+enum class SearchScope { Global, Edited, Added, Files, Folders, Documents, Word, Excel, Pdf, Programs, Bookmarks, Settings, Windows };
 struct ScopedQuery {
     SearchScope scope;
     QString term;
@@ -430,7 +432,7 @@ ScopedQuery parseScope(const QString& input)
         {"f",SearchScope::Files},{"ff",SearchScope::Files},{"fd",SearchScope::Folders},
         {"fi",SearchScope::Documents},{"fw",SearchScope::Word},{"ffw",SearchScope::Word},
         {"fx",SearchScope::Excel},{"fpdf",SearchScope::Pdf},{"sz",SearchScope::Settings},
-        {"##",SearchScope::Bookmarks},{"@",SearchScope::Bookmarks},{"#",SearchScope::Programs}
+        {"##",SearchScope::Bookmarks},{"@",SearchScope::Bookmarks},{"#",SearchScope::Programs},{"<",SearchScope::Windows}
     };
     const auto scoped = [](const QString& key,const QString& term) {
         return ScopedQuery{scopes.value(key),term.trimmed(),key=="ff" || key=="ffw"};
@@ -442,7 +444,7 @@ ScopedQuery parseScope(const QString& input)
     if (query.startsWith('>') || query.startsWith("https://",Qt::CaseInsensitive) ||
         query.startsWith("http://",Qt::CaseInsensitive) || QDir::isAbsolutePath(query))
         return {SearchScope::Global,query};
-    for (const auto& symbol : {QString("##"),QString("#"),QString("@")})
+    for (const auto& symbol : {QString("##"),QString("#"),QString("@"),QString("<")})
         if (query.startsWith(symbol)) return scoped(symbol,query.mid(symbol.size()));
     const auto space = input.indexOf(' ');
     if (space>0) {
@@ -455,6 +457,46 @@ ScopedQuery parseScope(const QString& input)
         if (scopes.contains(key)) return scoped(key,query.left(suffix));
     }
     return {SearchScope::Global,query};
+}
+
+bool usableSearchWindow(HWND window, DWORD& pid)
+{
+    const auto handle = reinterpret_cast<platform::Window>(window);
+    if (!GetWindowThreadProcessId(window,&pid) || !pid || pid==GetCurrentProcessId() ||
+        !IsWindowVisible(window) || !IsWindowEnabled(window) ||
+        (GetWindowLongPtrW(window,GWL_EXSTYLE) & (WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE)) ||
+        !platform::windowSurface(handle).isEmpty()) return false;
+    DWORD cloaked = 0;
+    return FAILED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) || !cloaked;
+}
+
+BOOL CALLBACK collectSearchWindow(HWND hwnd, LPARAM data)
+{
+    DWORD pid = 0;
+    if (!usableSearchWindow(hwnd,pid)) return TRUE;
+    wchar_t title[1024]{};
+    const auto length = GetWindowTextW(hwnd,title,static_cast<int>(std::size(title)));
+    if (!length) return TRUE;
+    const auto caption = QString::fromWCharArray(title,length).simplified();
+    if (caption.isEmpty()) return TRUE;
+    const auto window = reinterpret_cast<platform::Window>(hwnd);
+    const auto process = platform::processName(window);
+    const auto description = process.isEmpty() ? QStringLiteral("进程 %1").arg(pid) : process;
+    SearchResultItem item{SearchResultKind::OpenWindow,caption,description,caption,
+                          IsIconic(hwnd) ? QStringLiteral("已最小化") : QStringLiteral("窗口"),100};
+    item.window = window;
+    item.processId = pid;
+    reinterpret_cast<QVector<SearchResultItem>*>(data)->append(std::move(item));
+    return TRUE;
+}
+
+bool activateSearchWindow(const SearchResultItem& item)
+{
+    DWORD pid = 0;
+    const auto window = reinterpret_cast<HWND>(item.window);
+    if (!usableSearchWindow(window,pid) || pid!=item.processId) return false;
+    if (IsIconic(window) && !ShowWindowAsync(window,SW_RESTORE)) return false;
+    return SetForegroundWindow(window) || platform::isForeground(item.window);
 }
 
 // Fixed destinations from the Windows Settings URI reference. The query only filters.
@@ -566,6 +608,17 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (action->supportsRealtimeSearch) label += QStringLiteral(" · Tab");
                 results.append({SearchResultKind::Action,action->title,action->description,id,label,100});
                 if (results.size()>=maxResults) break;
+            }
+        } else if (query.scope==SearchScope::Windows) {
+            QVector<SearchResultItem> windows;
+            EnumWindows(collectSearchWindow,reinterpret_cast<LPARAM>(&windows));
+            for (auto& item : windows) {
+                item.score = q.isEmpty() ? 100 :
+                    item.title.compare(q,Qt::CaseInsensitive)==0 ? 950 :
+                    item.title.startsWith(q,Qt::CaseInsensitive) ? 900 :
+                    matches(item.title) ? 800 : matches(item.subtitle) ? 750 :
+                    matches(pinyinInitials(item.title)) ? 700 : 0;
+                if (item.score) results.append(std::move(item));
             }
         } else if (query.scope==SearchScope::Settings) {
             for (const auto& page : settingsPages_) {
@@ -725,7 +778,7 @@ protected:
             if (!QFileInfo::exists(result.payload)) { delete mime; return nullptr; }
             mime->setUrls({QUrl::fromLocalFile(result.payload)});
             mime->setText(QDir::toNativeSeparators(result.payload));
-        } else if (result.kind == SearchResultKind::SystemCommand) {
+        } else if (result.kind == SearchResultKind::SystemCommand || result.kind == SearchResultKind::OpenWindow) {
             mime->setText(result.title);
         } else {
             if (result.kind != SearchResultKind::Calculator) {
@@ -862,7 +915,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         "sz␣  设置页      le:  最近编辑      li:  最近安装\n"
         "f␣  文件和目录      fd␣  文件夹      fi␣  文件\n"
         "fw␣  Word      fx␣  Excel      fpdf␣  PDF\n"
-        "#  程序和系统设置    @  书签    =  计算    ␣ 表示空格"),results_->viewport());
+        "# 程序和设置    < 窗口    @ 书签    = 计算    ␣ 空格"),results_->viewport());
     hintPanel_->setObjectName("searchHintPanel");
     hintPanel_->setTextFormat(Qt::PlainText);
     hintPanel_->setStyleSheet("background:white;color:#1e3a5f;font-size:13px;padding:10px 14px;");
@@ -914,6 +967,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     scopes->setObjectName("searchWindowScopes");
     const QVector<QPair<QString,QString>> shortcuts{
         {QStringLiteral("设置页"),"sz "},{QStringLiteral("书签"),"##"},{QStringLiteral("程序和 Windows 设置"),"#"},
+        {QStringLiteral("已打开的窗口"),"<"},
         {QStringLiteral("本地文件和文件夹"),"f "},{QStringLiteral("仅文件夹"),"fd "},{QStringLiteral("仅文件"),"fi "},
         {QStringLiteral("Word 文档"),"fw "},{QStringLiteral("Excel 文档"),"fx "},{QStringLiteral("PDF 文档"),"fpdf "},
         {QStringLiteral("文件名或拼音首字母"),"ff "},{QStringLiteral("Word 文件名或拼音首字母"),"ffw "}
@@ -1285,10 +1339,20 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         activateRealtime(item,keepOpen);
         return;
     }
+    if (item.kind==SearchResultKind::OpenWindow) {
+        keepAfterMiddleClick_ = keepOpen;
+        if (!activateSearchWindow(item)) {
+            keepAfterMiddleClick_ = false;
+            updateResults();
+            setSearchStatus(QStringLiteral("窗口已关闭或无法切换，已刷新列表"));
+            return;
+        }
+    }
     rememberQuery(input_->text());
     keepAfterMiddleClick_ = keepOpen;
     if (!pin_->isChecked() && !keepOpen) hide();
     switch (item.kind) {
+    case SearchResultKind::OpenWindow:
     case SearchResultKind::Realtime: break;
     case SearchResultKind::Action:
         emit actionActivated(item.payload);
@@ -1427,6 +1491,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     const auto execute = item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
+                         item.kind == SearchResultKind::OpenWindow ? QStringLiteral("切换到窗口") :
                          QStringLiteral("打开");
     auto* primary = resultMenu_->addAction(execute,this,[this,row] {
         results_->setCurrentRow(row);
@@ -1459,7 +1524,11 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
             report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
         })->setObjectName("searchMenuCopyAction");
     }
-    if (item.kind != SearchResultKind::Calculator) {
+    if (item.kind == SearchResultKind::OpenWindow) {
+        resultMenu_->addAction(QStringLiteral("复制进程名称"),this,[process=item.subtitle] {
+            QApplication::clipboard()->setText(process);
+        })->setObjectName("searchMenuProcess");
+    } else if (item.kind != SearchResultKind::Calculator) {
         const auto copy = item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::SystemCommand ? QStringLiteral("复制命令") :
                           item.kind == SearchResultKind::WindowsSetting ? QStringLiteral("复制设置地址") :

@@ -4342,6 +4342,73 @@ private slots:
         QCOMPARE(open.first().first().toString(),QString("ms-settings:bluetooth"));
     }
 
+    void superSearchOpenWindows()
+    {
+        const auto childTitle=qEnvironmentVariable("ACTIONPANEL_SEARCH_TEST_WINDOW");
+        if (!childTitle.isEmpty()) {
+            QWidget window;
+            window.setWindowTitle(childTitle);
+            window.showMinimized();
+            QTest::qWait(12000);
+            return;
+        }
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && menu && footer);
+        const QString title="APWindowCheck"+QString::number(GetCurrentProcessId());
+        auto hits=[&](const QString& query){return search.engine().search({},query,100);};
+        search.setWindowTitle(title);
+        search.show();
+        input->setText("<"+title);
+        QCOMPARE(list->count(),0);
+        QVERIFY(hits(title+" @<").isEmpty());
+        QCOMPARE(hits("https://example.com/a?<b").value(0).kind,ap::SearchResultKind::Url);
+        QCOMPARE(hits("=2+3").value(0).kind,ap::SearchResultKind::Calculator);
+        if (QGuiApplication::platformName()!="windows") return;
+        QProcess child;
+        const auto cleanup=qScopeGuard([&]{if(child.state()!=QProcess::NotRunning){child.kill();child.waitForFinished();}});
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.insert("ACTIONPANEL_SEARCH_TEST_WINDOW",title);
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(),{"superSearchOpenWindows","-o","-,txt"});
+        QVERIFY(child.waitForStarted());
+        QTRY_COMPARE_WITH_TIMEOUT(hits("<"+title).size(),1,5000);
+        const auto row=hits(title+" @<").value(0);
+        QCOMPARE(row.kind,ap::SearchResultKind::OpenWindow);
+        QCOMPARE(row.title,title);
+        QCOMPARE(row.processId,quint32(child.processId()));
+        QVERIFY(row.window);
+        QVERIFY(row.subtitle.contains("ActionPanelUiTests",Qt::CaseInsensitive));
+        QTRY_VERIFY(IsIconic(reinterpret_cast<HWND>(row.window)));
+        QVERIFY(!hits("<ActionPanelUiTests").isEmpty());
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(pin);
+        pin->setChecked(true);
+        input->setText(title+" @<");
+        QCOMPARE(list->count(),1);
+        QTest::keyClick(list,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(menu->findChild<QAction*>("searchMenuProcess"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        QTRY_VERIFY(!menu->isVisible());
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY(!IsIconic(reinterpret_cast<HWND>(row.window)));
+        QVERIFY(open.isEmpty());
+        search.show();
+        input->setText("<"+title);
+        QCOMPARE(list->count(),1);
+        child.kill();
+        QVERIFY(child.waitForFinished());
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(list->count(),0);
+        QVERIFY(footer->text().contains(QStringLiteral("刷新")));
+        QVERIFY(open.isEmpty());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

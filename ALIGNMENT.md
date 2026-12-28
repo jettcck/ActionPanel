@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.60.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，加入 < 窗口搜索，只在指定范围查询时枚举当前桌面的可见外部窗口，不保存结果。跳过隐藏、禁用、工具、不可激活和被系统隐藏的窗口。窗口切换受前台权限限制，浏览器标签仍需独立扩展。
+
 v1.59.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，为 # 接入 53 个常用 [Windows 设置地址](https://learn.microsoft.com/windows/apps/develop/launch/launch-settings)。按固定清单过滤，实际页面是否可用取决于 Windows 版本和硬件，未逐项启动。
 
 v1.58.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，新增独立搜索框设置页，支持按住提示键、显示行数、重置位置和设置预览。入口与[搜索设置手册](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)对照。键位、行数范围与默认值是本项目选择，扩展配置、直达词和默认处理尚未齐全。

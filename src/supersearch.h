@@ -23,6 +23,7 @@ enum class SearchResultKind {
     LocalFile,
     SystemCommand,
     WindowsSetting,
+    OpenWindow,
     WebSearch,
     Url,
     Realtime
@@ -50,6 +51,8 @@ struct SearchResultItem {
     QString secondaryIcon;
     bool noHide = false;
     QVector<SearchMenuItem> contextMenu;
+    platform::Window window = 0;
+    quint32 processId = 0;
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
         (kind == SearchResultKind::Realtime && dataType == "path"); }
 };

@@ -981,7 +981,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     searchPage->addRow(QStringLiteral("动作与设置"),new QLabel(QStringLiteral("le:  最近编辑     li:  最近安装     sz␣  设置页")));
     searchPage->addRow(QStringLiteral("文件"),new QLabel(QStringLiteral("f␣  全部     fi␣  文件     fd␣  文件夹     ff␣  拼音")));
     searchPage->addRow(QStringLiteral("文档"),new QLabel(QStringLiteral("fw␣  Word     fx␣  Excel     fpdf␣  PDF")));
-    searchPage->addRow(QStringLiteral("其他"),new QLabel(QStringLiteral("#  程序和系统设置     @  书签     =  计算器")));
+    searchPage->addRow(QStringLiteral("其他"),new QLabel(QStringLiteral("#  程序和系统设置     <  窗口     @  书签     =  计算器")));
     auto* tip = new QLabel(QStringLiteral("␣ 表示空格。按住提示触发键查看快捷键，松开后返回结果。更多结果可用方向键或滚轮查看。"));
     tip->setWordWrap(true);
     searchPage->addRow(tip);
