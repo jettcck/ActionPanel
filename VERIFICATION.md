@@ -1593,3 +1593,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 独立包在本机运行两份配置，一份允许写入，一份拒绝。Chromium 375 像素视口验证两条不同明细、处理耗时、纯文本成功和拒绝、修改用户后清除记录。见 artifacts/v1.37.0-relay-smoke.json 与 artifacts/v1.37.0-push-receipts.png。离屏插件取自构建目录，真实手机、跨电脑和实机多 DPI 未验证。
 - 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.37.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,128,397 字节，SHA-256 为 c7f453f4532ec0f48e3f16dc0b3efb1c3d1df5774a58aeb4546d07a9f3a0a88b。EXE SHA-256 为 b0f198d1040db07e270531b7089e9c34d962846d33ab37eb7ff0bd123f2e5875。
+
+## v1.37.0 GitHub 发布核验
+
+- 发布提交 a3d5103，已核对远端 main 和 v1.37.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.37.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.37.0-remote-verification.json。
+- ActionPanel-1.37.0-win-x64.zip 共 15,128,397 字节，SHA-256 为 c7f453f4532ec0f48e3f16dc0b3efb1c3d1df5774a58aeb4546d07a9f3a0a88b。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 2c0aa0e63e5238a40b4e78e9fcf9eefa8936feeecd983b090f627bf2c3d7046a。
