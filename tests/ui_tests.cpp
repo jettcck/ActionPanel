@@ -3304,6 +3304,68 @@ private slots:
         peer->deleteLater();
     }
 
+    void pushToolScanUsesOnlyPublicOrigin()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("actions.json");
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        controller.palette().userCenterRequested();
+        auto* dialog=controller.editor().findChild<QDialog*>("pushProfile");
+        QVERIFY(dialog && dialog->isVisible());
+        auto* endpoint=dialog->findChild<QLineEdit*>("pushEndpoint");
+        auto* user=dialog->findChild<QLineEdit*>("pushUser");
+        auto* code=dialog->findChild<QLineEdit*>("pushCode");
+        auto* device=dialog->findChild<QLineEdit*>("pushDevice");
+        auto* scan=dialog->findChild<QPushButton*>("pushScan");
+        auto* status=dialog->findChild<QLabel*>("pushProfileStatus");
+        QVERIFY(endpoint && user && code && device && scan && status);
+        QVERIFY(endpoint->width()>=endpoint->fontMetrics().horizontalAdvance("ws://127.0.0.1:18777/ws")+20);
+        user->setText("local-user");
+        code->setText("sample-only-value");
+        device->setText("office");
+        for (const auto* value : {"ws://127.0.0.1:18777/ws","wss://localhost/ws","wss://[::1]/ws",
+                                  "wss://0.0.0.0/ws","wss://relay.example.org/ws?data=bad"}) {
+            endpoint->setText(value);
+            scan->click();
+            QVERIFY(!dialog->findChild<QDialog*>("pushScanDialog"));
+            QVERIFY(status->text()!=QStringLiteral("未连接"));
+        }
+        endpoint->setText("wss://relay.example.org:8443/private/channel");
+        scan->click();
+        QPointer<QDialog> preview=dialog->findChild<QDialog*>("pushScanDialog");
+        QVERIFY(preview && preview->isVisible());
+        auto* address=preview->findChild<QLineEdit*>("pushToolAddress");
+        auto* qr=preview->findChild<QLabel*>("pushToolQr");
+        auto* copy=preview->findChild<QPushButton*>("pushToolCopy");
+        QVERIFY(address && qr && copy && address->isReadOnly());
+        const QByteArray expected="https://relay.example.org:8443/";
+        QCOMPARE(address->text().toLatin1(),expected);
+        const auto actual=qr->pixmap().toImage();
+        QVERIFY(!actual.isNull());
+        QCOMPARE(actual,ap::connectionQrImage(expected,252).convertToFormat(actual.format()));
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        QVERIFY(preview->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-push-scan-"+QGuiApplication::platformName()+".png")));
+        if (QGuiApplication::platformName()=="offscreen") {
+            copy->click();
+            QCOMPARE(QApplication::clipboard()->text().toLatin1(),expected);
+            QApplication::clipboard()->clear();
+        }
+        preview->close();
+        QTRY_VERIFY(preview.isNull());
+        QVERIFY(!QFileInfo::exists(path+".push.dpapi"));
+        QVERIFY(!controller.palette().findChild<QPushButton*>("panelUser")->property("pushActive").toBool());
+        dialog->reject();
+    }
+
     void pushUserCenterConnectsAndUpdatesAvatar()
     {
         QTemporaryDir dir;

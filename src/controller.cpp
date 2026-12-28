@@ -1,5 +1,7 @@
 #include "controller.h"
 #include "phoneconnection.h"
+#include "visionmodules.h"
+#include <QHostAddress>
 #include "theme.h"
 #include "actiondata.h"
 #include "datamodules.h"
@@ -2052,8 +2054,17 @@ void Controller::showPushProfile(bool connectNow)
         form->addRow(label,edit);
         return edit;
     };
-    auto* endpoint=field(QStringLiteral("服务地址"),"pushEndpoint",pushProfile_.endpoint.toString());
+    auto* endpoint=new QLineEdit(pushProfile_.endpoint.toString());
+    endpoint->setObjectName("pushEndpoint");
     endpoint->setPlaceholderText("wss://example.org/ws");
+    endpoint->setMinimumWidth(endpoint->fontMetrics().horizontalAdvance("ws://127.0.0.1:18777/ws")+36);
+    auto* scan=new QPushButton(QStringLiteral("手机扫码"));
+    scan->setObjectName("pushScan");
+    scan->setAutoDefault(false);
+    auto* service=new QHBoxLayout;
+    service->addWidget(endpoint,1);
+    service->addWidget(scan);
+    form->addRow(QStringLiteral("服务地址"),service);
     auto* user=field(QStringLiteral("用户"),"pushUser",pushProfile_.account);
     auto* device=field(QStringLiteral("设备"),"pushDevice",pushProfile_.device.isEmpty()
                         ? QSysInfo::machineHostName() : pushProfile_.device);
@@ -2084,9 +2095,66 @@ void Controller::showPushProfile(bool connectNow)
     open->setProperty("accentRole","primary");
     (connectNow?open:save)->setDefault(true);
     connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
-    const auto commit=[=,this](bool start) {
-        const PushProfile next{QUrl(endpoint->text().trimmed(),QUrl::StrictMode),user->text().trimmed(),
+    const auto formProfile=[=] {
+        return PushProfile{QUrl(endpoint->text().trimmed(),QUrl::StrictMode),user->text().trimmed(),
             device->text().trimmed(),code->text(),allow->isChecked(),reopen->isChecked()};
+    };
+    connect(scan,&QPushButton::clicked,dialog,[=] {
+        const auto profile=formProfile();
+        QString error;
+        if (!profile.validate(error)) {
+            state->setText(error);
+            return;
+        }
+        const auto url=profile.toolUrl();
+        auto host=url.host().toLower();
+        if (host.endsWith('.')) host.chop(1);
+        if (host=="localhost" || host.endsWith(".localhost") || QHostAddress(host).isLoopback() ||
+            QHostAddress(host)==QHostAddress::AnyIPv4 || QHostAddress(host)==QHostAddress::AnyIPv6) {
+            state->setText(QStringLiteral("本机地址仅供电脑测试。请配置手机可访问的 HTTPS 站点，并填写对应的 wss 地址。"));
+            return;
+        }
+        const auto encoded=url.toEncoded();
+        const auto image=connectionQrImage(encoded,252);
+        auto* preview=new QDialog(dialog);
+        preview->setObjectName("pushScanDialog");
+        preview->setWindowTitle(QStringLiteral("手机扫码打开推送工具"));
+        preview->setAttribute(Qt::WA_DeleteOnClose);
+        preview->setMinimumWidth(400);
+        auto* column=new QVBoxLayout(preview);
+        column->setContentsMargins(20,18,20,16);
+        column->setSpacing(12);
+        auto* help=new QLabel(image.isNull() ? QStringLiteral("网址过长，请复制下方地址，在手机浏览器中打开。") :
+            QStringLiteral("用手机相机扫码，在浏览器中打开推送工具。请核对站点，再填写用户和推送验证码。"));
+        help->setWordWrap(true);
+        column->addWidget(help);
+        auto* qr=new QLabel;
+        qr->setObjectName("pushToolQr");
+        qr->setAlignment(Qt::AlignCenter);
+        qr->setStyleSheet("background:white;padding:8px;");
+        if (!image.isNull()) qr->setPixmap(QPixmap::fromImage(image));
+        else qr->hide();
+        column->addWidget(qr);
+        auto* address=new QLineEdit(QString::fromLatin1(encoded));
+        address->setObjectName("pushToolAddress");
+        address->setReadOnly(true);
+        address->setCursorPosition(0);
+        column->addWidget(address);
+        auto* actions=new QDialogButtonBox(QDialogButtonBox::Close);
+        actions->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
+        auto* copy=actions->addButton(QStringLiteral("复制网址"),QDialogButtonBox::ActionRole);
+        copy->setObjectName("pushToolCopy");
+        connect(copy,&QPushButton::clicked,preview,[address,copy] {
+            QApplication::clipboard()->setText(address->text());
+            copy->setText(QStringLiteral("已复制"));
+        });
+        connect(actions,&QDialogButtonBox::rejected,preview,&QDialog::reject);
+        connect(preview,&QDialog::finished,qr,&QLabel::clear);
+        column->addWidget(actions);
+        preview->open();
+    });
+    const auto commit=[=,this](bool start) {
+        const auto next=formProfile();
         QString error;
         if (!next.save(store_.filePath()+".push.dpapi",error)) {
             state->setText(error);

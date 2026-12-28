@@ -1616,3 +1616,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.38.0-remote-verification.json。
 - ActionPanel-1.38.0-win-x64.zip 共 15,128,947 字节，SHA-256 为 c370d01d09e77326b787770ca7610cc9f6b585a77e153e00b389676e5525e64e。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 a5be6295556243222c3200ea1ecce3e345398030392665c41f384fe29218c459。
+
+## v1.39.0 手机扫码打开推送工具
+
+- 根据 [推送服务手册](https://getquicker.net/KC/Manual/Doc/connection) 补齐手机扫码打开推送工具的入口。src/controller.cpp:2120 新增只含 HTTPS 站点首页的预览，支持复制地址、关闭后清除和回环地址提示。
+- 完整 CTest 7/7 通过，用时 98.94 秒。Windows 和离屏各 21 项，1、1.25、1.5、2 模拟缩放各 7 项通过，含初始化和清理。见 artifacts/v1.39.0-package.log 和 artifacts/v1.39.0-ui-{windows,offscreen}.txt。
+- tests/ui_tests.cpp:3307 覆盖回环地址、查询参数、端口、表单不保存、离屏复制和预览关闭。ZXing 逐字节核对 26 份样本，其中 8 张推送扫码截图解码为 https://relay.example.org:8443/ 。见 artifacts/v1.39.0-qr-verification.json。手机遥控地址列表的 8 组往返截图尺寸一致。
+- 5 组中继测试、本机双离屏实例、Chromium 375 像素视口推送回执验证通过。离屏插件取自构建目录，中文字形显示以 Windows 为准。未执行真实手机扫码、跨设备或多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.39.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,131,387 字节，SHA-256 为 91d6ef3f8c013d028c32c89ae0f069c358b9d0b600787b67788657043f296454。EXE SHA-256 为 f6284c0cbfc11f0f272eed8a06955ae0ff168c013aa27e7bc0b6a8d753989fcf。

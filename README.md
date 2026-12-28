@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.38.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.39.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.39.0 手机扫码打开推送工具
+
+在头像 → 用户中心填写中继地址、用户、设备和推送验证码，点服务地址旁的“手机扫码”。预览使用当前表单，点击不会保存设置或连接中继。二维码和“复制网址”仅包含中继的 HTTPS 首页与端口，省略 WebSocket 路径、用户、设备和验证码。请先核对站点，在手机网页手动填写用户和推送验证码。
+
+手机需能访问配置的 HTTPS 站点。本机回环地址仅供电脑测试，使用本机示例时可从头像 → 推送服务 → 推送工具打开电脑网页。收取文字前仍需在电脑上允许写入剪贴板并保存连接。局域网遥控的“连接手机APP”使用另一套地址和令牌。
 
 ### v1.38.0 手机连接窗口与键盘焦点
 

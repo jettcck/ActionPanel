@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.39.0 参照 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 中用手机打开推送工具的说明，在用户中心提供本地扫码预览和网址复制。二维码仅含独立中继的 HTTPS 首页，不附带登录信息。原版会员中心、官方云端和真实手机扫码待对照。
+
 v1.38.0 调整 [手机连接](https://getquicker.net/KC/Manual/Doc/mobile-app) 窗口，隐藏的扫码页不再限制 IP 列表的高度。返回列表后保留设备地址和键盘焦点。焦点顺序为本项目选择，独立 APP 和实机像素对照仍待补。
 
 v1.37.0 对照 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 的 JSON 和纯文本回执，增加耗时、错误原因、设备明细和等待超时反馈。复制操作等待设备确认。保留既有 devices 布尔映射，新增 outcomes 描述原因。动作运行和返回值未接入。
