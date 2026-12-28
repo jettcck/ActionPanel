@@ -1455,3 +1455,13 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址重新下载后与本地逐字节一致。远端 ZIP 内的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.28.0-remote-verification.json。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 b76c5a4a2f8670d36ef9b0e49397466ca2bcc5b9f21ea0ba1fd1e888b309e7ce。
 - ActionPanel-1.28.0-win-x64.zip 共 15,046,972 字节，SHA-256 为 9e15c69a6e0257173aa80117df7429fd6fb6eff2a43e15243e4d7c886d3ecc20。
+
+## v1.29.0 WebSocket 服务与广播
+
+- 对照 https://getquicker.net/KC/Manual/Doc/websocketservice 的设置页、认证协议和下行消息，以及 https://getquicker.net/KC/Help/Doc/websocket 的参数窗。默认关闭，局域网和带 Origin 的网页客户端需要验证码。
+- 首次全量 UI 在 60 秒超时，日志见 artifacts/v1.29.0-initial-timeout.log。单独运行整组退出码为 0。保留原超时，重新编译设置页并执行 Release 完整 CTest，7/7 通过，用时 95.52 秒。Windows 与离屏专项各通过网络 16 项、工作流 6 项、界面 11 项，计数含初始化和清理。见 artifacts/v1.29.0-package.log 和 artifacts/v1.29.0-{data,workflow,ui}-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2716 验证路径、错误验证码、未验证客户端隔离、双客户端、相同配置保留连接、验证码变更和端口占用。tests/datamodule_tests.cpp:2776 验证无验证码时对网页连接的限制、replyTo 为 0、中文名、二进制帧顺序、Base64、空文件、并行动作和失败处理。
+- tests/ui_tests.cpp:4788 验证控制器从配置启动、运行动作广播、停用、端口冲突及停用后清除错误。tests/ui_tests.cpp:4844 和 tests/ui_tests.cpp:4896 验证开关点击、配置往返、旧配置默认值、广播编辑器隐藏且清理不适用的连接字段。
+- 根据 Windows 截图修正实心勾选框和导航截字。Windows、离屏分别在 1、1.25、1.5、2 四档模拟缩放下测试。截图见 artifacts/v1.29.0-ws-*-windows-*.png。离屏仅用于控件与尺寸检查。原版实机多 DPI、跨设备、服务端 WSS 和上行操作未验证。
+- 独立解压、应用响应、版本、生成配置与恢复 URI 注册通过。已核验 ZIP CRC、校验清单、文档、EXE 和 Qt6WebSockets.dll。见 artifacts/v1.29.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,063,941 字节，SHA-256 为 c5d4558387dd4c35ead5f677cf6d639f584c5570de933392c2061604644c2c8b。EXE SHA-256 为 7d58ee6a1001a6d2cce25dd325c0af6bd4db0cce093eca18a26b79f9c18c22e8。

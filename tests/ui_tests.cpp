@@ -4785,6 +4785,167 @@ private slots:
         QCOMPARE(replies.size(),2);
     }
 
+    void webSocketControllerBroadcastAndDisable()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QWebSocketServer reserve("reserve",QWebSocketServer::NonSecureMode);
+        QVERIFY(reserve.listen(QHostAddress::LocalHost));
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.panel.middleButton=false;
+        doc.panel.webSocketEnabled=true;
+        doc.panel.webSocketPort=reserve.serverPort();
+        auto url=reserve.serverUrl();
+        url.setPath("/ws");
+        reserve.close();
+        ap::Step send;
+        send.type=ap::StepType::WebSocketClient;
+        send.parameters={{"operation","broadcast"},{"message","hello"}};
+        doc.actions[0].steps={send};
+        const auto config=dir.filePath("ws-service.json");
+        ap::ActionStore store(config);
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller controller(config);
+        QVERIFY(controller.initialize(false,true));
+        QWebSocket client;
+        QSignalSpy messages(&client,&QWebSocket::textMessageReceived);
+        client.open(url);
+        QTRY_COMPARE(messages.size(),1);
+        auto& settings=controller.settingsWindow();
+        auto* status=settings.findChild<QLabel*>("settingsWebSocketStatus");
+        QVERIFY(status && status->text().contains(QString::number(doc.panel.webSocketPort)));
+        ap::ExternalCommand command;
+        command.command="run";
+        command.waitMilliseconds=3000;
+        command.selector=doc.actions[0].id;
+        QList<ap::CommandReply> replies;
+        QVERIFY(controller.executeExternalAsync(command,[&](const ap::CommandReply& r){replies.append(r);}).accepted);
+        QTRY_COMPARE(replies.size(),1);
+        QVERIFY2(replies.first().success,qPrintable(replies.first().error));
+        QTRY_COMPARE(messages.size(),2);
+        QCOMPARE(messages.last()[0].toString(),QString("hello"));
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.findChild<QCheckBox*>("settingsWebSocketEnabled")->setChecked(false);
+        QVERIFY2(settings.apply(),qPrintable(settings.findChild<QLabel*>("settingsStatus")->text()));
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(status->text().contains(QStringLiteral("已停止")));
+        QVERIFY(reserve.listen(QHostAddress::LocalHost));
+        settings.findChild<QSpinBox*>("settingsWebSocketPort")->setValue(reserve.serverPort());
+        settings.findChild<QCheckBox*>("settingsWebSocketEnabled")->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(status->text().contains(QStringLiteral("监听失败")));
+        settings.findChild<QCheckBox*>("settingsWebSocketEnabled")->setChecked(false);
+        QVERIFY(settings.apply());
+        QVERIFY(status->text().contains(QStringLiteral("已停止")));
+    }
+
+    void webSocketSettingsRoundTripAndApply()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& next,const QString&,QString&){
+            doc.panel=next;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.selectPageByIdentifier("websocketservice"));
+        auto* pages=settings.findChild<QListWidget*>("settingsPages");
+        QVERIFY(pages && pages->currentItem());
+        QVERIFY(pages->viewport()->width() >= pages->fontMetrics().horizontalAdvance(pages->currentItem()->text())+30);
+        auto* enabled=settings.findChild<QCheckBox*>("settingsWebSocketEnabled");
+        auto* lan=settings.findChild<QCheckBox*>("settingsWebSocketLan");
+        auto* code=settings.findChild<QLineEdit*>("settingsWebSocketCode");
+        auto* port=settings.findChild<QSpinBox*>("settingsWebSocketPort");
+        QVERIFY(enabled && lan && code && port);
+        QVERIFY(!enabled->isChecked() && !lan->isChecked() && port->isVisibleTo(&settings));
+        QCOMPARE(port->value(),668);
+        QTest::mouseClick(enabled,Qt::LeftButton,{},QPoint(10,10));
+        QTest::mouseClick(lan,Qt::LeftButton,{},QPoint(10,10));
+        QVERIFY(enabled->isChecked() && lan->isChecked());
+        QVERIFY(!settings.apply());
+        QVERIFY(!doc.panel.webSocketEnabled);
+        code->setText("demo");
+        port->setValue(5668);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.webSocketEnabled && doc.panel.webSocketLan);
+        QCOMPARE(doc.panel.webSocketCode,QString("demo"));
+        QCOMPARE(doc.panel.webSocketPort,5668);
+        ap::Document loaded;
+        QString error;
+        auto root=ap::serialize(doc);
+        QVERIFY2(ap::deserialize(root,loaded,error),qPrintable(error));
+        QVERIFY(loaded.panel==doc.panel);
+        auto panel=root["panel"].toObject();
+        panel["webSocketPort"]=22.5;
+        root["panel"]=panel;
+        QVERIFY(!ap::deserialize(root,loaded,error));
+        for(const auto* key:{"webSocketPort","webSocketLan","webSocketCode","webSocketEnabled"})panel.remove(key);
+        root["panel"]=panel;
+        QVERIFY(ap::deserialize(root,loaded,error));
+        QVERIFY(!loaded.panel.webSocketEnabled && !loaded.panel.webSocketLan);
+        QCOMPARE(loaded.panel.webSocketPort,668);
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+        const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-settings-"+QGuiApplication::platformName()+".png");
+        QVERIFY(settings.grab().save(path));
+    }
+
+    void webSocketBroadcastEditorClearsConnectionOptions()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step ws;
+        ws.type=ap::StepType::WebSocketClient;
+        ws.parameters={{"url","ws://127.0.0.1/ws"},{"operation","connect"},{"connectionId","one"},
+                       {"headers","X-Test: demo"},{"credentials","{vault:demo}"}};
+        doc.actions[0].steps={ws};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,doc.actions[0].id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit);
+        for(const auto& mode:QStringList({"broadcast","broadcastFile","broadcastBase64"})){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool saved=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto guard=qScopeGuard([&]{if(!saved)dialog->reject();});
+                auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+                auto* message=dialog->findChild<QPlainTextEdit*>("parameter_message");
+                auto* ok=dialog->findChild<QPushButton*>("wsSave");
+                QVERIFY(op && message && ok);
+                op->setCurrentIndex(op->findData(mode));
+                QCOMPARE(op->currentData().toString(),mode);
+                QVERIFY(op->width()>=op->fontMetrics().horizontalAdvance(op->currentText())+55);
+                QVERIFY(message->isVisibleTo(dialog));
+                for(const auto* key:{"url","connectionId","headers","credentials","notifyClosed","connected","elapsedMs","result"})
+                    QVERIFY(!dialog->findChild<QWidget*>("parameter_"+QString(key))->isVisibleTo(dialog));
+                QVERIFY(dialog->findChild<QWidget*>("parameter_isSuccess")->isVisibleTo(dialog));
+                message->clear();
+                ok->click();
+                QVERIFY(dialog->isVisible());
+                message->setPlainText(mode=="broadcast"?QStringLiteral(R"({"operation":"copy","data":"你好"})"):QStringLiteral("D:/文档/示例.png"));
+                QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+                const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-"+mode+"-"+QGuiApplication::platformName()+".png");
+                QVERIFY(dialog->grab().save(path));
+                ok->click();
+                saved=dialog->result()==QDialog::Accepted;
+            });
+            edit->click();
+            QVERIFY(saved);
+            const auto params=designer.document().actions[0].steps[0].parameters;
+            QCOMPARE(params.value("operation"),mode);
+            QVERIFY(!params.value("message").isEmpty());
+            for(const auto* key:{"url","connectionId","headers","credentials","notifyClosed","connected","elapsedMs","result"})
+                QVERIFY(!params.contains(key));
+        }
+    }
+
     void webSocketEditorPersistsConnectionAndHandler()
     {
         auto doc=ap::starterDocument();

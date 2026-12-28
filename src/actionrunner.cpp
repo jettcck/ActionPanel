@@ -262,6 +262,7 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
                 owner, &ActionRunner::webSocketHandlerFailed);
     }
     services.webSockets = owner->webSockets_.get();
+    services.webSocketService = owner->webSocketService_;
     // Freeze the handler's action and context. The owner can run a different action later.
     services.webSocketMessage = [owner, action = action_, target = target_, extra = extraContext_]
             (QObject* channel, const QString& name, const QString& text, ModuleServices::MessageDone done) {
@@ -496,7 +497,7 @@ void ActionRunner::executeNext()
                 // Named sockets and their callbacks stay on the pool's Qt thread. A promise
                 // lets these branches participate in the same ordered merge and waitAny race.
                 if (child.type == StepType::WebSocketClient &&
-                    QStringList{"connect","send","status","close"}.contains(child.parameters.value("operation"))) {
+                    QStringList{"connect","send","status","close","broadcast","broadcastFile","broadcastBase64"}.contains(child.parameters.value("operation"))) {
                     auto result = std::make_shared<std::promise<BranchOutcome>>();
                     futures.push_back(result->get_future());
                     QMetaObject::invokeMethod(this, [this, run, child, baseCtx, actId, branch,

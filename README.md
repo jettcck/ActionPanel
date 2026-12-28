@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.28.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.29.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,15 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.29.0 WebSocket 服务与广播
+
+1. 打开“软件设置 → 手机APP/WebSocket”，勾选“启用 WebSocket 服务”并应用。默认地址为 `ws://127.0.0.1:668/ws`。设置页显示实际监听端口和通过验证的客户端数量。与 HTTP 手机遥控服务分别运行。
+2. 设置验证码后，客户端先发送 `{"messageType":5,"serial":1,"data":"示例验证码"}`。收到 `{"messageType":6,"replyTo":1,"isSuccess":true}` 后即可接收广播。未设置验证码时仅本机无 Origin 的客户端可连接，成功响应中的 `replyTo` 为 0。修改验证码、端口或监听范围会关闭已有连接。
+3. 在“WebSocket 通信”步骤中选择“向客户端发送 文本”或两种文件模式。文本原样发送，词典变量转为 JSON。发送文件时，在“消息内容”填写文件完整路径。二进制模式先发送文件名再发送文件内容，Base64 模式将内容放在同一条 JSON 的 `extData` 中。
+4. “是否成功”表示消息已交给全部已验证客户端的发送队列。没有接收者或文件不可读会失败。文本和原文件各限 32 MiB，最多 32 个连接。该版本仅支持下行广播，未实现客户端发起的动作调用。
+
+服务默认关闭。允许局域网连接会监听所有 IPv4 网卡。局域网和网页连接都需要验证码。验证码保存在本地配置中，ws 明文传输，请使用独立验证码并只在可信网络中开启。WSS 和独立手机 APP 协议待实现。
 
 ### v1.28.0 WebSocket 客户端
 

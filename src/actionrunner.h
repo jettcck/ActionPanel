@@ -18,6 +18,7 @@
 namespace ap {
 
 class WebSocketPool;
+class WebSocketService;
 struct ModuleServices;
 class ActionRunner : public QObject {
     Q_OBJECT
@@ -44,6 +45,7 @@ public:
     void stepOut();
     void runToLocation(const QString& location);
     void cancel();
+    void setWebSocketService(WebSocketService* service) { webSocketService_ = service; }
     void setPageLoader(std::function<bool(const QString&, QString&)> loader) { pageLoader_ = std::move(loader); }
     using ShellLauncher = std::function<bool(const QString&, const QStringList&, const QString&, bool, QString&)>;
     void setShellLauncher(ShellLauncher launcher) { shellLauncher_ = std::move(launcher); }
@@ -123,6 +125,7 @@ private:
     int streamDepth_ = 0;
     ActionRunner* socketOwner_ = this;
     std::unique_ptr<WebSocketPool> webSockets_;
+    WebSocketService* webSocketService_ = nullptr;
     bool persistState_ = false;
     DebugLog debugLog_;
     int traceStep_ = -1;

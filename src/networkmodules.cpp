@@ -1,5 +1,6 @@
 #include "networkmodules.h"
 #include "websocketpool.h"
+#include "websocketservice.h"
 #include "utilitymodules.h"
 
 #include <QCoreApplication>
@@ -715,7 +716,10 @@ QVector<ModuleField> networkModuleFields(StepType type)
                      {QStringLiteral("客户端：连接到 WebSocket 服务"), "connect"},
                      {QStringLiteral("客户端：向 WebSocket 服务发送消息"), "send"},
                      {QStringLiteral("获取连接状态"), "status"},
-                     {QStringLiteral("关闭连接"), "close"}}),
+                     {QStringLiteral("关闭连接"), "close"},
+                     {QStringLiteral("向客户端发送 文本"), "broadcast"},
+                     {QStringLiteral("向客户端发送 文件(二进制方式)"), "broadcastFile"},
+                     {QStringLiteral("向客户端发送 文件(Base64方式)"), "broadcastBase64"}}),
             field("url", QStringLiteral("服务器地址")),
             field("connectionId", QStringLiteral("连接ID")),
             field("messageHandler", QStringLiteral("消息处理子程序"), Kind::Subprogram),
@@ -807,6 +811,11 @@ QString validateNetworkModule(const Step& step)
     }
     if (step.type == StepType::WebSocketClient) {
         const auto mode = step.parameters.value("operation", "sendAndReceive");
+        if (mode == "broadcast" || mode == "broadcastFile" || mode == "broadcastBase64") {
+            if (step.parameters.value("message").isEmpty())
+                return mode == "broadcast" ? QStringLiteral("请填写消息内容。") : QStringLiteral("请填写文件的完整路径。");
+            return {};
+        }
         const bool byId = mode == "send" || mode == "status" || mode == "close";
         if ((mode == "connect" || byId) && step.parameters.value("connectionId").trimmed().isEmpty())
             return QStringLiteral("请填写连接 ID。");
@@ -1386,6 +1395,20 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
     // 3. WebSocketClient
     if (step.type == StepType::WebSocketClient) {
         const auto method = op.raw("operation");
+        if (method == "broadcast" || method == "broadcastFile" || method == "broadcastBase64") {
+            auto* service = services.webSocketService;
+            if (!service || service->thread() != QThread::currentThread())
+                return op.failOrRecover(QStringLiteral("WebSocket 服务不可用。"), stopIfFail);
+            if (services.cancelled && services.cancelled()) return op.fail(QStringLiteral("WebSocket 操作已取消。"));
+            const auto content = op.text("message");
+            if (!op.ok) return false;
+            using Format = WebSocketService::Format;
+            const auto format = method == "broadcast" ? Format::Text
+                : method == "broadcastFile" ? Format::BinaryFile : Format::Base64File;
+            QString failure;
+            if (!service->broadcast(format, content, failure)) return op.failOrRecover(failure,stopIfFail);
+            return op.commitOutputs({{"isSuccess",true}});
+        }
         if (method == "connect" || method == "send" || method == "status" || method == "close") {
             auto* pool = services.webSockets;
             if (!pool || pool->thread() != QThread::currentThread())

@@ -39,6 +39,7 @@ public:
     void setApplyHandler(std::function<bool(const PanelSettings&, const QString&, QString&)> handler) { applyHandler_=std::move(handler); }
     void setAutomationConfig(const AutomationTriggerConfig& config);
     void setAutomationStatus(const QString& message);
+    void setWebSocketStatus(const QString& message);
     AutomationTriggerConfig pendingAutomationConfig() const;
     void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
@@ -147,5 +148,9 @@ private:
     QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
     QComboBox *updateMirrorMode_;
     QSpinBox *remoteDashboardPort_;
+    QCheckBox *webSocketEnabled_, *webSocketLan_;
+    QSpinBox* webSocketPort_;
+    QLineEdit* webSocketCode_;
+    QLabel* webSocketStatus_;
 };
 }

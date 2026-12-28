@@ -721,6 +721,10 @@ QJsonObject serialize(const Document& document)
             {"remoteDashboardEnabled",document.panel.remoteDashboardEnabled},
             {"remoteDashboardPort",document.panel.remoteDashboardPort},
             {"remoteDashboardToken",document.panel.remoteDashboardToken},
+            {"webSocketEnabled",document.panel.webSocketEnabled},
+            {"webSocketLan",document.panel.webSocketLan},
+            {"webSocketPort",document.panel.webSocketPort},
+            {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
             {"superSearchHotkey",document.panel.superSearchHotkey},
             {"autoCheckUpdates",document.panel.autoCheckUpdates},
@@ -947,6 +951,23 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                 return fail(QStringLiteral("左键辅助黑名单必须是 4096 字符以内的字符串。"));
             next.panel.leftButtonAssistExcludedProcesses = value.toString();
         }
+        if (panel.contains("webSocketEnabled") && !panel.value("webSocketEnabled").isBool())
+            return fail(QStringLiteral("WebSocket 服务开关必须为布尔值。"));
+        if (panel.contains("webSocketLan") && !panel.value("webSocketLan").isBool())
+            return fail(QStringLiteral("WebSocket 局域网开关必须为布尔值。"));
+        if (panel.contains("webSocketCode") && !panel.value("webSocketCode").isString())
+            return fail(QStringLiteral("WebSocket 验证码必须为文本。"));
+        next.panel.webSocketEnabled = panel.value("webSocketEnabled").toBool();
+        next.panel.webSocketLan = panel.value("webSocketLan").toBool();
+        next.panel.webSocketCode = panel.value("webSocketCode").toString();
+        if (panel.contains("webSocketPort")) {
+            const int port = panel.value("webSocketPort").toInt();
+            if (port < 1 || port > 65535)
+                return fail(QStringLiteral("WebSocket 端口必须为 1–65535 的整数。"));
+            next.panel.webSocketPort = port;
+        }
+        if (next.panel.webSocketEnabled && next.panel.webSocketLan && next.panel.webSocketCode.trimmed().isEmpty())
+            return fail(QStringLiteral("局域网连接需要设置验证码。"));
         if(panel.contains("remoteDashboardPort")){
             const double p=panel.value("remoteDashboardPort").toDouble(-1);
             if(!panel.value("remoteDashboardPort").isDouble()||p!=std::floor(p)||p<1024||p>65535)

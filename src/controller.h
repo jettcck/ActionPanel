@@ -1,4 +1,5 @@
 #pragma once
+#include "websocketservice.h"
 #include "actionrunner.h"
 #include "actionstore.h"
 #include "hotkey.h"
@@ -125,6 +126,7 @@ private:
     HotkeyReleaseWait hotkeyRelease_{platform::hotkeyModifiersReleased};
     platform::Window pendingHotkeyTarget_ = 0;
     QStringList pendingWebSocketClosures_;
+    WebSocketService webSocketService_;
     ActionRunner runner_;
     QuickActionRunner quickRunner_;
     QuickCaptureWindow quickCapture_;

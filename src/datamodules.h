@@ -7,6 +7,7 @@
 namespace ap {
 class VariableStateStore;
 class WebSocketPool;
+class WebSocketService;
 struct ModuleServices {
     const VariableStateStore* stateStore = nullptr;
     QString actionId;
@@ -27,6 +28,7 @@ struct ModuleServices {
     using LineHandler = std::function<bool(const QString&, const QString&, const std::function<bool()>&, QString&)>;
     LineHandler sseLine;
     WebSocketPool* webSockets = nullptr;
+    WebSocketService* webSocketService = nullptr;
     // Complete a text message asynchronously before the next message on this connection.
     using MessageDone = std::function<void(bool, const QString&)>;
     using MessageHandler = std::function<void(QObject*, const QString&, const QString&, MessageDone)>;

@@ -575,26 +575,32 @@ void setupWebSocketDialog(QDialog* dialog, QVBoxLayout* layout, QSpinBox* delay,
         const auto op = mode->currentData().toString();
         const bool opening = op=="connect";
         const bool byId = op=="send" || op=="close" || op=="status";
-        const bool single = !opening && !byId;
+        const bool broadcast = op=="broadcast" || op=="broadcastFile" || op=="broadcastBase64";
+        const bool single = !opening && !byId && !broadcast;
         const auto show = [&](const QString& key, bool visible) {
             forms.value(key)->setRowVisible(rows.value(key),visible);
         };
-        show("url",!byId);
-        show("connectionId",!single);
+        show("url",!byId && !broadcast);
+        show("connectionId",opening || byId);
         // Keep optional outputs available on upgraded steps without crowding the common case.
         const bool expanded=more->isChecked();
         more->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-        more->setVisible(!single);
-        show("connected",op=="status" || (!single && (expanded || !moduleWidgetValue(fields.value("connected")).isEmpty())));
-        show("elapsedMs",single || expanded || !moduleWidgetValue(fields.value("elapsedMs")).isEmpty());
-        show("message",opening || op=="send" || (single && op!="receiveOnly"));
-        rows.value("message")->findChild<QLabel*>("wsHint")->setVisible(opening);
+        more->setVisible(opening || byId);
+        show("connected",op=="status" || (!single && !broadcast && (expanded || !moduleWidgetValue(fields.value("connected")).isEmpty())));
+        show("elapsedMs",!broadcast && (single || expanded || !moduleWidgetValue(fields.value("elapsedMs")).isEmpty()));
+        show("message",broadcast || opening || op=="send" || (single && op!="receiveOnly"));
+        auto* messageHint = rows.value("message")->findChild<QLabel*>("wsHint");
+        messageHint->setText(broadcast
+            ? (op=="broadcast" ? QStringLiteral("向所有已验证客户端发送文本。词典变量将转换为 JSON。")
+                               : QStringLiteral("填写文件的完整路径，最大 32 MiB。"))
+            : hints.value("message"));
+        messageHint->setVisible(opening || broadcast);
         for (const auto* key:{"messageHandler","credentials","cookies","origin","notifyClosed"}) show(key,opening);
-        for (const auto* key:{"headers","timeoutMs","ignoreSslErrors"}) show(key,!byId);
+        for (const auto* key:{"headers","timeoutMs","ignoreSslErrors"}) show(key,!byId && !broadcast);
         for (const auto* key:{"maxRetries","retryDelayMs","result","messages","closeCode"}) show(key,single);
         show("maxMessages",single && op!="sendOnly");
-        advanced->setVisible(!byId);
-        extra->parentWidget()->setVisible(!byId && advanced->isChecked());
+        advanced->setVisible(!byId && !broadcast);
+        extra->parentWidget()->setVisible(!byId && !broadcast && advanced->isChecked());
         error->hide();
     };
     QObject::connect(mode,&QComboBox::currentIndexChanged,dialog,refresh);
@@ -610,6 +616,11 @@ void setupWebSocketDialog(QDialog* dialog, QVBoxLayout* layout, QSpinBox* delay,
         next.parameters["note"] = note->text();
         if (next.parameters.value("operation")!="connect") {
             for (const auto* key:{"messageHandler","notifyClosed","credentials","cookies","origin"})
+                next.parameters.remove(key);
+        }
+        if (next.parameters.value("operation").startsWith("broadcast")) {
+            for (const auto* key:{"url","connectionId","headers","timeoutMs","ignoreSslErrors","maxRetries",
+                                  "retryDelayMs","maxMessages","connected","elapsedMs","result","messages","closeCode"})
                 next.parameters.remove(key);
         }
         const auto issue = validateDataModule(next);

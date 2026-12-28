@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.29.0 对照 [WebSocket 服务手册](https://getquicker.net/KC/Manual/Doc/websocketservice) 中的设置页、认证响应和下行报文，补充独立设置页、验证码、消息与两种文件广播。服务默认关闭，默认仅本机，局域网和网页连接必须提供验证码。10 秒认证期限、连接和队列上限为本项目选择。原版截图中的 WSS、单独的手机 APP 开关、等待服务器响应和上行操作仍待对齐。
+
 v1.28.0 对照 [WebSocket 手册](https://getquicker.net/KC/Help/Doc/websocket) 的连接、发送两张参数窗截图。相同连接 ID 会关闭旧连接。勾选断开通知后，服务端断开会用 `websocketclosed` 参数运行创建连接的动作。默认关闭通知、运行器忙时排队、附加输出和高级网络选项属于本项目的选择。已补 Qt Basic/Digest 认证、并行分支和分组参数窗。手册未明确要求客户端自动重连，本版提供断开通知，重连由动作决定。服务端广播、原版实机与多 DPI 像素比对待补。
 
 v1.27.0 对照 [WebSocket 操作](https://getquicker.net/KC/Help/Doc/websocket)，补充按 ID 建立、发送、查询和关闭连接，以及 Data 输入和非空 Response 回复。连接采用建立时的动作快照。消息按连接串行处理，单条上限为 32 MiB，队列最多 256 条且累计不超过 32 Mi 个 UTF-16 代码单元。处理失败或队列满时关闭对应连接。此版本未覆盖并行分支长连接、专用账号密码栏、断开自动重连、向本地服务客户端广播和原版布局对比。
@@ -81,7 +83,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 外部启动动作 | 部分 | `externalcommand.*`、`main.cpp`；ID 优先/唯一名称、原始参数、冷热启动与同配置实例转发；JSON 受理/完成回执、返回值、超时继续执行、断连/晚到回调隔离；--debug-action/debugaction: 连续日志调试、可选布尔 debug 字段和旧请求缺省；actionpanel: URI 注册与命令行前缀；v0.94.0 增加 actionpanel://、quicker://、路径式 runaction/ 与 debugaction/、百分号编码动作标识和参数、exesettings、settings 设置页定位与 showmessage 提示消息；兼容解析 quicker: 前缀；-c/-cN 控制台等待；歧义/忙碌/类型/保存错误拒绝；`reference/quicker-starter.md` | 动作库标识、installskin、previewaction 和完整原版接口未齐 |
 | 自动运行/定时/事件触发 | 部分（已列触发类型已测） | `src/automationtriggers.*` + `src/settingswindow.*`（页 8）+ `src/controller.*`。已接入启动触发、1s 周期/每日定时、前台窗口激活、剪贴板变更、文件/目录变化监听、进程启动、进程退出、网络连接和网络断开，以及 Windows 会话切换、锁定、解锁、登录、注销、远程或控制台连接变化、电源恢复或睡眠、会话结束、显示设置变化和用户偏好变化。进程规则通过 Windows 进程快照按名称比较前后集合，网络规则通过非回环网络接口地址比较前后在线状态，首次采样只建立基线。系统事件通过 Qt 原生消息过滤器处理，Windows 会话事件使用 `WTSRegisterSessionNotification`。文件监听覆盖缺失父目录、目标文件首次创建/修改/删除/重建和目录子项变化。 | 真实锁屏、睡眠、显示器变化和用户偏好变化仍待实机验证，其他原版事件和界面细节待补 |
 | 备份恢复/回收站/导入导出/历史/分享/动作库更新 | 已测（本地维护页与自动归档） | `src/maintenance.*` + `src/settingswindow.*`（页 10）+ `src/controller.*`；支持设置页创建/恢复校验备份、删除动作自动归档回收站并一键恢复/清空、`.apkg.json` 防篡改导入导出及冲突策略，`CoreTests::maintenanceBackupRecycleBinPackagesAndStartupWorkEndToEnd`、`UiTests::controllerWiresAutomationTriggersFloatingWindowsAndMaintenanceSettings` | 云端分享服务与在线动作库服务端待补 |
-| 数据同步/推送/WebSocket/手机/仪表盘 | 未实现 | 官方使用索引 | 独立服务与客户端、离线/恢复验证 |
+| 数据同步/推送/WebSocket/手机/仪表盘 | 部分实现 | WebSocket 客户端、服务端验证和下行广播 | WSS、上行操作、手机 APP、离线和恢复验证 |
 | 完整设置、外观/深色主题、开机启动、更新维护 | 部分 | `settingswindow.*`（共 11 个设置页，含自动化触发、悬浮窗管理、备份与维护）+ `src/maintenance.*`（`StartupManager` 真实 Win32 `HKCU\...\Run` 开关与测试隔离已测）；分类/搜索/滚轮/切页关闭保存、外观与 Windows 11 DWM 背景、保存失败回滚已测 | 皮肤分享/主题、自动在线更新与原版像素对照待补 |
 
 官方手册索引：`reference/manual-index.md`（114 个链接）；开发索引：`reference/help-index.md`（187 个链接）。索引包含导航/教程，不等同于模块计数。未逐项实现的目录均保持未实现，不能以十种步骤支持宣称模块兼容。

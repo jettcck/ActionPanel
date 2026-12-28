@@ -6,6 +6,7 @@
 #include "visionmodules.h"
 #include "hostmodules.h"
 #include "actionrunner.h"
+#include "websocketservice.h"
 #include "datetimevalue.h"
 #include "workflowrefactor.h"
 #include "variablestate.h"
@@ -2712,6 +2713,145 @@ private slots:
         QCOMPARE(read(dest),QByteArray("preserve"));
         QVERIFY(!QFileInfo::exists(part));
     }
+    void webSocketServiceAuthenticatesAndIsolatesClients()
+    {
+        using Format = ap::WebSocketService::Format;
+        ap::WebSocketService service;
+        QString error;
+        QVERIFY(!service.start(0,true,{},error));
+        QVERIFY(service.start(0,false,"测试",error));
+        const auto port = service.port();
+        const auto url = QUrl(QString("ws://127.0.0.1:%1/ws").arg(port));
+        QWebSocket authorized, pending, rejected, wrongPath;
+        QSignalSpy first(&authorized,&QWebSocket::textMessageReceived);
+        QSignalSpy second(&pending,&QWebSocket::textMessageReceived);
+        QSignalSpy failed(&rejected,&QWebSocket::textMessageReceived);
+        QSignalSpy closed(&wrongPath,&QWebSocket::disconnected);
+        wrongPath.open(url.resolved(QUrl("/bad")));
+        authorized.open(url);
+        pending.open(url);
+        rejected.open(url);
+        QTRY_COMPARE(closed.size(),1);
+        QTRY_VERIFY(authorized.isValid() && pending.isValid() && rejected.isValid());
+        QVERIFY(!service.broadcast(Format::Text,"hidden",error));
+        rejected.sendTextMessage(R"({"messageType":5,"serial":7,"data":"wrong"})");
+        QTRY_COMPARE(failed.size(),1);
+        const auto reply = [](const QSignalSpy& spy){
+            return QJsonDocument::fromJson(spy.first().first().toString().toUtf8()).object();
+        };
+        QCOMPARE(reply(failed).value("messageType").toInt(),6);
+        QCOMPARE(reply(failed).value("replyTo").toInt(),7);
+        QCOMPARE(reply(failed).value("isSuccess"),QJsonValue(false));
+        QTRY_COMPARE(rejected.state(),QAbstractSocket::UnconnectedState);
+        const auto auth = QStringLiteral(R"({"messageType":5,"serial":23,"data":"测试"})");
+        authorized.sendTextMessage(auth);
+        QTRY_COMPARE(first.size(),1);
+        QCOMPARE(reply(first).value("isSuccess"),QJsonValue(true));
+        QCOMPARE(reply(first).value("replyTo").toInt(),23);
+        QCOMPARE(service.clientCount(),1);
+        QVERIFY(service.start(port,false,"测试",error));
+        QVERIFY(service.broadcast(Format::Text,"first",error));
+        QTRY_COMPARE(first.size(),2);
+        pending.sendTextMessage(auth);
+        QTRY_COMPARE(service.clientCount(),2);
+        QVERIFY(service.broadcast(Format::Text,"both",error));
+        QTRY_COMPARE(second.size(),2);
+        QTRY_COMPARE(first.size(),3);
+        QCOMPARE(reply(second).value("replyTo").toInt(),23);
+        QCOMPARE(second.last()[0].toString(),QString("both"));
+        QCOMPARE(first.last()[0].toString(),QString("both"));
+        QVERIFY(service.start(port,false,"new",error));
+        QTRY_COMPARE(pending.state(),QAbstractSocket::UnconnectedState);
+        QTRY_COMPARE(authorized.state(),QAbstractSocket::UnconnectedState);
+        QCOMPARE(service.clientCount(),0);
+        QVERIFY(!service.broadcast(Format::Text,"none",error));
+        service.stop();
+        QCOMPARE(service.port(),0);
+        QTcpServer occupied;
+        QVERIFY(occupied.listen(QHostAddress::LocalHost));
+        QVERIFY(!service.start(occupied.serverPort(),false,{},error));
+        QCOMPARE(service.port(),0);
+    }
+
+    void webSocketServiceBroadcastsFilesAndRunsActions()
+    {
+        ap::WebSocketService service;
+        QString error;
+        QVERIFY(service.start(0,false,{},error));
+        const auto url = QUrl(QString("ws://127.0.0.1:%1/ws").arg(service.port()));
+        QWebSocket browser("https://example.test");
+        QSignalSpy denied(&browser,&QWebSocket::disconnected);
+        browser.open(url);
+        QTRY_COMPARE(denied.size(),1);
+        QList<QVariant> frames;
+        QWebSocket client;
+        connect(&client,&QWebSocket::textMessageReceived,&client,[&](const QString& text){frames.append(text);});
+        connect(&client,&QWebSocket::binaryMessageReceived,&client,[&](const QByteArray& bytes){frames.append(bytes);});
+        client.open(url);
+        QTRY_COMPARE(frames.size(),1);
+        const auto json = [&](int index){return QJsonDocument::fromJson(frames.at(index).toString().toUtf8()).object();};
+        QCOMPARE(json(0).value("replyTo").toInt(-1),0);
+        QCOMPARE(json(0).value("isSuccess"),QJsonValue(true));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("中文 数据.bin");
+        QFile file(path);
+        const QByteArray data = QByteArray::fromHex("0001ff8000");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(data),data.size());
+        file.close();
+        ap::ActionRunner runner;
+        runner.setWebSocketService(&service);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        ap::Action action;
+        action.id=ap::newId();
+        action.title="Broadcast";
+        action.variables={{"ok",ap::VariableType::Boolean,"false",{}}};
+        const auto send = [](const QString& op,const QString& msg){
+            return module(ap::StepType::WebSocketClient,{{"operation",op},{"message",msg}});
+        };
+        auto group=module(ap::StepType::Group,{{"executionMode","parallel"}});
+        group.children={send("broadcast",R"({"data":"hello"})"),send("broadcast","hello")};
+        auto base64=send("broadcastBase64",path);
+        base64.parameters["isSuccess"]="ok";
+        action.steps={send("broadcastFile",path),base64,group};
+        const auto run = [&] {
+            done.clear();
+            return runner.start(action,0) && done.wait(3500) && done.first()[0].toBool();
+        };
+        QVERIFY2(run(),qPrintable(done.isEmpty()?QString("no result"):done.first()[1].toString()));
+        QVERIFY(runner.variables().value("ok").toBool());
+        QTRY_COMPARE(frames.size(),6);
+        QCOMPARE(json(1).value("messageType").toInt(),2);
+        QCOMPARE(json(1).value("operation").toString(),QString("sendfile"));
+        QCOMPARE(json(1).value("data").toString(),QStringLiteral("中文 数据.bin"));
+        QVERIFY(!json(1).contains("extData"));
+        QCOMPARE(frames[2].toByteArray(),data);
+        QCOMPARE(json(3).value("extData").toString().toLatin1(),data.toBase64());
+        QCOMPARE(json(3).value("serial").toInteger(),json(1).value("serial").toInteger()+1);
+        QVERIFY(frames.mid(4).contains(QString("hello")));
+        QVERIFY(frames.mid(4).contains(QString(R"({"data":"hello"})")));
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        file.close();
+        action.steps={send("broadcastFile",path),base64};
+        QVERIFY(run());
+        QTRY_COMPARE(frames.size(),9);
+        QCOMPARE(frames[7].metaType().id(),int(QMetaType::QByteArray));
+        QVERIFY(frames[7].toByteArray().isEmpty());
+        QCOMPARE(json(8).value("extData"),QJsonValue(""));
+        QVERIFY(file.remove());
+        action.steps={base64};
+        QVERIFY(!run());
+        action.steps[0].parameters["stopIfFail"]="false";
+        QVERIFY(run());
+        QVERIFY(!runner.variables().value("ok").toBool());
+        QCOMPARE(frames.size(),9);
+        service.stop();
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(run());
+        QVERIFY(!runner.variables().value("ok").toBool());
+    }
+
     void webSocketPersistentActionsRouteTextAndResponsesById()
     {
         QWebSocketServer server("test",QWebSocketServer::NonSecureMode);

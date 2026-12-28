@@ -444,6 +444,13 @@ Controller::Controller(QString configPath, QObject* parent)
 {
     const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
     runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
+    runner_.setWebSocketService(&webSocketService_);
+    connect(&webSocketService_, &WebSocketService::clientsChanged, &settings_, [this] {
+        settings_.setWebSocketStatus(webSocketService_.port()
+            ? QStringLiteral("正在监听 %1  ·  已验证客户端 %2")
+                .arg(webSocketService_.port()).arg(webSocketService_.clientCount())
+            : QStringLiteral("服务已停止"));
+    });
     connect(&runner_, &ActionRunner::webSocketServerClosed, this, [this](const QString& id) {
         if (quitting_) return;
         pendingWebSocketClosures_.append(id);
@@ -1674,6 +1681,7 @@ void Controller::shutdown()
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     selectionAssist_.hide();
+    webSocketService_.stop();
     remoteDashboard_.stop();
     CredentialVault::setActiveVault(nullptr);
     clipboardHistory_.saveToFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
@@ -1927,6 +1935,18 @@ void Controller::applyEnhancedSettings()
     trigger_.setSideButtonPanelEnabled(document_.panel.sideButtonTrigger, document_.panel.sideButtonTrigger);
     trigger_.setEdgeTriggerEnabled(document_.panel.edgeHotCorner);
     clipboardHistory_.setExcludedProcesses(document_.panel.clipboardExcludedProcesses);
+    const auto& panel = document_.panel;
+    if (!panel.webSocketEnabled) {
+        webSocketService_.stop();
+        settings_.setWebSocketStatus(QStringLiteral("服务已停止"));
+    } else {
+        QString error;
+        if (!webSocketService_.start(static_cast<quint16>(panel.webSocketPort),
+                                     panel.webSocketLan, panel.webSocketCode, error)) {
+            settings_.setWebSocketStatus(error);
+            log("WEBSOCKET_SERVICE_ERROR " + error);
+        }
+    }
     if (document_.panel.remoteDashboardEnabled) {
         const quint16 desiredPort = static_cast<quint16>(std::clamp(document_.panel.remoteDashboardPort, 1024, 65535));
         if (!remoteDashboard_.isRunning() || remoteDashboard_.port() != desiredPort) {

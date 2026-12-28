@@ -8,6 +8,7 @@
 #include "guidecontent.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QPainter>
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QColor>
@@ -165,6 +166,27 @@ void enableTextCommandKeyCapture(QComboBox& box, const QString& fallback)
     });
 }
 
+class ServiceSwitch final : public QCheckBox {
+public:
+    explicit ServiceSwitch(const QString& label) : QCheckBox(label)
+    {
+        setStyleSheet("QCheckBox::indicator { width: 36px; height: 22px; border: none; background: transparent; }");
+    }
+private:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QCheckBox::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(isChecked() ? QColor("#3669ff") : QColor("#a9b2c0"));
+        const int y = (height() - 22) / 2;
+        painter.drawRoundedRect(QRectF(0,y,36,22),11,11);
+        painter.setBrush(Qt::white);
+        painter.drawEllipse(QRectF(isChecked() ? 16 : 2,y + 2,18,18));
+    }
+};
+
 const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
@@ -178,7 +200,8 @@ const PageInfo pageInfo[]={
     {"悬浮窗管理",0,"floating","创建桌面悬浮动作按钮、文本便签、多键宫格与进程绑定浮标"},
     {"备份与维护",2,"backup","开机自启、校验备份、动作回收站与 .apkg.json 动作包"},
     {"使用与配置指南",3,"guide","内置零数据库配置教程、配色推荐、模块速查与排错指南"},
-    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、超级搜索、剪贴板隐私、文件夹同步与局域网遥控"}};
+    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、超级搜索、剪贴板隐私、文件夹同步与局域网遥控"},
+    {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"}};
 }
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
@@ -189,7 +212,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     categories_=new QListWidget;categories_->setObjectName("settingsCategories");categories_->setFixedWidth(152);
     categories_->addItems({QStringLiteral("⚡ 常规"),QStringLiteral("🎨 外观"),QStringLiteral("🛡️ 维护"),QStringLiteral("📖 指南与关于")});categories_->installEventFilter(this);categories_->viewport()->installEventFilter(this);
     body->addWidget(categories_);search_=new QLineEdit;search_->setObjectName("settingsSearch");search_->setPlaceholderText(QStringLiteral("🔍 搜索设置或指南…"));search_->setClearButtonEnabled(true);navigation->addWidget(search_);
-    pages_=new QListWidget;pages_->setObjectName("settingsPages");pages_->setFixedWidth(188);pages_->installEventFilter(this);pages_->viewport()->installEventFilter(this);navigation->addWidget(pages_,1);body->addLayout(navigation);
+    pages_=new QListWidget;pages_->setObjectName("settingsPages");pages_->installEventFilter(this);pages_->viewport()->installEventFilter(this);navigation->addWidget(pages_,1);body->addLayout(navigation);
     auto* detail=new QVBoxLayout;detail->setSpacing(10);
     auto* hero=new QFrame;hero->setObjectName("settingsHero");
     auto* heroLayout=new QVBoxLayout(hero);heroLayout->setContentsMargins(16,12,16,12);heroLayout->setSpacing(3);
@@ -198,6 +221,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     detail->addWidget(hero);
     content_=new QStackedWidget;content_->setObjectName("settingsContent");detail->addWidget(content_,1);body->addLayout(detail,1);
     for(int i=0;i<static_cast<int>(std::size(pageInfo));++i){auto* entry=new QListWidgetItem(QString::fromUtf8(pageInfo[i].title),pages_);entry->setData(Qt::UserRole,i);}
+    pages_->ensurePolished();
+    auto selectedFont = pages_->font();
+    selectedFont.setWeight(QFont::DemiBold);
+    const QFontMetrics selectedMetrics(selectedFont);
+    int pageWidth = 188;
+    for (const auto& info : pageInfo)
+        pageWidth = qMax(pageWidth,selectedMetrics.horizontalAdvance(QString::fromUtf8(info.title)) + 56);
+    pages_->setFixedWidth(pageWidth);
     const auto page=[&]{auto* widget=new QWidget;auto* form=new QFormLayout(widget);form->setContentsMargins(12,14,12,14);form->setVerticalSpacing(16);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(widget);content_->addWidget(scroll);return form;};
     auto* popup=page();middle_=new QCheckBox(QStringLiteral("按下鼠标中键，在指针附近弹出面板"));middle_->setObjectName("settingsMiddle");popup->addRow(middle_);
@@ -692,6 +723,56 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(openSuper,&QPushButton::clicked,this,&SettingsWindow::openSuperSearchRequested);
     connect(checkUpd,&QPushButton::clicked,this,&SettingsWindow::checkUpdatesRequested);
 
+    auto* wsPage = page();
+    wsPage->setVerticalSpacing(10);
+    auto* wsTitle = new QLabel(QStringLiteral("WebSocket 服务"));
+    auto wsFont = wsTitle->font();
+    wsFont.setPointSize(14);
+    wsFont.setBold(true);
+    wsTitle->setFont(wsFont);
+    wsPage->addRow(wsTitle);
+    webSocketEnabled_ = new ServiceSwitch(QStringLiteral("启用 WebSocket 服务"));
+    webSocketEnabled_->setObjectName("settingsWebSocketEnabled");
+    wsPage->addRow(webSocketEnabled_);
+    wsPage->addRow(new QLabel(QStringLiteral("端口")));
+    webSocketPort_ = new QSpinBox;
+    webSocketPort_->setObjectName("settingsWebSocketPort");
+    webSocketPort_->setRange(1,65535);
+    webSocketPort_->setFixedWidth(220);
+    wsPage->addRow(webSocketPort_);
+    auto* endpoint = new QLabel;
+    endpoint->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    endpoint->setWordWrap(true);
+    wsPage->addRow(endpoint);
+    wsPage->addRow(new QLabel(QStringLiteral("验证码")));
+    webSocketCode_ = new QLineEdit;
+    webSocketCode_->setObjectName("settingsWebSocketCode");
+    webSocketCode_->setEchoMode(QLineEdit::Password);
+    webSocketCode_->setPlaceholderText(QStringLiteral("本机客户端可留空"));
+    webSocketCode_->setFixedWidth(220);
+    wsPage->addRow(webSocketCode_);
+    auto* codeHint = new QLabel(QStringLiteral("验证码保存在本地配置中。网页和局域网连接需要验证码，请勿使用账号密码。"));
+    codeHint->setWordWrap(true);
+    wsPage->addRow(codeHint);
+    webSocketLan_ = new ServiceSwitch(QStringLiteral("允许局域网连接（监听所有 IPv4 网卡）"));
+    webSocketLan_->setObjectName("settingsWebSocketLan");
+    wsPage->addRow(webSocketLan_);
+    auto* hint = new QLabel(QStringLiteral("仅支持明文 ws。请在可信网络中使用。连接后可通过 WebSocket 动作发送文本和文件。"));
+    hint->setWordWrap(true);
+    wsPage->addRow(hint);
+    webSocketStatus_ = new QLabel(QStringLiteral("服务已停止"));
+    webSocketStatus_->setObjectName("settingsWebSocketStatus");
+    webSocketStatus_->setWordWrap(true);
+    wsPage->addRow(webSocketStatus_);
+    const auto updateEndpoint = [this,endpoint] {
+        endpoint->setText((webSocketLan_->isChecked()
+            ? QStringLiteral("ws://电脑的局域网IP:%1/ws")
+            : QStringLiteral("ws://127.0.0.1:%1/ws")).arg(webSocketPort_->value()));
+    };
+    connect(webSocketLan_, &QCheckBox::toggled, this, updateEndpoint);
+    connect(webSocketPort_, &QSpinBox::valueChanged, this, updateEndpoint);
+    updateEndpoint();
+
     auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
     auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
     connect(help,&QPushButton::clicked,this,&SettingsWindow::showGuidePage);
@@ -729,6 +810,10 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     remoteDashboardEnabled_->setChecked(displayPanel.remoteDashboardEnabled);
     remoteDashboardPort_->setValue(std::clamp(displayPanel.remoteDashboardPort,1024,65535));
     remoteDashboardToken_->setText(displayPanel.remoteDashboardToken);
+    webSocketEnabled_->setChecked(displayPanel.webSocketEnabled);
+    webSocketPort_->setValue(displayPanel.webSocketPort);
+    webSocketCode_->setText(displayPanel.webSocketCode);
+    webSocketLan_->setChecked(displayPanel.webSocketLan);
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     autoCheckUpdates_->setChecked(displayPanel.autoCheckUpdates);
@@ -902,6 +987,10 @@ PanelSettings SettingsWindow::pending()const
     panel.remoteDashboardEnabled=remoteDashboardEnabled_->isChecked();
     panel.remoteDashboardPort=remoteDashboardPort_->value();
     panel.remoteDashboardToken=remoteDashboardToken_->text().trimmed();
+    panel.webSocketEnabled = webSocketEnabled_->isChecked();
+    panel.webSocketPort = webSocketPort_->value();
+    panel.webSocketCode = webSocketCode_->text();
+    panel.webSocketLan = webSocketLan_->isChecked();
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.autoCheckUpdates=autoCheckUpdates_->isChecked();
@@ -995,6 +1084,11 @@ bool SettingsWindow::selectActionHotkey(const QString& id)
     }
     return false;
 }
+void SettingsWindow::setWebSocketStatus(const QString& message)
+{
+    webSocketStatus_->setText(message);
+}
+
 bool SettingsWindow::apply()
 {
     if(loading_)return true;auto next=pending();HotkeySpec hotkey;QString error;
@@ -1021,6 +1115,11 @@ bool SettingsWindow::apply()
     if(circle.backgroundImage!=savedCircle_.backgroundImage&&!circle.backgroundImage.isEmpty()){
         if(loadPanelBackground(circle.backgroundImage,&error).isNull()){status_->setText(error);return false;}
         circle.backgroundImage=QFileInfo(circle.backgroundImage).absoluteFilePath();
+    }
+    if (next.webSocketEnabled && next.webSocketLan && next.webSocketCode.trimmed().isEmpty()) {
+        status_->setText(QStringLiteral("局域网连接需要设置验证码。"));
+        webSocketCode_->setFocus();
+        return false;
     }
     if(!parseHotkey(hotkey_->text(),hotkey,error)){status_->setText(error);return false;}
     next.quickCaptureTrigger=normalizeQuickCaptureTrigger(next.quickCaptureTrigger);
