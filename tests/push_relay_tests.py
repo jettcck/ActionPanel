@@ -15,16 +15,19 @@ class PushRelayTests(AioHTTPTestCase):
     async def get_application(self):
         return create_app("测试", "确认")
 
-    async def login(self, device, code="确认", expected=True):
+    async def login(self, device, code="确认", expected=True, activity=False):
         ws = await self.client.ws_connect("/ws")
         self.addAsyncCleanup(ws.close)
-        await ws.send_json(dict(messageType=5, serial=1, toDevice=device, toUser="测试", data=code))
+        await ws.send_json(dict(messageType=5, serial=1, toDevice=device, toUser="测试", data=code,
+                                supportsActivity=activity))
         answer = await ws.receive_json(timeout=2)
         self.assertEqual((answer["messageType"], answer["replyTo"]), (6, 1))
         self.assertIs(answer["isSuccess"], expected)
         if not expected:
             await ws.close()
             return answer
+        if activity:
+            self.assertIs(answer["active"], True)
         return ws
 
     async def post(self, status=200, **options):
@@ -78,6 +81,44 @@ class PushRelayTests(AioHTTPTestCase):
         await self.route("", [("one", one, True)])
         replacement = await self.login("two")
         await self.route("", [("two", replacement, True)])
+
+    async def test_device_list_and_activity_changes(self):
+        async def check_list(*names):
+            async with self.client.post("/get/devices", json={"toUser": "测试", "code": "确认"}) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(await response.json(), dict(devices=list(names), count=len(names),
+                                                             activeDevice=names[0] if names else ""))
+
+        async def check_state(peer, active):
+            self.assertEqual(await peer.receive_json(timeout=2), dict(messageType=7, active=active))
+
+        async with self.client.post("/get/devices", json={"toUser": "测试", "code": "bad"}) as response:
+            self.assertEqual(response.status, 401)
+        await check_list()
+        one = await self.login("one", activity=True)
+        two = await self.login("two", activity=True)
+        await check_state(one, False)
+        await check_list("two", "one")
+        await self.route("", [("two", two, True)])
+        await one.send_json({"messageType": 8, "operation": "activate", "toDevice": "two"})
+        await check_state(two, False)
+        await check_state(one, True)
+        await check_list("one", "two")
+        await self.route("", [("one", one, True)])
+        await self.route("two", [("two", two, True)])
+        await self.route("!one", [("two", two, True)])
+        legacy = await self.login("old")
+        await check_state(one, False)
+        await self.route("", [("old", legacy, True)])
+        await legacy.close()
+        await check_state(one, True)
+        await one.close()
+        await check_state(two, True)
+        await check_list("two")
+        await self.route("", [("two", two, True)])
+        await two.close()
+        await check_list()
 
     async def test_timeout_disconnect_and_reply_correlation(self):
         one = await self.login("one")

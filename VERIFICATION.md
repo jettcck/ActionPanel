@@ -1568,3 +1568,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.35.0-remote-verification.json。
 - ActionPanel-1.35.0-win-x64.zip 共 15,123,920 字节，SHA-256 为 d59970602fa451d2520d6292b0f26e4031c1c6bf074dcddc18827e787eefd17b。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 efb238b989015e49a46e1f9f494860eb862d90001ffa539c1f19110268610322。
+
+## v1.36.0 活动电脑与在线设备
+
+- 对照 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 的多台电脑和已连接设备列表。独立中继支持会话激活、默认投递和回退。查询使用 POST 请求体。旧中继不提供活动状态，连接旧中继时仍沿用旧版显示。
+- 完整 CTest 7/7 通过，用时 98.25 秒。Windows 与离屏各 20 项通过，1、1.25、1.5、2 模拟缩放各 6 项通过，含初始化和清理。见 artifacts/v1.36.0-package.log 和 artifacts/v1.36.0-ui-{windows,offscreen}.txt。ZXing 解码 18 份样本通过。Windows 手机连接窗口尺寸警告和离屏字形限制仍存在。
+- tests/ui_tests.cpp:3069 核对菜单可见性及头像变化，3257 核对确认后激活、切换和断线清理，3303 覆盖旧版中继兼容。见 artifacts/v1.36.0-ws-user-inactive-windows-1.png 和 artifacts/v1.36.0-ws-user-gray-windows-1.png。
+- python -B tests/push_relay_tests.py 通过 4 组，覆盖认证、活动顺序、手动切换、旧客户端兼容和断线回退。独立包在本机以两份测试配置运行两个离屏实例，通过 375 像素 Chromium 视口核对设备查询、指定、取消指定、广播和离线回退。见 artifacts/v1.36.0-relay-smoke.json 和 artifacts/v1.36.0-push-devices.png。离屏插件来自构建目录。未测真实手机、跨电脑和多 DPI 实机。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.36.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,126,456 字节，SHA-256 为 85ab866f4d979a1a3b286a152e7f5f106ca7369d0a77357c7c51dc7052476878。EXE SHA-256 为 19ef1f6700969918d3b4881d589d7c0cd179a2cb8a07ab5691a56bddfa2c4830。

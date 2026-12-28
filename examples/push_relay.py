@@ -16,7 +16,9 @@ def create_app(user, code):
     if not user or not code.strip() or len(user) > 128 or len(code) > 256:
         raise ValueError("Set ACTIONPANEL_USER and ACTIONPANEL_CODE (max 128/256 characters)")
     app = web.Application(client_max_size=LIMIT)
+    # Keep devices in activation order. The last one receives unaddressed messages.
     devices = {}
+    subscribers = set()
     pending = {}
     serial = 0
 
@@ -37,6 +39,24 @@ def create_app(user, code):
             headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY",
                      "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"},
         )
+
+    def active_name():
+        return next(reversed(devices), "")
+
+    async def notify_activity(name):
+        peer = devices.get(name)
+        if peer in subscribers and not peer.closed:
+            try:
+                await peer.send_json({"messageType": 7, "active": name == active_name()})
+            except (ConnectionError, RuntimeError):
+                pass  # The receive loop handles disconnect and selection of the next device.
+
+    async def activate(name):
+        previous = active_name()
+        if previous != name:
+            devices[name] = devices.pop(name)
+            await notify_activity(previous)
+        await notify_activity(name)
 
     async def websocket(request):
         ws = web.WebSocketResponse(max_msg_size=LIMIT, heartbeat=30)
@@ -60,9 +80,13 @@ def create_app(user, code):
             await ws.close()
             return ws
         # Reserve the name before yielding, so two reconnects cannot displace each other.
+        previous = active_name()
         devices[device] = ws
+        if data.get("supportsActivity") is True:
+            subscribers.add(ws)
         try:
-            await ws.send_json({"messageType": 6, "replyTo": 1, "isSuccess": True})
+            await ws.send_json({"messageType": 6, "replyTo": 1, "isSuccess": True, "active": True})
+            await notify_activity(previous)
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     break
@@ -70,7 +94,13 @@ def create_app(user, code):
                     reply = msg.json()
                 except ValueError:
                     break
-                if not isinstance(reply, dict) or reply.get("messageType") != 4:
+                if not isinstance(reply, dict):
+                    continue
+                if (reply.get("messageType") == 8 and reply.get("operation") == "activate"
+                        and ws in subscribers):
+                    await activate(device)
+                    continue
+                if reply.get("messageType") != 4:
                     continue
                 number = reply.get("replyTo")
                 if type(number) is not int:
@@ -79,11 +109,15 @@ def create_app(user, code):
                 if waiter is not None and not waiter.done():
                     waiter.set_result(reply.get("isSuccess") is True)
         finally:
+            subscribers.discard(ws)
+            was_active = device == active_name()
             if devices.get(device) is ws:
                 del devices[device]
             for (target, _), waiter in list(pending.items()):
                 if target is ws and not waiter.done():
                     waiter.set_result(False)
+            if was_active:
+                await notify_activity(active_name())
         return ws
 
     async def deliver(target, content, timeout):
@@ -103,7 +137,7 @@ def create_app(user, code):
         finally:
             pending.pop(key, None)
 
-    async def post(request):
+    async def authenticated_body(request):
         if request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType()
         try:
@@ -112,6 +146,16 @@ def create_app(user, code):
             raise web.HTTPBadRequest() from None
         if not authorized(data, "code"):
             raise web.HTTPUnauthorized()
+        return data
+
+    async def list_devices(request):
+        await authenticated_body(request)
+        return web.json_response({"count": len(devices), "activeDevice": active_name(),
+                                  "devices": list(reversed(devices))},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def post(request):
+        data = await authenticated_body(request)
         content = data.get("data")
         name = data.get("toDevice", "")
         delay = data.get("maxWaitMs", 3000)
@@ -130,7 +174,7 @@ def create_app(user, code):
         elif name.startswith("!"):
             chosen = {k: v for k, v in devices.items() if k != name[1:]}
         else:
-            name = name or next(reversed(devices), "")
+            name = name or active_name()
             chosen = {name: devices[name]} if name in devices else {}
         if len(pending) + len(chosen) > 128:
             raise web.HTTPTooManyRequests()
@@ -145,6 +189,7 @@ def create_app(user, code):
     app.on_shutdown.append(shutdown)
     app.router.add_get("/", home)
     app.router.add_get("/ws", websocket)
+    app.router.add_post("/get/devices", list_devices)
     app.router.add_post("/to/quicker", post)
     return app
 

@@ -13,6 +13,12 @@ label{display:block;margin:12px 0;font-weight:600;font-size:14px}input,textarea,
 input:focus,textarea:focus{outline:2px solid #a4cdff;border-color:#1e6bd0}textarea{resize:vertical;min-height:120px}
 button{background:#155ecd;color:white;border-color:transparent;cursor:pointer;font-weight:bold}
 button:disabled{opacity:.6}output{display:block;margin-top:12px;color:#164a9f;font-size:14px}
+#refresh{margin:0;padding:4px 0;width:auto;color:#155ecd;background:transparent;font-size:14px}
+.target{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px}
+.target label{margin:0}#devices{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#devices button{margin:0;width:auto;max-width:100%;padding:6px 10px;font-size:14px;overflow-wrap:anywhere;background:#edf4ff;color:#1752a2}
+#devices button[aria-pressed=true]{border-color:#155ecd}
+#deviceStatus{font-size:13px;color:#536480;overflow-wrap:anywhere}
 </style>
 <main>
 <form id="push" autocomplete="off">
@@ -21,7 +27,10 @@ button:disabled{opacity:.6}output{display:block;margin-top:12px;color:#164a9f;fo
 <p>接收设备需要已连接，并允许写入剪贴板。</p>
 <label>用户<input name="toUser" maxlength="128" required></label>
 <label>推送验证码<input name="code" type="password" maxlength="256" required></label>
-<label>目标设备<input name="toDevice" maxlength="129" placeholder="留空发到最近连接的设备"></label>
+<div class="target"><label for="target">目标设备</label><button id="refresh" type="button">查看在线设备</button></div>
+<input id="target" name="toDevice" maxlength="129" placeholder="留空发给活动设备">
+<div id="devices"></div>
+<div id="deviceStatus" role="status"></div>
 <label>文字<textarea name="data" required placeholder="输入或粘贴需要复制的文字"></textarea></label>
 <button type="submit">发送到剪贴板</button>
 <output aria-live="polite"></output>
@@ -30,6 +39,60 @@ button:disabled{opacity:.6}output{display:block;margin-top:12px;color:#164a9f;fo
 <script>
 const form = document.querySelector('form');
 const output = document.querySelector('output');
+const refresh = document.querySelector('#refresh');
+const target = document.querySelector('#target');
+const devices = document.querySelector('#devices');
+const statusLine = document.querySelector('#deviceStatus');
+const {toUser, code} = form.elements;
+let revision = 0;
+function clearDevices() {
+  ++revision;
+  devices.replaceChildren();
+  statusLine.textContent = '';
+}
+function markDevice() {
+  for (const button of devices.children)
+    button.setAttribute('aria-pressed', String(button.value === target.value));
+}
+target.addEventListener('input', markDevice);
+for (const input of [toUser, code]) input.addEventListener('input', clearDevices);
+refresh.addEventListener('click', async () => {
+  clearDevices();
+  if (!toUser.reportValidity() || !code.reportValidity()) return;
+  const current = revision;
+  refresh.disabled = true;
+  statusLine.textContent = '正在查询…';
+  try {
+    const response = await fetch('/get/devices', {
+      method:'POST', headers:{'Content-Type':'application/json'}, redirect:'error',
+      body:JSON.stringify({toUser:toUser.value, code:code.value})
+    });
+    if (current !== revision) return;
+    if (!response.ok) {
+      statusLine.textContent = response.status === 401 ? '用户或验证码不正确。' : '查询失败，请检查中继版本。';
+      return;
+    }
+    const data = await response.json();
+    if (current !== revision) return;
+    statusLine.textContent = data.count ? '在线 ' + data.count + ' 台，活动设备为 ' + data.activeDevice : '未找到在线设备。';
+    for (const name of data.devices) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.value = name;
+      button.textContent = name;
+      button.addEventListener('click', () => {
+        target.value = target.value === name ? '' : name;
+        markDevice();
+      });
+      devices.append(button);
+    }
+    markDevice();
+  } catch {
+    if (current === revision) statusLine.textContent = '查询失败，请检查中继连接。';
+  } finally {
+    refresh.disabled = false;
+  }
+});
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const body = JSON.stringify(Object.fromEntries(new FormData(form)));
@@ -37,7 +100,7 @@ form.addEventListener('submit', async event => {
     output.textContent = '请求过长，请缩短文字后重试。';
     return;
   }
-  const submit = form.querySelector('button');
+  const submit = form.querySelector('button[type=submit]');
   submit.disabled = true;
   output.textContent = '等待电脑确认…';
   try {

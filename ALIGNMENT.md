@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.36.0 依据 [推送服务手册](https://getquicker.net/KC/Manual/Doc/connection) 的多台电脑连接与已连接设备列表，增加活动设备绿点、非活动灰点、切换菜单和网页选设备。独立中继使用 POST 请求体传递查询参数，离线时按最近激活的顺序回退。官方 GET 接口、同步通知与真实跨设备测试仍待补。
+
 v1.35.0 参照 [主面板](https://getquicker.net/KC/Manual/Doc/panel-window) 和 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 的头像、用户中心、推送状态、连接切换、推送工具与连接手机 APP 入口。图标和配置页为独立设计。示例中继支持文字复制、设备选择与回执。未接入原版账号、云服务或独立 APP，其他推送操作与跨设备实测仍待补。
 
 v1.34.0 参照 [手机 APP 手册](https://getquicker.net/KC/Manual/Doc/mobile-app) 的连接入口、IP 列表和连接参数窗口，实现主面板菜单“连接手机APP”、单 IP 跳过选择、多个 IP 单击或键盘选择、扫码与“更改…”重选。二维码在本地生成，使用 ActionPanel 浏览器链接，令牌默认遮挡。原版头像菜单、独立 APP 协议、真实手机和多显示器 DPI 对照待补。

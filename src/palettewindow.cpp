@@ -318,7 +318,8 @@ protected:
             path.cubicTo(5.8,10.4,14.2,10.4,15.5,16.1);
             painter.drawPath(path);
             if (property("pushActive").toBool()) {
-                painter.setBrush(property("pushOnline").toBool()?QColor("#22a146"):QColor("#dd9220"));
+                painter.setBrush(!property("pushOnline").toBool() ? QColor("#dd9220") :
+                                 property("pushActiveDevice").toBool() ? QColor("#22a146") : QColor("#888888"));
                 painter.setPen(QPen(Qt::white,1));
                 painter.drawEllipse(QPointF(17.1,16.7),3.5,3.5);
             }
@@ -451,6 +452,9 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     pushStatus_=push->addAction(QStringLiteral("未连接"));
     pushStatus_->setObjectName("panelPushStatus");
     pushStatus_->setEnabled(false);
+    pushActivate_=push->addAction(userIcon(UserGlyph::State,QColor("#078317")),
+                                  QStringLiteral("设为活动客户端"),this,&PaletteWindow::pushActivationRequested);
+    pushActivate_->setObjectName("panelPushActivate");
     pushToggle_=push->addAction(QStringLiteral("连接到推送服务"),this,&PaletteWindow::pushToggleRequested);
     pushToggle_->setObjectName("panelPushToggle");
     auto* pushTool=push->addAction(userIcon(UserGlyph::Send),QStringLiteral("推送工具"),this,&PaletteWindow::pushToolRequested);
@@ -461,7 +465,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     connect(userButton_,&QPushButton::clicked,this,[this,userMenu] {
         userMenu->popup(userButton_->mapToGlobal(QPoint(0,userButton_->height())));
     });
-    setPushStatus({},QStringLiteral("未连接"),false,false);
+    setPushStatus({},QStringLiteral("未连接"),false,false,false);
     auto* pin = iconTool(PanelSymbol::Pin,QStringLiteral("钉住面板"),"pinPanel",header); pin->setCheckable(true);
     connect(pin,&QPushButton::toggled,this,[this,pin](bool on){
         pin->setToolTip(on?QStringLiteral("取消钉住面板"):QStringLiteral("钉住面板"));
@@ -931,13 +935,15 @@ void PaletteWindow::setBusy(bool busy)
     if(applications_)applications_->setBusy(busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
 }
-void PaletteWindow::setPushStatus(const QString& account, const QString& state, bool active, bool connected)
+void PaletteWindow::setPushStatus(const QString& account, const QString& state, bool active, bool connected, bool activeDevice)
 {
     const auto label=account.isEmpty()?QStringLiteral("用户中心"):QStringLiteral("用户中心：%1").arg(account);
     userCenter_->setText(fontMetrics().elidedText(label,Qt::ElideRight,205).replace("&","&&"));
     pushStatus_->setText(state);
-    pushStatus_->setIcon(userIcon(UserGlyph::State,connected ? QColor("#078317") :
-                                  active ? QColor("#dd9220") : QColor("#777777")));
+    pushStatus_->setIcon(userIcon(UserGlyph::State,connected && activeDevice ? QColor("#078317") :
+                                  active && !connected ? QColor("#dd9220") : QColor("#777777")));
+    pushActivate_->setVisible(connected && !activeDevice);
+    userButton_->setProperty("pushActiveDevice",connected && activeDevice);
     pushToggle_->setText(active?QStringLiteral("断开推送服务连接"):QStringLiteral("连接到推送服务"));
     pushToggle_->setIcon(userIcon(active?UserGlyph::Disconnect:UserGlyph::Connect));
     userButton_->setProperty("pushOnline",connected);

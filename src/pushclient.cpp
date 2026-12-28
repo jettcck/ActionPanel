@@ -124,6 +124,7 @@ void PushClient::resetSocket()
 {
     deadline_.stop();
     heartbeat_.stop();
+    activeDevice_=false;
     if (socket_) {
         socket_->disconnect(this);
         socket_->abort();
@@ -150,7 +151,7 @@ void PushClient::setState(State state)
 QString PushClient::description() const
 {
     switch(state_) {
-    case State::Online: return QStringLiteral("已连接（活动）");
+    case State::Online: return activeDevice_ ? QStringLiteral("已连接（活动）") : QStringLiteral("已连接（非活动）");
     case State::Connecting: return QStringLiteral("正在连接…");
     case State::Retrying: return QStringLiteral("连接中断，等待重连");
     case State::Failed: return failure_;
@@ -183,7 +184,7 @@ void PushClient::open()
     peer->setMaxAllowedIncomingMessageSize(maxMessage);
     connect(peer,&QWebSocket::connected,this,[this,peer] {
         peer->sendTextMessage(compact({{"messageType",5},{"serial",1},{"toUser",profile_.account},
-                                      {"toDevice",profile_.device},{"data",profile_.code}}));
+                                      {"toDevice",profile_.device},{"data",profile_.code},{"supportsActivity",true}}));
     });
     connect(peer,&QWebSocket::textMessageReceived,this,&PushClient::receive);
     connect(peer,&QWebSocket::pong,this,[this] {
@@ -194,6 +195,14 @@ void PushClient::open()
     deadline_.start(10000);
     setState(State::Connecting);
     if (socket_==peer) peer->open(profile_.endpoint);
+}
+
+void PushClient::requestActivation()
+{
+    if (!socket_ || state_!=State::Online || activeDevice_) return;
+    if (socket_->bytesToWrite()>maxMessage ||
+        socket_->sendTextMessage(compact({{"messageType",8},{"operation","activate"}}))<=0)
+        retry();
 }
 
 void PushClient::receive(const QString& text)
@@ -210,11 +219,22 @@ void PushClient::receive(const QString& text)
         }
         backoff_=1000;
         deadline_.start(45000);
+        // Older relays do not report activity and always route to the latest connection.
+        activeDevice_=data["active"].toBool(true);
         heartbeat_.start(15000);
         setState(State::Online);
         return;
     }
-    if (state_!=State::Online || data["messageType"].toInt()!=2) return;
+    if (state_!=State::Online) return;
+    if (data["messageType"].toInt()==7 && data["active"].isBool()) {
+        const bool active=data["active"].toBool();
+        if (active!=activeDevice_) {
+            activeDevice_=active;
+            emit stateChanged();
+        }
+        return;
+    }
+    if (data["messageType"].toInt()!=2) return;
     auto* peer=socket_;
     const auto serial=data["serial"].toInteger(-1);
     const auto op=data.value("operation");

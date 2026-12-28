@@ -1010,6 +1010,7 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&pushClient_,&PushClient::stateChanged,this,&Controller::refreshPushMenu);
     connect(&palette_,&PaletteWindow::userCenterRequested,this,[this] { showPushProfile(false); });
+    connect(&palette_,&PaletteWindow::pushActivationRequested,&pushClient_,&PushClient::requestActivation);
     connect(&palette_,&PaletteWindow::pushToggleRequested,this,[this] {
         if (pushClient_.active()) pushClient_.stop();
         else if (pushProfile_.endpoint.isEmpty()) showPushProfile(true);
@@ -2017,7 +2018,7 @@ void Controller::refreshRemoteDashboard(const QString& error)
 void Controller::refreshPushMenu()
 {
     palette_.setPushStatus(pushProfile_.account,pushClient_.description(),pushClient_.active(),
-                           pushClient_.state()==PushClient::State::Online);
+                           pushClient_.state()==PushClient::State::Online,pushClient_.isActiveDevice());
     if (pushDialog_) {
         if (auto* state=pushDialog_->findChild<QLabel*>("pushProfileStatus"))
             state->setText(pushClient_.description());

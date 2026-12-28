@@ -3089,7 +3089,9 @@ private slots:
         }
         QCOMPARE(menu->actions().size(),3);
         QCOMPARE(menu->actions().at(1)->menu(),push);
-        QCOMPARE(push->actions().size(),3);
+        auto* activate=panel.findChild<QAction*>("panelPushActivate");
+        QVERIFY(activate && !activate->isVisible());
+        QCOMPARE(push->actions().size(),4);
         QCOMPARE(state->text(),QStringLiteral("未连接"));
         QVERIFY(!state->isEnabled());
         const auto idle=user->grab().toImage();
@@ -3105,7 +3107,7 @@ private slots:
         QCOMPARE(phone.size(),1);
         QCOMPARE(connectPush.size(),1);
         QCOMPARE(tool.size(),1);
-        panel.setPushStatus("A&B",QStringLiteral("已连接（活动）"),true,true);
+        panel.setPushStatus("A&B",QStringLiteral("已连接（活动）"),true,true,true);
         QVERIFY(user->property("pushOnline").toBool());
         QVERIFY(user->grab().toImage()!=idle);
         QVERIFY(menu->actions().first()->text().contains("A&&B"));
@@ -3125,10 +3127,23 @@ private slots:
         QTRY_VERIFY(push->isVisible());
         QVERIFY(screen(menu,"user-menu"));
         QVERIFY(screen(push,"user-push"));
+        QVERIFY(!activate->isVisible());
+        const auto green=user->grab().toImage();
+        QSignalSpy activation(&panel,&ap::PaletteWindow::pushActivationRequested);
+        panel.setPushStatus("A&B",QStringLiteral("已连接（非活动）"),true,true,false);
+        QTRY_VERIFY(activate->isVisible());
+        QVERIFY(!user->property("pushActiveDevice").toBool());
+        QVERIFY(user->grab().toImage()!=green);
+        QVERIFY(user->grab().toImage()!=idle);
+        QCoreApplication::processEvents();
+        QVERIFY(screen(push,"user-inactive"));
+        QVERIFY(screen(panel.findChild<QWidget*>("panelHeader"),"user-gray"));
+        activate->trigger();
+        QCOMPARE(activation.size(),1);
         QTest::keyClick(push,Qt::Key_Escape);
         QTRY_VERIFY(!push->isVisible());
         menu->hide();
-        panel.setPushStatus({},QStringLiteral("未连接"),false,false);
+        panel.setPushStatus({},QStringLiteral("未连接"),false,false,false);
         QVERIFY(!user->property("pushOnline").toBool());
         QCOMPARE(toggle->text(),QStringLiteral("连接到推送服务"));
     }
@@ -3239,6 +3254,52 @@ private slots:
         }
     }
 
+    void pushActivationWaitsForServerAndResetsOnDisconnect()
+    {
+        QWebSocketServer server("relay",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        auto url=server.serverUrl();
+        url.setPath("/ws");
+        ap::PushClient client;
+        using State=ap::PushClient::State;
+        client.requestActivation();
+        QWebSocket* peer=nullptr;
+        QList<QJsonObject> received;
+        connect(&server,&QWebSocketServer::newConnection,&client,[&] {
+            peer=server.nextPendingConnection();
+            connect(peer,&QWebSocket::textMessageReceived,&client,[&](const QString& message){
+                received.append(QJsonDocument::fromJson(message.toUtf8()).object());
+            });
+        });
+        client.start({url,"example","office","demo",false,false});
+        QTRY_COMPARE(received.size(),1);
+        const auto auth=received.first();
+        QVERIFY(auth["supportsActivity"].toBool());
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":6,"replyTo":1,"isSuccess":true,"active":false})"));
+        QTRY_COMPARE(client.state(),State::Online);
+        QVERIFY(client.active() && !client.isActiveDevice());
+        QCOMPARE(client.description(),QStringLiteral("已连接（非活动）"));
+        client.requestActivation();
+        QTRY_COMPARE(received.size(),2);
+        const auto request=received.last();
+        QCOMPARE(request["messageType"].toInt(),8);
+        QCOMPARE(request["operation"].toString(),QStringLiteral("activate"));
+        QVERIFY(!client.isActiveDevice());
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":7,"active":true})"));
+        QTRY_VERIFY(client.isActiveDevice());
+        client.requestActivation();
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":7,"active":false})"));
+        QTRY_VERIFY(!client.isActiveDevice());
+        QCOMPARE(received.size(),2);
+        peer->sendTextMessage(QStringLiteral(R"({"messageType":7,"active":true})"));
+        QTRY_VERIFY(client.isActiveDevice());
+        peer->close();
+        QTRY_COMPARE(client.state(),State::Retrying);
+        QVERIFY(!client.isActiveDevice());
+        client.stop();
+        peer->deleteLater();
+    }
+
     void pushUserCenterConnectsAndUpdatesAvatar()
     {
         QTemporaryDir dir;
@@ -3297,6 +3358,7 @@ private slots:
                 "../artifacts/ws-user-center-"+QGuiApplication::platformName()+".png")));
             save->click();
             QTRY_VERIFY(user->property("pushOnline").toBool());
+            QVERIFY(user->property("pushActiveDevice").toBool());
             QVERIFY(QFileInfo::exists(path+".push.dpapi"));
             toggle->trigger();
             QTRY_VERIFY(!user->property("pushActive").toBool());

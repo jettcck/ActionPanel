@@ -34,6 +34,8 @@ public:
     void stop();
     State state() const { return state_; }
     bool active() const { return socket_ || retry_.isActive(); }
+    bool isActiveDevice() const { return state_==State::Online && activeDevice_; }
+    void requestActivation();
     QString description() const;
 signals:
     void stateChanged();
@@ -49,6 +51,7 @@ private:
     QWebSocket* socket_ = nullptr;
     State state_ = State::Offline;
     int backoff_ = 1000;
+    bool activeDevice_ = false;
     QString failure_;
 };
 
