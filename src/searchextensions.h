@@ -28,6 +28,12 @@ struct SearchExtension {
     bool includeFolders=true;
     QString fileTypes = QStringLiteral("*");
     QString snippetFile;
+    QStringList additionalSnippetFiles;
+    QStringList snippetPaths() const {
+        auto paths=additionalSnippetFiles;
+        if (!snippetFile.isEmpty()) paths.prepend(snippetFile);
+        return paths;
+    }
     bool runCommand=true;
     bool openWebsite=false;
     QString extraCommands;

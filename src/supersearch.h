@@ -105,6 +105,7 @@ struct SearchSnippet {
     QString body;
     QString initials;
     QString description;
+    QString sourceName;
 };
 
 class SuperSearchEngine {

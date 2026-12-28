@@ -67,11 +67,13 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     dialog.setWindowTitle(source.title+QStringLiteral(" - 搜索插件设置"));
     const bool files=source.key=="files";
     const bool operations=source.key=="defaultOperations";
+    const bool snippets=source.key=="snippets";
+    const bool hasConditions=files || snippets;
     const auto available=owner->screen()->availableGeometry();
     dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
-    if (files || operations) {
+    if (hasConditions || operations) {
         auto* scroll=new QScrollArea;
         scroll->setObjectName("extensionScroll");
         scroll->setWidgetResizable(true);
@@ -109,34 +111,9 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     addNumber(QStringLiteral("排序优先级"),weight,QStringLiteral("1.00 为标准值，数值越大排序越靠前。"));
     addNumber(QStringLiteral("最少字符数"),minimum,QStringLiteral("输入达到此长度后才参与全局搜索。"));
     form->addRow(QStringLiteral("条件参数"),condition);
-    form->setRowVisible(condition,files);
+    form->setRowVisible(condition,hasConditions);
+    if (snippets) condition->setPlaceholderText(QStringLiteral("文件名关键词:匹配方式，如 C#:1"));
     layout->addWidget(group);
-    QLineEdit* snippetFile=nullptr;
-    if (source.key=="snippets") {
-        auto* box=new QGroupBox(QStringLiteral("文本片段数据文件"));
-        auto* rows=new QVBoxLayout(box);
-        auto* path=new QHBoxLayout;
-        snippetFile=new QLineEdit;
-        snippetFile->setObjectName("extensionSnippetFile");
-        snippetFile->setClearButtonEnabled(true);
-        snippetFile->setPlaceholderText(QStringLiteral("选择 .txt 或 .tsv 文件，留空不加载"));
-        auto* browse=new QPushButton(QStringLiteral("浏览…"));
-        browse->setObjectName("extensionBrowseSnippets");
-        browse->setAutoDefault(false);
-        QObject::connect(browse,&QPushButton::clicked,&dialog,[&dialog,snippetFile] {
-            const auto selected=QFileDialog::getOpenFileName(&dialog,QStringLiteral("选择文本片段数据文件"),
-                snippetFile->text(),QStringLiteral("文本文件 (*.txt *.tsv)"));
-            if (!selected.isEmpty()) snippetFile->setText(QDir::toNativeSeparators(selected));
-        });
-        path->addWidget(snippetFile,1);
-        path->addWidget(browse);
-        rows->addLayout(path);
-        auto* hint=new QLabel(QStringLiteral("UTF-8，每行一条。支持纯文本、Tab 分隔的标题和正文，或 标题|说明|格式|正文。格式留空表示原文，E 表示 URL 编码。最多 2 MiB、1 万条。"));
-        hint->setWordWrap(true);
-        hint->setStyleSheet("color:#60728a;font-size:12px;");
-        rows->addWidget(hint);
-        layout->addWidget(box);
-    }
     QCheckBox* indexPath=nullptr;
     QPlainTextEdit* folders=nullptr;
     if (source.key=="programs") {
@@ -165,10 +142,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setHorizontalHeaderLabels({QStringLiteral("触发词"),QStringLiteral("条件参数"),QStringLiteral("排序优先级"),QStringLiteral("操作")});
     table->verticalHeader()->hide();
     table->verticalHeader()->setDefaultSectionSize(36);
-    table->horizontalHeader()->setSectionResizeMode(0,files ? QHeaderView::Interactive : QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(0,hasConditions ? QHeaderView::Interactive : QHeaderView::Stretch);
     table->setColumnWidth(0,118);
     table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
-    table->setColumnHidden(1,!files);
+    table->setColumnHidden(1,!hasConditions);
     table->setColumnWidth(2,110);
     table->setColumnWidth(3,76);
     table->setSelectionMode(QAbstractItemView::NoSelection);
@@ -207,6 +184,68 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         auto* hint=new QLabel(QStringLiteral("folder 仅目录，file 仅文件，ext:docx;pdf 指定类型。前面加 pinyin 和空格可匹配拼音首字母。"));
         hint->setWordWrap(true);
         layout->addWidget(hint);
+    }
+    QTableWidget* paths=nullptr;
+    const auto addPath=[&](const QString& value) {
+        const int row=paths->rowCount();
+        paths->insertRow(row);
+        auto* field=new QLineEdit(value);
+        field->setObjectName("extensionSnippetFile");
+        field->setAccessibleName(QStringLiteral("文本数据文件"));
+        field->setPlaceholderText(QStringLiteral("填写本地 .txt 或 .tsv 文件路径"));
+        paths->setCellWidget(row,0,field);
+        auto* browse=new QPushButton(QStringLiteral("浏览…"));
+        browse->setObjectName("extensionBrowseSnippets");
+        browse->setAutoDefault(false);
+        paths->setCellWidget(row,1,browse);
+        QObject::connect(browse,&QPushButton::clicked,&dialog,[&dialog,field] {
+            const auto selected=QFileDialog::getOpenFileName(&dialog,QStringLiteral("选择文本数据文件"),
+                field->text(),QStringLiteral("文本文件 (*.txt *.tsv)"));
+            if (!selected.isEmpty()) field->setText(QDir::toNativeSeparators(selected));
+        });
+        auto* remove=new QPushButton(QStringLiteral("移除"));
+        remove->setAutoDefault(false);
+        remove->setObjectName("extensionRemoveSnippet");
+        remove->setToolTip(QStringLiteral("仅从搜索列表中移除，保留磁盘文件"));
+        remove->setStyleSheet("color:#bd3636;");
+        paths->setCellWidget(row,2,remove);
+        QObject::connect(remove,&QPushButton::clicked,paths,[paths,remove,field] {
+            if (paths->rowCount()==1) { field->clear(); return; }
+            for (int i=0;i<paths->rowCount();++i)
+                if (paths->cellWidget(i,2)==remove) { paths->removeRow(i); break; }
+        });
+    };
+    if (snippets) {
+        auto* box=new QGroupBox(QStringLiteral("文本数据文件"));
+        auto* rows=new QVBoxLayout(box);
+        paths=new QTableWidget(0,3);
+        paths->setObjectName("extensionSnippetFiles");
+        paths->verticalHeader()->hide();
+        paths->horizontalHeader()->hide();
+        paths->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
+        paths->verticalHeader()->setDefaultSectionSize(38);
+        paths->setColumnWidth(1,76);
+        paths->setColumnWidth(2,72);
+        paths->setSelectionMode(QAbstractItemView::NoSelection);
+        paths->setShowGrid(false);
+        paths->setFixedHeight(116);
+        rows->addWidget(paths);
+        auto* addFile=new QPushButton(QStringLiteral("添加文件路径"));
+        addFile->setObjectName("extensionAddSnippet");
+        addFile->setAutoDefault(false);
+        rows->addWidget(addFile,0,Qt::AlignLeft);
+        QObject::connect(addFile,&QPushButton::clicked,&dialog,[&] {
+            if (paths->rowCount()>=16) return;
+            addPath({});
+            paths->scrollToBottom();
+            paths->cellWidget(paths->rowCount()-1,0)->setFocus();
+        });
+        auto* hint=new QLabel(QStringLiteral("最多 16 个 UTF-8 文件，每个最多 2 MiB，合计 1 万条。每行填写纯文本、Tab 分隔的标题和正文，或 标题|说明|格式|正文。格式留空表示原文，E 表示 URL 编码。"));
+        hint->setWordWrap(true);
+        hint->setStyleSheet("color:#60728a;font-size:12px;");
+        rows->addWidget(hint);
+        info->setText(QStringLiteral("触发词中 ⎵ 表示空格。条件填写 文件名关键词:匹配方式，如 C#:1。0 支持分词和拼音首字母，1 只匹配连续原文，留空搜索全部文件。"));
+        layout->addWidget(box);
     }
     QCheckBox* runCommand=nullptr;
     QCheckBox* openWebsite=nullptr;
@@ -320,7 +359,13 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             openWebsite->setChecked(config.openWebsite);
             extraCommands->setPlainText(config.extraCommands);
         }
-        if (snippetFile) snippetFile->setText(config.snippetFile);
+        if (paths) {
+            // Keep the first editor alive when restoring the default empty list.
+            if (!paths->rowCount()) addPath({});
+            paths->setRowCount(1);
+            static_cast<QLineEdit*>(paths->cellWidget(0,0))->setText(config.snippetFile);
+            for (const auto& path:config.additionalSnippetFiles) addPath(path);
+        }
         if (indexPath) {
             indexPath->setChecked(config.indexPath);
             folders->setPlainText(config.programFolders);
@@ -367,7 +412,14 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.openWebsite=openWebsite->isChecked();
             next.extraCommands=extraCommands->toPlainText().trimmed();
         }
-        if (snippetFile) next.snippetFile=snippetFile->text().trimmed();
+        if (paths) {
+            for (int i=0;i<paths->rowCount();++i) {
+                const auto path=static_cast<QLineEdit*>(paths->cellWidget(i,0))->text().trimmed();
+                if (path.isEmpty()) continue;
+                if (next.snippetFile.isEmpty()) next.snippetFile=path;
+                else next.additionalSnippetFiles.append(path);
+            }
+        }
         QString problem;
         if (!validSearchExtension(source.key,next,problem)) {error->setText(problem);return;}
         settings=next;

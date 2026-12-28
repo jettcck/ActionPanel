@@ -193,16 +193,34 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
         QVector<QPair<QString,int>> roots;
         if (!parseProgramFolders(settings.programFolders,roots,error)) return false;
     }
-    if (key=="snippets" && !settings.snippetFile.isEmpty()) {
-        const auto path=QDir::fromNativeSeparators(settings.snippetFile);
-        static const QRegularExpression local(QStringLiteral(R"(^[A-Za-z]:/[^:*?"<>|\x00-\x1f]+\z)"));
-        if (path.size()>4096 || !local.match(path).hasMatch() || path.endsWith('/') ||
-            !(path.endsWith(".txt",Qt::CaseInsensitive) || path.endsWith(".tsv",Qt::CaseInsensitive))) {
-            error=QStringLiteral("请填写本地 .txt 或 .tsv 文件的完整路径，留空可取消加载。");
+    if (key=="snippets") {
+        const auto paths=settings.snippetPaths();
+        if (paths.size()>16 || (settings.snippetFile.isEmpty() && !paths.isEmpty())) {
+            error=QStringLiteral("请先指定首个文本文件，最多可添加 16 个文件。");
             return false;
+        }
+        QSet<QString> seenPaths;
+        for (const auto& entry:paths) {
+            const auto path=QDir::fromNativeSeparators(entry);
+            static const QRegularExpression local(QStringLiteral(R"(^[A-Za-z]:/[^:*?"<>|\x00-\x1f]+\z)"));
+            if (path.size()>4096 || !local.match(path).hasMatch() || path.endsWith('/') ||
+                !(path.endsWith(".txt",Qt::CaseInsensitive) || path.endsWith(".tsv",Qt::CaseInsensitive))) {
+                error=QStringLiteral("请填写本地 .txt 或 .tsv 文件的完整路径，留空可取消加载。");
+                return false;
+            }
+            const auto canonical=QDir::cleanPath(path).toCaseFolded();
+            if (seenPaths.contains(canonical)) {
+                error=QStringLiteral("请删除重复的文本片段文件路径。");
+                return false;
+            }
+            seenPaths.insert(canonical);
         }
     }
     const auto validCondition=[&](const QString& condition) {
+        if (key=="snippets") {
+            static const QRegularExpression syntax(QStringLiteral(R"(^[^:*?"<>|/\\\x00-\x1f]{0,255}:[01]\z)"));
+            return condition.isEmpty() || syntax.match(condition).hasMatch();
+        }
         static const QRegularExpression filter(QStringLiteral(
             R"(^(?:pinyin(?: |$))?(?:file:?|folder:?|ext:\.?[\p{L}\p{N}_+-]+(?:;\.?[\p{L}\p{N}_+-]+)*;?)?\z)"),
             QRegularExpression::CaseInsensitiveOption);
@@ -266,7 +284,11 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             record.insert("openWebsite",it->openWebsite);
             record.insert("extraCommands",it->extraCommands);
         }
-        if (it.key()=="snippets") record.insert("snippetFile",it->snippetFile);
+        if (it.key()=="snippets") {
+            record.insert("snippetFile",it->snippetFile);
+            if (!it->additionalSnippetFiles.isEmpty())
+                record.insert("additionalSnippetFiles",QJsonArray::fromStringList(it->additionalSnippetFiles));
+        }
         result.insert(it.key(),record);
     }
     return result;
@@ -310,6 +332,15 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
         if (it.key()=="snippets") {
             if (obj.contains("snippetFile") && !obj["snippetFile"].isString()) return invalid();
             s.snippetFile=obj["snippetFile"].toString();
+            if (obj.contains("additionalSnippetFiles")) {
+                if (!obj["additionalSnippetFiles"].isArray()) return invalid();
+                const auto paths=obj["additionalSnippetFiles"].toArray();
+                if (paths.size()>15) return invalid();
+                for (const auto& path:paths) {
+                    if (!path.isString()) return invalid();
+                    s.additionalSnippetFiles.append(path.toString());
+                }
+            }
         }
         s.enabled=obj["enabled"].toBool();
         s.global=obj["global"].toBool();

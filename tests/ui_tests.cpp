@@ -6040,6 +6040,146 @@ private slots:
         QCOMPARE(value("fixed"),QString("a\r\nb"));
     }
 
+    void superSearchSnippetFiles()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto first=temp.filePath(QStringLiteral("C# 常用.txt"));
+        const auto second=temp.filePath(QStringLiteral("备用.tsv"));
+        const auto missing=temp.filePath("offline.txt");
+        const auto create=[](const QString& path,const QString& text) {
+            QFile file(path);
+            const auto bytes=text.toUtf8();
+            return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size();
+        };
+        QVERIFY(create(first,QStringLiteral("公司名称|||Alpha document beta\n相同|||first")));
+        QVERIFY(create(second,QStringLiteral("公司代码|||Alpha beta\n相同|||second")));
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["snippets"];
+        config.snippetFile=first;
+        config.additionalSnippetFiles={missing,second};
+        config.condition=QStringLiteral("备用:1");
+        config.triggers={{"t "},{"tc ","c#:1"},{"tp ","C#:0"},{"ti ",":1"}};
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        auto* refresh=search.findChild<QAction*>("searchRefreshIndexes");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(list && footer && refresh && pin);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("t ");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),4,5000);
+        QVERIFY(footer->text().contains("offline.txt"));
+        const auto hits=[&](const QString& query){return search.engine().search(doc,query);};
+        QCOMPARE(hits("t gs").size(),2);
+        QCOMPARE(hits("tp gsmc").size(),1);
+        QCOMPARE(hits("tc gsmc").size(),0);
+        QCOMPARE(hits("tp alpha beta").size(),1);
+        QCOMPARE(hits("tc alpha beta").size(),0);
+        QCOMPARE(hits("ti alpha beta").size(),1);
+        QCOMPARE(hits(QStringLiteral("公司 @tc")).size(),1);
+        QCOMPARE(hits(QStringLiteral("公司 @tc")).first().payload,QString("Alpha document beta"));
+        QCOMPARE(hits(QStringLiteral("公司")).first().payload,QString("Alpha beta"));
+        const auto equal=hits(QStringLiteral("t 相同"));
+        QCOMPARE(equal.size(),2);
+        QCOMPARE(equal[0].payload,QString("first"));
+        QCOMPARE(equal[1].payload,QString("second"));
+        QVERIFY(create(missing,QStringLiteral("恢复|||online")));
+        refresh->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),5,5000);
+        QVERIFY(!footer->text().contains("offline.txt"));
+        QString error;
+        auto data=ap::serializeSearchExtensions(doc.panel.searchExtensions);
+        ap::SearchExtensions loaded;
+        QVERIFY2(ap::deserializeSearchExtensions(data,loaded,error),qPrintable(error));
+        QVERIFY(loaded==doc.panel.searchExtensions);
+        const auto original=loaded;
+        const auto invalid=[&](const QString& field,const QJsonValue& value){
+            auto json=data;
+            auto record=json["snippets"].toObject();
+            record[field]=value;
+            json["snippets"]=record;
+            return !ap::deserializeSearchExtensions(json,loaded,error) && loaded==original;
+        };
+        for (const auto* bad:{"abc","x:2","c::1","x:10","x:/","?:0"})
+            QVERIFY(invalid("condition",bad));
+        QVERIFY(invalid("additionalSnippetFiles",first));
+        QVERIFY(invalid("additionalSnippetFiles",QJsonArray{first.toUpper()}));
+        QVERIFY(invalid("additionalSnippetFiles",QJsonArray{false}));
+        QVERIFY(invalid("additionalSnippetFiles",QJsonArray{"relative.txt"}));
+        QJsonArray tooMany;
+        for (int i=0;i<16;++i) tooMany.append(temp.filePath(QString::number(i)+".txt"));
+        QVERIFY(invalid("additionalSnippetFiles",tooMany));
+    }
+
+    void superSearchSnippetFileEditor()
+    {
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["snippets"];
+        const auto first=QStringLiteral("D:\\资料\\常用回复.tsv");
+        const auto second=QStringLiteral("D:\\资料\\C# 示例.txt");
+        config.snippetFile=first;
+        config.triggers={{"tc ","C#:1"}};
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_snippets");
+        QVERIFY(edit);
+        for (int pass=0;pass<3;++pass) {
+            bool handled=false;
+            QTimer::singleShot(0,&settings,[&] {
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+                auto* paths=dialog->findChild<QTableWidget*>("extensionSnippetFiles");
+                auto* rules=dialog->findChild<QTableWidget*>("extensionTriggers");
+                auto* add=dialog->findChild<QPushButton*>("extensionAddSnippet");
+                auto* save=dialog->findChild<QPushButton*>("extensionSave");
+                auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+                auto* condition=dialog->findChild<QLineEdit*>("extensionCondition");
+                QVERIFY(paths && rules && add && save && reset && condition);
+                QVERIFY(!rules->isColumnHidden(1) && condition->isVisible());
+                QCOMPARE(static_cast<QLineEdit*>(rules->cellWidget(0,1))->text(),QString("C#:1"));
+                QCOMPARE(paths->rowCount(),pass ? 2 : 1);
+                if (pass==0) {
+                    add->click();
+                    QCOMPARE(paths->rowCount(),2);
+                    auto* field=static_cast<QLineEdit*>(paths->cellWidget(1,0));
+                    field->setText(first);
+                    save->click();
+                    QVERIFY(dialog->isVisible());
+                    field->setText(second);
+                    condition->setText("C#:0");
+                    save->click();
+                } else if (pass==1) {
+                    QCOMPARE(condition->text(),QString("C#:0"));
+                    QCoreApplication::processEvents();
+                    QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                        "../artifacts/ws-search-snippet-files-"+QGuiApplication::platformName()+".png")));
+                    reset->click();
+                    QCOMPARE(paths->rowCount(),1);
+                    QVERIFY(static_cast<QLineEdit*>(paths->cellWidget(0,0))->text().isEmpty());
+                    dialog->reject();
+                } else {
+                    static_cast<QPushButton*>(paths->cellWidget(0,2))->click();
+                    QCOMPARE(paths->rowCount(),1);
+                    save->click();
+                }
+                handled=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(handled && settings.apply());
+            const auto expected=pass==2 ? QStringList{second} : QStringList{first,second};
+            QCOMPARE(doc.panel.searchExtensions.value("snippets").snippetPaths(),expected);
+        }
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

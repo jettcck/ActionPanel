@@ -934,11 +934,18 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             }
         } else if (key=="snippets") {
             if (config.snippetFile.isEmpty()) continue;
+            const auto condition=global ? config.condition : trigger.condition;
+            const auto fileKeyword=condition.section(':',0,0);
+            const bool literal=condition.endsWith(":1");
+            const auto snippetMatches=[&](const QString& value) {
+                return literal ? value.contains(q,Qt::CaseInsensitive) : matches(value);
+            };
             for (const auto& snippet:snippets_) {
+                if (!snippet.sourceName.contains(fileKeyword,Qt::CaseInsensitive)) continue;
                 const int rank=snippet.title.compare(q,Qt::CaseInsensitive)==0 ? 960 :
                     snippet.title.startsWith(q,Qt::CaseInsensitive) ? 850 :
-                    matches(snippet.title) ? 780 : matches(snippet.initials) ? 680 :
-                    matches(snippet.description) ? 640 : matches(snippet.body) ? 570 : 0;
+                    snippetMatches(snippet.title) ? 780 : !literal && matches(snippet.initials) ? 680 :
+                    snippetMatches(snippet.description) ? 640 : snippetMatches(snippet.body) ? 570 : 0;
                 if (!rank) continue;
                 const auto preview=!snippet.description.isEmpty() ? snippet.description.left(120).simplified() :
                     snippet.title==snippet.body ? QString() : snippet.body.left(120).simplified();
@@ -1610,6 +1617,28 @@ SnippetIndex loadSnippets(const QString& path)
     }
     return result;
 }
+
+SnippetIndex loadSnippetFiles(const QStringList& paths)
+{
+    SnippetIndex all;
+    QStringList errors;
+    for (const auto& path:paths) {
+        const auto name=QFileInfo(path).fileName();
+        auto index=loadSnippets(path);
+        if (!index.error.isEmpty()) {
+            errors.append(index.error+" · "+name);
+            continue;
+        }
+        if (all.rows.size()+index.rows.size()>10000) {
+            errors.append(QStringLiteral("文本片段合计超过 1 万条，已跳过 ")+name);
+            continue;
+        }
+        for (auto& snippet:index.rows) snippet.sourceName=name;
+        all.rows.append(std::move(index.rows));
+    }
+    all.error=errors.join(QStringLiteral("  ·  "));
+    return all;
+}
 }
 
 void SuperSearchWindow::refreshSnippets()
@@ -1632,7 +1661,7 @@ void SuperSearchWindow::refreshSnippets()
         engine_.setSnippets(std::move(index.rows));
         updateIndexedResults("snippets");
     });
-    watcher->setFuture(QtConcurrent::run(loadSnippets,config.snippetFile));
+    watcher->setFuture(QtConcurrent::run(loadSnippetFiles,config.snippetPaths()));
 }
 
 void SuperSearchWindow::refreshIndexes()
