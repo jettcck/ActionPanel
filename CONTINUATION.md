@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.80.0 Everything 文件搜索
+
+- 已发布并回下载核验，提交 cb0476d。https://github.com/jettcck/ActionPanel/releases/tag/v1.80.0 无需重做。
+- 自 v1.60.0 后按标签计 20 轮，距 80 轮检查点还有 60 轮。下一项继续对照搜索设置手册，核对浏览器标签与历史的真实数据来源、控制项和结果操作。其余待核包括浏览器扩展、搜索引擎仓库、排序、多屏及云端。
+
 ## v1.79.0 书签分组、文件夹层级和快捷操作
 
 - 已发布并回下载核验，提交 64fcaea。https://github.com/jettcck/ActionPanel/releases/tag/v1.79.0 无需重做。

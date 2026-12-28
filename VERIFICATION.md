@@ -2139,3 +2139,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 CTest 7/7 通过，耗时 101.56 秒。Windows 和离屏搜索专项各 61 项通过，含初始化与清理。日志见 artifacts/v1.80.0-package.log、artifacts/v1.80.0-search-windows.txt 和 artifacts/v1.80.0-search-offscreen.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.80.0-package-smoke.json。官方 Everything 1.4.1.1032 x64 便携版使用 AP180Check 独立实例，仅索引临时样本目录。已核验文件与目录、Word、CSV、PDF、排除路径、大小与修改时间、两种排序、含空格目录表达式、切换关键词和前后置触发。截图见 artifacts/ws-search-everything-top-windows.png 与 artifacts/ws-search-everything-results-windows.png。windeployqt 提示翻译文件不可用。未执行真实资源管理器多标签目录切换、物理多屏和第三方应用焦点测试。
 - ActionPanel-1.80.0-win-x64.zip 共 15,465,748 字节，SHA-256 为 e388ab9e460a7da9488b5f060e7eb5d97f53b355f625f67d8823f595c7ef6eec。EXE SHA-256 为 88b09401fafad504535d85349aa41a04d9740954f94cce16bb44cb26969cad4b。
+
+### v1.80.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 cb0476d，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.80.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.80.0-remote-verification.json。
