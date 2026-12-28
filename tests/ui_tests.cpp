@@ -1,4 +1,6 @@
 #include "editorwindow.h"
+#include "snippeteditor.h"
+#include "snippetfile.h"
 #include "palettewindow.h"
 #include "paneltools.h"
 #include "pinyinsearch.h"
@@ -6178,6 +6180,246 @@ private slots:
             const auto expected=pass==2 ? QStringList{second} : QStringList{first,second};
             QCOMPARE(doc.panel.searchExtensions.value("snippets").snippetPaths(),expected);
         }
+    }
+
+    void superSearchSnippetRoundTrip()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("roundtrip.tsv");
+        const auto put=[&](QByteArray bytes) {
+            QFile out(path);
+            return out.open(QIODevice::WriteOnly) && out.write(bytes)==bytes.size();
+        };
+        const auto read=[&] {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const auto input=QByteArray::fromHex("efbbbf")+"old\t  legacy  \r\n\nraw\r\nmulti|memo|E|a%0d%0ab\r\nempty||| \r\nlast|||abc";
+        QVERIFY(put(input));
+        ap::SnippetFile file;
+        QString error;
+        QVERIFY(!file.open(path,true,error));
+        QVERIFY2(file.open(path,false,error),qPrintable(error));
+        QCOMPARE(file.rows().size(),4);
+        QCOMPARE(file.rows().at(2).body,QString("a\r\nb"));
+        QVERIFY2(file.save(file.rows(),error),qPrintable(error));
+        QCOMPARE(read(),input);
+        auto rows=file.rows();
+        rows[1].title="bad|title";
+        QVERIFY(!file.save(rows,error));
+        rows[1].title="changed";
+        rows[1].description="bad\tdescription";
+        QVERIFY(!file.save(rows,error));
+        rows[1].description.clear();
+        rows[1].body=" ";
+        QVERIFY(!file.save(rows,error));
+        rows[1].body=QString(ap::SnippetFile::MaxBytes,QChar('a'));
+        QVERIFY(!file.save(rows,error));
+        QCOMPARE(read(),input);
+        rows[1].body=QStringLiteral("  第一行\r\n第二行 | %20\t ");
+        rows.append({QStringLiteral("新行"),"abc","ab|cd\t ef"});
+        QVERIFY2(file.save(rows,error),qPrintable(error));
+        QVERIFY(read().startsWith(QByteArray::fromHex("efbbbf")+"old\t  legacy  \r\n\n"));
+        QVERIFY(read().contains("multi|memo|E|a%0d%0ab\r\nempty||| \r\nlast|||abc\r\n"));
+        QVERIFY(read().contains("%0D%0A"));
+        QCOMPARE(file.rows().size(),5);
+        QCOMPARE(file.rows().at(1).body,rows.at(1).body);
+        QCOMPARE(file.rows().last().body,rows.last().body);
+        QVERIFY(put("external change"));
+        QVERIFY(!file.save(rows,error));
+        QVERIFY(error.contains(QStringLiteral("外部")));
+        QCOMPARE(read(),QByteArray("external change"));
+        const auto race=dir.filePath("existing.txt");
+        QVERIFY(file.open(race,true,error));
+        QFile other(race);
+        QVERIFY(other.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+        QCOMPARE(other.write("keep"),4);
+        other.close();
+        QVERIFY(!file.save(rows,error));
+        QVERIFY(other.open(QIODevice::ReadOnly));
+        QCOMPARE(other.readAll(),QByteArray("keep"));
+        QVERIFY(put("bad||E|%FF"));
+        QVERIFY(!file.open(path,false,error));
+        QVERIFY(error.contains(QStringLiteral("第 1 行")));
+    }
+
+    void superSearchSnippetTable()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath(QStringLiteral("常用文本.txt"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QStringLiteral("B 公司名称|全称||示例公司\nA 快捷回复||E|hello%0Aworld\n").toUtf8());
+        file.close();
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["snippets"];
+        config.snippetFile=path;
+        config.triggers={{"t "}};
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(list && pin);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("t ");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),2,5000);
+        QSignalSpy saved(&ap::snippetChanges(),&ap::SnippetChanges::saved);
+        bool handled=false;
+        QTimer::singleShot(0,&search,[&] {
+            auto* editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(editor);
+            const auto close=qScopeGuard([&]{editor->done(QDialog::Rejected);});
+            auto* grid=editor->findChild<QTableWidget*>("snippetGrid");
+            auto* sort=editor->findChild<QPushButton*>("snippetSort");
+            auto* help=editor->findChild<QPushButton*>("snippetHelp");
+            auto* save=editor->findChild<QPushButton*>("snippetSave");
+            auto* remove=editor->findChild<QPushButton*>("snippetDelete");
+            auto* status=editor->findChild<QLabel*>("snippetStatus");
+            auto* hint=editor->findChild<QLabel*>("snippetHelpText");
+            QVERIFY(grid && sort && help && save && remove && status && hint);
+            QVERIFY(!sort->icon().isNull() && !save->icon().isNull() && !help->icon().isNull());
+            QCOMPARE(grid->rowCount(),3);
+            QCOMPARE(grid->columnCount(),3);
+            QCOMPARE(grid->item(1,2)->text(),QString("hello\nworld"));
+            help->click();
+            QVERIFY(hint->isVisible());
+            help->click();
+            sort->click();
+            QVERIFY(grid->item(0,0)->text().startsWith("A"));
+            grid->item(2,0)->setText(QStringLiteral("常用地址"));
+            QCOMPARE(grid->rowCount(),4);
+            save->click();
+            QVERIFY(saved.isEmpty() && status->text().contains(QStringLiteral("第 3 行")));
+            grid->item(2,2)->setText(QStringLiteral("示例路 101 号"));
+            QCoreApplication::processEvents();
+            QVERIFY(editor->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-snippet-table-"+QGuiApplication::platformName()+".png")));
+            const auto point=grid->visualItemRect(grid->item(0,2)).center();
+            QTest::mouseClick(grid->viewport(),Qt::LeftButton,{},point);
+            QTest::mouseDClick(grid->viewport(),Qt::LeftButton,{},point);
+            auto* body=grid->findChild<QPlainTextEdit*>("snippetBody");
+            QVERIFY(body && body->isVisible());
+            body->setFocus();
+            body->selectAll();
+            QTest::keyClicks(body,"first");
+            QTest::keyClick(body,Qt::Key_Return);
+            QTest::keyClicks(body,"second");
+            QTest::keyClick(body,Qt::Key_S,Qt::ControlModifier);
+            QTRY_COMPARE_WITH_TIMEOUT(saved.size(),1,1500);
+            QCOMPARE(grid->item(0,2)->text(),QString("first\nsecond"));
+            grid->selectRow(1);
+            remove->click();
+            QCOMPARE(grid->rowCount(),3);
+            save->click();
+            QCOMPARE(saved.size(),2);
+            grid->item(0,0)->setText("discard me");
+            QTimer::singleShot(0,editor,[]{
+                if (auto* prompt=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                    prompt->button(QMessageBox::Discard)->click();
+            });
+            editor->reject();
+            handled=!editor->isVisible();
+        });
+        QString error;
+        const auto wrote=ap::editSnippetFile(&search,path,false,error);
+        QVERIFY2(handled && wrote,qPrintable(error));
+        QTRY_COMPARE_WITH_TIMEOUT(search.engine().search(doc,"t first").value(0).payload,QString("first\nsecond"),5000);
+        QVERIFY(search.engine().search(doc,"t discard").isEmpty());
+        QVERIFY(search.engine().search(doc,QStringLiteral("t 公司名称")).isEmpty());
+        QCOMPARE(search.engine().search(doc,"t ").size(),2);
+        QCOMPARE(search.engine().search(doc,QStringLiteral("t 常用地址")).first().payload,QStringLiteral("示例路 101 号"));
+    }
+
+    void superSearchSnippetCreate()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("new.txt");
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_snippets");
+        QVERIFY(edit);
+        bool created=false,reopened=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* create=dialog->findChild<QPushButton*>("extensionCreateSnippet");
+            auto* existing=dialog->findChild<QPushButton*>("extensionExistingSnippet");
+            auto* editRow=dialog->findChild<QPushButton*>("extensionEditSnippet");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            auto* field=dialog->findChild<QLineEdit*>("extensionSnippetFile");
+            QVERIFY(create && existing && editRow && save && field);
+            QTimer::singleShot(0,dialog,[&,dialog] {
+                auto* picker=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                QVERIFY(picker);
+                picker->setDirectory(dir.path());
+                picker->selectFile("new.txt");
+                QTimer::singleShot(0,dialog,[&] {
+                    auto* editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    QVERIFY(editor && editor->objectName()=="snippetEditor");
+                    const auto end=qScopeGuard([&]{editor->done(QDialog::Rejected);});
+                    auto* grid=editor->findChild<QTableWidget*>("snippetGrid");
+                    auto* store=editor->findChild<QPushButton*>("snippetSave");
+                    QVERIFY(grid && store && !QFileInfo::exists(path));
+                    grid->item(0,0)->setText(QStringLiteral("地址"));
+                    grid->item(0,2)->setText(QStringLiteral("第一行\n第二行"));
+                    store->click();
+                    created=QFileInfo::exists(path);
+                });
+                if (!QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection) || picker->isVisible())
+                    picker->reject();
+            });
+            create->click();
+            QVERIFY(created);
+            QCOMPARE(QDir::fromNativeSeparators(field->text()),path);
+            QTimer::singleShot(0,dialog,[&] {
+                auto* editor=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(editor && editor->objectName()=="snippetEditor");
+                const auto end=qScopeGuard([&]{editor->done(QDialog::Rejected);});
+                auto* grid=editor->findChild<QTableWidget*>("snippetGrid");
+                QVERIFY(grid);
+                QCOMPARE(grid->item(0,2)->text(),QStringLiteral("第一行\n第二行"));
+                reopened=true;
+            });
+            editRow->click();
+            QVERIFY(reopened);
+            QFile added(dir.filePath("other.tsv"));
+            QVERIFY(added.open(QIODevice::WriteOnly));
+            added.write("hello\tworld");
+            added.close();
+            QTimer::singleShot(0,dialog,[&] {
+                auto* picker=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                QVERIFY(picker);
+                picker->setDirectory(dir.path());
+                picker->selectFile("other.tsv");
+                if (!QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection) || picker->isVisible())
+                    picker->reject();
+            });
+            existing->click();
+            auto* paths=dialog->findChild<QTableWidget*>("extensionSnippetFiles");
+            QVERIFY(paths);
+            QCOMPARE(paths->rowCount(),2);
+            save->click();
+        });
+        edit->click();
+        QVERIFY(created && reopened && settings.apply());
+        const auto config=doc.panel.searchExtensions.value("snippets");
+        QCOMPARE(QDir::fromNativeSeparators(config.snippetFile),path);
+        QCOMPARE(config.additionalSnippetFiles.size(),1);
+        QCOMPARE(QDir::fromNativeSeparators(config.additionalSnippetFiles.first()),dir.filePath("other.tsv"));
     }
 
     void superSearchRecentActions()

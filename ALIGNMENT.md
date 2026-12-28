@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.74.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的常用文本截图实现三列表格、双击编辑、保存、排序和帮助。支持创建和添加文件，新增和删除行。多行内容自动转成 E 格式。原版排序细节、图标和跨屏尺寸未实测。
+
 v1.73.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的常用文本截图增加多文件路径列表和全局、触发词条件。文件名关键词忽略大小写，包含扩展名。沿用单文件配置和原有触发词，不自动占用 t 或 tc。最多 16 个本机文件，每个最多 2 MiB，合计 1 万条。编辑器和原版完整拼音算法待核。
 
 v1.72.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的常用文本说明读取四栏记录。仅空格式和 E 识别为四栏，其余沿用旧文本规则。说明优先显示，缺省预览正文。保留回车复制，原版直接输入、文件管理和多文件条件待核。

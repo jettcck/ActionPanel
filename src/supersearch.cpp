@@ -1,5 +1,7 @@
 #include "supersearch.h"
 #include "searchfiledelegate.h"
+#include "snippetfile.h"
+#include "snippeteditor.h"
 #include "actionclipboard.h"
 #include "actionicon.h"
 #include <QSignalBlocker>
@@ -40,7 +42,6 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStandardPaths>
-#include <QStringTokenizer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -1248,6 +1249,16 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     : QDialog(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool)
 {
     setObjectName(QStringLiteral("superSearchWindow"));
+    connect(&snippetChanges(),&SnippetChanges::saved,this,[this](const QString& path) {
+        if (!indexed_) return;
+        const auto paths=document_.panel.searchExtensions.value("snippets").snippetPaths();
+        for (const auto& entry:paths) {
+            if (QFileInfo(entry)!=QFileInfo(path)) continue;
+            refreshSnippets();
+            updateIndexedResults("snippets");
+            break;
+        }
+    });
     setWindowTitle(QStringLiteral("ActionPanel · 全局超级搜索"));
     setFixedWidth(640);
     setStyleSheet(QStringLiteral(
@@ -1572,48 +1583,12 @@ struct SnippetIndex {
 
 SnippetIndex loadSnippets(const QString& path)
 {
-    constexpr int maxBytes=2*1024*1024;
-    const auto unavailable=QStringLiteral("无法读取文本片段文件，请检查路径后刷新本地索引");
-    QFile file(path);
-    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) return {{},unavailable};
-    const auto bytes=file.read(maxBytes+1);
-    if (file.error()!=QFileDevice::NoError) return {{},unavailable};
-    if (bytes.size()>maxBytes) return {{},QStringLiteral("文本片段文件超过 2 MiB")};
-    if (bytes.contains('\0') || !bytes.isValidUtf8()) return {{},QStringLiteral("文本片段需要 UTF-8 编码的纯文本文件")};
-    auto contents=QString::fromUtf8(bytes);
-    if (contents.startsWith(QChar(0xfeff))) contents.remove(0,1);
     SnippetIndex result;
-    int lineNumber=0;
-    for (QStringView line:QStringTokenizer{contents,QChar('\n')}) {
-        ++lineNumber;
-        if (line.endsWith('\r')) line=line.chopped(1);
-        if (line.trimmed().isEmpty()) continue;
-        const auto tab=line.indexOf('\t');
-        const auto first=line.indexOf('|');
-        const auto second=first<0 ? -1 : line.indexOf('|',first+1);
-        const auto third=second<0 ? -1 : line.indexOf('|',second+1);
-        const auto format=third<0 ? QStringView() : line.sliced(second+1,third-second-1).trimmed();
-        const bool encoded=format.compare(u"E",Qt::CaseInsensitive)==0;
-        QString title,description,body;
-        if (third>=0 && (tab<0 || third<tab) && (format.isEmpty() || encoded)) {
-            title=line.first(first).trimmed().toString();
-            description=line.sliced(first+1,second-first-1).trimmed().toString();
-            body=line.sliced(third+1).toString();
-            if (encoded) {
-                static const QRegularExpression badEscape(QStringLiteral("%(?![0-9a-fA-F]{2})"));
-                const auto decoded=QByteArray::fromPercentEncoding(body.toUtf8());
-                if (badEscape.match(body).hasMatch() || decoded.contains('\0') || !decoded.isValidUtf8())
-                    return {{},QStringLiteral("文本片段第 %1 行的 E 格式需要有效的 UTF-8 URL 编码").arg(lineNumber)};
-                body=QString::fromUtf8(decoded);
-            }
-        } else {
-            if (tab>=0) title=line.first(tab).trimmed().toString();
-            body=line.sliced(tab+1).toString();
-        }
-        if (body.trimmed().isEmpty()) continue;
-        if (result.rows.size()>=10000) return {{},QStringLiteral("文本片段超过 1 万条，请拆分文件")};
-        const auto label=(title.isEmpty() ? body.trimmed() : title).left(256);
-        result.rows.append({label,body,pinyinInitials(label),description});
+    SnippetFile file;
+    if (!file.open(path,false,result.error)) return result;
+    for (const auto& row:file.rows()) {
+        const auto label=(row.title.isEmpty() ? row.body.trimmed() : row.title).left(256);
+        result.rows.append({label,row.body,pinyinInitials(label),row.description});
     }
     return result;
 }

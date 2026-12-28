@@ -1,4 +1,5 @@
 #include "searchextensioneditor.h"
+#include "snippeteditor.h"
 #include <QCheckBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -70,7 +71,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool snippets=source.key=="snippets";
     const bool hasConditions=files || snippets;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : 680,available.height()-80));
+    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : snippets ? 750 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
     if (hasConditions || operations) {
@@ -151,6 +152,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setShowGrid(false);
     table->setMinimumHeight(files ? 144 : 100);
+    if (snippets) table->setMaximumHeight(123);
     layout->addWidget(table,1);
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
@@ -185,6 +187,8 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         hint->setWordWrap(true);
         layout->addWidget(hint);
     }
+    auto* error=new QLabel;
+    error->setTextFormat(Qt::PlainText);
     QTableWidget* paths=nullptr;
     const auto addPath=[&](const QString& value) {
         const int row=paths->rowCount();
@@ -203,6 +207,17 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
                 field->text(),QStringLiteral("文本文件 (*.txt *.tsv)"));
             if (!selected.isEmpty()) field->setText(QDir::toNativeSeparators(selected));
         });
+        auto* edit=new QPushButton(QStringLiteral("编辑"));
+        edit->setObjectName("extensionEditSnippet");
+        edit->setAutoDefault(false);
+        paths->setCellWidget(row,3,edit);
+        QObject::connect(edit,&QPushButton::clicked,&dialog,[&dialog,error,field] {
+            const auto path=field->text().trimmed();
+            if (path.isEmpty()) { error->setText(QStringLiteral("请先选择文件。")); return; }
+            QString problem;
+            editSnippetFile(&dialog,path,false,problem);
+            error->setText(problem);
+        });
         auto* remove=new QPushButton(QStringLiteral("移除"));
         remove->setAutoDefault(false);
         remove->setObjectName("extensionRemoveSnippet");
@@ -218,27 +233,74 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     if (snippets) {
         auto* box=new QGroupBox(QStringLiteral("文本数据文件"));
         auto* rows=new QVBoxLayout(box);
-        paths=new QTableWidget(0,3);
+        paths=new QTableWidget(0,4);
+        paths->horizontalHeader()->moveSection(3,2);
         paths->setObjectName("extensionSnippetFiles");
         paths->verticalHeader()->hide();
         paths->horizontalHeader()->hide();
         paths->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
         paths->verticalHeader()->setDefaultSectionSize(38);
         paths->setColumnWidth(1,76);
-        paths->setColumnWidth(2,72);
+        paths->setColumnWidth(2,68);
+        paths->setColumnWidth(3,68);
         paths->setSelectionMode(QAbstractItemView::NoSelection);
         paths->setShowGrid(false);
-        paths->setFixedHeight(116);
-        rows->addWidget(paths);
-        auto* addFile=new QPushButton(QStringLiteral("添加文件路径"));
+        paths->setFixedHeight(82);
+        auto* actions=new QHBoxLayout;
+        auto* existing=new QPushButton(QStringLiteral("添加已有文件"));
+        auto* create=new QPushButton(QStringLiteral("创建新文件"));
+        auto* addFile=new QPushButton(QStringLiteral("添加路径"));
+        existing->setObjectName("extensionExistingSnippet");
+        create->setObjectName("extensionCreateSnippet");
         addFile->setObjectName("extensionAddSnippet");
-        addFile->setAutoDefault(false);
-        rows->addWidget(addFile,0,Qt::AlignLeft);
-        QObject::connect(addFile,&QPushButton::clicked,&dialog,[&] {
-            if (paths->rowCount()>=16) return;
-            addPath({});
+        for (auto* button:{existing,create,addFile}) {
+            button->setAutoDefault(false);
+            actions->addWidget(button);
+        }
+        actions->addStretch();
+        rows->addLayout(actions);
+        rows->addWidget(paths);
+        const auto insertPath=[&,paths,error](const QString& value) {
+            if (!value.isEmpty()) {
+                for (int i=0;i<paths->rowCount();++i) {
+                    auto* field=static_cast<QLineEdit*>(paths->cellWidget(i,0));
+                    if (field->text().trimmed().isEmpty()) {
+                        field->setText(value);
+                        field->setFocus();
+                        return;
+                    }
+                }
+            }
+            if (paths->rowCount()>=16) {
+                error->setText(QStringLiteral("最多添加 16 个文件。"));
+                return;
+            }
+            addPath(value);
             paths->scrollToBottom();
             paths->cellWidget(paths->rowCount()-1,0)->setFocus();
+        };
+        QObject::connect(addFile,&QPushButton::clicked,&dialog,[insertPath] {insertPath({});});
+        QObject::connect(existing,&QPushButton::clicked,&dialog,[&dialog,insertPath,error] {
+            const auto selected=QFileDialog::getOpenFileNames(&dialog,QStringLiteral("添加已有文件"),{},
+                QStringLiteral("文本文件 (*.txt *.tsv)"));
+            error->clear();
+            for (const auto& path:selected) insertPath(QDir::toNativeSeparators(path));
+        });
+        QObject::connect(create,&QPushButton::clicked,&dialog,[&dialog,paths,insertPath,error] {
+            int count=0;
+            for (int i=0;i<paths->rowCount();++i)
+                if (!static_cast<QLineEdit*>(paths->cellWidget(i,0))->text().trimmed().isEmpty()) ++count;
+            if (count>=16) { error->setText(QStringLiteral("最多添加 16 个文件。")); return; }
+            QFileDialog choose(&dialog,QStringLiteral("创建常用文本文件"));
+            choose.setAcceptMode(QFileDialog::AcceptSave);
+            choose.setNameFilter(QStringLiteral("文本文件 (*.txt *.tsv)"));
+            choose.setDefaultSuffix("txt");
+            choose.setOption(QFileDialog::DontConfirmOverwrite);
+            if (choose.exec()!=QDialog::Accepted || choose.selectedFiles().isEmpty()) return;
+            const auto path=QDir::toNativeSeparators(choose.selectedFiles().first());
+            QString problem;
+            if (editSnippetFile(&dialog,path,true,problem)) insertPath(path);
+            error->setText(problem);
         });
         auto* hint=new QLabel(QStringLiteral("最多 16 个 UTF-8 文件，每个最多 2 MiB，合计 1 万条。每行填写纯文本、Tab 分隔的标题和正文，或 标题|说明|格式|正文。格式留空表示原文，E 表示 URL 编码。"));
         hint->setWordWrap(true);
@@ -328,7 +390,6 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         grid->addWidget(entries,3,0,1,2);
         layout->addWidget(options);
     }
-    auto* error=new QLabel;
     error->setObjectName("extensionError");
     error->setStyleSheet("color:#bd3636;");
     error->setWordWrap(true);
