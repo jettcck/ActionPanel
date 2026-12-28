@@ -1924,3 +1924,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 9b5568e，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.60.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.60.0-remote-verification.json。
+
+## v1.61.0 动作直达词
+
+- 完整 CTest 7/7 通过，耗时 77.72 秒。Windows 和离屏搜索专项各 23 项通过，含初始化与清理。日志见 artifacts/v1.61.0-package.log、artifacts/v1.61.0-search-windows.txt 和 artifacts/v1.61.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.61.0-package-smoke.json。未执行物理多屏和第三方应用焦点测试。
+- ActionPanel-1.61.0-win-x64.zip 共 15,257,682 字节，SHA-256 为 d47ed097d268cc75336e976eeb879ac96b33d99000d1fa14e9f817c8dd580b3c。EXE SHA-256 为 bcc883fa2403d98ec42095eaebf59472643825a8b4c56262e8d9f73bb0a77ca1。

@@ -179,6 +179,8 @@ private:
     QTimer deadline_;
     QString searchStatus_;
     void beginParameters(int row);
+    void selectParameterAction(const Action& action, const QString& previous, const QString& initial);
+    bool selectActionWord(const QString& query);
     void leaveParameters();
     QPushButton* parameterTag_ = nullptr;
     QString parameterAction_;

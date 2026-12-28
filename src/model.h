@@ -214,6 +214,8 @@ struct Profile {
     bool operator==(const Profile&) const = default;
 };
 
+bool validSearchActionWord(const QString& word);
+
 struct PanelSettings {
     bool middleButton = true;
     bool ctrlTap = false;
@@ -278,6 +280,7 @@ struct PanelSettings {
     QString superSearchHotkey;
     int searchHintKey = 1; // F1..F12, 0 disables the hint
     int searchVisibleRows = 7;
+    QMap<QString,QString> searchActionWords;
     bool autoCheckUpdates = true;
     QString updateMirrorMode = QStringLiteral("auto");
     QString updateCustomMirror;

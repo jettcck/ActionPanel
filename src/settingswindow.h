@@ -166,6 +166,10 @@ private:
     QComboBox *updateMirrorMode_;
     QComboBox* searchHintKey_;
     QSpinBox* searchVisibleRows_;
+    QLineEdit* searchWord_;
+    QComboBox* searchAction_;
+    QListWidget* searchWords_;
+    void refreshSearchWords();
     QSpinBox *remoteDashboardPort_;
     QLabel* remoteStatus_;
     QPushButton *remoteCopy_, *remoteConnect_;

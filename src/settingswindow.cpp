@@ -975,6 +975,65 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     sample->setProperty("accentRole","primary");
     connect(sample,&QPushButton::clicked,this,[this]{if (apply()) emit openSuperSearchRequested();});
     searchPage->addRow(sample);
+    auto* wordTitle = new QLabel(QStringLiteral("动作直达词"));
+    wordTitle->setFont(wsFont);
+    searchPage->addRow(wordTitle);
+    auto* wordRow = new QHBoxLayout;
+    searchWord_ = new QLineEdit;
+    searchWord_->setObjectName("settingsSearchWord");
+    searchWord_->setPlaceholderText(QStringLiteral("直达词，如 fy"));
+    searchWord_->setMaxLength(32);
+    searchAction_ = new QComboBox;
+    searchAction_->setObjectName("settingsSearchAction");
+    connect(searchAction_,&QComboBox::currentIndexChanged,this,[this] {
+        searchAction_->setToolTip(searchAction_->currentData().toString());
+    });
+    searchAction_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    auto* addWord = new QPushButton(QStringLiteral("添加"));
+    addWord->setObjectName("settingsAddSearchWord");
+    auto* removeWord = new QPushButton(QStringLiteral("删除"));
+    removeWord->setObjectName("settingsRemoveSearchWord");
+    wordRow->addWidget(searchWord_,1);
+    wordRow->addWidget(searchAction_,2);
+    wordRow->addWidget(addWord);
+    wordRow->addWidget(removeWord);
+    searchPage->addRow(wordRow);
+    searchWords_ = new QListWidget;
+    searchWords_->setObjectName("settingsSearchWords");
+    searchWords_->setFixedHeight(100);
+    searchPage->addRow(searchWords_);
+    auto* wordTip = new QLabel(QStringLiteral("在搜索框输入直达词和一个空格，再输入参数。按回车提交，按 Esc 返回。"));
+    wordTip->setWordWrap(true);
+    searchPage->addRow(wordTip);
+    connect(addWord,&QPushButton::clicked,this,[this] {
+        const auto word = searchWord_->text().trimmed().toCaseFolded();
+        const auto id = searchAction_->currentData().toString();
+        if (!validSearchActionWord(word)) {
+            status_->setText(QStringLiteral("请使用字母、汉字、数字、下划线或短横线，避开内置触发词。"));
+            return;
+        }
+        if (!actionTitles_.contains(id)) { status_->setText(QStringLiteral("请选择有效动作。")); return; }
+        if (searchWords_->count()>=256) { status_->setText(QStringLiteral("直达词最多 256 个。")); return; }
+        for (int i=0;i<searchWords_->count();++i) {
+            if (searchWords_->item(i)->data(Qt::UserRole).toString()==word) {
+                searchWords_->setCurrentRow(i);
+                status_->setText(QStringLiteral("直达词已存在，请先删除旧绑定。"));
+                return;
+            }
+        }
+        auto* entry = new QListWidgetItem(searchWords_);
+        entry->setData(Qt::UserRole,word);
+        entry->setData(Qt::UserRole+1,id);
+        refreshSearchWords();
+        searchWords_->setCurrentItem(entry);
+        searchWord_->clear();
+        status_->setText(QStringLiteral("已添加直达词，应用设置后生效。"));
+    });
+    connect(removeWord,&QPushButton::clicked,this,[this] {
+        if (searchWords_->currentRow()<0) return;
+        delete searchWords_->takeItem(searchWords_->currentRow());
+        status_->setText(QStringLiteral("已移除直达词，应用设置后生效。"));
+    });
     auto* triggers = new QLabel(QStringLiteral("搜索触发词"));
     triggers->setFont(wsFont);
     searchPage->addRow(triggers);
@@ -1037,6 +1096,14 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
     searchVisibleRows_->setValue(displayPanel.searchVisibleRows);
+    searchWord_->clear();
+    searchWords_->clear();
+    for (auto it=displayPanel.searchActionWords.cbegin();it!=displayPanel.searchActionWords.cend();++it) {
+        auto* entry = new QListWidgetItem(searchWords_);
+        entry->setData(Qt::UserRole,it.key());
+        entry->setData(Qt::UserRole+1,it.value());
+    }
+    refreshSearchWords();
     autoCheckUpdates_->setChecked(displayPanel.autoCheckUpdates);
     updateMirrorMode_->setCurrentIndex(qMax(0,updateMirrorMode_->findData(displayPanel.updateMirrorMode)));
     updateCustomMirror_->setText(displayPanel.updateCustomMirror);
@@ -1222,6 +1289,12 @@ PanelSettings SettingsWindow::pending()const
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
     panel.searchVisibleRows=searchVisibleRows_->value();
+    panel.searchActionWords.clear();
+    for (int i=0;i<searchWords_->count();++i) {
+        const auto* entry=searchWords_->item(i);
+        const auto id=entry->data(Qt::UserRole+1).toString();
+        if (actionTitles_.contains(id)) panel.searchActionWords.insert(entry->data(Qt::UserRole).toString(),id);
+    }
     panel.autoCheckUpdates=autoCheckUpdates_->isChecked();
     panel.updateMirrorMode=updateMirrorMode_->currentData().toString();
     panel.updateCustomMirror=updateCustomMirror_->text().trimmed();
@@ -1241,6 +1314,17 @@ void SettingsWindow::appendHotkeyRow(const QString& key,const ActionHotkeyTarget
     auto* parameters=new QTableWidgetItem(draft.parameters);parameters->setToolTip(QStringLiteral("原始文本通过 quicker_in_param 读取；write_to_vars=true 可将查询字符串或 URL 编码 JSON 写入已定义变量。"));actionHotkeys_->setItem(row,6,parameters);
     actionHotkeys_->item(row,0)->setData(Qt::UserRole,key);actionHotkeys_->item(row,0)->setToolTip(target.actionId+(target.additionalId.isEmpty()?QStringLiteral("\n主快捷键"):QStringLiteral("\n附加组 ")+target.additionalId));
 }
+void SettingsWindow::refreshSearchWords()
+{
+    for (int i=0;i<searchWords_->count();++i) {
+        auto* entry=searchWords_->item(i);
+        const auto id=entry->data(Qt::UserRole+1).toString();
+        entry->setText(entry->data(Qt::UserRole).toString()+QStringLiteral("  →  ")+
+                       actionTitles_.value(id,QStringLiteral("动作已失效"))+"  ·  "+id);
+        entry->setToolTip(entry->text());
+    }
+}
+
 void SettingsWindow::setActions(const QVector<Action>& actions)
 {
     leftButtonAssistActions_ = actions;
@@ -1264,6 +1348,14 @@ void SettingsWindow::setActions(const QVector<Action>& actions)
     const auto previous=savedActionHotkeys_;const auto previousTargets=rowTargets_;savedActionHotkeys_.clear();rowTargets_.clear();actionTitles_.clear();actionHotkeys_->setRowCount(0);
     Document document;document.actions=actions;const auto incoming=actionHotkeyTargets(document);QStringList order;
     for(const auto& action:actions){actionTitles_.insert(action.id,action.title);order.append(action.id);}
+    const auto selectedSearchAction = searchAction_->currentData();
+    searchAction_->clear();
+    for (const auto& action : actions) {
+        searchAction_->addItem(action.title+"  ·  "+action.id.left(8),action.id);
+        searchAction_->setItemData(searchAction_->count()-1,action.id,Qt::ToolTipRole);
+    }
+    searchAction_->setCurrentIndex(qMax(0,searchAction_->findData(selectedSearchAction)));
+    refreshSearchWords();
     for(const auto& action:actions)for(const auto& extra:action.additionalHotkeys)order.append(actionHotkeyKey(action.id,extra.id));
     for(const auto& key:order){
         auto target=incoming.value(key);const auto saved=target.binding;auto draft=saved;savedActionHotkeys_.insert(key,saved);

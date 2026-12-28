@@ -1003,7 +1003,9 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     parameterTag_->installEventFilter(this);
 
 
-    connect(input_, &QLineEdit::textChanged, this, &SuperSearchWindow::updateResults);
+    connect(input_, &QLineEdit::textChanged, this, [this](const QString& query) {
+        if (!selectActionWord(query)) updateResults();
+    });
     connect(input_, &QLineEdit::textEdited, this, [this] { historyIndex_ = -1; });
     connect(results_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         results_->setCurrentItem(item);
@@ -1064,6 +1066,7 @@ void SuperSearchWindow::presentCentered(const QString& preset)
     activateWindow();
     input_->setFocus(Qt::OtherFocusReason);
     if (!preset.isEmpty()) {
+        selectActionWord(preset);
         input_->deselect();
         input_->setCursorPosition(input_->text().size());
     }
@@ -1203,16 +1206,33 @@ bool SuperSearchWindow::handleWindowDrag(QObject* watched, QEvent* event)
 void SuperSearchWindow::beginParameters(int row)
 {
     if (row<0 || row>=currentResults_.size() || currentResults_[row].kind!=SearchResultKind::Action) return;
-    const auto item = currentResults_.at(row);
+    if (const auto* action = findAction(document_,currentResults_.at(row).payload))
+        selectParameterAction(*action,input_->text(),{});
+}
+
+bool SuperSearchWindow::selectActionWord(const QString& query)
+{
+    if (!parameterAction_.isEmpty() || document_.panel.searchActionWords.isEmpty()) return false;
+    const auto space=query.indexOf(' ');
+    if (space<=0) return false;
+    const auto word=query.left(space);
+    const auto id=document_.panel.searchActionWords.value(word.toCaseFolded());
+    if (id.isEmpty()) return false;
+    const auto* action=findAction(document_,id);
+    if (!action) return false;
+    selectParameterAction(*action,word,query.mid(space+1));
+    return true;
+}
+
+void SuperSearchWindow::selectParameterAction(const Action& action,const QString& previous,const QString& initial)
+{
     cancelActionDrag();
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
-    previousQuery_ = input_->text();
-    const auto* action = findAction(document_,item.payload);
-    if (!action) return;
-    realtime_ = action->supportsRealtimeSearch;
-    parameterAction_ = item.payload;
-    parameterTag_->setText(parameterTag_->fontMetrics().elidedText(item.title,Qt::ElideRight,155)
+    previousQuery_ = previous;
+    realtime_ = action.supportsRealtimeSearch;
+    parameterAction_ = action.id;
+    parameterTag_->setText(parameterTag_->fontMetrics().elidedText(action.title,Qt::ElideRight,155)
                            .replace("&","&&") + QStringLiteral("   ×"));
     parameterTag_->show();
     results_->setVisible(realtime_);
@@ -1220,7 +1240,7 @@ void SuperSearchWindow::beginParameters(int row)
     currentResults_.clear();
     {
         QSignalBlocker block(input_);
-        input_->clear();
+        input_->setText(initial);
     }
     if (realtime_) {
         input_->setPlaceholderText(QStringLiteral("输入关键词实时搜索"));

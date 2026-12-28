@@ -4409,6 +4409,96 @@ private slots:
         QVERIFY(open.isEmpty());
     }
 
+    void superSearchActionWords()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[1].title=doc.actions[0].title;
+        doc.actions[1].supportsRealtimeSearch=true;
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* word=settings.findChild<QLineEdit*>("settingsSearchWord");
+        auto* action=settings.findChild<QComboBox*>("settingsSearchAction");
+        auto* add=settings.findChild<QPushButton*>("settingsAddSearchWord");
+        auto* remove=settings.findChild<QPushButton*>("settingsRemoveSearchWord");
+        auto* entries=settings.findChild<QListWidget*>("settingsSearchWords");
+        QVERIFY(word && action && add && remove && entries);
+        auto bind=[&](QString key,int i){
+            word->setText(key);
+            action->setCurrentIndex(action->findData(doc.actions[i].id));
+            add->click();
+        };
+        bind("FD",0);
+        bind("two words",1);
+        QCOMPARE(entries->count(),0);
+        bind("FY",0);
+        QCOMPARE(action->toolTip(),doc.actions[0].id);
+        QVERIFY(action->currentText().endsWith(doc.actions[0].id.left(8)));
+        bind("fy",1);
+        QCOMPARE(entries->count(),1);
+        bind(QStringLiteral("实时"),1);
+        QCOMPARE(entries->count(),2);
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchActionWords.value("fy"),doc.actions[0].id);
+        settings.setSettings(doc.panel,doc.hotkey);
+        QCOMPARE(entries->count(),2);
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-words-"+QGuiApplication::platformName()+".png")));
+        settings.hide();
+        ap::Document loaded;
+        QString error;
+        auto json=ap::serialize(doc);
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchActionWords,doc.panel.searchActionWords);
+        auto panel=json["panel"].toObject();
+        panel["searchActionWords"]=QJsonObject{{"missing","no-such-id"}};
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        QCOMPARE(loaded.panel.searchActionWords,doc.panel.searchActionWords);
+        loaded.actions[0].title="Renamed";
+        ap::SuperSearchWindow search;
+        search.setDocument(loaded);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        QVERIFY(input && tag);
+        QSignalSpy submitted(&search,&ap::SuperSearchWindow::actionParametersRequested);
+        QSignalSpy realtime(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        search.show();
+        QTest::keyClicks(input,"fy ");
+        QVERIFY(tag->isVisible() && tag->text().contains("Renamed"));
+        QVERIFY(submitted.isEmpty() && input->text().isEmpty());
+        QTest::keyClick(input,Qt::Key_Escape);
+        QCOMPARE(input->text(),QString("fy"));
+        input->setText("FY  keep spaces  ");
+        QCOMPARE(input->text(),QString(" keep spaces  "));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(submitted.size(),1);
+        QCOMPARE(submitted.first()[0].toString(),loaded.actions[0].id);
+        QCOMPARE(submitted.first()[1].toString(),QString(" keep spaces  "));
+        search.presentCentered(QStringLiteral("实时 关键词"));
+        QTRY_COMPARE(realtime.size(),1);
+        QCOMPARE(realtime.first()[0].toString(),loaded.actions[1].id);
+        QCOMPARE(realtime.first()[1].toString(),QStringLiteral("关键词"));
+        QTest::keyClick(input,Qt::Key_Escape);
+        QCOMPARE(input->text(),QStringLiteral("实时"));
+        ap::removePlacements(loaded,loaded.actions[0].id);
+        QVERIFY(!loaded.panel.searchActionWords.contains("fy"));
+        search.setDocument(loaded);
+        input->setText("fy ");
+        QVERIFY(!tag->isVisible());
+        entries->setCurrentRow(0);
+        remove->click();
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchActionWords.size(),1);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

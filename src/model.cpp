@@ -580,8 +580,19 @@ void placeInGlobal(Document& doc, const QString& id)
     Page page{newId(), QStringLiteral("第 %1 页").arg(profile->pageIds.size() + 1)};
     page.actionIds[0] = id; profile->pageIds.append(page.id); doc.pages.append(page);
 }
+bool validSearchActionWord(const QString& word)
+{
+    static const QRegularExpression syntax(QStringLiteral(R"(^[\p{L}\p{N}_-]{1,32}$)"));
+    static const QSet<QString> reserved{"f","fd","fi","fw","fx","fpdf","ff","ffw","sz","w"};
+    return syntax.match(word).hasMatch() && !word.contains('\n') && !reserved.contains(word.toCaseFolded());
+}
+
 void removePlacements(Document& doc, const QString& id)
 {
+    for (auto it=doc.panel.searchActionWords.begin();it!=doc.panel.searchActionWords.end();) {
+        if (it.value()==id) it=doc.panel.searchActionWords.erase(it);
+        else ++it;
+    }
     for (auto& rule : doc.panel.leftButtonAssistRules) {
         if (rule.pressAction.type == QuickActionType::Action && rule.pressAction.content == id) rule.pressAction = {};
         if (rule.longPressAction.type == QuickActionType::Action && rule.longPressAction.content == id) rule.longPressAction = {};
@@ -665,6 +676,9 @@ bool deserializeSubprograms(const QJsonArray& array,QVector<Subprogram>& subprog
 }
 QJsonObject serialize(const Document& document)
 {
+    QJsonObject words;
+    for (auto it=document.panel.searchActionWords.cbegin();it!=document.panel.searchActionWords.cend();++it)
+        words.insert(it.key(),it.value());
     QJsonArray actions;
     for (const auto& action : document.actions) {
         const auto variables=variablesJson(action.variables);const auto subprograms=serializeSubprograms(action.subprograms);
@@ -733,6 +747,7 @@ QJsonObject serialize(const Document& document)
             {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
             {"superSearchHotkey",document.panel.superSearchHotkey},
+            {"searchActionWords",words},
             {"searchHintKey",document.panel.searchHintKey},
             {"searchVisibleRows",document.panel.searchVisibleRows},
             {"autoCheckUpdates",document.panel.autoCheckUpdates},
@@ -1002,6 +1017,18 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             return fail(QStringLiteral("局域网连接需要设置验证码。"));
         if (next.panel.webSocketEnabled && next.panel.webSocketClipboard && next.panel.webSocketCode.trimmed().isEmpty())
             return fail(QStringLiteral("允许客户端写入剪贴板需要设置验证码。"));
+        if (panel.contains("searchActionWords")) {
+            const auto words = panel.value("searchActionWords").toObject();
+            if (!panel.value("searchActionWords").isObject() || words.size()>256)
+                return fail(QStringLiteral("动作直达词应为不超过 256 项的对象。"));
+            for (auto it=words.begin();it!=words.end();++it) {
+                const auto word = it.key().toCaseFolded();
+                const auto id = it.value().toString();
+                if (!validSearchActionWord(word) || !ids.contains(id) || next.panel.searchActionWords.contains(word))
+                    return fail(QStringLiteral("动作直达词无效、重复或动作已失效。"));
+                next.panel.searchActionWords.insert(word,id);
+            }
+        }
         if (panel.contains("searchHintKey")) {
             const int key = panel.value("searchHintKey").toInt(-1);
             if (key<0 || key>12) return fail(QStringLiteral("搜索提示键必须为 0–12 的整数。"));

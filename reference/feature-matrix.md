@@ -74,6 +74,7 @@
 | 搜索基础设置 | settings-searchsettings | 提示键、行数、热键 | 按住显示提示，释放还原 | 非法数值拒绝，缺省 F1 和 7 行 | panel.searchHintKey、panel.searchVisibleRows | src/settingswindow.cpp、src/model.cpp、src/supersearch.cpp | superSearchBasicSettings | 输入法状态待补 |
 | Windows 设置 | #、后置 @# | 中文、别名、英文或拼音首字母 | 53 个固定 ms-settings 地址 | 无匹配不执行 | 内置表 | src/supersearch.cpp | superSearchWindowsSettings | 各系统版本可用性待核验 |
 | 窗口搜索 | <、后置 @< | 标题、进程名、拼音首字母 | 恢复最小化并尝试切换 | 切换前复核进程和窗口，失效后刷新 | 当次查询 | src/supersearch.cpp | superSearchOpenWindows | 多桌面和特殊窗口待核验 |
+| 动作直达词 | 直达词及空格 | 映射到动作 ID | 传参或实时搜索 | 拒绝重复与保留词，删除动作时清理 | panel.searchActionWords | src/settingswindow.cpp、src/model.cpp、src/supersearch.cpp | superSearchActionWords | 触发字符范围与布局待比对 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |

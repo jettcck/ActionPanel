@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.61.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)增加动作直达词，复用 Tab 参数模式和实时查询。按 ID 绑定，忽略大小写，避开内置范围，支持一次粘贴和快速操作预置词。每个配置最多 256 项，单词最多 32 个字符为本项目选择。
+
 v1.60.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，加入 < 窗口搜索，只在指定范围查询时枚举当前桌面的可见外部窗口，不保存结果。跳过隐藏、禁用、工具、不可激活和被系统隐藏的窗口。窗口切换受前台权限限制，浏览器标签仍需独立扩展。
 
 v1.59.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，为 # 接入 53 个常用 [Windows 设置地址](https://learn.microsoft.com/windows/apps/develop/launch/launch-settings)。按固定清单过滤，实际页面是否可用取决于 Windows 版本和硬件，未逐项启动。
