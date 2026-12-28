@@ -2,6 +2,7 @@
 
 ## v1.31.0 WebSocket 接收文件
 
+- v1.31.0 已发布，提交 9812d0a。公开 ZIP、清单及 EXE 回下载核验通过。https://github.com/jettcck/ActionPanel/releases/tag/v1.31.0 无需重做。
 - 已实现文件接收开关、接收目录、按连接接收 sendfile、保留重名文件和响应。独立包 TLS 文件验证与截图见 VERIFICATION.md。
 - 下一项对照公开服务手册研究上行文本与图片的剪贴板操作和回执。独立手机 APP、跨设备、公用证书及原版实机多 DPI 仍有差异，完整目标继续进行。
 

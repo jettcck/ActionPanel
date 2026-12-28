@@ -1498,3 +1498,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Windows 与离屏分别在 1、1.25、1.5、2 四档模拟缩放下通过设置和广播编辑器测试。Windows 画面见 artifacts/v1.31.0-ws-settings-windows-*.png。未手工操作系统目录选择窗口。
 - 独立 ZIP 解压、清环境启动、版本、配置、文档、CRC、运行库和校验清单通过。以 OpenSSL 3.0.15 3 Sep 2024 在本机使用 TLSv1.3 校验证书、IP、重启指纹和验证码，两次各上传 150,000 字节同名文件，逐字节核对保存内容并确认两份文件均保留。非法目录名被拒绝。见 artifacts/v1.31.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,082,604 字节，SHA-256 为 de8ebae8f3fc291fb7b04d6a9ddb5b0dc763303c3e644ee48d0d5a354b586131。EXE SHA-256 为 5ef33e94180c739284bb9253ffd6a874861044de65a84fbbc56a9558758fb439。跨设备、原版实机多 DPI 与其他上行操作尚待核对。
+
+## v1.31.0 GitHub 发布核验
+
+- 发布提交 9812d0a，已核对远端 main 和 v1.31.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.31.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.31.0-remote-verification.json。
+- ActionPanel-1.31.0-win-x64.zip 共 15,082,604 字节，SHA-256 为 de8ebae8f3fc291fb7b04d6a9ddb5b0dc763303c3e644ee48d0d5a354b586131。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 f8e9d3f5a8b9e34e69c9a47b8540309f8fd12347a2587c5f6796bcb9a6de17ba。
