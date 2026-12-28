@@ -1431,3 +1431,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 独立解压、配置生成、版本与进程响应检查通过，URI 注册已恢复。已验证包内文档、Qt6WebSockets.dll、CRC、EXE 和清单。见 artifacts/v1.27.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,028,354 字节，SHA-256 为 dcc8308cee512494955028ac74618c70906ecc4dff72f074e8baad12508a1438。EXE SHA-256 为 b8381a0d6536b15f2f0db1ebc8864a18114b8975283a56f9487d69c753f4f62e。
 - 公网 WSS、专用认证栏、并行分支长连接、断线自动重连、服务端广播与原版窗口多 DPI 对照尚未完成。
+
+## v1.27.0 GitHub 发布核验
+
+- 发布提交 e2205d5，远端 main 与 v1.27.0 解引用后的提交一致。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.27.0。
+- 两个附件从公开地址重新下载后与本地逐字节一致。远端 ZIP 内的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.27.0-remote-verification.json。
+- ActionPanel-1.27.0-win-x64.zip 共 15,028,354 字节，SHA-256 为 dcc8308cee512494955028ac74618c70906ecc4dff72f074e8baad12508a1438。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 b641a5d053ff9b48b67dc685038ed5bc6edfad5d9d3f5d7d0b9ee39fccb2fd5f。

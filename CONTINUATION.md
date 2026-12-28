@@ -2,6 +2,7 @@
 
 ## v1.27.0 WebSocket 长连接和消息子程序
 
+- v1.27.0 已发布，提交 e2205d5。公开 ZIP 和校验清单回下载后逐字节一致，远端 EXE 与独立启动版本哈希一致。https://github.com/jettcck/ActionPanel/releases/tag/v1.27.0 无需重做。
 - 按 ID 建立、发送、查询、关闭与 Data/Response 子程序已接入。Qt 6.8.3 SDK 新增 WebSockets，独立包已核对运行库。完整测试见 VERIFICATION.md。
 - 待继续核对 WebSocket 认证选项、断连行为、并行步骤与服务端广播，以及原版窗口、多 DPI 和其余矩阵差异。完整目标仍在进行。
 
