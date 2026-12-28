@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.59.0 搜索 Windows 系统设置
+
+- 已发布并回下载核验，提交 1e957f5。https://github.com/jettcck/ActionPanel/releases/tag/v1.59.0 无需重做。
+- 自 v0.80.0 后按标签计 79 轮，距 80 轮检查点还有 1 轮。下一轮补已打开窗口搜索和最小化恢复，并生成第 80 轮压缩续接摘要。
+
 ## v1.58.0 独立搜索框设置页与按住提示
 
 - 已发布并回下载核验，提交 635d144。https://github.com/jettcck/ActionPanel/releases/tag/v1.58.0 无需重做。
