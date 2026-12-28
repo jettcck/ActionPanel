@@ -2128,3 +2128,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 CTest 7/7 通过，耗时 100.08 秒。Windows 和离屏搜索专项各 58 项通过，含初始化与清理。日志见 artifacts/v1.79.0-package.log、artifacts/v1.79.0-search-windows.txt 和 artifacts/v1.79.0-search-offscreen.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.79.0-package-smoke.json。使用临时书签文件验证同网址不同目录、无目录、按目录匹配、复制路径、拖放和单独刷新。Windows 原生截图见 artifacts/ws-search-bookmarks-windows.png 与 artifacts/ws-search-bookmark-rows-windows.png。windeployqt 提示翻译文件不可用。未连接浏览器扩展，未执行物理多屏和第三方应用焦点测试。
 - ActionPanel-1.79.0-win-x64.zip 共 15,449,442 字节，SHA-256 为 1f37bdfcb734fee0d21f854be40e0c47ac12ba4705ddfe2f0316e71226ddded8。EXE SHA-256 为 198b5eb80c691ea0732b70c23abe87e6e5b43d63c94815ee2f907fe8bb4b7fad。
+
+### v1.79.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 64fcaea，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.79.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.79.0-remote-verification.json。
