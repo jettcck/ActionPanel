@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.45.0 参照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 和 [扩展热键](https://getquicker.net/KC/Manual/Doc/powerkeys) 的排障操作，新增手动键盘检测与重置。按键状态仅在打开、重新检测和重置时读取。原版窗口尺寸和自动重置策略仍待对照。
+
 v1.44.0 对照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 的工具子菜单，增加“重置文本悬浮窗位置”。本项目将它应用到已配置的 textNote 便签。默认从当前工作区左上角偏移 120 像素，多张便签按 28 像素错开，空间不足时限制位置。原版坐标、多个窗口的排列和真实混合 DPI 屏幕行为尚未实测。
 
 v1.43.0 对照 [数据同步](https://getquicker.net/KC/Manual/Doc/data-sync) 的“立即同步 / 同步历史”子菜单、维护分类下的独立页面，以及头像左侧的等待、运行、错误指示。当前按整份配置手动同步到共享目录，历史只保存在本机。原版云端、自动触发、按记录合并、真实多设备同步和像素级对照仍待补。

@@ -106,6 +106,7 @@ private:
     bool handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus);
     bool saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     void resetTextNotes();
+    void showKeyboardStatus();
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
     void applyEnhancedSettings();
@@ -146,6 +147,7 @@ private:
     PushClient pushClient_;
     PushProfile pushProfile_;
     QPointer<QDialog> pushDialog_;
+    QPointer<QDialog> keyboardDialog_;
     ActionRunner runner_;
     QuickActionRunner quickRunner_;
     QuickCaptureWindow quickCapture_;

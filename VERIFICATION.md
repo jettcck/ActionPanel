@@ -1700,7 +1700,7 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 ## v1.44.0 重置文本悬浮窗位置
 
 - 参照 [面板窗口](https://getquicker.net/KC/Manual/Doc/panel-window) 的工具子菜单增加位置重置。src/palettewindow.cpp:608、src/controller.cpp:1891、src/floatingwindow.cpp:153 和 src/settingswindow.cpp:2108 负责菜单、保存后移动、工作区坐标和设置列表更新。见 artifacts/v1.44.0-ws-main-tools-windows-1.png。
-- tests/ui_tests.cpp:6766、6781 在模拟负坐标工作区和临时配置中检查超大便签、重置、幂等、无便签、进程过滤、未提交的标题、保留按钮和宫格、重启以及写入失败回退。离屏专项含初始化和清理共 7 项通过，见 artifacts/v1.44.0-target.txt。CSV 由 Python csv.reader 核对，浏览器回环使用本机 Edge 的无头模式。
+- tests/ui_tests.cpp:6766、6780 在模拟负坐标工作区和临时配置中检查超大便签、重置、幂等、无便签、进程过滤、未提交的标题、保留按钮和宫格、重启以及写入失败回退。离屏专项含初始化和清理共 7 项通过，见 artifacts/v1.44.0-target.txt。CSV 由 Python csv.reader 核对，浏览器回环使用本机 Edge 的无头模式。
 - 完整 CTest 7/7 通过，用时 102.06 秒。Windows 与离屏各 33 项，1、1.25、1.5、2 模拟缩放各 11 项通过，含初始化和清理。见 artifacts/v1.44.0-package.log 和 artifacts/v1.44.0-ui-{windows,offscreen}.txt。
 - ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
 - 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.44.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
@@ -1712,3 +1712,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.44.0-remote-verification.json。
 - ActionPanel-1.44.0-win-x64.zip 共 15,167,053 字节，SHA-256 为 d75d445a6d1d3c7fcebd4f61247641de0b84ec1082f72568f7201f0f5df67595。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 f1d9634dba7b8f1ef59c90fcbba96f50226b2b68715ab56d3eefbe8851d25ac1。
+
+## v1.45.0 键盘状态检测与热键复位
+
+- 对照 reference/panel-window.md:78 和 reference/powerkeys.md:187-193。src/keyboardstatus.cpp:11 手动检测和复测，src/platform.cpp:395 发送前复核按键，src/controller.cpp:1893 和 src/paneltrigger.cpp:329 清理待处理的快捷键、组合键、长按与文本输入状态。
+- tests/ui_tests.cpp:3274 使用模拟按键测试释放范围、失败提示和隐藏后清空，3343 从主菜单打开单实例窗口，核对双击与组合键复位。未执行真实硬件卡键或系统抬键测试。首次布局重叠已修正，四档模拟缩放检查文字、按钮和列表位置，见 artifacts/v1.45.0-ws-keyboard-windows-1.png、keyboard-empty 和 main-tools 同名截图。CSV 经 Python csv.reader 核验，浏览器回环使用本机 Edge 无头模式。
+- 完整 CTest 7/7 通过，用时 101.01 秒。Windows 与离屏各 35 项，1、1.25、1.5、2 模拟缩放各 12 项通过，含初始化和清理。见 artifacts/v1.45.0-package.log 和 artifacts/v1.45.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.45.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,173,804 字节，SHA-256 为 e4da8122aa6a2701b5cd2642b77aa5a449b3f3d404ac5c3015c3326a4e981634。EXE SHA-256 为 2822f577109860c442dbce3e980441ac256492f8f37978c0ed265f4b89a8485d。

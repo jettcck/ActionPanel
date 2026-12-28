@@ -17,6 +17,7 @@ public:
     bool apply(const PanelSettings& settings, const CircleSettings& circle, QString& error);
     bool apply(const PanelSettings& settings, const CircleSettings& circle, const GestureSettings& gesture, QString& error);
     void setPaused(bool paused);
+    void resetKeyboardState();
     void setGlobalKeyboardTriggersEnabled(bool enabled);
     void setTextCommandHandler(std::function<bool(QChar, const QString&, quintptr, quintptr)> handler);
     bool isPaused() const { return paused_; }
@@ -141,6 +142,7 @@ private:
     ULONGLONG leftDownMs_ = 0;
     ULONGLONG lastLeftUpMs_ = 0;
     POINT lastLeftUpPt_{};
+    quint64 keyboardGeneration_ = 0;
     DWORD trackedKeyVk_ = 0;
     ULONGLONG trackedKeyDownMs_ = 0;
     bool trackedKeyClean_ = false;

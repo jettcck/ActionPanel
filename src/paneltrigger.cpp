@@ -326,6 +326,22 @@ void PanelTrigger::queueCircleEvent(std::function<void()> event)
         event();
     },Qt::QueuedConnection);
 }
+void PanelTrigger::resetKeyboardState()
+{
+    ++keyboardGeneration_;
+    trackedKeyVk_ = ctrlKey_ = 0;
+    trackedKeyDownMs_ = ctrlTime_ = 0;
+    trackedKeyClean_ = ctrlCandidate_ = false;
+    consumedKeys_.clear();
+    leftButtonAssistTimer_.stop();
+    leftButtonAssistKeyVk_ = 0;
+    leftButtonAssistKeyTarget_ = 0;
+    leftButtonAssistLongAction_ = {};
+    leftButtonAssistPreserveOriginal_ = false;
+    ++leftButtonSequence_;
+    if (textCommandHandler_) textCommandHandler_({}, {}, 0, 0);
+}
+
 void PanelTrigger::setPaused(bool paused)
 {
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
@@ -761,13 +777,16 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
                     self->trackedKeyVk_ = 0;
                     self->trackedKeyClean_ = false;
                     if (clean && !keyName.isEmpty()) {
+                        const auto generation = self->keyboardGeneration_;
                         if (heldMs >= 260) {
-                            QMetaObject::invokeMethod(self, [self, keyName, heldMs, target] {
+                            QMetaObject::invokeMethod(self, [self, keyName, heldMs, target, generation] {
+                                if (generation != self->keyboardGeneration_) return;
                                 emit self->globalKeyHeld(keyName, heldMs, target);
                             }, Qt::QueuedConnection);
                         } else {
                             const qint64 ts = static_cast<qint64>(now);
-                            QMetaObject::invokeMethod(self, [self, keyName, ts, target] {
+                            QMetaObject::invokeMethod(self, [self, keyName, ts, target, generation] {
+                                if (generation != self->keyboardGeneration_) return;
                                 emit self->globalKeyTapped(keyName, ts, target);
                             }, Qt::QueuedConnection);
                         }

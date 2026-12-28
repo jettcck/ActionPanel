@@ -545,6 +545,7 @@ void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
     config_.textCommandDefaultKey = normalizeTextCommandTriggerKey(config_.textCommandDefaultKey);
     if (config_.textCommandDefaultKey.isEmpty()) config_.textCommandDefaultKey = QStringLiteral("Tab");
     resetTextBuffer();
+    resetKeySequence();
     runningProcesses_.clear();
     processSnapshotInitialized_ = false;
     networkConnected_ = false;
@@ -698,6 +699,12 @@ bool AutomationTriggerEngine::processMatches(const QString& filter, const QStrin
     return false;
 }
 
+void AutomationTriggerEngine::resetKeySequence()
+{
+    lastTapKey_.clear();
+    lastTapTimeMs_ = -1;
+}
+
 void AutomationTriggerEngine::resetTextBuffer()
 {
     textBuffer_.clear();
@@ -815,8 +822,7 @@ bool AutomationTriggerEngine::feedKeyTap(const QString& keyName, qint64 timestam
             && (timestampMs - lastTapTimeMs_) >= 0
             && (timestampMs - lastTapTimeMs_) <= rule.thresholdMs) {
             outRule = rule;
-            lastTapKey_.clear();
-            lastTapTimeMs_ = -1;
+            resetKeySequence();
             if (!rule.actionId.isEmpty())
                 emit actionTriggered(rule.actionId, rule.parameters, QStringLiteral("doubleTap:") + rule.key);
             return true;
@@ -828,8 +834,7 @@ bool AutomationTriggerEngine::feedKeyTap(const QString& keyName, qint64 timestam
             && (timestampMs - lastTapTimeMs_) >= 0
             && (timestampMs - lastTapTimeMs_) <= rule.thresholdMs) {
             outRule = rule;
-            lastTapKey_.clear();
-            lastTapTimeMs_ = -1;
+            resetKeySequence();
             if (!rule.actionId.isEmpty())
                 emit actionTriggered(rule.actionId, rule.parameters, QStringLiteral("keySequence:") + rule.key + "+" + rule.secondaryKey);
             return true;

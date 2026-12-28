@@ -1,5 +1,6 @@
 #include "controller.h"
 #include "phoneconnection.h"
+#include "keyboardstatus.h"
 #include "visionmodules.h"
 #include <QHostAddress>
 #include "theme.h"
@@ -584,6 +585,7 @@ Controller::Controller(QString configPath, QObject* parent)
         }
         emit settings_.syncFolderNowRequested(document_.panel.syncFolder);
     });
+    connect(&palette_,&PaletteWindow::keyboardStatusRequested,this,&Controller::showKeyboardStatus);
     connect(&palette_,&PaletteWindow::resetTextNotesRequested,this,&Controller::resetTextNotes);
     connect(&palette_,&PaletteWindow::exportActionListRequested,this,[this] {
         if (!palette_.pinned()) palette_.hide();
@@ -1886,6 +1888,25 @@ bool Controller::saveFloatingConfigs(const QVector<FloatingWidgetConfig>& config
         return false;
     }
     return true;
+}
+
+void Controller::showKeyboardStatus()
+{
+    if (!palette_.pinned()) palette_.hide();
+    if (!keyboardDialog_) {
+        auto* dialog = new KeyboardStatusDialog(&editor_,platform::pressedKeyboardKeys,platform::releaseDetectedKeys);
+        keyboardDialog_ = dialog;
+        connect(dialog,&KeyboardStatusDialog::resetRequested,this,[this] {
+            hotkeyRelease_.cancel();
+            pendingHotkeyTarget_ = 0;
+            trigger_.resetKeyboardState();
+            automation_.resetKeySequence();
+            handleTextCommandKey({}, {}, 0, 0);
+        });
+    }
+    keyboardDialog_->showNormal();
+    keyboardDialog_->raise();
+    keyboardDialog_->activateWindow();
 }
 
 void Controller::resetTextNotes()

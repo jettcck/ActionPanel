@@ -68,6 +68,7 @@ signals:
     void recycleBinRequested();
     void exportActionListRequested();
     void resetTextNotesRequested();
+    void keyboardStatusRequested();
     void checkUpdatesRequested();
     void aboutRequested();
     void circleManagerRequested();

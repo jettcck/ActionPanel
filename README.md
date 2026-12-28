@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.44.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.45.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,11 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.45.0 键盘状态检测与热键复位
+
+- 选择“工具 → 键盘状态”查看当前按下的按键。先松开键盘，再用鼠标点击“重新检测”。窗口按需读取状态，关闭时清空显示。
+- 如果仍然有按键显示，点击“重置键盘状态”会尝试抬起上次检测到、现在仍然按下的键，同时清除应用内双击、组合键、长按和快捷键等待状态。重置后会再次检测并显示结果。
 
 ### v1.44.0 重置文本悬浮窗位置
 

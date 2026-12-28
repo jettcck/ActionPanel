@@ -356,6 +356,57 @@ bool replaceTypedText(Window window, Window focus, int eraseLength, const QStrin
     return true;
 }
 
+namespace {
+bool isKeyboardKey(quint16 key)
+{
+    // Ignore mouse buttons and aliases for the left/right modifiers.
+    return key >= VK_BACK && key <= VK_OEM_CLEAR && key != VK_CONTROL && key != VK_MENU
+        && key != VK_SHIFT && key != VK_PACKET && key != VK_PROCESSKEY;
+}
+}
+
+QVector<quint16> pressedKeyboardKeys()
+{
+    QVector<quint16> down;
+    for (quint16 vk = VK_BACK; vk <= VK_OEM_CLEAR; ++vk)
+        if (isKeyboardKey(vk) && (GetAsyncKeyState(vk) & 0x8000)) down.append(vk);
+    return down;
+}
+
+QString keyboardKeyName(quint16 key)
+{
+    switch (key) {
+    case VK_LCONTROL: return QStringLiteral("左 Ctrl");
+    case VK_RCONTROL: return QStringLiteral("右 Ctrl");
+    case VK_LMENU: return QStringLiteral("左 Alt");
+    case VK_RMENU: return QStringLiteral("右 Alt");
+    case VK_LSHIFT: return QStringLiteral("左 Shift");
+    case VK_RSHIFT: return QStringLiteral("右 Shift");
+    case VK_LWIN: return QStringLiteral("左 Win");
+    case VK_RWIN: return QStringLiteral("右 Win");
+    }
+    wchar_t name[128] = {};
+    const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
+    if (scan && GetKeyNameTextW(((scan & 0xff) << 16) | ((scan & 0xff00) ? (1 << 24) : 0), name, 128))
+        return QString::fromWCharArray(name);
+    return QStringLiteral("VK %1").arg(key,2,16,QChar('0')).toUpper();
+}
+
+bool releaseDetectedKeys(const QVector<quint16>& detected)
+{
+    QVector<INPUT> releases;
+    for (const auto key : pressedKeyboardKeys()) {
+        if (!detected.contains(key)) continue;
+        auto event = shortcutKeyInput(key,true);
+        if (key == VK_RCONTROL || key == VK_RMENU || key == VK_RWIN ||
+            (MapVirtualKeyW(key,MAPVK_VK_TO_VSC_EX) & 0xff00) == 0xe000)
+            event.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        releases.append(event);
+    }
+    const auto count = static_cast<UINT>(releases.size());
+    return count == 0 || SendInput(count,releases.data(),sizeof(INPUT)) == count;
+}
+
 bool modifiersReleased()
 {
     for (const auto key : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN})

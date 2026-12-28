@@ -606,6 +606,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     entry(utilities,MenuGlyph::Recycle,QStringLiteral("动作回收站"),"panelRecycleBin",&PaletteWindow::recycleBinRequested);
     entry(utilities,MenuGlyph::Export,QStringLiteral("导出动作列表(CSV)"),"panelExportCsv",&PaletteWindow::exportActionListRequested);
     entry(utilities,MenuGlyph::ResetNotes,QStringLiteral("重置文本悬浮窗位置"),"panelResetTextNotes",&PaletteWindow::resetTextNotesRequested);
+    entry(utilities,MenuGlyph::Keyboard,QStringLiteral("键盘状态"),"panelKeyboardStatus",&PaletteWindow::keyboardStatusRequested);
     utilities->addSeparator();
     entry(utilities,MenuGlyph::Edit,QStringLiteral("动作编辑器"),"panelActionEditor",&PaletteWindow::editRequested);
     entry(utilities,MenuGlyph::Circle,QStringLiteral("轮盘动作管理"),"panelCircleManager",&PaletteWindow::circleManagerRequested);

@@ -143,6 +143,7 @@ public:
                             TextCommandMatch& outMatch, bool dispatchAction = true);
     void dispatchTextCommand(const TextCommandMatch& match);
     void resetTextBuffer();
+    void resetKeySequence();
 
     // Feed key tap/hold events with millisecond timestamp for deterministic testing & runtime hooks.
     bool feedKeyTap(const QString& keyName, qint64 timestampMs, const QString& activeProcess, ExtendedHotkeyRule& outRule);

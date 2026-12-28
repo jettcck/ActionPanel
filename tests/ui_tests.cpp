@@ -10,6 +10,7 @@
 #include "settingswindow.h"
 #include "controller.h"
 #include "phoneconnection.h"
+#include "keyboardstatus.h"
 #include "visionmodules.h"
 #include "actionstore.h"
 #include "hotkey.h"
@@ -3270,6 +3271,123 @@ private slots:
         }
     }
 
+    void keyboardStatusChecksOnlyDisplayedKeys()
+    {
+        QVector<quint16> current{VK_LCONTROL,VK_RSHIFT};
+        QVector<quint16> sent;
+        int reads=0;
+        bool accepted=true;
+        ap::KeyboardStatusDialog dialog(nullptr,[&] { ++reads; return current; },
+            [&](const QVector<quint16>& keys) {
+                sent=keys;
+                if (accepted) for (const auto key : keys) current.removeAll(key);
+                return accepted;
+            });
+        auto* display=dialog.findChild<QPlainTextEdit*>("keyboardPressedKeys");
+        auto* scan=dialog.findChild<QPushButton*>("keyboardRefresh");
+        auto* reset=dialog.findChild<QPushButton*>("keyboardReset");
+        auto* outcome=dialog.findChild<QLabel*>("keyboardResult");
+        QVERIFY(display && scan && reset && outcome);
+        QSignalSpy cleared(&dialog,&ap::KeyboardStatusDialog::resetRequested);
+        dialog.show();
+        QTRY_VERIFY(display->isVisible());
+        QCOMPARE(reads,1);
+        auto* hint=dialog.findChild<QLabel*>("keyboardInstructions");
+        QVERIFY(hint);
+        QVERIFY(display->geometry().bottom()<hint->geometry().top());
+        QVERIFY(hint->height()>=hint->heightForWidth(hint->width()));
+        QVERIFY(reset->geometry().top()>hint->geometry().bottom());
+        const auto firstSize=dialog.size();
+        QVERIFY(display->isReadOnly());
+        QVERIFY(display->toPlainText().contains(QStringLiteral("左 Ctrl")));
+        QVERIFY(display->toPlainText().contains(QStringLiteral("右 Shift")));
+        QVERIFY(dialog.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-keyboard-"+QGuiApplication::platformName()+".png")));
+        current={VK_RSHIFT,VK_LMENU};
+        reset->click();
+        QCOMPARE(sent,QVector<quint16>{VK_RSHIFT});
+        QCOMPARE(cleared.size(),1);
+        QVERIFY(display->toPlainText().contains(QStringLiteral("左 Alt")));
+        QVERIFY(outcome->text().contains(QStringLiteral("仍检测")));
+        accepted=false;
+        reset->click();
+        QCOMPARE(sent,QVector<quint16>{VK_LMENU});
+        QVERIFY(outcome->text().contains("Windows"));
+        accepted=true;
+        reset->click();
+        QVERIFY(current.isEmpty());
+        QVERIFY(display->toPlainText().isEmpty());
+        QVERIFY(outcome->text().contains(QStringLiteral("已重置")));
+        sent.clear();
+        current={VK_RCONTROL};
+        reset->click();
+        QVERIFY(sent.isEmpty());
+        QCOMPARE(current.size(),1);
+        current={VK_LWIN};
+        scan->click();
+        QVERIFY(display->toPlainText().contains(QStringLiteral("左 Win")));
+        QTest::keyClick(&dialog,Qt::Key_Escape);
+        QTRY_VERIFY(!dialog.isVisible());
+        QVERIFY(display->toPlainText().isEmpty());
+        current.clear();
+        dialog.show();
+        QCOMPARE(dialog.size(),firstSize);
+        QVERIFY(display->geometry().bottom()<hint->geometry().top());
+        QVERIFY(display->toPlainText().isEmpty());
+        QVERIFY(dialog.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-keyboard-empty-"+QGuiApplication::platformName()+".png")));
+        dialog.findChild<QPushButton*>("keyboardClose")->click();
+        QVERIFY(!dialog.isVisible());
+    }
+
+    void keyboardStatusMenuResetsPendingSequence()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("actions.json");
+        auto doc=ap::starterDocument();
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        auto* action=controller.palette().findChild<QAction*>("panelKeyboardStatus");
+        QVERIFY(action && !action->icon().isNull());
+        action->trigger();
+        auto* dialog=controller.editor().findChild<ap::KeyboardStatusDialog*>("keyboardStatusDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        action->trigger();
+        QCOMPARE(controller.editor().findChildren<ap::KeyboardStatusDialog*>().size(),1);
+        auto& engine=controller.automationEngine();
+        ap::ExtendedHotkeyRule rule;
+        rule.id="test";
+        rule.key="Ctrl";
+        rule.thresholdMs=350;
+        ap::AutomationTriggerConfig config;
+        config.extendedHotkeys={rule};
+        engine.setConfig(config);
+        ap::ExtendedHotkeyRule matched;
+        QVERIFY(!engine.feedKeyTap("Ctrl",10,"",matched));
+        // Test the controller connection without sending real system input.
+        emit dialog->resetRequested();
+        QVERIFY(!engine.feedKeyTap("Ctrl",80,"",matched));
+        QVERIFY(engine.feedKeyTap("Ctrl",95,"",matched));
+        rule.kind=ap::ExtendedHotkeyKind::KeySequence;
+        rule.secondaryKey="X";
+        config.extendedHotkeys={rule};
+        engine.setConfig(config);
+        QVERIFY(!engine.feedKeyTap("Ctrl",100,"",matched));
+        emit dialog->resetRequested();
+        QVERIFY(!engine.feedKeyTap("X",120,"",matched));
+        QVERIFY(!engine.feedKeyTap("Ctrl",140,"",matched));
+        QVERIFY(engine.feedKeyTap("X",160,"",matched));
+        QCOMPARE(matched.id,QString("test"));
+        dialog->reject();
+        controller.shutdown();
+    }
+
     void paletteMainMenuGroupsCommands()
     {
         ap::PaletteWindow panel;
@@ -3287,7 +3405,7 @@ private slots:
         };
         QCOMPARE(entries(menu),QStringLiteral("应用程序设置,扩展热键,文本指令,|,数据同步,工具,|,教程,反馈,检查软件更新,关于,|,关闭"));
         QCOMPARE(entries(sync),QStringLiteral("立即同步,同步历史"));
-        QCOMPARE(entries(tools),QStringLiteral("应用数据文件夹,动作回收站,导出动作列表(CSV),重置文本悬浮窗位置,|,动作编辑器,轮盘动作管理,鼠标手势管理,设置,连接手机APP"));
+        QCOMPARE(entries(tools),QStringLiteral("应用数据文件夹,动作回收站,导出动作列表(CSV),重置文本悬浮窗位置,键盘状态,|,动作编辑器,轮盘动作管理,鼠标手势管理,设置,连接手机APP"));
         for (auto* current:{menu,tools,sync}) {
             for (auto* item:current->actions()) {
                 if (item->isSeparator()) continue;
