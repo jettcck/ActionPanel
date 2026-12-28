@@ -1,4 +1,5 @@
 #include "networkmodules.h"
+#include "utilitymodules.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -8,6 +9,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHttpMultiPart>
+#include <QImage>
+#include <QTemporaryFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -30,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <windows.h>
 
 namespace ap {
@@ -109,6 +113,18 @@ public:
             const auto target = raw(it.key());
             if (!target.isEmpty() && !next.assign(target, it.value(), error))
                 return false;
+        }
+        if (step.type == StepType::HttpRequest && raw("resultType") != "text") {
+            const bool image = raw("resultType") == "image";
+            const auto key = image ? QStringLiteral("imageOutput") : QStringLiteral("bodyOut");
+            const auto target = raw(key);
+            if (!target.isEmpty()) {
+                const auto result = next.values().value(target);
+                if (image && result.metaType().id() != QMetaType::QImage)
+                    return fail(QStringLiteral("图片结果需要独立的对象变量。"));
+                if (!image && result != values.value(key))
+                    return fail(QStringLiteral("临时文件路径需要独立的文本变量。"));
+            }
         }
         context = std::move(next);
         return true;
@@ -588,6 +604,9 @@ QVector<ModuleField> networkModuleFields(StepType type)
                      {"纯文本 (text/plain)", "text"},
                      {"XML (application/xml)", "xml"}}),
             field("body", QStringLiteral("请求正文"), Kind::Multiline),
+            choices("resultType", QStringLiteral("结果类型"),
+                    {{QStringLiteral("文本"), "text"}, {QStringLiteral("图片"), "image"},
+                     {QStringLiteral("文件"), "file"}}),
             choices("encoding", QStringLiteral("响应编码"),
                     {{QStringLiteral("自动 (UTF-8 / GB18030)"), "auto"},
                      {"UTF-8", "utf8"},
@@ -601,7 +620,8 @@ QVector<ModuleField> networkModuleFields(StepType type)
             field("retries", QStringLiteral("失败重试次数 (0–5)"), Kind::Text, "0"),
             field("stopIfFail", QStringLiteral("失败后停止"), Kind::Boolean, "true"),
             field("statusCode", QStringLiteral("HTTP 状态码"), Kind::Output),
-            field("bodyOut", QStringLiteral("响应正文"), Kind::Output),
+            field("bodyOut", QStringLiteral("文本结果"), Kind::Output),
+            field("imageOutput", QStringLiteral("图片结果"), Kind::Output),
             field("jsonResult", QStringLiteral("JSON 结果"), Kind::Output),
             field("responseHeaders", QStringLiteral("响应头词典"), Kind::Output),
             field("responseCookies", QStringLiteral("响应 Cookie"), Kind::Output),
@@ -760,6 +780,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
         const auto cookiesText = op.text("cookies");
         const auto contentType = op.raw("contentType");
         const auto bodyText = op.text("body");
+        const auto resultType = op.raw("resultType");
+        const bool fileResult = resultType == "file";
         const auto encoding = op.raw("encoding");
         const auto proxyText = op.text("proxy");
         const bool ignoreSsl = op.flag("ignoreSslErrors");
@@ -824,6 +846,7 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
 
         int statusCode = 0;
         QByteArray rawResp;
+        std::unique_ptr<QTemporaryFile> responseFile;
         QVariantMap respHeaders;
         QVariantList respCookies;
         QString finalUrl = url.toString();
@@ -834,6 +857,14 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
             if (services.cancelled && services.cancelled())
                 return op.fail(QStringLiteral("HTTP 请求已取消。"));
 
+            // Each attempt owns its file. Failed attempts are removed before the next request.
+            if (fileResult) {
+                responseFile = std::make_unique<QTemporaryFile>(
+                    QDir::temp().filePath(QStringLiteral("ActionPanel-http-XXXXXX.tmp")));
+                if (!responseFile->open())
+                    return op.failOrRecover(QStringLiteral("无法创建 HTTP 临时文件：%1").arg(responseFile->errorString()),
+                                            stopIfFail, {{"elapsedMs", totalTimer.elapsed()}});
+            }
             QNetworkReply* reply = nullptr;
             if (method == "GET") reply = manager.get(request);
             else if (method == "POST") reply = manager.post(request, payload);
@@ -846,12 +877,37 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 QObject::connect(reply, &QNetworkReply::sslErrors, reply,
                                  [reply](const QList<QSslError>&) { reply->ignoreSslErrors(); });
             }
+            const auto drainFile = [reply, file = responseFile.get()] {
+                while (reply->isOpen() && reply->bytesAvailable() > 0) {
+                    const auto chunk = reply->read(64 * 1024);
+                    if (chunk.isEmpty() || file->write(chunk) != chunk.size()) {
+                        reply->abort();
+                        return false;
+                    }
+                }
+                return true;
+            };
+            bool writeFailed = false;
+            QMetaObject::Connection drainConnection;
+            if (fileResult) {
+                reply->setReadBufferSize(256 * 1024);
+                drainConnection = QObject::connect(reply, &QNetworkReply::readyRead, responseFile.get(), [&] {
+                    if (!writeFailed) writeFailed = !drainFile();
+                });
+            }
             bool timedOut = false, wasCancelled = false;
             waitReplyWithTimeoutAndCancel(reply, timeoutMs, services, timedOut, wasCancelled,
                                           showProgress, TransferKind::Http);
 
             statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            rawResp = reply->isOpen() ? reply->readAll() : QByteArray();
+            if (fileResult) {
+                QObject::disconnect(drainConnection);
+                if (!wasCancelled && !timedOut)
+                    writeFailed = writeFailed || !drainFile() || !responseFile->flush();
+                responseFile->close();
+            } else {
+                rawResp = reply->isOpen() ? reply->readAll() : QByteArray();
+            }
             finalUrl = reply->url().toString();
             respHeaders.clear();
             for (const auto& pair : reply->rawHeaderPairs())
@@ -868,10 +924,13 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
 
             if (wasCancelled)
                 return op.fail(QStringLiteral("HTTP 请求已取消。"));
+            if (writeFailed)
+                return op.failOrRecover(QStringLiteral("写入 HTTP 临时文件失败：%1").arg(responseFile->errorString()),
+                                        stopIfFail, {{"statusCode", statusCode}, {"elapsedMs", totalTimer.elapsed()}});
             if (timedOut) {
                 lastErr = QStringLiteral("HTTP 请求超时（%1 ms）。").arg(timeoutMs);
                 networkOk = false;
-            } else if (netErr != QNetworkReply::NoError && statusCode == 0) {
+            } else if (netErr != QNetworkReply::NoError && statusCode < 400) {
                 lastErr = errStr.isEmpty() ? QStringLiteral("HTTP 网络请求失败。") : errStr;
                 networkOk = false;
             } else {
@@ -884,31 +943,47 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
             }
         }
 
-        const QString decodedBody = decodeNetworkBytes(rawResp, encoding);
-        QVariant jsonValue;
-        const auto jsonDoc = QJsonDocument::fromJson(rawResp);
-        if (jsonDoc.isObject())
-            jsonValue = jsonDoc.object().toVariantMap();
-        else if (jsonDoc.isArray())
-            jsonValue = jsonDoc.array().toVariantList();
-
         const bool httpSuccess = networkOk && statusCode >= 200 && statusCode < 400;
         QMap<QString, QVariant> outs{
             {"statusCode", statusCode},
-            {"bodyOut", decodedBody},
-            {"jsonResult", jsonValue},
             {"responseHeaders", respHeaders},
             {"responseCookies", respCookies},
             {"finalUrl", finalUrl},
             {"elapsedMs", totalTimer.elapsed()},
             {"isSuccess", httpSuccess}};
+        if (resultType == "text") {
+            // Preserve the text and JSON outputs for legacy steps, including error responses.
+            outs.insert("bodyOut", decodeNetworkBytes(rawResp, encoding));
+            QVariant jsonValue;
+            const auto jsonDoc = QJsonDocument::fromJson(rawResp);
+            if (jsonDoc.isObject())
+                jsonValue = jsonDoc.object().toVariantMap();
+            else if (jsonDoc.isArray())
+                jsonValue = jsonDoc.array().toVariantList();
+            outs.insert("jsonResult", jsonValue);
+        }
         if (!httpSuccess) {
             const QString msg = !networkOk
                 ? lastErr
                 : QStringLiteral("HTTP 请求返回错误状态码 %1。").arg(statusCode);
             return op.failOrRecover(msg, stopIfFail, outs);
         }
-        return op.commitOutputs(outs);
+        if (resultType == "image") {
+            const QImage image = QImage::fromData(rawResp);
+            if (image.isNull())
+                return op.failOrRecover(QStringLiteral("HTTP 响应无法解码为图片。"), stopIfFail, outs);
+            outs.insert("imageOutput", QVariant::fromValue(image));
+        } else if (fileResult) {
+            outs.insert("bodyOut", QDir::toNativeSeparators(responseFile->fileName()));
+        }
+        if (services.cancelled && services.cancelled())
+            return op.fail(QStringLiteral("HTTP 请求已取消。"));
+        if (!op.commitOutputs(outs)) return false;
+        if (fileResult && !op.raw("bodyOut").isEmpty()) {
+            registerAutoCleanTempPath(responseFile->fileName());
+            responseFile->setAutoRemove(false);
+        }
+        return true;
     }
 
     // 2. FileTransfer

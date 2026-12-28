@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.24.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.25.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,14 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.25.0 HTTP 请求的结果类型
+
+在组合动作的“HTTP 请求”中选择 **结果类型**。原有步骤默认使用文本。
+
+- **文本** 按响应编码读取正文，可以同时输出 JSON。
+- **图片** 在“图片结果”中选择对象变量。接下来可用“获取图片信息”读取尺寸，或传给图片处理步骤。
+- **文件** 在“文本结果（临时文件路径）”中选择独立的文本变量。响应分块写入临时文件，程序正常退出时会清理。需要长期保存时，请在退出前复制到其他位置。
 
 ### v1.24.0 网络传输进度
 

@@ -2009,6 +2009,125 @@ private slots:
         ap::ModuleServices cancelledServices;cancelledServices.cancelled=[]{return true;};
         QVERIFY(!ap::executeDataModule(module(ap::StepType::ClipboardWait,{{"operation","waitChange"},{"timeoutMs","1000"}}),context,error,cancelledServices));
     }
+    void httpResponseTypesReturnImagesAndStreamTemporaryFiles()
+    {
+        QImage source(23,17,QImage::Format_ARGB32);
+        source.fill(QColor(39,107,176,129));
+        QBuffer png;
+        QVERIFY(png.open(QIODevice::WriteOnly));
+        QVERIFY(source.save(&png,"PNG"));
+        QByteArray binary(1024*1024+13,Qt::Uninitialized);
+        for(qsizetype i=0;i<binary.size();++i)binary[i]=char(i%256);
+        int retries=0;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        connect(&server,&QTcpServer::newConnection,&server,[&]{
+            while(auto* socket=server.nextPendingConnection()){
+                connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+                connect(socket,&QTcpSocket::readyRead,socket,[&,socket,request=QByteArray()]() mutable {
+                    request+=socket->readAll();
+                    if(!request.contains("\r\n\r\n"))return;
+                    const auto route=request.split(' ').value(1);
+                    QByteArray status="200 OK";
+                    QByteArray data=binary;
+                    if(route=="/image")data=png.data();
+                    if(route=="/invalid")data="not an image";
+                    if(route=="/empty")data.clear();
+                    if(route=="/missing"){status="404 Not Found";data="oops";}
+                    if(route=="/retry" && ++retries==1){status="503 Busy";data="discard";}
+                    const auto length=data.size()+(route=="/short"?15:0);
+                    socket->write("HTTP/1.1 "+status+"\r\nConnection: close\r\nContent-Length: "
+                                  +QByteArray::number(length)+"\r\n\r\n");
+                    socket->write(data);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        const auto base=QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort());
+        const auto tempFiles=[]{
+            return QDir::temp().entryList({"ActionPanel-http-*.tmp"},QDir::Files,QDir::Name);
+        };
+        const auto previousFiles=tempFiles();
+        const int before=ap::autoCleanTempPathCount();
+        ap::ExecutionContext ctx;
+        QString error;
+        QVERIFY(ctx.initialize({{"img",ap::VariableType::Object,{},{}},{"path",ap::VariableType::Text,"old",{}},
+            {"width",ap::VariableType::Integer,"0",{}},{"code",ap::VariableType::Integer,"0",{}},
+            {"ok",ap::VariableType::Boolean,"false",{}}},error));
+        auto step=module(ap::StepType::HttpRequest,{{"url",base+"image"},{"resultType","image"},
+            {"bodyOut","path"},{"imageOutput","img"},{"jsonResult","unused"},{"statusCode","code"},
+            {"timeoutMs","4000"},{"isSuccess","ok"}});
+        QVERIFY2(ap::executeDataModule(step,ctx,error),qPrintable(error));
+        QCOMPARE(ctx.values().value("img").value<QImage>().pixelColor(2,1),source.pixelColor(2,1));
+        QCOMPARE(ctx.values().value("path").toString(),QString("old"));
+        QVERIFY2(ap::executeDataModule(module(ap::StepType::GetImageInfo,{{"sourceType","var"},
+            {"bmpVar","img"},{"width","width"}}),ctx,error),qPrintable(error));
+        QCOMPARE(ctx.values().value("width").toInt(),23);
+        const auto imageValues=ctx.values();
+        step.parameters["imageOutput"]="path";
+        QVERIFY(!ap::executeDataModule(step,ctx,error));
+        QCOMPARE(ctx.values(),imageValues);
+        step.parameters["imageOutput"]="img";
+        step.parameters["url"]=base+"invalid";
+        QVERIFY(!ap::executeDataModule(step,ctx,error));
+        QVERIFY(error.contains(QStringLiteral("图片")));
+        QCOMPARE(ctx.values(),imageValues);
+        step.parameters["stopIfFail"]="false";
+        QVERIFY(ap::executeDataModule(step,ctx,error));
+        QVERIFY(!ctx.values().value("ok").toBool());
+        QCOMPARE(ctx.values().value("img"),imageValues.value("img"));
+        step.parameters["resultType"]="file";
+        step.parameters["url"]=base+"missing";
+        QVERIFY(ap::executeDataModule(step,ctx,error));
+        QCOMPARE(ctx.values().value("code").toInt(),404);
+        QCOMPARE(ctx.values().value("path").toString(),QString("old"));
+        step.parameters["stopIfFail"]="true";
+        step.parameters["url"]=base+"short";
+        QVERIFY(!ap::executeDataModule(step,ctx,error));
+        step.parameters["url"]=base+"binary";
+        step.parameters["bodyOut"]="missingOutput";
+        QVERIFY(!ap::executeDataModule(step,ctx,error));
+        step.parameters["bodyOut"]="path";
+        step.parameters["finalUrl"]="path";
+        const auto beforeConflict=ctx.values();
+        QVERIFY(!ap::executeDataModule(step,ctx,error));
+        QCOMPARE(ctx.values(),beforeConflict);
+        step.parameters.remove("finalUrl");
+        step.parameters["bodyOut"]="";
+        QVERIFY2(ap::executeDataModule(step,ctx,error),qPrintable(error));
+        step.parameters["bodyOut"]="path";
+        step.parameters["showProgress"]="true";
+        bool cancelled=false;
+        ap::ModuleServices services;
+        services.cancelled=[&]{return cancelled;};
+        services.networkProgress=[&](const QString&,qint64 bytes,qint64){if(bytes>0)cancelled=true;};
+        QVERIFY(!ap::executeDataModule(step,ctx,error,services));
+        QVERIFY(cancelled && error.contains(QStringLiteral("取消")));
+        QCOMPARE(tempFiles(),previousFiles);
+        QCOMPARE(ap::autoCleanTempPathCount(),before);
+        step.parameters["retries"]="1";
+        step.parameters["url"]=base+"retry";
+        QVERIFY2(ap::executeDataModule(step,ctx,error),qPrintable(error));
+        QCOMPARE(retries,2);
+        const auto filePath=ctx.values().value("path").toString();
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),binary);
+        file.close();
+        QCOMPARE(ctx.values().value("img"),imageValues.value("img"));
+        QCOMPARE(tempFiles().size(),previousFiles.size()+1);
+        step.parameters["url"]=base+"empty";
+        QVERIFY2(ap::executeDataModule(step,ctx,error),qPrintable(error));
+        const auto empty=ctx.values().value("path").toString();
+        QVERIFY(empty!=filePath && QFileInfo::exists(empty));
+        QCOMPARE(QFileInfo(empty).size(),0);
+        QCOMPARE(ap::autoCleanTempPathCount(),before+2);
+        QVERIFY(ap::cleanupAutoTempPaths()>=2);
+        QCOMPARE(tempFiles(),previousFiles);
+        step.parameters["resultType"]="invalid";
+        QVERIFY(!ap::validateDataModule(step).isEmpty());
+    }
+
     void httpRequestModuleSupportsMethodsQueryHeadersCookiesJsonRetryAndCancel()
     {
         QTcpServer server;

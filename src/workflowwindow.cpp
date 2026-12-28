@@ -322,7 +322,14 @@ public:
                 if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
                     auto* choice=new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
-                    else{choice->addItem(QStringLiteral("不选择"),QString());for(const auto& v:action.variables)choice->addItem(v.name,v.name);}
+                    else {
+                        choice->addItem(QStringLiteral("不选择"),QString());
+                        for (const auto& v : action.variables) {
+                            if (source.type==StepType::HttpRequest && f.key=="imageOutput" && v.type!=VariableType::Object)
+                                continue;
+                            choice->addItem(v.name,v.name);
+                        }
+                    }
                     choice->setCurrentIndex(std::max(0,choice->findData(initial)));widget=choice;
                 }else if(f.kind==ModuleFieldKind::Boolean){auto* check=new QCheckBox;check->setChecked(initial=="true");widget=check;}
                 else if(f.kind==ModuleFieldKind::Multiline){auto* text=new QPlainTextEdit(initial);text->setMaximumHeight(90);widget=text;}
@@ -476,6 +483,21 @@ public:
                     const auto httpMethod=qobject_cast<QComboBox*>(fields.value("method"))->currentData().toString();
                     const bool hasBody=httpMethod!="GET"&&httpMethod!="HEAD";
                     visible("contentType",hasBody);visible("body",hasBody);
+                    const auto resultType=qobject_cast<QComboBox*>(fields.value("resultType"))->currentData().toString();
+                    visible("encoding",resultType=="text");
+                    visible("jsonResult",resultType=="text");
+                    visible("bodyOut",resultType!="image");
+                    visible("imageOutput",resultType=="image");
+                    if (auto* label=qobject_cast<QLabel*>(form->labelForField(fields.value("bodyOut")))) {
+                        label->setObjectName("httpBodyResultLabel");
+                        label->setText(resultType=="file" ? QStringLiteral("文本结果（临时文件路径）") : QStringLiteral("文本结果"));
+                        label->setMinimumWidth(label->sizeHint().width());
+                    }
+                    form->invalidate();
+                    form->activate();
+                    fields.value("imageOutput")->setToolTip(QStringLiteral("选择对象变量，用于后续图片步骤。"));
+                    fields.value("bodyOut")->setToolTip(resultType=="file"
+                        ? QStringLiteral("临时文件在程序正常退出时清理。需要长期保留时请复制到其他位置。") : QString());
                 }
                 if(type==StepType::FileTransfer){
                     const bool isDownload=method=="download";
@@ -533,7 +555,7 @@ public:
                     visible("progId",isCom);visible("comAction",isCom);visible("memberName",isCom);visible("comArgs",isCom);
                 }
             };
-            for(const auto* comboKey:{"operation","type","source","sourceType","kind","base","folder","mode","charset","targetMode","method","engine"}){
+            for(const auto* comboKey:{"operation","type","source","sourceType","kind","base","folder","mode","charset","targetMode","method","engine","resultType"}){
                 if(auto* combo=qobject_cast<QComboBox*>(fields.value(QLatin1String(comboKey))))connect(combo,&QComboBox::currentIndexChanged,this,refreshFields);
             }
             if(auto* prompt=qobject_cast<QCheckBox*>(fields.value("prompt")))connect(prompt,&QCheckBox::toggled,this,refreshFields);
@@ -561,6 +583,10 @@ public:
             auto* hint=new QLabel(QStringLiteral("文本参数支持 {变量}、$$ 插值及 $= 表达式。"));hint->setWordWrap(true);layout->addWidget(hint);
             auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);
             auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
+            if (source.type==StepType::HttpRequest) {
+                buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
+                buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+            }
             connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
             connect(buttons,&QDialogButtonBox::accepted,this,[=,this]{
                 auto next=result;next.parameters.clear();next.enabled=enabled->isChecked();next.postDelayMs=postDelay->value();

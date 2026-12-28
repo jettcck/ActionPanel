@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.25.0 HTTP 图片与临时文件结果
+
+- v1.24.0 已发布并核验附件，无需重做。v1.25.0 对齐 HTTP 的文本、图片和文件结果类型。完整构建、CTest 7/7、Windows 及离屏专项和独立包启动已通过，详见 VERIFICATION.md。
+- 下一项对照公开 HTTP 手册中的 SSE 流式响应，核对 data 输入参数、逐行子程序调用、取消与编辑器。保留 WebSocket 长连接、原版窗口、多 DPI、桌面启动和其余功能矩阵差异，完整目标继续进行。
+
 ## v1.24.0 网络传输进度
 
 - v1.24.0 已发布，提交 9e589d6。公开 ZIP 与 SHA256SUMS.txt 已重新下载并逐字节核对，远端 EXE 与独立启动版本哈希一致。https://github.com/jettcck/ActionPanel/releases/tag/v1.24.0 无需重做。

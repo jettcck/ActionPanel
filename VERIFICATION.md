@@ -1389,3 +1389,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件已从公开地址重新下载，文件大小和 SHA-256 与 GitHub API 一致，内容与本地逐字节一致。远端 ZIP 中的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.24.0-remote-verification.json。
 - ActionPanel-1.24.0-win-x64.zip 共 14,897,856 字节，SHA-256 为 25ef7a132cb3bc0d578d01ec8013c424959083ee0fadcde2d9d528e18a462f45。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 ef1fe1cbd46d23d6607eb9247872e3ea20a88f231802960d76f969b4c8726c25。
+
+## v1.25.0 HTTP 图片与临时文件结果
+
+- 对照 https://getquicker.net/KC/Help/Doc/http 中的“结果类型”“文本结果”和“图片结果”。文本模式仍支持 JSON，图片写入对象变量，文件使用随机 .tmp 文件并在正常退出时清理。命名与清理时机为本项目的选择。
+- Release 构建及完整 CTest 7/7 通过，用时 87.47 秒。见 artifacts/v1.25.0-package.log。Windows 和离屏网络专项各 6 项、界面专项各 5 项通过，均含初始化与清理。日志为 artifacts/v1.25.0-data-{windows,offscreen}.txt 及 artifacts/v1.25.0-ui-{windows,offscreen}.txt。
+- tests/datamodule_tests.cpp:2012 的回环测试验证 PNG 透明像素和下游图片尺寸读取、错误图片、1,048,589 字节二进制内容、空文件、503 重试、404、提前断开、取消、未选择输出、变量冲突及临时文件清理。tests/ui_tests.cpp:4728 验证切换三种模式、标签可见性、对象变量筛选和保存后重新加载。
+- 首次截图发现文件模式的输出标签未完整显示，调整宽度和布局后重新验证。Windows 截图见 artifacts/v1.25.0-http-result-{text,image,file}-windows.png。原版参数窗口、临时文件生命周期、多 DPI 与公网代理仍待对照。
+- 独立 ZIP 清环境解压启动、配置生成、程序响应和版本检查通过，包内文档、CRC 和清单核验通过，恢复 URI 注册。见 artifacts/v1.25.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 14,902,680 字节，SHA-256 为 28d09ba76ee1db4c9832337d77d88fad565c14f749399ede3b002a95afc0ac6b。EXE SHA-256 为 30452f48471ce36e2dfd6759d8d005f35da92e86cf5822f7d16aabcac9f99475。

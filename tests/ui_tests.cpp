@@ -4725,6 +4725,77 @@ private slots:
         }
     }
 
+    void httpResultEditorSwitchesOutputsAndRoundTrips()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step http;
+        http.type=ap::StepType::HttpRequest;
+        http.parameters={{"url","http://127.0.0.1/example"},{"bodyOut","path"}};
+        doc.actions[0].steps={http};
+        doc.actions[0].variables={{"path",ap::VariableType::Text,{},{}},{"picture",ap::VariableType::Object,{},{}}};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,doc.actions[0].id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit);
+        for(const auto& mode:{QString("image"),QString("file"),QString("text")}){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool saved=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto closeOnFailure=qScopeGuard([&]{if(!saved)dialog->reject();});
+                const auto field=[&](const QString& key){return dialog->findChild<QComboBox*>("parameter_"+key);};
+                auto* type=field("resultType");
+                auto* text=field("bodyOut");
+                auto* image=field("imageOutput");
+                auto* encoding=field("encoding");
+                auto* json=field("jsonResult");
+                QVERIFY(type && text && image && encoding && json);
+                QCOMPARE(type->currentData().toString(),designer.document().actions[0].steps[0].parameters.value("resultType","text"));
+                QCOMPARE(type->count(),3);
+                type->setCurrentIndex(type->findData(mode));
+                QCOMPARE(text->isVisibleTo(dialog),mode!="image");
+                QCOMPARE(image->isVisibleTo(dialog),mode=="image");
+                QCOMPARE(json->isVisibleTo(dialog),mode=="text");
+                QCOMPARE(encoding->isVisibleTo(dialog),mode=="text");
+                QCOMPARE(text->currentData().toString(),QString("path"));
+                if(mode=="image"){
+                    QCOMPARE(image->findData("path"),-1);
+                    QVERIFY(image->findData("picture")>0);
+                    image->setCurrentIndex(image->findData("picture"));
+                }else{
+                    QCOMPARE(image->currentData().toString(),QString("picture"));
+                }
+                if(mode=="file")QVERIFY(text->toolTip().contains(QStringLiteral("临时文件")));
+                auto* scroll=dialog->findChild<QScrollArea*>();
+                QVERIFY(scroll);
+                QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+                scroll->ensureWidgetVisible(mode=="image"?image:text);
+                const auto* label=dialog->findChild<QLabel*>("httpBodyResultLabel");
+                QVERIFY(label);
+                QCOMPARE(label->isVisibleTo(dialog),mode!="image");
+                QCOMPARE(label->text(),mode=="file"?QStringLiteral("文本结果（临时文件路径）"):QStringLiteral("文本结果"));
+                if(mode!="image")QVERIFY(label->width()>=label->sizeHint().width());
+                const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/http-result-"+mode+"-"+QGuiApplication::platformName()+".png");
+                QVERIFY(dialog->grab().save(path));
+                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+                saved=dialog->result()==QDialog::Accepted;
+            });
+            edit->click();
+            QVERIFY(saved);
+            ap::Document loaded;
+            QString error;
+            QVERIFY2(ap::deserialize(ap::serialize(designer.document()),loaded,error),qPrintable(error));
+            const auto params=loaded.actions[0].steps[0].parameters;
+            QCOMPARE(params.value("resultType"),mode);
+            QCOMPARE(params.value("imageOutput"),QString("picture"));
+            QCOMPARE(params.value("bodyOut"),QString("path"));
+        }
+    }
+
     void networkModuleDialogsToggleConditionalFieldsAndPersist()
     {
         auto doc=ap::starterDocument();
