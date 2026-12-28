@@ -31,6 +31,7 @@ class QMenu;
 class QProgressDialog;
 
 namespace ap {
+class TransferWindow;
 class Controller : public QObject {
     Q_OBJECT
 public:
@@ -156,6 +157,7 @@ private:
     RemoteDashboardServer remoteDashboard_;
     UpdateChecker updateChecker_;
     QPointer<QProgressDialog> updateProgress_;
+    QPointer<TransferWindow> networkProgress_;
     bool silentUpdateCheck_ = false;
     QVector<FloatingWidgetConfig> floatingConfigs_;
     QVector<QPointer<FloatingWindow>> floatingWindows_;

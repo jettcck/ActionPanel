@@ -18,6 +18,8 @@
 #include <QThread>
 #include <QUrl>
 #include <future>
+#include <atomic>
+#include <QScopeGuard>
 #include <vector>
 #include <windows.h>
 #include <cmath>
@@ -219,8 +221,11 @@ void ActionRunner::executeNext()
     if(!resolveStep(*source_,current_,error)){fail(location_+": "+error);return;}
     nextDelayMs_=current_.postDelayMs;
     const auto step=current_;
-    emit progress(static_cast<int>(index_+1),static_cast<int>(std::max(index_+1,action_.steps.size())),stepTypeLabel(step.type));
-    if(!busy_)return;
+    const auto executingRun = runId_;
+    const int stepNumber = static_cast<int>(index_ + 1);
+    const int count = static_cast<int>(std::max(index_ + 1, action_.steps.size()));
+    emit progress(stepNumber, count, stepTypeLabel(step.type));
+    if (!busy_ || runId_ != executingRun) return;
     const auto fail=[this](const QString& message){this->fail(location_+": "+message);};
     const auto validation=validateStep(step,false);if(!validation.isEmpty()){fail(validation);return;}
     if(isDataModule(step.type)){
@@ -231,9 +236,18 @@ void ActionRunner::executeNext()
                 const bool accepted=dialog.exec()==QDialog::Accepted;value=dialog.textValue();return accepted;},
             [this,run]{return !busy_||runId_!=run;}};
         services.adornmentStore=&adornments;services.adornmentChanged=[this](const ActionAdornment& adornment){emit adornmentChanged(action_.id,adornment);};
+        bool reported = false;
+        services.networkProgress = [this, run, stepNumber, count, &reported](const QString& label, qint64 bytes, qint64 total) {
+            if (!busy_ || runId_ != run) return;
+            reported = true;
+            emit networkProgress(stepNumber, count, label, bytes, total, 0);
+        };
         services.targetWindow=target_;
         services.extraContext=&extraContext_;
-        auto next=context_;const bool success=executeDataModule(step,next,error,services);if(!busy_||runId_!=run)return;
+        auto next=context_;const bool success=executeDataModule(step,next,error,services);
+        if (!busy_ || runId_ != run) return;
+        if (reported) emit networkProgressEnded(0);
+        if (!busy_ || runId_ != run) return;
         if(!success||!commitOutputs(std::move(next),error,calls_.isEmpty())){fail(error);return;}advance();return;
     }
     if ((step.type == StepType::OpenProgram || step.type == StepType::OpenFile) &&
@@ -364,14 +378,20 @@ void ActionRunner::executeNext()
             const auto run = runId_;
             std::vector<std::future<BranchOutcome>> futures;
             futures.reserve(static_cast<size_t>(source_->children.size()));
+            // Only the GUI thread touches the runner. Invalidate queued progress before joining workers.
+            const auto stopped = std::make_shared<std::atomic_bool>(false);
+            const auto stopWorkers = qScopeGuard([stopped] { stopped->store(true); });
+            // Access this set only on the GUI thread, including in queued callbacks.
+            const auto finishedBranches = std::make_shared<QSet<int>>();
             const ExecutionContext baseCtx = context_;
             const auto baseTarget = target_;
             const auto baseExtra = extraContext_;
-            const QString stateDir = stateDirectory_;
             const QString actId = action_.id;
             for (const auto& child : source_->children) {
                 if (!child.enabled) continue;
-                futures.push_back(std::async(std::launch::async, [child, baseCtx, baseTarget, baseExtra, stateDir, actId]() -> BranchOutcome {
+                const int branch = static_cast<int>(futures.size()) + 1;
+                futures.push_back(std::async(std::launch::async, [this, child, baseCtx, baseTarget, baseExtra,
+                        actId, run, stepNumber, count, stopped, branch, finishedBranches]() -> BranchOutcome {
                     BranchOutcome out;
                     ExecutionContext ctx = baseCtx;
                     ctx.clearAssignments();
@@ -394,6 +414,17 @@ void ActionRunner::executeNext()
                         svc.actionId = actId;
                         svc.targetWindow = baseTarget;
                         svc.extraContext = &baseExtra;
+                        if (child.type == StepType::HttpRequest || child.type == StepType::FileTransfer) {
+                            svc.cancelled = [stopped] { return stopped->load(); };
+                            svc.networkProgress = [this, stopped, run, stepNumber, count, branch, finishedBranches]
+                                (const QString& label, qint64 bytes, qint64 total) {
+                                QMetaObject::invokeMethod(this, [this, stopped, run, stepNumber, count, branch,
+                                                                finishedBranches, label, bytes, total] {
+                                    if (!stopped->load() && busy_ && runId_ == run && !finishedBranches->contains(branch))
+                                        emit networkProgress(stepNumber, count, label, bytes, total, branch);
+                                }, Qt::QueuedConnection);
+                            };
+                        }
                         if (!executeDataModule(child, ctx, out.error, svc)) {
                             out.ok = false;
                             return out;
@@ -414,6 +445,10 @@ void ActionRunner::executeNext()
                     if (!done[i] && futures[i].wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
                         done[i] = true;
                         ++finishedCount;
+                        const int branch = static_cast<int>(i) + 1;
+                        finishedBranches->insert(branch);
+                        emit networkProgressEnded(branch);
+                        if (!busy_ || runId_ != run) return;
                     }
                 }
                 if (waitAny && finishedCount > 0)
@@ -422,6 +457,11 @@ void ActionRunner::executeNext()
                 if (finishedCount < futures.size())
                     QThread::msleep(5);
             }
+            stopped->store(true);
+            if (!busy_ || runId_ != run) return;
+            // Drop the remaining progress rows when waitAny returns early.
+            if (waitAny && finishedCount < futures.size()) emit networkProgressEnded(-1);
+            if (!busy_ || runId_ != run) return;
             auto merged = context_;
             QString firstErr;
             for (size_t i = 0; i < futures.size(); ++i) {

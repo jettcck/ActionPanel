@@ -70,6 +70,7 @@
 #include <QSysInfo>
 #include <QTemporaryDir>
 #include <QStatusBar>
+#include <QProgressBar>
 #include <QTextBrowser>
 #include <QTimer>
 #include <windows.h>
@@ -4606,6 +4607,124 @@ private slots:
         ap::Document loaded;QString error;QVERIFY(ap::deserialize(ap::serialize(saved),loaded,error));
         QCOMPARE(loaded.actions[0].steps[0].parameters,params);
     }
+    void networkTransferShowsProgressAndCancelsFromHiddenPanel()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            while(auto* socket=server.nextPendingConnection()) {
+                connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+                connect(socket,&QTcpSocket::readyRead,socket,[socket,request=QByteArray()]() mutable {
+                    request+=socket->readAll();
+                    if(!request.contains("\r\n\r\n"))return;
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nabcd");
+                    QTimer::singleShot(170,socket,[socket]{socket->write("efgh");});
+                    QTimer::singleShot(440,socket,[socket]{
+                        socket->write("ijkl");
+                        socket->disconnectFromHost();
+                    });
+                });
+            }
+        });
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.panel.middleButton=false;
+        const auto url=QStringLiteral("http://127.0.0.1:%1/progress").arg(server.serverPort());
+        const auto path=dir.filePath("download.bin");
+        ap::Step http;
+        http.type=ap::StepType::HttpRequest;
+        http.parameters={{"url",url},{"timeoutMs","2500"},{"showProgress","true"}};
+        ap::Step file;
+        file.type=ap::StepType::FileTransfer;
+        file.parameters={{"url",url},{"filePath",path},{"timeoutMs","2500"},{"showProgress","true"}};
+        ap::Step group;
+        group.type=ap::StepType::Group;
+        group.parameters={{"executionMode","parallel"}};
+        group.children={http,http};
+        doc.actions[0].steps={http};
+        doc.actions[1].steps={file};
+        doc.actions[2].steps={group};
+        http.parameters.remove("showProgress");
+        doc.actions[3].steps={http};
+        const auto config=dir.filePath("progress.json");
+        ap::ActionStore store(config);
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller controller(config);
+        QVERIFY(controller.initialize(false,true));
+        const auto visibleWindow=[&]() -> QDialog* {
+            for(auto* dialog:controller.editor().findChildren<QDialog*>("networkProgress"))
+                if(dialog->isVisible())return dialog;
+            return nullptr;
+        };
+        ap::ExternalCommand command;
+        command.command="run";
+        command.waitMilliseconds=3500;
+        // Inspect while the network module pumps its event loop, before the final packet.
+        for(const int index:{0,1,2,3}){
+            command.selector=doc.actions[index].id;
+            bool sawBusy=false,sawFraction=false,sawParallel=false,clicked=false,shown=false;
+            bool captured=false;
+            QTimer observer;
+            connect(&observer,&QTimer::timeout,&observer,[&]{
+                auto* dialog=visibleWindow();
+                if(!dialog)return;
+                shown=true;
+                int bars=0, fractions=0;
+                for(auto* bar:dialog->findChildren<QProgressBar*>("transferBar")){
+                    if(!bar->isVisible())continue;
+                    ++bars;
+                    if(bar->maximum()==0)sawBusy=true;
+                    if(bar->maximum()==100 && bar->value()>0 && bar->value()<100){
+                        const auto* amount=bar->parentWidget()->findChild<QLabel*>("transferAmount");
+                        if(amount && amount->text().contains('%') && amount->width()>=amount->sizeHint().width()){
+                            sawFraction=true;
+                            ++fractions;
+                        }
+                    }
+                }
+                if(bars==2)sawParallel=true;
+                if(index==2 && fractions==2 && !captured){
+                    const auto file=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                        "../artifacts/network-progress-"+QGuiApplication::platformName()+".png");
+                    captured=dialog->grab().save(file);
+                }
+                if(index==1 && sawFraction && !clicked){
+                    if(auto* button=dialog->findChild<QPushButton*>("cancelNetworkAction")){
+                        clicked=true;
+                        button->click();
+                    }
+                }
+            });
+            observer.start(10);
+            int completions=0;
+            ap::CommandReply result;
+            const auto accepted=controller.executeExternalAsync(command,[&](const ap::CommandReply& reply){
+                result=reply;
+                ++completions;
+            });
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_COMPARE_WITH_TIMEOUT(completions,1,4000);
+            observer.stop();
+            QVERIFY(!visibleWindow());
+            QVERIFY(!controller.palette().isVisible());
+            QCOMPARE(shown,index!=3);
+            if(index!=3)QVERIFY(sawFraction);
+            if(index==0)QVERIFY(sawBusy);
+            if(index==2)QVERIFY(sawParallel && captured);
+            if(index==1){
+                QVERIFY(clicked);
+                QVERIFY(!result.success && result.error.contains(QStringLiteral("取消")));
+                QVERIFY(!QFileInfo::exists(path));
+                QVERIFY(!QFileInfo::exists(path+".part"));
+            }else{
+                QVERIFY2(result.success,qPrintable(result.error));
+            }
+        }
+    }
+
     void networkModuleDialogsToggleConditionalFieldsAndPersist()
     {
         auto doc=ap::starterDocument();
@@ -4624,6 +4743,9 @@ private slots:
             auto* method=dialog->findChild<QComboBox*>("parameter_method");
             auto* ctype=dialog->findChild<QComboBox*>("parameter_contentType");
             auto* body=dialog->findChild<QPlainTextEdit*>("parameter_body");
+            auto* progress=dialog->findChild<QCheckBox*>("parameter_showProgress");
+            QVERIFY(progress && progress->isVisibleTo(dialog) && !progress->isChecked());
+            progress->setChecked(true);
             QVERIFY(method&&ctype&&body);
             QVERIFY(!ctype->isVisibleTo(dialog));QVERIFY(!body->isVisibleTo(dialog));
             method->setCurrentIndex(method->findData("POST"));
@@ -4643,6 +4765,9 @@ private slots:
             auto* overwrite=dialog->findChild<QComboBox*>("parameter_overwrite");
             auto* uploadMethod=dialog->findChild<QComboBox*>("parameter_uploadMethod");
             auto* fieldName=dialog->findChild<QLineEdit*>("parameter_fieldName");
+            auto* progress=dialog->findChild<QCheckBox*>("parameter_showProgress");
+            QVERIFY(progress && progress->isVisibleTo(dialog) && !progress->isChecked());
+            progress->setChecked(true);
             QVERIFY(op&&overwrite&&uploadMethod&&fieldName);
             QVERIFY(overwrite->isVisibleTo(dialog));QVERIFY(!uploadMethod->isVisibleTo(dialog));QVERIFY(!fieldName->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("uploadMultipart"));
@@ -4653,6 +4778,12 @@ private slots:
         designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(editedFt);
         QCOMPARE(designer.document().actions[0].steps[1].parameters.value("operation"),QStringLiteral("uploadMultipart"));
         QCOMPARE(designer.document().actions[0].steps[1].parameters.value("fieldName"),QStringLiteral("attachment"));
+        ap::Document reopened;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(designer.document()),reopened,error),qPrintable(error));
+        for (int i=0;i<2;++i)
+            QCOMPARE(reopened.actions[0].steps[i].parameters.value("showProgress"),QStringLiteral("true"));
+        QVERIFY(!reopened.actions[0].steps[2].parameters.contains("showProgress"));
 
         // WebSocketClient: sendAndReceive -> receiveOnly hides message; -> sendOnly hides maxMessages
         tree->setCurrentItem(tree->topLevelItem(2));bool editedWs=false;

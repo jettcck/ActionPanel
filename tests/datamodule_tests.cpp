@@ -2102,11 +2102,31 @@ private slots:
         QCOMPARE(context.values().value("json").toMap().value("echo").toString(),QStringLiteral("{\"k\":\"v\"}"));
         QVERIFY(context.values().value("json").toMap().value("ctype").toString().contains("application/json"));
 
-        // 3. 503 -> retry -> 200
+        QStringList progressLabels;
+        ap::ModuleServices httpProgress;
+        httpProgress.networkProgress=[&](const QString& label,qint64 transferred,qint64 total){
+            if(transferred>0 && total>=transferred)progressLabels.append(label);
+        };
         QVERIFY2(ap::executeDataModule(module(ap::StepType::HttpRequest,{
-            {"method","GET"},{"url",base+"/flaky"},{"retries","2"},
-            {"statusCode","code"},{"jsonResult","json"},{"isSuccess","ok"}}),context,error),qPrintable(error));
+            {"method","POST"},{"url",base+"/json"},{"contentType","json"},{"body","{\"progress\":true}"},{"showProgress","true"}}),context,error,httpProgress),qPrintable(error));
+        QVERIFY(progressLabels.contains(QStringLiteral("HTTP 发送")));
+        QVERIFY(progressLabels.contains(QStringLiteral("HTTP 接收")));
+
+        progressLabels.clear();
+        QVERIFY2(ap::executeDataModule(module(ap::StepType::HttpRequest,{{"url",base+"/echo"}}),
+            context,error,httpProgress),qPrintable(error));
+        QVERIFY(progressLabels.isEmpty());
+
+        // 3. 503 -> retry -> 200
+        int attempts=0;
+        httpProgress.networkProgress=[&](const QString& phase,qint64 bytes,qint64 total){
+            if(phase==QStringLiteral("HTTP 请求") && bytes==0 && total<0)++attempts;
+        };
+        QVERIFY2(ap::executeDataModule(module(ap::StepType::HttpRequest,{
+            {"method","GET"},{"url",base+"/flaky"},{"retries","2"},{"showProgress","true"},
+            {"statusCode","code"},{"jsonResult","json"},{"isSuccess","ok"}}),context,error,httpProgress),qPrintable(error));
         QCOMPARE(flakyHits,2);
+        QCOMPARE(attempts,2);
         QCOMPARE(context.values().value("code").toInt(),200);
         QCOMPARE(context.values().value("json").toMap().value("attempt").toInt(),2);
 
@@ -2197,20 +2217,34 @@ private slots:
         QTemporaryDir temp;QVERIFY(temp.isValid());
         const QString base=QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
         ap::ExecutionContext context;QString error;
+        QStringList progressLabels;
+        QVector<QPair<qint64,qint64>> progressValues;
+        ap::ModuleServices transferProgress;
+        transferProgress.networkProgress=[&](const QString& label,qint64 transferred,qint64 total){
+            progressLabels.append(label);progressValues.append({transferred,total});
+        };
         QVERIFY(context.initialize({{"res",ap::VariableType::Text,{},{}},{"code",ap::VariableType::Integer,"0",{}},
             {"bytes",ap::VariableType::Integer,"0",{}},{"sha",ap::VariableType::Text,{},{}},
             {"ok",ap::VariableType::Boolean,"false",{}}},error));
 
+        const auto hasProgress=[&](const QString& phase,qint64 bytes){
+            for(qsizetype i=0;i<progressLabels.size();++i)
+                if(progressLabels[i]==phase && progressValues[i]==qMakePair(bytes,bytes))return true;
+            return false;
+        };
+        const auto clearProgress=[&]{progressLabels.clear();progressValues.clear();};
         // 1. Full download + SHA256 verify
         const QString fullPath=temp.filePath("full.bin");
         QVERIFY2(ap::executeDataModule(module(ap::StepType::FileTransfer,{
             {"operation","download"},{"url",base+"/file.bin"},{"filePath",fullPath},
             {"expectedSha256",expectedSha},{"result","res"},{"statusCode","code"},
-            {"bytesTransferred","bytes"},{"sha256","sha"},{"isSuccess","ok"}}),context,error),qPrintable(error));
+            {"bytesTransferred","bytes"},{"sha256","sha"},{"isSuccess","ok"},{"showProgress","true"}}),context,error,transferProgress),qPrintable(error));
         QCOMPARE(context.values().value("code").toInt(),200);
         QCOMPARE(context.values().value("bytes").toLongLong(),4096LL);
         QCOMPARE(context.values().value("sha").toString(),expectedSha);
         QVERIFY(QFileInfo::exists(fullPath));
+        QVERIFY(hasProgress(QStringLiteral("文件下载"),filePayload.size()));
+        clearProgress();
 
         // 2. Skip existing file without network hit
         const int hitsBeforeSkip=downloadHits;
@@ -2241,7 +2275,10 @@ private slots:
         QVERIFY2(ap::executeDataModule(module(ap::StepType::FileTransfer,{
             {"operation","download"},{"url",base+"/file.bin"},{"filePath",resumePath},
             {"overwrite","resume"},{"expectedSha256",expectedSha},{"statusCode","code"},
-            {"bytesTransferred","bytes"},{"sha256","sha"},{"isSuccess","ok"}}),context,error),qPrintable(error));
+            {"bytesTransferred","bytes"},{"sha256","sha"},{"isSuccess","ok"},{"showProgress","true"}}),
+            context,error,transferProgress),qPrintable(error));
+        QVERIFY(hasProgress(QStringLiteral("文件下载"),filePayload.size()));
+        clearProgress();
         QVERIFY(sawRange);
         QCOMPARE(context.values().value("code").toInt(),206);
         QCOMPARE(context.values().value("bytes").toLongLong(),4096LL);
@@ -2250,16 +2287,19 @@ private slots:
         // 6. Upload raw (PUT)
         QVERIFY2(ap::executeDataModule(module(ap::StepType::FileTransfer,{
             {"operation","uploadRaw"},{"uploadMethod","PUT"},{"url",base+"/upload-raw"},{"filePath",fullPath},
-            {"result","res"},{"statusCode","code"},{"bytesTransferred","bytes"},{"isSuccess","ok"}}),context,error),qPrintable(error));
+            {"result","res"},{"statusCode","code"},{"bytesTransferred","bytes"},{"isSuccess","ok"},{"showProgress","true"}}),context,error,transferProgress),qPrintable(error));
         QCOMPARE(lastUploadMethod,QStringLiteral("PUT"));
         QCOMPARE(lastUploadBody,filePayload);
         QCOMPARE(context.values().value("res").toString(),QStringLiteral("uploaded:4096"));
+        QVERIFY(hasProgress(QStringLiteral("文件上传"),filePayload.size()));
+        QVERIFY(hasProgress(QStringLiteral("上传响应"),QByteArray("uploaded:4096").size()));
+        clearProgress();
 
         // 7. Upload multipart (POST)
         QVERIFY2(ap::executeDataModule(module(ap::StepType::FileTransfer,{
             {"operation","uploadMultipart"},{"uploadMethod","POST"},{"url",base+"/upload-mp"},{"filePath",fullPath},
             {"fieldName","doc"},{"extraFields","tag=v1"},
-            {"result","res"},{"statusCode","code"},{"isSuccess","ok"}}),context,error),qPrintable(error));
+            {"result","res"},{"statusCode","code"},{"isSuccess","ok"},{"showProgress","true"}}),context,error,transferProgress),qPrintable(error));
         QCOMPARE(lastUploadMethod,QStringLiteral("POST"));
         QVERIFY(lastUploadContentType.contains("multipart/form-data"));
         QVERIFY(lastUploadBody.contains("name=\"tag\""));
@@ -2267,6 +2307,105 @@ private slots:
         QVERIFY(lastUploadBody.contains("name=\"doc\""));
         QVERIFY(lastUploadBody.contains("filename=\"full.bin\""));
         QVERIFY(lastUploadBody.contains(filePayload.left(64)));
+        QVERIFY(hasProgress(QStringLiteral("文件上传"),lastUploadBody.size()));
+
+        const auto before=context.values();
+        bool cancelUpload=false;
+        transferProgress.cancelled=[&]{return cancelUpload;};
+        transferProgress.networkProgress=[&](const QString& phase,qint64 sent,qint64){
+            if(phase==QStringLiteral("文件上传") && sent>0)cancelUpload=true;
+        };
+        QVERIFY(!ap::executeDataModule(module(ap::StepType::FileTransfer,{
+            {"operation","uploadRaw"},{"url",base+"/upload-raw"},{"filePath",fullPath},
+            {"showProgress","true"},{"stopIfFail","false"},{"isSuccess","ok"},{"result","res"}}),
+            context,error,transferProgress));
+        QVERIFY(cancelUpload && error.contains(QStringLiteral("取消")));
+        QCOMPARE(context.values(),before);
+    }
+
+    void networkProgressHandlesStreamingCancellationAndRangeFallback()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            while(auto* socket=server.nextPendingConnection()) {
+                connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+                connect(socket,&QTcpSocket::readyRead,socket,[socket,request=QByteArray()]() mutable {
+                    request+=socket->readAll();
+                    if(!request.contains("\r\n\r\n"))return;
+                    if(request.startsWith("GET /bad ")){
+                        socket->write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest");
+                    }else if(request.startsWith("GET /error ")){
+                        socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops");
+                    }else if(request.startsWith("GET /short ")){
+                        socket->write("HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\nhalf");
+                    }else if(request.startsWith("GET /stream ")){
+                        socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcd");
+                        QTimer::singleShot(160,socket,[socket]{socket->write("efgh");});
+                        QTimer::singleShot(550,socket,[socket]{socket->disconnectFromHost();});
+                        return;
+                    }else{
+                        socket->write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest");
+                    }
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        ap::ExecutionContext ctx;
+        QString error;
+        QVERIFY(ctx.initialize({{"enabled",ap::VariableType::Boolean,"true",{}},
+                                {"ok",ap::VariableType::Boolean,"false",{}}},error));
+        const auto base=QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort());
+        const auto dest=dir.filePath("target.bin");
+        const auto part=dest+".part";
+        const auto read=[](const QString& path){QFile f(path);return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray();};
+        {QFile f(dest);QVERIFY(f.open(QIODevice::WriteOnly));f.write("original");}
+        {QFile f(part);QVERIFY(f.open(QIODevice::WriteOnly));f.write("prefix");}
+        ap::ModuleServices services;
+        bool cancel=false, unknown=false;
+        services.cancelled=[&]{return cancel;};
+        QVector<QPair<qint64,qint64>> updates;
+        services.networkProgress=[&](const QString&,qint64 bytes,qint64 total){
+            updates.append({bytes,total});
+            if(bytes>0 && total<0){unknown=true;cancel=true;}
+        };
+        const auto get=[&](const QString& route,const QString& mode){
+            return ap::executeDataModule(module(ap::StepType::FileTransfer,{
+                {"url",base+route},{"filePath",dest},{"showProgress","{enabled}"},{"isSuccess","ok"},
+                {"overwrite",mode},{"timeoutMs","1800"}}),ctx,error,services);
+        };
+        for(const auto& route:{QString("bad"),QString("error")}){
+            QVERIFY(!get(route,"resume"));
+            QCOMPARE(read(part),QByteArray("prefix"));
+            QCOMPARE(read(dest),QByteArray("original"));
+        }
+        updates.clear();
+        QVERIFY2(get("full","resume"),qPrintable(error));
+        QCOMPARE(read(dest),QByteArray("test"));
+        QVERIFY(updates.contains(qMakePair(4LL,4LL)));
+        for(const auto& sample:updates)QVERIFY(sample.first<=4);
+        QVERIFY(!get("short","overwrite"));
+        QCOMPARE(read(dest),QByteArray("test"));
+        for(const auto& mode:{QString("overwrite"),QString("resume")}){
+            cancel=unknown=false;
+            QVERIFY(!get("stream",mode));
+            QVERIFY(unknown);
+            QVERIFY(error.contains(QStringLiteral("取消")));
+            QCOMPARE(read(dest),QByteArray("test"));
+            QCOMPARE(QFileInfo::exists(part),mode=="resume");
+            if(mode=="resume")QVERIFY(read(part).startsWith("abcd"));
+        }
+        cancel=false;
+        services.networkProgress=[&](const QString&,qint64 bytes,qint64 total){
+            if(bytes==4 && total==4)cancel=true;
+        };
+        {QFile f(dest);QVERIFY(f.open(QIODevice::WriteOnly));f.write("preserve");}
+        QVERIFY(!get("full","overwrite"));
+        QVERIFY(cancel);
+        QCOMPARE(read(dest),QByteArray("preserve"));
+        QVERIFY(!QFileInfo::exists(part));
     }
     void webSocketClientModulePerformsRfc6455HandshakePingPongAndMessaging()
     {

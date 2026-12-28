@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.24.0 对照 [HTTP 手册](https://getquicker.net/KC/Help/Doc/http) 的“显示进度条”选项，覆盖 HTTP 收发、文件上传下载、续传和取消。文件传输共用该选项。默认关闭、并行分行显示及关闭窗口取消整个动作是本项目的选择。原版窗口布局、默认值和多 DPI 表现待核对。
+
 v1.23.0 在“启动程序”中通过 Windows Shell 打开 URI、`.msc`、`.cpl`、`.lnk` 和 `.url`，参数与工作目录传入 ShellExecute。普通 EXE 仍直接启动，管理员选项沿用 `runas`。Shell 请求由注入测试核对，真实系统设置和管理工具窗口、URI 可用性及原版判别范围仍待桌面对照。
 
 v1.22.0 为“启动程序”增加管理员权限选项，以 Windows `runas` 动词请求 UAC 提升，并保持命令行参数和工作目录。取消或启动失败会返回错误。自动测试核对请求参数转义及失败映射，真实 UAC 接受/取消交互和与 Quicker 的控件布局、默认值仍待实机对照。
@@ -54,7 +56,7 @@ v0.98.0 增加全局动作页的主机兜底保护，确保至少存在一个不
 | 文本/列表/词典和文本文件模块 | 部分 | `datamodules.*` 八类模块，专用参数窗；UTF 文件往返、排序/替换/集合处理和完整流水线已测 | 拼音筛选、编码转换、图片文件读取完整边界、复杂对象引用、.NET 正则全部语义未齐 |
 | 路径/系统路径/GUID/随机/数字/颜色模块 | 已测（当前参数范围） | `src/utilitymodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`、`src/controller.cpp`；9 类模块（含 `TempPath::autoClean` 退出自动清理、路径提取/组合、系统路径、GUID、随机值、数字比较、数字转换含人民币大写、颜色计算与转换），序列化/改名/运行器与动态参数窗已测，详见 `reference/feature-matrix.md` | 更多文化/本地化细项及原版参数窗像素对齐待补 |
 | 文件目录/窗口控制与消息/系统信息/剪贴板等待模块 | 已测（当前参数范围） | `src/systemmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；4 类模块（文件目录全生命周期+回收站+属性+`.lnk` 解析+`watch` 目录变更监视、窗口查找/激活/移动缩放/置顶/透明度/标题/SendMessage/PostMessage/子窗口枚举、系统概览/显示器/电源/网络/环境变量/注册表/主音量、剪贴板类型检测/HTML/自定义格式/等待变化），`CheckPathExists` 同步接入 `.lnk` 解析，详见 `reference/feature-matrix.md` | 文件权限 ACL、剪贴板内容类型交互菜单、高级控件自动化及原版参数窗像素对齐待补 |
-| 网络与服务模块（HTTP/文件传输/WebSocket/SMTP） | 已测（本地回环协议） | `src/networkmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；4 类模块（HTTP 请求多方法/查询/头/Cookie/JSON/重试/取消、文件下载/Range 206 断点续传/SHA256 校验/原始流与 Multipart 上传、RFC 6455 WebSocket 握手/连接重试/自动 Pong/消息收发、SMTP AUTH PLAIN/LOGIN + RFC 2047/MIME 多附件），均通过本地 `QTcpServer` 回环和动态参数窗测试，详见 `reference/feature-matrix.md` | 公网 HTTPS/STARTTLS/代理实测、WebSocket 持久化长连接事件订阅及文件传输实时进度条待补 |
+| 网络与服务模块（HTTP/文件传输/WebSocket/SMTP） | 已测（本地回环协议） | `src/networkmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；4 类模块（HTTP 请求多方法/查询/头/Cookie/JSON/重试/取消/实时收发进度、文件下载/Range 206 断点续传/SHA256 校验/原始流与 Multipart 上传、RFC 6455 WebSocket 握手/连接重试/自动 Pong/消息收发、SMTP AUTH PLAIN/LOGIN + RFC 2047/MIME 多附件），均通过本地 `QTcpServer` 回环和动态参数窗测试，详见 `reference/feature-matrix.md` | 公网 HTTPS/STARTTLS/代理实测、WebSocket 持久化长连接事件订阅、HTTP SSE 逐行回调和图片/文件响应类型待补 |
 | 视觉与识别模块（二维码/OCR/找色找图找字） | 已测（当前参数范围） | `src/visionmodules.*`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；3 类模块（独立 ISO/IEC 18004 V1–V10 二维码生成/解码与 GF(256) Reed-Solomon 纠错、Windows 原生 WinRT `OcrEngine` 多语言识别与词/行坐标、屏幕与图片单色/多点找色/多尺度模板找图/OCR 找字），详见 `reference/feature-matrix.md` | V11–V40 大容量二维码、透视倾斜强畸变二维码及原版参数窗像素对齐待补 |
 | Zip 压缩打包 | 已测（本地 7-Zip） | `StepType::ZipArchive`、`src/datamodules.cpp`、`src/workflowwindow.cpp`；创建/解压、目录展开、密码、备注、级别、覆盖、失败继续和取消，见 `DataModuleTests::zipArchiveCreatesExtractsAndReportsFailures` | 依赖系统 7-Zip；原版精确参数名、进度外观和更多压缩格式仍待本地对照 |
 | 界面/图片/剪贴板/文件/系统/计算/网络其余模块 | 部分未实现 | 当前总计 76 类步骤；完整目录见下文索引及 `reference/feature-matrix.md` | 其余扩展模块的参数、行为、错误分支与编辑 UI |

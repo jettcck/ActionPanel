@@ -20,6 +20,8 @@ struct ModuleServices {
     std::function<bool(platform::Window,QStringList&,QString&)> selectedFiles;
     std::function<platform::SelectionCaptureResult(platform::Window,int,const std::function<bool()>&)> copySelectedFiles;
     std::function<bool(platform::Window,const QString&,int&,QString&,const std::function<bool()>&)> setSelectedFiles;
+    // Phase, transferred bytes and total bytes (-1 when unknown), on the module's calling thread.
+    std::function<void(const QString&,qint64,qint64)> networkProgress;
 };
 enum class ModuleFieldKind { Text, Multiline, Choice, Boolean, Variable, Output };
 struct ModuleField {

@@ -26,7 +26,10 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPixmap>
+#include <QProgressBar>
 #include <QProgressDialog>
+#include <QHBoxLayout>
+#include <QLocale>
 #include <QPainter>
 #include <QProcess>
 #include <QPushButton>
@@ -46,6 +49,109 @@
 #include <utility>
 
 namespace ap {
+class TransferWindow final : public QDialog {
+public:
+    explicit TransferWindow(QWidget* parent)
+        : QDialog(parent, Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint
+                            | Qt::WindowStaysOnTopHint)
+    {
+        setObjectName("networkProgress");
+        setWindowTitle(QStringLiteral("传输进度 · ActionPanel"));
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setAttribute(Qt::WA_QuitOnClose, false);
+        setMinimumWidth(396);
+        setStyleSheet(QStringLiteral(
+            "QDialog#networkProgress { background: #F8FAFF; }"
+            "QLabel#transferAmount { color: #334155; }"
+            "QProgressBar#transferBar { border: none; background: #DBE4F4; border-radius: 4px; }"
+            "QProgressBar#transferBar::chunk { background: #4F46E5; border-radius: 4px; }"));
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 16, 18, 14);
+        layout->setSpacing(14);
+        rows_ = new QVBoxLayout;
+        rows_->setSpacing(12);
+        layout->addLayout(rows_);
+        auto* cancel = new QPushButton(QStringLiteral("取消动作"), this);
+        cancel->setObjectName("cancelNetworkAction");
+        cancel->setAutoDefault(false);
+        layout->addWidget(cancel, 0, Qt::AlignRight);
+        connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    }
+
+    QString updateTransfer(int branch, const QString& phase, qint64 bytes, qint64 total)
+    {
+        auto& row = items_[branch];
+        if (!row.widget) {
+            row.widget = new QWidget(this);
+            auto* layout = new QVBoxLayout(row.widget);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(6);
+            auto* heading = new QHBoxLayout;
+            row.phase = new QLabel(row.widget);
+            row.amount = new QLabel(row.widget);
+            row.amount->setObjectName("transferAmount");
+            row.amount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            heading->addWidget(row.phase);
+            heading->addStretch();
+            heading->addWidget(row.amount);
+            layout->addLayout(heading);
+            row.bar = new QProgressBar(row.widget);
+            row.bar->setObjectName("transferBar");
+            row.bar->setTextVisible(false);
+            row.bar->setFixedHeight(10);
+            layout->addWidget(row.bar);
+            // Parallel requests can report their first packet in any order.
+            const auto pos = std::distance(items_.cbegin(), items_.constFind(branch));
+            rows_->insertWidget(static_cast<int>(pos), row.widget);
+            row.widget->show();
+        }
+        const QString title = branch > 0 ? QStringLiteral("分支 %1 · %2").arg(branch).arg(phase) : phase;
+        row.phase->setText(title);
+        row.bar->setAccessibleName(title);
+        const QLocale locale;
+        const auto size = [&](qint64 value) { return locale.formattedDataSize(value, 1); };
+        QString amount = size(bytes);
+        if (total > 0) {
+            const auto fraction = qBound(0.0, double(bytes) / double(total), 1.0);
+            const int percent = bytes >= total ? 100 : qMin(99, int(fraction * 100));
+            row.bar->setRange(0, 100);
+            row.bar->setValue(percent);
+            amount = QStringLiteral("%1 / %2  ·  %3%").arg(amount, size(total)).arg(percent);
+        } else {
+            row.bar->setRange(0, 0);
+        }
+        row.amount->setText(amount);
+        // Make room immediately when the first Content-Length arrives.
+        row.amount->setMinimumWidth(row.amount->sizeHint().width());
+        row.widget->layout()->activate();
+        row.amount->setToolTip(QStringLiteral("已传输 %1 字节").arg(bytes));
+        if (!isVisible()) { adjustSize(); show(); }
+        return title + QStringLiteral(" · ") + amount;
+    }
+
+    bool removeTransfer(int branch)
+    {
+        const auto item = items_.take(branch);
+        if (item.widget) {
+            rows_->removeWidget(item.widget);
+            item.widget->hide();
+            item.widget->deleteLater();
+            adjustSize();
+        }
+        return items_.isEmpty();
+    }
+
+private:
+    struct Row {
+        QWidget* widget = nullptr;
+        QLabel* phase = nullptr;
+        QLabel* amount = nullptr;
+        QProgressBar* bar = nullptr;
+    };
+    QVBoxLayout* rows_;
+    QMap<int, Row> items_;
+};
+
 namespace {
 QMap<QString, QString> documentHotkeys(const Document& document)
 {
@@ -559,7 +665,28 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&runner_, &ActionRunner::progress, this, [this](int step, int total, const QString& text) {
         status(QStringLiteral("运行中 %1/%2 · %3").arg(step).arg(total).arg(text));
     });
-    connect(&runner_, &ActionRunner::finished, this, [this](bool success, const QString& message) {
+    connect(&runner_, &ActionRunner::networkProgress, this,
+            [this](int step, int total, const QString& label, qint64 bytes, qint64 length, int branch) {
+        if (!networkProgress_) {
+            auto* window = new TransferWindow(&editor_);
+            networkProgress_ = window;
+            connect(window, &QDialog::rejected, this, [this, window] {
+                if (networkProgress_ == window) runner_.cancel();
+            });
+        }
+        const auto summary = networkProgress_->updateTransfer(branch, label, bytes, length);
+        status(QStringLiteral("运行中 %1/%2 · %3").arg(step).arg(total).arg(summary));
+    });
+    const auto hideTransfer = [this](int branch) {
+        auto* window = networkProgress_.data();
+        if (!window || (branch >= 0 && !window->removeTransfer(branch))) return;
+        networkProgress_.clear();
+        window->hide();
+        window->deleteLater();
+    };
+    connect(&runner_, &ActionRunner::networkProgressEnded, this, hideTransfer);
+    connect(&runner_, &ActionRunner::finished, this, [this, hideTransfer](bool success, const QString& message) {
+        hideTransfer(-1);
         setBusy(busy());
         status(message); log((success ? "OK " : "STOP ") + message);
         if(runner_.debugLog().enabled()){

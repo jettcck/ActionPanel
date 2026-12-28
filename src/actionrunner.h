@@ -51,6 +51,9 @@ public:
     bool clearActionData(const QString& id, QString& error);
 signals:
     void progress(int current, int total, const QString& label);
+    // Branch 0 is sequential, positive numbers identify enabled parallel children, -1 clears all rows.
+    void networkProgress(int current, int total, const QString& label, qint64 transferred, qint64 totalBytes, int branch);
+    void networkProgressEnded(int branch);
     void finished(bool success, const QString& message);
     void debugPaused(const QString& location, const QVariantMap& variables);
     void variablesChanged(const QVariantMap& variables);

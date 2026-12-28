@@ -1372,3 +1372,13 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - `ActionPanel-1.23.0-win-x64.zip` 大小为 14,887,632 字节，SHA-256 为 `632a1336e2d9c9238cd117ef29f349408f0885e4e0aaba2785005330c7909d2d`。EXE SHA-256 为 `de8a62142176e8d67c270bdf069dac4bf27c17dbc3f5286025302058996e76fe`。
 - 提交 `55b5bb5`、tag `v1.23.0` 和 GitHub Release 已发布。公开 ZIP 与 `SHA256SUMS.txt` 回下载后逐字节一致，清单 SHA-256 为 `44320e8360ae3403aac38b6f228553a8a7bb8a631e2081b122991b727a773bb9`。结果见 `artifacts/v1.23.0-remote-verification.json`。
 - 真实 URI、MSC/CPL 窗口启动行为、UAC 桌面交互及 Quicker 原版分类范围仍未核验。
+
+## v1.24.0 HTTP 与文件传输进度
+
+- 对照 https://getquicker.net/KC/Help/Doc/http 中的“显示进度条”。默认关闭、并行分行和关闭进度窗取消整个动作是本项目的处理方式。
+- Release 最终构建与完整 CTest 7/7 通过，耗时 85.70 秒。见 artifacts/v1.24.0-package.log。网络专项各 5 项、界面专项各 4 项通过，包含初始化及清理。见 artifacts/v1.24.0-data-{windows,offscreen}.txt 与 artifacts/v1.24.0-ui-{windows,offscreen}.txt。
+- 回环测试覆盖 HTTP 请求与响应、503 重试、分段接收、未知长度、206 续传及起点错误、回退 200、提前断开、原始与表单上传、取消上传、下载和末次回调取消时保留原文件。见 tests/datamodule_tests.cpp:2012、2149、2326。
+- tests/ui_tests.cpp:4610 起覆盖选项往返、隐藏面板、默认关闭、并行显示、按钮取消和窗口收起。首次截图发现进度文字裁切，调整标签宽度、分支顺序和填充色后重跑专项与完整构建。Windows 截图 artifacts/v1.24.0-progress-windows.png 显示两行均为 8 字节 / 12 字节、66%。离屏平台缺中文字体，仅用于交互和布局测试。
+- 独立 ZIP 清环境解压后版本、文件和产品版本为 1.24.0，进程响应，配置生成，README、ALIGNMENT 与工作区逐字节一致，URI 注册恢复。ZIP 内部 CRC 与清单核验通过。见 artifacts/v1.24.0-package-smoke.json。部署工具仍报告 Qt 翻译目录警告。
+- 最终 ZIP 为 14,897,856 字节，SHA-256 为 25ef7a132cb3bc0d578d01ec8013c424959083ee0fadcde2d9d528e18a462f45。EXE SHA-256 为 89d8dbb50dc0d45ccb610804d7590ec43139140ed551a1183d9912213a35ff30。界面复核前的旧包未发布。
+- 原版默认值、取消行为、窗口像素与多 DPI、真实公网代理尚未核验。v1.23.0 原冒烟记录中的哈希与最终包不同，当前本地 v1.23.0 ZIP、打包日志、GitHub 附件摘要和回下载记录一致，旧冒烟记录不能证明最终包的启动测试。

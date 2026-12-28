@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.23.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.24.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.24.0 网络传输进度
+
+- 编辑“HTTP 请求”或“文件下载与上传”步骤，勾选 **显示进度条**。即使主面板已隐藏，也能在独立窗口看到传输方向、已传输大小和百分比。旧配置默认关闭。
+- 服务端未提供总长度时显示活动进度条和已传输大小。断点续传时按完整文件计算进度。表单上传进度含表单字段和边界，输出变量仍按文件字节数计算。
+- 并行分支各显示一行。点击 **取消动作** 或关闭窗口会停止整个动作。下载取消时保留原目标文件，选择“断点续传”还会保留已有的临时文件。已发给服务器的数据不会撤回。
 
 ### v1.23.0 运行 Windows 命令与 URI
 

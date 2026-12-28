@@ -29,6 +29,7 @@
 #include <QtEndian>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <windows.h>
 
 namespace ap {
@@ -231,14 +232,51 @@ QString decodeNetworkBytes(const QByteArray& bytes, const QString& encoding)
     return QString::fromUtf8(bytes);
 }
 
-bool waitReplyWithTimeoutAndCancel(QNetworkReply* reply, int timeoutMs,
-                                   const std::function<bool()>& cancelled,
-                                   bool& timedOut, bool& wasCancelled)
+enum class TransferKind { Http, Download, Upload };
+
+void waitReplyWithTimeoutAndCancel(QNetworkReply* reply, int timeoutMs, const ModuleServices& services,
+                                   bool& timedOut, bool& wasCancelled, bool showProgress,
+                                   TransferKind kind, qint64 offset = 0)
 {
     timedOut = false;
     wasCancelled = false;
     QEventLoop loop;
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    const auto& cancelled = services.cancelled;
+    if (showProgress && services.networkProgress) {
+        // The loop owns the connections, including when a retry replaces this reply.
+        const auto report = [&](const QString& phase, qint64 count, qint64 total) {
+            if (!timedOut && !wasCancelled && !(cancelled && cancelled()))
+                services.networkProgress(phase, count, total);
+        };
+        if (kind != TransferKind::Download) {
+            QObject::connect(reply, &QNetworkReply::uploadProgress, &loop,
+                             [report, kind](qint64 sent, qint64 total) {
+                if (sent > 0)
+                    report(kind == TransferKind::Http ? QStringLiteral("HTTP 发送") : QStringLiteral("文件上传"),
+                           sent, total);
+            });
+        }
+        QObject::connect(reply, &QNetworkReply::downloadProgress, &loop,
+                         [report, reply, kind, offset](qint64 received, qint64 total) {
+            const auto label = kind == TransferKind::Http ? QStringLiteral("HTTP 接收")
+                : kind == TransferKind::Download ? QStringLiteral("文件下载") : QStringLiteral("上传响应");
+            // A server may ignore Range and serve the complete file (200).
+            const qint64 prefix = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 206
+                ? offset : 0;
+            const auto limit = std::numeric_limits<qint64>::max() - prefix;
+            if (received < 0 || received > limit) return;
+            report(label, received + prefix, total < 0 || total > limit ? -1 : total + prefix);
+        });
+        const auto phase = kind == TransferKind::Http ? QStringLiteral("HTTP 请求")
+            : kind == TransferKind::Download ? QStringLiteral("文件下载") : QStringLiteral("文件上传");
+        report(phase, 0, -1);
+    }
+    if (cancelled && cancelled()) {
+        wasCancelled = true;
+        reply->abort();
+        return;
+    }
 
     QTimer timeoutTimer;
     timeoutTimer.setSingleShot(true);
@@ -263,7 +301,8 @@ bool waitReplyWithTimeoutAndCancel(QNetworkReply* reply, int timeoutMs,
 
     if (!reply->isFinished())
         loop.exec();
-    return !timedOut && !wasCancelled;
+    // A final progress callback can cancel before the polling timer fires.
+    wasCancelled = wasCancelled || (cancelled && cancelled());
 }
 
 bool waitSocketCondition(QSslSocket& socket, int timeoutMs, const std::function<bool()>& cancelled,
@@ -557,6 +596,7 @@ QVector<ModuleField> networkModuleFields(StepType type)
             field("proxy", QStringLiteral("代理地址（可选，http:// 或 socks5://）")),
             field("ignoreSslErrors", QStringLiteral("忽略 SSL 证书错误"), Kind::Boolean, "false"),
             field("followRedirects", QStringLiteral("自动跟随重定向"), Kind::Boolean, "true"),
+            field("showProgress", QStringLiteral("显示进度条"), Kind::Boolean, "false"),
             field("timeoutMs", QStringLiteral("超时时间（毫秒）"), Kind::Text, "15000"),
             field("retries", QStringLiteral("失败重试次数 (0–5)"), Kind::Text, "0"),
             field("stopIfFail", QStringLiteral("失败后停止"), Kind::Boolean, "true"),
@@ -589,6 +629,7 @@ QVector<ModuleField> networkModuleFields(StepType type)
             field("expectedSha256", QStringLiteral("期望 SHA256 校验值（可选）")),
             field("proxy", QStringLiteral("代理地址（可选）")),
             field("ignoreSslErrors", QStringLiteral("忽略 SSL 证书错误"), Kind::Boolean, "false"),
+            field("showProgress", QStringLiteral("显示进度条"), Kind::Boolean, "false"),
             field("timeoutMs", QStringLiteral("超时时间（毫秒）"), Kind::Text, "60000"),
             field("stopIfFail", QStringLiteral("失败后停止"), Kind::Boolean, "true"),
             field("result", QStringLiteral("保存路径 / 响应正文"), Kind::Output),
@@ -705,6 +746,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
         return op.fail(QStringLiteral("网络操作已取消。"));
 
     const bool stopIfFail = op.flag("stopIfFail");
+    const bool showProgress = (step.type == StepType::HttpRequest || step.type == StepType::FileTransfer)
+        && op.flag("showProgress");
     if (!op.ok)
         return false;
 
@@ -803,12 +846,12 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 QObject::connect(reply, &QNetworkReply::sslErrors, reply,
                                  [reply](const QList<QSslError>&) { reply->ignoreSslErrors(); });
             }
-
             bool timedOut = false, wasCancelled = false;
-            waitReplyWithTimeoutAndCancel(reply, timeoutMs, services.cancelled, timedOut, wasCancelled);
+            waitReplyWithTimeoutAndCancel(reply, timeoutMs, services, timedOut, wasCancelled,
+                                          showProgress, TransferKind::Http);
 
             statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            rawResp = reply->readAll();
+            rawResp = reply->isOpen() ? reply->readAll() : QByteArray();
             finalUrl = reply->url().toString();
             respHeaders.clear();
             for (const auto& pair : reply->rawHeaderPairs())
@@ -953,36 +996,43 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
             bool ioFailed = false;
             bool checkedResume = false;
             QString ioErr;
-            QObject::connect(reply, &QNetworkReply::readyRead, &partFile, [&] {
-                if (ioFailed) return;
+            const auto writeAvailable = [&] {
+                if (ioFailed || !reply->isOpen()) return;
+                const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (code < 200 || code >= 300) return; // Never append an error page to a resumable file.
                 if (!checkedResume && resumeOffset > 0) {
                     checkedResume = true;
-                    const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                    if (code != 206) {
-                        // Server ignored Range -> restart from 0
-                        partFile.resize(0);
-                        partFile.seek(0);
-                        resumeOffset = 0;
+                    if (code == 206) {
+                        const auto range = reply->rawHeader("Content-Range").trimmed().toLower();
+                        if (!range.startsWith("bytes " + QByteArray::number(resumeOffset) + "-")) {
+                            ioFailed = true;
+                            ioErr = QStringLiteral("服务器返回的续传起点不匹配。");
+                            return;
+                        }
+                    } else if (!partFile.resize(0) || !partFile.seek(0)) {
+                        ioFailed = true;
+                        ioErr = partFile.errorString();
+                        return;
                     }
                 }
                 const auto chunk = reply->readAll();
                 if (!chunk.isEmpty() && partFile.write(chunk) != chunk.size()) {
                     ioFailed = true;
                     ioErr = partFile.errorString();
-                    reply->abort();
                 }
+            };
+            QObject::connect(reply, &QNetworkReply::readyRead, &partFile, [&] {
+                writeAvailable();
+                if (ioFailed) reply->abort();
             });
-
             bool timedOut = false, wasCancelled = false;
-            waitReplyWithTimeoutAndCancel(reply, timeoutMs, services.cancelled, timedOut, wasCancelled);
-            if (!ioFailed) {
-                const auto tail = reply->readAll();
-                if (!tail.isEmpty() && partFile.write(tail) != tail.size()) {
-                    ioFailed = true;
-                    ioErr = partFile.errorString();
-                }
+            waitReplyWithTimeoutAndCancel(reply, timeoutMs, services, timedOut, wasCancelled,
+                                          showProgress, TransferKind::Download, resumeOffset);
+            if (!wasCancelled && !timedOut) writeAvailable();
+            if (!partFile.flush()) {
+                ioFailed = true;
+                ioErr = partFile.errorString();
             }
-            partFile.flush();
             partFile.close();
 
             const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -994,11 +1044,11 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 if (overwrite != "resume") QFile::remove(partPath);
                 return op.fail(QStringLiteral("文件下载已取消。"));
             }
-            if (timedOut || ioFailed || (netErr != QNetworkReply::NoError && statusCode == 0) || statusCode >= 400) {
+            if (timedOut || ioFailed || netErr != QNetworkReply::NoError || statusCode < 200 || statusCode >= 300) {
                 if (overwrite != "resume") QFile::remove(partPath);
                 const QString msg = timedOut ? QStringLiteral("文件下载超时。")
                     : ioFailed ? QStringLiteral("写入文件失败：%1").arg(ioErr)
-                    : statusCode >= 400 ? QStringLiteral("下载失败，HTTP 状态码 %1。").arg(statusCode)
+                    : statusCode >= 300 ? QStringLiteral("下载失败，HTTP 状态码 %1。").arg(statusCode)
                     : netErrStr;
                 return op.failOrRecover(msg, stopIfFail, {{"statusCode", statusCode}, {"elapsedMs", timer.elapsed()}});
             }
@@ -1017,6 +1067,10 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 QFile::remove(partPath);
                 return op.failOrRecover(QStringLiteral("文件 SHA256 校验不匹配（实际：%1）。").arg(actualSha),
                                         stopIfFail, {{"statusCode", statusCode}, {"sha256", actualSha}, {"elapsedMs", timer.elapsed()}});
+            }
+            if (services.cancelled && services.cancelled()) {
+                if (overwrite != "resume") QFile::remove(partPath);
+                return op.fail(QStringLiteral("文件下载已取消。"));
             }
             if (QFileInfo::exists(dstInfo.absoluteFilePath()) && !QFile::remove(dstInfo.absoluteFilePath()))
                 return op.failOrRecover(QStringLiteral("无法替换已有目标文件。"), stopIfFail);
@@ -1087,10 +1141,11 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                              [reply](const QList<QSslError>&) { reply->ignoreSslErrors(); });
         }
         bool timedOut = false, wasCancelled = false;
-        waitReplyWithTimeoutAndCancel(reply, timeoutMs, services.cancelled, timedOut, wasCancelled);
+        waitReplyWithTimeoutAndCancel(reply, timeoutMs, services, timedOut, wasCancelled,
+                                      showProgress, TransferKind::Upload);
 
         const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QString respBody = QString::fromUtf8(reply->readAll());
+        const QString respBody = reply->isOpen() ? QString::fromUtf8(reply->readAll()) : QString();
         const auto netErr = reply->error();
         const auto errStr = reply->errorString();
         reply->deleteLater();
