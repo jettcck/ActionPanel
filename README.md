@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.42.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.43.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.43.0 数据同步历史与拉取保护
+
+- “主菜单 → 数据同步 → 同步历史”和“设置 → 维护 → 数据同步”打开同一页。选择共享文件夹后，点“立即同步”。主菜单和超级搜索也能发起同步。已设置目录时，标题栏的绿点表示本次运行中有本机修改等待手动同步，转动的箭头表示正在同步，红色叹号可打开失败详情。
+- 同步以整份配置为单位。同步目录中没有 `actions.sync.json` 时首次推送，之后比较内容和修改时间，内容不同时采用更新的一端。时间相同但内容有差异时停止。仅更换目录时保留本机修改时间。拉取前校验配置并备份，备份失败或本机在等待期间有修改时停止拉取。
+- 最近 100 条结果保存在配置文件旁的 `.sync-history.json` 后缀文件中。历史记录不包含动作正文。共享目录保存的配置本身可能包含脚本和连接参数，请只使用可信的私有文件夹。此版本使用手动文件夹同步，未接入 Quicker 账号或云端。
 
 ### v1.42.0 主菜单与动作清单导出
 

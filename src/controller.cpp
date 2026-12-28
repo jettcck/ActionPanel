@@ -21,6 +21,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileDialog>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -487,7 +489,13 @@ Controller::Controller(QString configPath, QObject* parent)
         if(!trigger_.apply(panel,circle,next.gestureSettings,error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
         const auto previousBindings=hotkeys_.bindings();
         if(!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow())),error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
-        if(!store_.save(next,error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);hotkeys_.apply(previousBindings,ignored);return false;}
+        // Selecting a folder alone must not make an older local document win over a newer remote one.
+        auto previousAtNewPath = previous;
+        previousAtNewPath.panel.syncFolder = next.panel.syncFolder;
+        const bool onlyFolderChanged = !dirty_ && previous.panel.syncFolder != next.panel.syncFolder
+                                    && previousAtNewPath == next;
+        const auto keepTime = onlyFolderChanged ? QFileInfo(store_.filePath()).lastModified() : QDateTime{};
+        if(!store_.save(next,error,keepTime)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);hotkeys_.apply(previousBindings,ignored);return false;}
         updateDocument(next,nullptr,true);saveTimer_.stop();dirty_=false;status(QStringLiteral("设置已保存并应用"));return true;
     });
     connect(&settings_,&SettingsWindow::openDataRequested,this,[this]{QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(store_.filePath()).absolutePath()));});
@@ -557,7 +565,7 @@ Controller::Controller(QString configPath, QObject* parent)
     };
     connect(&palette_,&PaletteWindow::extendedHotkeysRequested,this,[openSection]{ openSection(Section::ExtendedHotkeys); });
     connect(&palette_,&PaletteWindow::textCommandsRequested,this,[openSection]{ openSection(Section::TextCommands); });
-    connect(&palette_,&PaletteWindow::syncSettingsRequested,this,[openSection]{ openSection(Section::SyncFolder); });
+    connect(&palette_,&PaletteWindow::syncHistoryRequested,this,[openSection]{ openSection(Section::SyncHistory); });
     connect(&palette_,&PaletteWindow::recycleBinRequested,this,[openSection]{ openSection(Section::RecycleBin); });
     connect(&palette_,&PaletteWindow::aboutRequested,this,[openSection]{ openSection(Section::About); });
     connect(&palette_,&PaletteWindow::dataFolderRequested,&settings_,&SettingsWindow::openDataRequested);
@@ -565,8 +573,10 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&palette_,&PaletteWindow::circleManagerRequested,this,&Controller::showCircleManager);
     connect(&palette_,&PaletteWindow::gestureManagerRequested,this,&Controller::showGestureManager);
     connect(&palette_,&PaletteWindow::syncNowRequested,this,[this,openSection] {
-        if (!openSection(Section::SyncFolder)) return;
+        if (syncing_) return;
+        if (settings_.isVisible() && !settings_.apply()) return;
         if (document_.panel.syncFolder.trimmed().isEmpty()) {
+            if (!openSection(Section::SyncFolder)) return;
             settings_.setMaintenanceStatus(QStringLiteral("请先选择同步目录。"));
             return;
         }
@@ -1016,15 +1026,7 @@ Controller::Controller(QString configPath, QObject* parent)
                 clipboardHistoryWindow_->refreshList();
         }
     });
-    connect(&settings_, &SettingsWindow::syncFolderNowRequested, this, [this](const QString& folder) {
-        if (folder.isEmpty()) {
-            settings_.setMaintenanceStatus(QStringLiteral("请先选择有效的同步目录"));
-            return;
-        }
-        QString err;
-        const auto res = syncWithFolder(folder, err);
-        settings_.setMaintenanceStatus(res.ok ? res.message : (err.isEmpty() ? res.message : err));
-    });
+    connect(&settings_, &SettingsWindow::syncFolderNowRequested, this, &Controller::startFolderSync);
     connect(&settings_, &SettingsWindow::openVaultRequested, this, &Controller::showCredentialVault);
     connect(&settings_, &SettingsWindow::openSuperSearchRequested, this, &Controller::showSuperSearch);
     connect(&settings_, &SettingsWindow::checkUpdatesRequested, this, &Controller::checkUpdatesNow);
@@ -1045,9 +1047,7 @@ Controller::Controller(QString configPath, QObject* parent)
         else if (cmd == QStringLiteral("guide")) showGuide();
         else if (cmd == QStringLiteral("update")) checkUpdatesNow();
         else if (cmd == QStringLiteral("sync")) {
-            QString err;
-            const auto res = syncWithFolder(document_.panel.syncFolder, err);
-            status(res.ok ? res.message : err);
+            emit palette_.syncNowRequested();
         } else if (cmd == QStringLiteral("remote")) {
             toggleRemoteDashboard();
         }
@@ -1169,6 +1169,8 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
             return false;
         }
     }
+    syncHistory_ = FolderSyncManager::history(store_.filePath(), syncHistoryError_);
+    refreshSyncHistory();
     editor_.setDocument(document_); palette_.setDocument(document_); manager_.setDocument(document_); gesture_.setDocument(document_);
     circle_.setDocument(document_);circleManager_.setDocument(document_);gestureManager_.setDocument(document_);settings_.setCircleSettings(document_.circle);settings_.setGestureSettings(document_.gestureSettings);
     QMap<QString,ActionAdornment> adornments;QString adornmentError;
@@ -1319,6 +1321,8 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
         document_.panel.remoteDashboardToken != next.panel.remoteDashboardToken)
         remoteOverride_.reset();
     document_ = next; dirty_ = !bindingsChanged&&!persisted;
+    syncPending_ = !document_.panel.syncFolder.trimmed().isEmpty();
+    refreshSyncStatus();
     if(!findAction(document_,autoDebugActionId_)){autoDebugActionId_.clear();palette_.setAutoDebugAction({});workflow_.setAutoDebugAction({});}
     hotkeyRelease_.cancel();
     if(dirty_)saveTimer_.start();else saveTimer_.stop();
@@ -2406,21 +2410,96 @@ QString Controller::exportActionToShareCode(const QString& actionId, QString& er
     return ActionShareCodec::encodeAction(*act, error);
 }
 
-SyncResult Controller::syncWithFolder(const QString& folder, QString& error)
+void Controller::refreshSyncStatus()
 {
-    if (dirty_ && !save()) {
-        SyncResult r; r.ok = false; r.message = QStringLiteral("保存当前配置失败。");
-        return r;
+    using State = PaletteWindow::SyncState;
+    auto state = State::Idle;
+    QString text;
+    if (syncing_) {
+        state = State::Running;
+        text = QStringLiteral("正在同步…");
+    } else if (syncPending_) {
+        state = State::Pending;
+        text = QStringLiteral("待同步数据：1 份配置    等待手动同步");
+    } else if (!syncHistory_.isEmpty() && syncHistory_.first().failed()) {
+        state = State::Failed;
+        text = QStringLiteral("同步出错，请查看下方记录。");
+    } else if (document_.panel.syncFolder.trimmed().isEmpty()) {
+        text = QStringLiteral("请选择同步目录");
+    } else {
+        text = syncHistory_.isEmpty() ? QStringLiteral("尚未同步")
+                                      : QStringLiteral("上次同步成功");
     }
-    const auto res = FolderSyncManager::syncBidirectional(store_.filePath(), folder, error);
-    if (res.ok && res.direction == QStringLiteral("pulled")) {
-        Document reloaded;
-        if (store_.load(reloaded, error)) {
-            updateDocument(reloaded, nullptr, true);
-            settings_.refreshSettings(reloaded.panel, reloaded.hotkey);
+    palette_.setSyncState(state);
+    settings_.setSyncStatus(text, syncing_);
+}
+
+void Controller::refreshSyncHistory()
+{
+    QStringList lines;
+    if (!syncHistoryError_.isEmpty()) lines.append(syncHistoryError_);
+    for (const auto& record : std::as_const(syncHistory_)) {
+        const auto result = record.failed() ? QStringLiteral("失败") :
+            record.direction == "pulled" ? QStringLiteral("成功 · 拉取") :
+            record.direction == "pushed" ? QStringLiteral("成功 · 推送") : QStringLiteral("成功 · 无变化");
+        lines.append(record.time.toLocalTime().toString("yyyy-MM-dd HH:mm:ss") + "  " + result
+                     + '\n' + record.message);
+    }
+    settings_.setSyncHistory(lines.join("\n\n"));
+    refreshSyncStatus();
+}
+
+void Controller::startFolderSync(const QString& folder)
+{
+    if (syncing_ || quitting_) return;
+    syncing_ = true;
+    syncPending_ = false;
+    refreshSyncStatus();
+    if (dirty_ && !save()) {
+        FolderSyncPlan failure;
+        failure.result.message = QStringLiteral("保存当前配置失败，未同步。");
+        finishFolderSync(failure);
+        return;
+    }
+    auto* watcher = new QFutureWatcher<FolderSyncPlan>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        if (!quitting_) finishFolderSync(watcher->result());
+    });
+    watcher->setFuture(QtConcurrent::run(&FolderSyncManager::prepare, store_.filePath(), folder));
+}
+
+void Controller::finishFolderSync(const FolderSyncPlan& plan)
+{
+    QString error;
+    SyncResult result;
+    if (plan.result.direction == "pulled" &&
+        (syncPending_ || dirty_ || (settings_.isVisible() && (!settings_.apply() || syncPending_)))) {
+        result.message = QStringLiteral("等待同步时本机设置有变化，请保存后重试。");
+    } else {
+        result = FolderSyncManager::finish(store_.filePath(), plan, error);
+        if (result.ok && result.direction == "pulled") {
+            Document reloaded;
+            if (!store_.load(reloaded, error)) {
+                result = {false, {}, QStringLiteral("重新读取配置失败：%1").arg(error)};
+            } else {
+                updateDocument(reloaded, nullptr, true);
+                syncPending_ = false;
+                settings_.refreshSettings(reloaded.panel, reloaded.hotkey);
+                refreshMaintenanceViews();
+            }
         }
     }
-    return res;
+    syncing_ = false;
+    if (!result.ok) syncPending_ = false;
+    syncHistory_.prepend({QDateTime::currentDateTimeUtc(),
+                          result.ok ? result.direction : QStringLiteral("failed"), result.message.left(512)});
+    if (syncHistory_.size() > FolderSyncManager::HistoryLimit) syncHistory_.removeLast();
+    if (!FolderSyncManager::saveHistory(store_.filePath(), syncHistory_, syncHistoryError_))
+        syncHistoryError_ = QStringLiteral("同步历史未保存：%1").arg(syncHistoryError_);
+    refreshSyncHistory();
+    settings_.setMaintenanceStatus(result.message);
+    status(result.message);
 }
 
 } // namespace ap

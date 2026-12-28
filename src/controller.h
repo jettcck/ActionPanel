@@ -60,7 +60,6 @@ public:
     void startMirrorAutoUpdate(const UpdateInfo& info);
     bool importActionFromShareCode(const QString& code, QString& outActionId, QString& error);
     QString exportActionToShareCode(const QString& actionId, QString& error) const;
-    SyncResult syncWithFolder(const QString& folder, QString& error);
     void setStartupRegSubKey(const QString& subKey) { startupRegSubKey_ = subKey; }
     bool exportActionsToPackage(const QString& packagePath, QString& error);
     bool importActionsFromPackage(const QString& packagePath, PackageConflictPolicy policy, QStringList& importedIds, QString& error);
@@ -116,6 +115,14 @@ private:
     void refreshRemoteDashboard(const QString& error = {});
     QString detectBrowserUrl(platform::Window hwnd) const;
     void refreshMaintenanceViews();
+    void startFolderSync(const QString& folder);
+    void finishFolderSync(const FolderSyncPlan& plan);
+    void refreshSyncStatus();
+    void refreshSyncHistory();
+    QVector<SyncRecord> syncHistory_;
+    QString syncHistoryError_;
+    bool syncing_ = false;
+    bool syncPending_ = false;
     void status(const QString& message);
     void log(const QString& message);
     ActionStore store_;

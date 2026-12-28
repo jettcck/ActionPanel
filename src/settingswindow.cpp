@@ -207,8 +207,9 @@ const PageInfo pageInfo[]={
     {"悬浮窗管理",0,"floating","创建桌面悬浮动作按钮、文本便签、多键宫格与进程绑定浮标"},
     {"备份与维护",2,"backup","开机自启、校验备份、动作回收站与 .apkg.json 动作包"},
     {"使用与配置指南",3,"guide","内置零数据库配置教程、配色推荐、模块速查与排错指南"},
-    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、超级搜索、剪贴板隐私、文件夹同步与局域网遥控"},
-    {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"}};
+    {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、超级搜索、剪贴板隐私与局域网遥控"},
+    {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"},
+    {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"}};
 }
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
@@ -687,17 +688,10 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     clipboardExcludedProcesses_=new QLineEdit;clipboardExcludedProcesses_->setObjectName("settingsClipboardBlacklist");
     clipboardExcludedProcesses_->setPlaceholderText(QStringLiteral("keepass;keepassxc;1password;bitwarden"));
     ecoPage->addRow(QStringLiteral("剪贴板隐私排除进程"),clipboardExcludedProcesses_);
-    auto* syncRow=new QWidget;auto* syncLayout=new QHBoxLayout(syncRow);syncLayout->setContentsMargins(0,0,0,0);
-    syncFolder_=new QLineEdit;syncFolder_->setObjectName("settingsSyncFolder");syncFolder_->setPlaceholderText(QStringLiteral("选择 OneDrive / 坚果云 / Syncthing 同步目录…"));
-    syncLayout->addWidget(syncFolder_,1);
-    auto* browseSync=new QPushButton(QStringLiteral("浏览…"));browseSync->setObjectName("settingsBrowseSync");syncLayout->addWidget(browseSync);
-    auto* syncNow=new QPushButton(QStringLiteral("立即双向同步"));syncNow->setObjectName("settingsSyncNow");syncNow->setProperty("accentRole","primary");syncLayout->addWidget(syncNow);
-    ecoPage->addRow(QStringLiteral("文件夹双向同步"),syncRow);
-    connect(browseSync,&QPushButton::clicked,this,[this]{
-        const QString dir=QFileDialog::getExistingDirectory(this,QStringLiteral("选择同步目录"),syncFolder_->text());
-        if(!dir.isEmpty())syncFolder_->setText(dir);
-    });
-    connect(syncNow,&QPushButton::clicked,this,[this]{emit syncFolderNowRequested(syncFolder_->text().trimmed());});
+    auto* openSync = new QPushButton(QStringLiteral("数据同步与历史…"));
+    openSync->setObjectName("settingsOpenSync");
+    ecoPage->addRow(QStringLiteral("文件夹双向同步"),openSync);
+    connect(openSync,&QPushButton::clicked,this,[this]{ openSection(Section::SyncFolder); });
     remoteDashboardEnabled_=new QCheckBox(QStringLiteral("启用局域网手机遥控服务（启动后手机浏览器访问本机 IP:端口 即可触控动作）"));
     remoteDashboardEnabled_->setObjectName("settingsRemoteEnabled");ecoPage->addRow(remoteDashboardEnabled_);
     auto* remoteRow=new QWidget;auto* remoteLayout=new QHBoxLayout(remoteRow);remoteLayout->setContentsMargins(0,0,0,0);
@@ -899,6 +893,51 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(webSocketSecure_, &QCheckBox::toggled, this, updateEndpoint);
     connect(webSocketPort_, &QSpinBox::valueChanged, this, updateEndpoint);
     updateEndpoint();
+
+    auto* syncPage = page();
+    auto* syncHeader = new QHBoxLayout;
+    syncStatus_ = new QLabel(QStringLiteral("尚未同步"));
+    syncStatus_->setTextFormat(Qt::PlainText);
+    syncStatus_->setObjectName("settingsSyncStatus");
+    syncStatus_->setWordWrap(true);
+    syncHeader->addWidget(syncStatus_, 1);
+    syncNow_ = new QPushButton(QStringLiteral("立即同步(&S)"));
+    syncNow_->setObjectName("settingsSyncNow");
+    syncNow_->setProperty("accentRole","primary");
+    syncHeader->addWidget(syncNow_);
+    syncPage->addRow(syncHeader);
+    auto* syncLayout = new QHBoxLayout;
+    syncFolder_ = new QLineEdit;
+    syncFolder_->setObjectName("settingsSyncFolder");
+    syncFolder_->setPlaceholderText(QStringLiteral("选择 OneDrive / 坚果云 / Syncthing 同步目录…"));
+    syncLayout->addWidget(syncFolder_,1);
+    auto* browseSync = new QPushButton(QStringLiteral("浏览…"));
+    browseSync->setObjectName("settingsBrowseSync");
+    syncLayout->addWidget(browseSync);
+    syncPage->addRow(QStringLiteral("同步目录"),syncLayout);
+    connect(browseSync,&QPushButton::clicked,this,[this] {
+        const auto dir = QFileDialog::getExistingDirectory(this,QStringLiteral("选择同步目录"),syncFolder_->text());
+        if (!dir.isEmpty()) syncFolder_->setText(dir);
+    });
+    connect(syncNow_,&QPushButton::clicked,this,[this] {
+        if (syncFolder_->text().trimmed().isEmpty()) {
+            syncFolder_->setFocus();
+            setMaintenanceStatus(QStringLiteral("请先选择同步目录。"));
+            return;
+        }
+        if (apply()) emit syncFolderNowRequested(syncFolder_->text().trimmed());
+    });
+    auto* historyTitle = new QLabel(QStringLiteral("同步历史记录  ·  本机最近 100 次"));
+    syncHistory_ = new QPlainTextEdit;
+    syncHistory_->setObjectName("settingsSyncHistory");
+    syncHistory_->setAccessibleName(QStringLiteral("同步历史记录"));
+    syncHistory_->setPlaceholderText(QStringLiteral("尚无记录。同步后，这里会显示时间、结果和失败原因。"));
+    syncHistory_->setReadOnly(true);
+    syncHistory_->setTabChangesFocus(true);
+    syncHistory_->setMinimumHeight(226);
+    syncHistory_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+    syncPage->addRow(historyTitle);
+    syncPage->addRow(syncHistory_);
 
     auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
     auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
@@ -2122,6 +2161,20 @@ void SettingsWindow::setRecycledEntries(const QVector<RecycledActionEntry>& entr
         item->setData(Qt::UserRole,e.filePath);
     }
 }
+void SettingsWindow::setSyncStatus(const QString& text, bool busy)
+{
+    syncStatus_->setText(text);
+    syncNow_->setEnabled(!busy);
+    syncFolder_->setEnabled(!busy);
+    findChild<QPushButton*>("settingsBrowseSync")->setEnabled(!busy);
+}
+
+void SettingsWindow::setSyncHistory(const QString& text)
+{
+    syncHistory_->setPlainText(text);
+    syncHistory_->moveCursor(QTextCursor::Start);
+}
+
 void SettingsWindow::setMaintenanceStatus(const QString& text)
 {
     status_->setText(text);
@@ -2138,7 +2191,8 @@ bool SettingsWindow::openSection(Section section)
     switch (section) {
     case Section::ExtendedHotkeys: page="textcommand"; target=extendedHotkeysTable_; break;
     case Section::TextCommands: page="textcommand"; target=textCommandSearch_; break;
-    case Section::SyncFolder: page="ecosystem"; target=syncFolder_; break;
+    case Section::SyncFolder: page="data-sync"; target=syncFolder_; break;
+    case Section::SyncHistory: page="data-sync"; target=syncHistory_; break;
     case Section::RecycleBin: page="backup"; target=recycleList_; break;
     case Section::About: page="define-quicker"; break;
     }

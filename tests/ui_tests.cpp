@@ -3068,6 +3068,207 @@ private slots:
         QVERIFY(!QApplication::activePopupWidget());
     }
 
+    void syncHistoryPageAndPanelIndicators()
+    {
+        const auto capture=[](QWidget* widget,const QString& name) {
+            return widget->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        auto doc = ap::starterDocument();
+        doc.panel.tileWidth = 64;
+        doc.panel.buttonSpacing = 0;
+        ap::PaletteWindow panel;
+        panel.setDocument(doc);
+        panel.setPhoneConnectionAvailable(true);
+        panel.present();
+        auto* indicator = panel.findChild<QPushButton*>("panelSyncStatus");
+        auto* header = panel.findChild<QWidget*>("panelHeader");
+        auto* menu = panel.findChild<QAction*>("panelSyncNow");
+        auto* user = panel.findChild<QPushButton*>("panelUser");
+        QVERIFY(indicator && header && menu && user);
+        QVERIFY(indicator->isHidden());
+        using State = ap::PaletteWindow::SyncState;
+        QSignalSpy history(&panel,&ap::PaletteWindow::syncHistoryRequested);
+        for (auto state : {State::Pending, State::Running, State::Failed}) {
+            panel.setSyncState(state);
+            QCoreApplication::processEvents();
+            QVERIFY(!indicator->isHidden());
+            auto* title = header->findChild<QLabel*>("panelBrand");
+            QVERIFY(title && title->fontMetrics().horizontalAdvance(title->text()) <= title->width());
+            QVERIFY(indicator->geometry().right() < user->geometry().left());
+            QVERIFY(header->rect().contains(indicator->geometry()));
+            QVERIFY(header->rect().contains(header->findChild<QPushButton*>("closePanel")->geometry()));
+            QCOMPARE(menu->isEnabled(), state != State::Running);
+            QVERIFY(indicator->accessibleName().contains(QStringLiteral("历史")));
+            const auto name = state == State::Pending ? "sync-pending" :
+                              state == State::Running ? "sync-running" : "sync-failed";
+            QVERIFY(capture(header,name));
+            if (state == State::Running) {
+                const int before = indicator->property("syncAngle").toInt();
+                QTRY_VERIFY(indicator->property("syncAngle").toInt() != before);
+            }
+            indicator->click();
+        }
+        QCOMPARE(history.size(),3);
+        panel.setSyncState(State::Idle);
+        QVERIFY(indicator->isHidden());
+        panel.hide();
+
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.show();
+        auto* text = settings.findChild<QPlainTextEdit*>("settingsSyncHistory");
+        auto* sync = settings.findChild<QPushButton*>("settingsSyncNow");
+        auto* browse = settings.findChild<QPushButton*>("settingsBrowseSync");
+        QVERIFY(text && text->isReadOnly() && sync && browse);
+        QVERIFY(settings.selectPageByIdentifier("ecosystem"));
+        auto* link = settings.findChild<QPushButton*>("settingsOpenSync");
+        QVERIFY(link);
+        link->click();
+        QTRY_VERIFY(text->isVisible());
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SyncHistory));
+        QTRY_COMPARE(settings.focusWidget(),text);
+        settings.setSyncStatus(QStringLiteral("正在同步…"), true);
+        QVERIFY(!sync->isEnabled() && !browse->isEnabled());
+        settings.setSyncStatus(QStringLiteral("同步出错，请查看下方记录。"), false);
+        settings.setSyncHistory(QStringLiteral("2026-12-28 18:02:30  失败\n同步目录中的配置无效。\n\n"
+                                              "2026-12-28 17:46:10  成功 · 拉取\n已拉取较新配置，原配置已自动备份。\n\n"
+                                              "2026-12-28 17:20:01  成功 · 推送\n已首次推送本地配置至同步目录。"));
+        QVERIFY(sync->isEnabled() && browse->isEnabled());
+        QCoreApplication::processEvents();
+        QVERIFY(capture(&settings,"sync-history"));
+    }
+
+    void choosingSyncDirectoryDoesNotOverwriteNewerRemote()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto doc = ap::starterDocument();
+        doc.panel.middleButton = false;
+        doc.panel.autoCheckUpdates = false;
+        doc.hotkey = "Ctrl+Alt+Shift+F18";
+        const auto path = dir.filePath("profile.json");
+        const auto target = dir.filePath("other/actions.sync.json");
+        QString error;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        QFile local(path);
+        QVERIFY(local.open(QIODevice::ReadWrite));
+        QVERIFY(local.setFileTime(QDateTime::currentDateTimeUtc().addSecs(-60),QFileDevice::FileModificationTime));
+        local.close();
+        doc.actions[0].title = "remote-newer";
+        QVERIFY(ap::ActionStore(target).save(doc,error));
+        const auto originalTime = QFileInfo(path).lastModified();
+        QVERIFY(originalTime < QFileInfo(target).lastModified());
+        ap::Controller controller(path);
+        QVERIFY(controller.initialize(false,true));
+        auto& settings = controller.settingsWindow();
+        controller.palette().syncNowRequested();
+        auto* folder = settings.findChild<QLineEdit*>("settingsSyncFolder");
+        auto* sync = settings.findChild<QPushButton*>("settingsSyncNow");
+        QVERIFY(folder && sync);
+        folder->setText(dir.filePath("other"));
+        QVERIFY2(settings.apply(),qPrintable(settings.findChild<QLabel*>("settingsStatus")->text()));
+        QCOMPARE(QFileInfo(path).lastModified(), originalTime);
+        sync->click();
+        QTRY_VERIFY(sync->isEnabled());
+        QCOMPARE(controller.editor().document().actions.first().title,QString("remote-newer"));
+        QCOMPARE(controller.editor().document().panel.syncFolder,dir.filePath("other"));
+        ap::Document remote;
+        QVERIFY(ap::ActionStore(target).load(remote,error));
+        QCOMPARE(remote.actions[0].title,QString("remote-newer"));
+        controller.shutdown();
+    }
+
+    void folderSyncHistorySurvivesRestartAndRecoversFromFailure()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("profile.json");
+        const auto remote = dir.filePath("cloud/actions.sync.json");
+        auto doc = ap::starterDocument();
+        doc.panel.middleButton = false;
+        doc.panel.autoCheckUpdates = false;
+        doc.panel.syncFolder = dir.filePath("cloud");
+        doc.hotkey = "Ctrl+Alt+Shift+F18";
+        doc.actions.first().title = "local-only-marker";
+        QString error, previous;
+        QVERIFY(ap::ActionStore(path).save(doc,error));
+        {
+            ap::Controller controller(path);
+            QVERIFY(controller.initialize(false,true));
+            auto& settings = controller.settingsWindow();
+            auto& panel = controller.palette();
+            auto* text = settings.findChild<QPlainTextEdit*>("settingsSyncHistory");
+            auto* sync = settings.findChild<QPushButton*>("settingsSyncNow");
+            auto* indicator = panel.findChild<QPushButton*>("panelSyncStatus");
+            auto* menu = panel.findChild<QAction*>("panelSyncNow");
+            auto* history = panel.findChild<QAction*>("panelSyncHistory");
+            QVERIFY(text && sync && indicator && menu && history);
+            QVERIFY(text->toPlainText().isEmpty());
+            menu->trigger();
+            QVERIFY(!settings.isVisible());
+            QVERIFY(!sync->isEnabled() && !menu->isEnabled());
+            QVERIFY(indicator->toolTip().contains(QStringLiteral("正在同步")));
+            QTRY_VERIFY(sync->isEnabled());
+            QVERIFY(QFileInfo::exists(remote));
+            QVERIFY(text->toPlainText().contains(QStringLiteral("成功 · 推送")));
+            QVERIFY(indicator->isHidden());
+            history->trigger();
+            QTRY_VERIFY(text->isVisible());
+            QCOMPARE(settings.focusWidget(),text);
+            sync->click();
+            QTRY_VERIFY(sync->isEnabled());
+            QVERIFY(text->toPlainText().contains(QStringLiteral("成功 · 无变化")));
+            QFile invalid(remote);
+            QVERIFY(invalid.open(QIODevice::WriteOnly));
+            invalid.write("{bad");
+            QVERIFY(invalid.flush());
+            QVERIFY(invalid.setFileTime(QDateTime::currentDateTimeUtc().addSecs(120),QFileDevice::FileModificationTime));
+            invalid.close();
+            controller.superSearchWindow().commandActivated("sync");
+            QTRY_VERIFY(sync->isEnabled());
+            previous = text->toPlainText();
+            QVERIFY2(previous.contains(QStringLiteral("失败")),qPrintable(previous));
+            QVERIFY(previous.indexOf(QStringLiteral("失败")) < previous.indexOf(QStringLiteral("成功")));
+            QVERIFY(!previous.contains("local-only-marker"));
+            QVERIFY(indicator->toolTip().contains(QStringLiteral("出错")));
+            QCOMPARE(controller.editor().document().actions.first().title,doc.actions.first().title);
+            controller.shutdown();
+        }
+        {
+            ap::Controller controller(path);
+            QVERIFY(controller.initialize(false,true));
+            auto& settings = controller.settingsWindow();
+            auto* indicator = controller.palette().findChild<QPushButton*>("panelSyncStatus");
+            QVERIFY(indicator && !indicator->isHidden());
+            indicator->click();
+            auto* text = settings.findChild<QPlainTextEdit*>("settingsSyncHistory");
+            QVERIFY(text);
+            QTRY_VERIFY(text->isVisible());
+            QCOMPARE(text->toPlainText(),previous);
+            auto updated = doc;
+            updated.actions.first().title = QStringLiteral("已更新");
+            QVERIFY(ap::ActionStore(remote).save(updated,error));
+            QFile file(remote);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::currentDateTimeUtc().addSecs(120),QFileDevice::FileModificationTime));
+            file.close();
+            auto* sync = settings.findChild<QPushButton*>("settingsSyncNow");
+            QVERIFY(sync);
+            sync->click();
+            QTRY_VERIFY(sync->isEnabled());
+            QVERIFY2(text->toPlainText().contains(QStringLiteral("成功 · 拉取")),qPrintable(text->toPlainText()));
+            QCOMPARE(controller.editor().document().actions.first().title,updated.actions.first().title);
+            QVERIFY(indicator->isHidden());
+            QCOMPARE(ap::BackupManager::listBackups(dir.filePath("backups")).size(),1);
+            auto edit = controller.editor().document();
+            edit.actions.first().title = "edited";
+            controller.palette().documentEdited(edit);
+            QVERIFY(indicator->toolTip().contains(QStringLiteral("等待")));
+            controller.shutdown();
+        }
+    }
+
     void paletteMainMenuGroupsCommands()
     {
         ap::PaletteWindow panel;
@@ -3084,7 +3285,7 @@ private slots:
             return labels.join(',');
         };
         QCOMPARE(entries(menu),QStringLiteral("应用程序设置,扩展热键,文本指令,|,数据同步,工具,|,教程,反馈,检查软件更新,关于,|,关闭"));
-        QCOMPARE(entries(sync),QStringLiteral("立即同步,同步设置"));
+        QCOMPARE(entries(sync),QStringLiteral("立即同步,同步历史"));
         QCOMPARE(entries(tools),QStringLiteral("应用数据文件夹,动作回收站,导出动作列表(CSV),|,动作编辑器,轮盘动作管理,鼠标手势管理,设置,连接手机APP"));
         for (auto* current:{menu,tools,sync}) {
             for (auto* item:current->actions()) {
@@ -3167,7 +3368,7 @@ private slots:
         locate("panelHotkeys","settingsExtendedHotkeys");
         locate("panelTextCommands","settingsTextCommandSearch");
         locate("panelRecycleBin","settingsRecycleList");
-        locate("panelSyncSettings","settingsSyncFolder");
+        locate("panelSyncHistory","settingsSyncHistory");
         QSignalSpy sync(&settings,&ap::SettingsWindow::syncFolderNowRequested);
         QVERIFY(trigger("panelSyncNow"));
         QCOMPARE(sync.size(),0);
@@ -3176,7 +3377,8 @@ private slots:
         folder->setText(dir.filePath("sync"));
         QVERIFY(trigger("panelSyncNow"));
         QCOMPARE(sync.size(),1);
-        QVERIFY(QFileInfo::exists(dir.filePath("sync/actions.sync.json")));
+        QTRY_VERIFY(QFileInfo::exists(dir.filePath("sync/actions.sync.json")));
+        QTRY_VERIFY(settings.findChild<QPushButton*>("settingsSyncNow")->isEnabled());
         QVERIFY(trigger("panelAbout"));
         QCOMPARE(settings.findChild<QLabel*>("heroTitle")->text(),QStringLiteral("关于 ActionPanel"));
         QVERIFY(trigger("panelTutorial"));

@@ -1679,3 +1679,13 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.42.0-remote-verification.json。
 - ActionPanel-1.42.0-win-x64.zip 共 15,147,651 字节，SHA-256 为 9983a1027e3e66bae2b2ba0bf9c3f89227b82950d2cd7b0f35360fc1a3cf0169。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 b83d480dffbceb6496ec99c16f134d21abfe6bfc34542ca82b892ad2864c8b05。
+
+## v1.43.0 数据同步历史与拉取保护
+
+- 参照 [数据同步手册](https://getquicker.net/KC/Manual/Doc/data-sync) 补齐主菜单入口、维护页和标题栏状态，见 src/settingswindow.cpp:897、src/palettewindow.cpp:1134、src/controller.cpp:2452。tests/ui_tests.cpp:3071 检查状态图标布局、旋转、可访问名称、禁用和页面焦点。截图 artifacts/v1.43.0-ws-sync-history-windows-1.png 为展示样本，实际结果由临时配置测试生成。
+- src/ecosystem.cpp:171、247 和 src/actionstore.cpp:44 检查大小、反序列化、并发编辑、备份和时间戳。tests/core_tests.cpp:1730、1796 覆盖坏文件、超限、备份失败不覆盖、目录保留和 100 条历史隔离。核心专项含初始化清理共 5 项通过。见 artifacts/v1.43.0-core.txt。
+- tests/ui_tests.cpp:3142、3182 在临时目录验证首次选择目录拉取较新配置、菜单、超级搜索、设置、失败和重启后的状态、备份与恢复。CSV 由 Python csv.reader 核对。浏览器回环使用本机 Edge 的无头模式。
+- 完整 CTest 7/7 通过，用时 102.61 秒。Windows 与离屏各 30 项，1、1.25、1.5、2 模拟缩放各 11 项通过，含初始化和清理。见 artifacts/v1.43.0-package.log 和 artifacts/v1.43.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.43.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,164,204 字节，SHA-256 为 7a4348837efd0428ffd61b7e320b94afdd35efcacbf21db8495a3113fab6e1d3。EXE SHA-256 为 405969e636413e3faeb3a32b08aa0d3c2237f653f121ceaa519882b1ac82e7a8。

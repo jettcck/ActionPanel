@@ -1727,6 +1727,98 @@ private slots:
         RegDeleteKeyW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(testSubKey.utf16()));
     }
 
+    void folderSyncProtectsPullAndDetectsConcurrentEdits()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.json");
+        const auto remote = dir.filePath("actions.sync.json");
+        const auto backups = dir.filePath("backups");
+        using Sync = ap::FolderSyncManager;
+        QString error;
+        auto doc = ap::starterDocument();
+        doc.panel.syncFolder = dir.path();
+        ap::ActionStore local(path);
+        QVERIFY(local.save(doc, error));
+        const auto writeRemote = [&](const QByteArray& bytes) {
+            QFile file(remote);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush()
+                && file.setFileTime(QDateTime::currentDateTimeUtc().addSecs(60), QFileDevice::FileModificationTime);
+        };
+        const auto readLocal = [&] {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        const auto initial = readLocal();
+        const auto sync = [&] { return Sync::syncBidirectional(path, dir.path(), error); };
+        for (const auto& bad : {QByteArray("{"), QByteArray("{\"version\":1000}"),
+                                QByteArray(ap::ActionStore::MaxBytes + 1, 'x')}) {
+            QVERIFY(writeRemote(bad));
+            QVERIFY(!sync().ok);
+            QVERIFY(!error.isEmpty());
+            QCOMPARE(readLocal(), initial);
+            QVERIFY(!QFileInfo::exists(backups));
+        }
+        QVERIFY(!Sync::syncBidirectional(dir.filePath("new.json"), dir.path(), error).ok);
+        QVERIFY(!QFileInfo::exists(dir.filePath("new.json")));
+        auto newer = doc;
+        newer.actions[0].title = QStringLiteral("远端修改");
+        newer.panel.syncFolder = QStringLiteral("Z:/other");
+        QVERIFY(writeRemote(QJsonDocument(ap::serialize(newer)).toJson()));
+        QFile blocker(backups);
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        QVERIFY(!sync().ok);
+        QVERIFY(error.contains(QStringLiteral("备份")));
+        QCOMPARE(readLocal(), initial);
+        QVERIFY(blocker.remove());
+        const auto pending = Sync::prepare(path, dir.path());
+        QCOMPARE(pending.result.direction, QString("pulled"));
+        doc.actions[0].title = QStringLiteral("本机新修改");
+        QVERIFY(local.save(doc, error));
+        QVERIFY(!Sync::finish(path, pending, error).ok);
+        ap::Document loaded;
+        QVERIFY(local.load(loaded, error));
+        QCOMPARE(loaded.actions[0].title, doc.actions[0].title);
+        const auto result = sync();
+        QVERIFY2(result.ok, qPrintable(error));
+        QCOMPARE(result.direction, QString("pulled"));
+        QVERIFY(local.load(loaded, error));
+        QCOMPARE(loaded.actions[0].title, newer.actions[0].title);
+        QCOMPARE(loaded.panel.syncFolder, dir.path());
+        const auto entries = ap::BackupManager::listBackups(backups);
+        QCOMPARE(entries.size(), 1);
+        QVERIFY(ap::ActionStore(entries[0].filePath).load(loaded, error));
+        QCOMPARE(loaded.actions[0].title, doc.actions[0].title);
+        QCOMPARE(sync().direction, QString("upToDate"));
+    }
+
+    void syncHistoryIsBoundedAndPrivateToEachConfiguration()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("one.json");
+        using Sync = ap::FolderSyncManager;
+        QString error;
+        QVector<ap::SyncRecord> entries;
+        for (int i = 0; i < 105; ++i)
+            entries.prepend({QDateTime::currentDateTimeUtc(), "failed", QString::number(i)});
+        QVERIFY(Sync::saveHistory(path, entries, error));
+        const auto history = Sync::history(path, error);
+        QCOMPARE(history.size(), Sync::HistoryLimit);
+        QCOMPARE(history.first().message, QString("104"));
+        QCOMPARE(history.last().message, QString("5"));
+        QVERIFY(history.first().failed());
+        QVERIFY(Sync::history(dir.filePath("two.json"), error).isEmpty());
+        QVERIFY(error.isEmpty());
+        QFile file(path + ".sync-history.json");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[");
+        file.close();
+        QVERIFY(Sync::history(path, error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
     void phase1To5EcosystemDebuggerUiaClipboardGridUrlAndDpiWorkEndToEnd()
     {
         QString error;

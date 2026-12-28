@@ -18,6 +18,7 @@ class QStackedWidget;
 class QFontComboBox;
 class QTableWidget;
 class QTextBrowser;
+class QPlainTextEdit;
 namespace ap {
 class CircleSettingsEditor;
 class GestureSettingsEditor;
@@ -48,10 +49,12 @@ public:
     void setAutoStartChecked(bool enabled);
     void setBackupEntries(const QVector<BackupEntry>& entries);
     void setRecycledEntries(const QVector<RecycledActionEntry>& entries);
+    void setSyncStatus(const QString& text, bool busy);
+    void setSyncHistory(const QString& text);
     void setMaintenanceStatus(const QString& text);
     void setDataFolderPath(const QString& path);
     void showGuidePage();
-    enum class Section { ExtendedHotkeys, TextCommands, SyncFolder, RecycleBin, About };
+    enum class Section { ExtendedHotkeys, TextCommands, SyncFolder, SyncHistory, RecycleBin, About };
     bool openSection(Section section);
     bool selectPageByIdentifier(const QString& identifier, QString* error = nullptr);
     bool apply();
@@ -151,6 +154,9 @@ private:
     QCheckBox *autoStart_;
     QListWidget *backupList_, *recycleList_;
     QCheckBox *selectionAssistEnabled_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
+    QPlainTextEdit* syncHistory_;
+    QLabel* syncStatus_;
+    QPushButton* syncNow_;
     QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
     QComboBox *updateMirrorMode_;
     QSpinBox *remoteDashboardPort_;

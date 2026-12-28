@@ -215,7 +215,7 @@ private:
     }
     QPointer<QLabel> zoom_;
 };
-enum class PanelSymbol { Settings, Phone, Guide, Menu, User, Pin, Close, Search, Lock, Tools, Back, Editor };
+enum class PanelSymbol { Settings, Phone, Guide, Menu, Sync, User, Pin, Close, Search, Lock, Tools, Back, Editor };
 
 enum class UserGlyph { Home, Phone, Connect, Disconnect, Send, State, Unknown };
 
@@ -264,7 +264,7 @@ QIcon userIcon(UserGlyph glyph, const QColor& color = QColor("#252525"))
     return result;
 }
 
-enum class MenuGlyph { Apps, Keyboard, Text, Sync, Tools, Folder, Recycle, Export, Guide,
+enum class MenuGlyph { Apps, Keyboard, Text, Sync, History, Tools, Folder, Recycle, Export, Guide,
                        Feedback, Update, About, Exit, Edit, Settings, Circle, Gesture };
 
 QIcon menuIcon(MenuGlyph glyph)
@@ -291,6 +291,10 @@ QIcon menuIcon(MenuGlyph glyph)
         p.drawLine(5,11,9,11);
         p.drawEllipse(QPointF(14,11.5),2,2);
         p.drawLine(16,9,16,14);
+        break;
+    case MenuGlyph::History:
+        p.drawEllipse(QPointF(10,10),8,8);
+        p.drawPolyline(QPolygonF{{10,5},{10,10},{14,12}});
         break;
     case MenuGlyph::Sync:
         p.drawArc(QRectF(2,2,16,16),15*16,150*16);
@@ -361,6 +365,18 @@ QIcon menuIcon(MenuGlyph glyph)
     return QIcon(image);
 }
 
+class PanelBrand final : public QLabel {
+public:
+    PanelBrand() : QLabel("ActionPanel") {}
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QLabel::resizeEvent(event);
+        const auto title = QStringLiteral("ActionPanel");
+        setText(fontMetrics().horizontalAdvance(title) <= width() ? title : QStringLiteral("AP"));
+    }
+};
+
 class PanelIconButton final : public QPushButton {
 public:
     explicit PanelIconButton(PanelSymbol symbol,QWidget* parent=nullptr):QPushButton(parent),symbol_(symbol)
@@ -416,6 +432,29 @@ protected:
         case PanelSymbol::Menu:
             for(int x:{4,10,16})dot(x,10,1.55);
             break;
+        case PanelSymbol::Sync: {
+            using State = PaletteWindow::SyncState;
+            const auto state = static_cast<State>(property("syncState").toInt());
+            if (state == State::Pending) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor("#088639"));
+                painter.drawEllipse(QPointF(10,10),2.6,2.6);
+            } else if (state == State::Failed) {
+                painter.setPen(QPen(QColor("#e32626"),1.55,Qt::SolidLine,Qt::RoundCap));
+                painter.drawEllipse(QPointF(10,10),8.6,8.6);
+                painter.drawLine(10,5,10,11);
+                painter.drawPoint(10,14);
+            } else if (state == State::Running) {
+                painter.translate(10,10);
+                painter.rotate(property("syncAngle").toInt());
+                for (int i=0; i<2; ++i) {
+                    painter.drawArc(QRectF(-8,-8,16,16),15*16,142*16);
+                    painter.drawPolyline(QPolygonF{{-8,-8},{-8,-3},{-3,-3}});
+                    painter.rotate(180);
+                }
+            }
+            break;
+        }
         case PanelSymbol::User:
             painter.drawEllipse(QPointF(10,10),8.7,8.7);
             painter.drawEllipse(QPointF(10,7.2),2.7,2.7);
@@ -522,10 +561,13 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     auto* headerWidget = new QWidget; headerWidget->setObjectName("panelHeader"); headerWidget->installEventFilter(this);
     auto* header = new QHBoxLayout(headerWidget); header->setContentsMargins(0,0,0,0); header->setSpacing(1);
     headerWidget->setFixedHeight(30);
-    auto* brand = new QLabel("ActionPanel"); brand->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* brand = new PanelBrand; brand->setAttribute(Qt::WA_TransparentForMouseEvents);
     brand->setMinimumWidth(0);
-    brand->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
-    header->addWidget(brand);
+    brand->setObjectName("panelBrand");
+    brand->setFixedHeight(28);
+    brand->setMaximumWidth(brand->fontMetrics().horizontalAdvance("ActionPanel")+4);
+    brand->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    header->addWidget(brand,1);
     connect(iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"panelSettings",header), &QPushButton::clicked, this, &PaletteWindow::settingsRequested);
     phoneButton_=iconTool(PanelSymbol::Phone,QStringLiteral("连接手机APP · 扫码打开手机遥控"),"panelPhoneQr",header);
     phoneButton_->hide();
@@ -542,7 +584,9 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         "QMenu::item:selected {background:#d8eefb;color:#142c41;}"
         "QMenu::item:disabled {color:#777;}"));
     const auto entry=[this](QMenu* menu,MenuGlyph icon,const QString& title,const char* name,auto handler) {
-        menu->addAction(menuIcon(icon),title,this,handler)->setObjectName(name);
+        auto* action = menu->addAction(menuIcon(icon),title,this,handler);
+        action->setObjectName(name);
+        return action;
     };
     entry(mainMenu,MenuGlyph::Apps,QStringLiteral("应用程序设置"),"panelApplications",&PaletteWindow::manageRequested);
     entry(mainMenu,MenuGlyph::Keyboard,QStringLiteral("扩展热键"),"panelHotkeys",&PaletteWindow::extendedHotkeysRequested);
@@ -550,8 +594,8 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     mainMenu->addSeparator();
     auto* sync=mainMenu->addMenu(menuIcon(MenuGlyph::Sync),QStringLiteral("数据同步"));
     sync->setObjectName("panelDataSyncMenu");
-    entry(sync,MenuGlyph::Sync,QStringLiteral("立即同步"),"panelSyncNow",&PaletteWindow::syncNowRequested);
-    entry(sync,MenuGlyph::Settings,QStringLiteral("同步设置"),"panelSyncSettings",&PaletteWindow::syncSettingsRequested);
+    syncNow_ = entry(sync,MenuGlyph::Sync,QStringLiteral("立即同步"),"panelSyncNow",&PaletteWindow::syncNowRequested);
+    entry(sync,MenuGlyph::History,QStringLiteral("同步历史"),"panelSyncHistory",&PaletteWindow::syncHistoryRequested);
     auto* utilities=mainMenu->addMenu(menuIcon(MenuGlyph::Tools),QStringLiteral("工具"));
     utilities->setObjectName("panelUtilitiesMenu");
     entry(utilities,MenuGlyph::Folder,QStringLiteral("应用数据文件夹"),"panelDataFolder",&PaletteWindow::dataFolderRequested);
@@ -577,7 +621,16 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     connect(more,&QPushButton::clicked,this,[more,mainMenu] {
         mainMenu->popup(more->mapToGlobal(QPoint(0,more->height())));
     });
-    header->addStretch();
+    header->addStretch(0);
+    syncButton_=iconTool(PanelSymbol::Sync,QStringLiteral("同步历史"),"panelSyncStatus",header);
+    syncAnimation_=new QTimer(this);
+    syncAnimation_->setInterval(60);
+    connect(syncAnimation_,&QTimer::timeout,this,[this] {
+        syncButton_->setProperty("syncAngle",(syncButton_->property("syncAngle").toInt()+24)%360);
+        syncButton_->update();
+    });
+    connect(syncButton_,&QPushButton::clicked,this,&PaletteWindow::syncHistoryRequested);
+    setSyncState(SyncState::Idle);
     userButton_=iconTool(PanelSymbol::User,QStringLiteral("用户中心与推送服务"),"panelUser",header);
     auto* userMenu=new QMenu(this);
     userMenu->setObjectName("panelUserMenu");
@@ -1078,6 +1131,26 @@ void PaletteWindow::setBusy(bool busy)
     if(applications_)applications_->setBusy(busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
 }
+void PaletteWindow::setSyncState(SyncState state)
+{
+    QString title;
+    switch (state) {
+    case SyncState::Idle: break;
+    case SyncState::Pending: title=QStringLiteral("本机有修改，等待手动同步"); break;
+    case SyncState::Running: title=QStringLiteral("正在同步"); break;
+    case SyncState::Failed: title=QStringLiteral("同步出错"); break;
+    }
+    const auto tip = title + QStringLiteral(" · 查看同步历史");
+    syncButton_->setAccessibleName(tip);
+    syncButton_->setToolTip(tip);
+    syncButton_->setProperty("syncState",static_cast<int>(state));
+    syncButton_->setVisible(state!=SyncState::Idle);
+    syncNow_->setEnabled(state!=SyncState::Running);
+    if (state==SyncState::Running) syncAnimation_->start();
+    else syncAnimation_->stop();
+    syncButton_->update();
+}
+
 void PaletteWindow::setPhoneConnectionAvailable(bool available)
 {
     phoneButton_->setVisible(available);

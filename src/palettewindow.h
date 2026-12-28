@@ -11,6 +11,7 @@ class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QTimer;
 class QPushButton;
 class QCloseEvent;
 class QShowEvent;
@@ -32,6 +33,8 @@ public:
     bool loadPage(const QString& id, QString& error);
     void setBusy(bool busy);
     void setStatus(const QString& message);
+    enum class SyncState { Idle, Pending, Running, Failed };
+    void setSyncState(SyncState state);
     void setPhoneConnectionAvailable(bool available);
     void setPushStatus(const QString& account, const QString& state, bool active, bool connected,
                        std::optional<bool> deviceActivity);
@@ -59,7 +62,7 @@ signals:
     void guideRequested();
     void extendedHotkeysRequested();
     void textCommandsRequested();
-    void syncSettingsRequested();
+    void syncHistoryRequested();
     void syncNowRequested();
     void dataFolderRequested();
     void recycleBinRequested();
@@ -123,7 +126,9 @@ private:
     QHBoxLayout* globalDots_;
     QHBoxLayout* contextDots_;
     QLabel* status_;
-    QPushButton *userButton_, *phoneButton_;
+    QPushButton *userButton_, *phoneButton_, *syncButton_;
+    QTimer* syncAnimation_;
+    QAction* syncNow_;
     QAction *userCenter_, *pushStatus_, *pushToggle_, *pushActivate_;
     QPushButton* contextTitle_;
     QPushButton* returnToSceneButton_;

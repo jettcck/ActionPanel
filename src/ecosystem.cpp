@@ -1,5 +1,6 @@
 #include "ecosystem.h"
 #include "maintenance.h"
+#include "actionstore.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -93,87 +94,185 @@ bool ActionShareCodec::decodeAction(const QString& shareCode, Action& outAction,
 // 2. FolderSyncManager
 // ============================================================================
 
-SyncResult FolderSyncManager::syncBidirectional(const QString& localConfigPath, const QString& syncFolder, QString& error)
+namespace {
+bool readSyncFile(const QString& path, QByteArray& data, QString& error)
 {
-    SyncResult res;
-    if (syncFolder.trimmed().isEmpty()) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        error = QStringLiteral("读取失败：%1").arg(file.errorString());
+        return false;
+    }
+    data = file.read(ActionStore::MaxBytes + 1);
+    if (file.error() != QFile::NoError || data.size() > ActionStore::MaxBytes) {
+        error = data.size() > ActionStore::MaxBytes ? QStringLiteral("配置文件超过 8 MB。")
+                                                   : QStringLiteral("读取失败：%1").arg(file.errorString());
+        return false;
+    }
+    return true;
+}
+
+bool writeSyncFile(const QString& path, const QByteArray& data, QString& error)
+{
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
+        error = QStringLiteral("写入失败：%1").arg(out.errorString());
+        return false;
+    }
+    return true;
+}
+
+QString historyPath(const QString& config)
+{
+    return config + QStringLiteral(".sync-history.json");
+}
+}
+
+QVector<SyncRecord> FolderSyncManager::history(const QString& config, QString& error)
+{
+    error.clear();
+    QFile file(historyPath(config));
+    if (!file.exists()) return {};
+    if (!file.open(QIODevice::ReadOnly)) {
+        error = QStringLiteral("读取同步历史失败：%1").arg(file.errorString());
+        return {};
+    }
+    const auto bytes = file.read(1024 * 1024 + 1);
+    const auto json = QJsonDocument::fromJson(bytes);
+    if (file.error() != QFile::NoError || bytes.size() > 1024 * 1024 || !json.isArray()) {
+        error = QStringLiteral("本机同步历史文件损坏或过大。");
+        return {};
+    }
+    QVector<SyncRecord> records;
+    const auto entries = json.array();
+    for (const auto& value : entries) {
+        const auto item = value.toObject();
+        const auto time = QDateTime::fromString(item.value("time").toString(), Qt::ISODateWithMs);
+        const auto direction = item.value("direction").toString();
+        if (!time.isValid() || (direction != "pushed" && direction != "pulled"
+            && direction != "upToDate" && direction != "failed")) continue;
+        records.append({time, direction, item.value("message").toString().left(512)});
+        if (records.size() == HistoryLimit) break;
+    }
+    return records;
+}
+
+bool FolderSyncManager::saveHistory(const QString& config, const QVector<SyncRecord>& records, QString& error)
+{
+    error.clear();
+    QJsonArray data;
+    for (const auto& record : records) {
+        data.append(QJsonObject{{"time", record.time.toUTC().toString(Qt::ISODateWithMs)},
+                                {"direction", record.direction}, {"message", record.message.left(512)}});
+        if (data.size() == HistoryLimit) break;
+    }
+    return writeSyncFile(historyPath(config), QJsonDocument(data).toJson(QJsonDocument::Compact), error);
+}
+
+FolderSyncPlan FolderSyncManager::prepare(const QString& localPath, const QString& folder)
+{
+    FolderSyncPlan plan;
+    auto& result = plan.result;
+    auto& error = result.message;
+    if (folder.trimmed().isEmpty()) {
         error = QStringLiteral("同步目录不能为空。");
-        return res;
+        return plan;
     }
-    QDir dir(syncFolder);
+    QDir dir(folder.trimmed());
     if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
-        error = QStringLiteral("无法创建同步目录：%1").arg(syncFolder);
-        return res;
+        error = QStringLiteral("无法创建同步目录。");
+        return plan;
     }
-    const QString remoteConfig = dir.filePath(QStringLiteral("actions.sync.json"));
-    const QFileInfo localInfo(localConfigPath);
-    const QFileInfo remoteInfo(remoteConfig);
-
-    auto copyAtomic = [](const QString& src, const QString& dst, QString& err) -> bool {
-        QFile in(src);
-        if (!in.open(QIODevice::ReadOnly)) {
-            err = QStringLiteral("读取失败：%1").arg(in.errorString());
-            return false;
-        }
-        const QByteArray data = in.readAll();
-        QSaveFile out(dst);
-        if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
-            err = QStringLiteral("写入失败：%1").arg(out.errorString());
-            return false;
-        }
-        return true;
-    };
-
-    if (!localInfo.exists() && !remoteInfo.exists()) {
+    const auto remotePath = dir.filePath(QStringLiteral("actions.sync.json"));
+    QFileInfo local(localPath), remote(remotePath);
+    plan.hadLocal = local.exists();
+    const bool hadRemote = remote.exists();
+    if (!plan.hadLocal && !hadRemote) {
         error = QStringLiteral("本地和同步目录均不存在配置文件。");
-        return res;
+        return plan;
     }
-    if (localInfo.exists() && !remoteInfo.exists()) {
-        if (!copyAtomic(localConfigPath, remoteConfig, error))
-            return res;
-        res.ok = true;
-        res.direction = QStringLiteral("pushed");
-        res.message = QStringLiteral("已首次推送本地配置至同步目录。");
-        return res;
-    }
-    if (!localInfo.exists() && remoteInfo.exists()) {
-        if (!copyAtomic(remoteConfig, localConfigPath, error))
-            return res;
-        res.ok = true;
-        res.direction = QStringLiteral("pulled");
-        res.message = QStringLiteral("已从同步目录拉取配置。");
-        return res;
+    QByteArray other;
+    if (plan.hadLocal && !readSyncFile(localPath, plan.original, error)) return plan;
+    if (hadRemote && !readSyncFile(remotePath, other, error)) return plan;
+    if (plan.hadLocal && hadRemote && plan.original == other) {
+        result = {true, "upToDate", QStringLiteral("本地与同步目录内容一致，无需同步。")};
+        return plan;
     }
 
-    // Both exist: compare content first, then lastModified timestamp
-    QFile lf(localConfigPath), rf(remoteConfig);
-    if (lf.open(QIODevice::ReadOnly) && rf.open(QIODevice::ReadOnly)) {
-        if (lf.readAll() == rf.readAll()) {
-            res.ok = true;
-            res.direction = QStringLiteral("upToDate");
-            res.message = QStringLiteral("本地与同步目录内容完全一致，无需同步。");
-            return res;
+    const auto originalRemote = other;
+    // A directory selected on one machine must not redirect the next sync on another.
+    if (hadRemote && plan.hadLocal) {
+        const auto localJson = QJsonDocument::fromJson(plan.original).object();
+        auto remoteJson = QJsonDocument::fromJson(other).object();
+        auto panel = remoteJson.value("panel").toObject();
+        if (localJson.value("panel").isObject() &&
+            (remoteJson.value("panel").isObject() || !remoteJson.contains("panel"))) {
+            const auto path = localJson.value("panel").toObject().value("syncFolder");
+            if (path != panel.value("syncFolder")) {
+                panel.insert("syncFolder", path);
+                remoteJson.insert("panel", panel);
+                other = QJsonDocument(remoteJson).toJson(QJsonDocument::Indented);
+            }
+            if (localJson == remoteJson) {
+                result = {true, "upToDate", QStringLiteral("两端配置一致，已保留本机同步目录。")};
+                return plan;
+            }
         }
     }
-
-    if (remoteInfo.lastModified() > localInfo.lastModified()) {
-        // Backup local before overwriting
-        QString ignoredPath, ignoredErr;
-        BackupManager::createBackup(localConfigPath, localInfo.absolutePath() + QStringLiteral("/backups"),
-                                    QStringLiteral("pre-sync"), ignoredPath, ignoredErr);
-        if (!copyAtomic(remoteConfig, localConfigPath, error))
-            return res;
-        res.ok = true;
-        res.direction = QStringLiteral("pulled");
-        res.message = QStringLiteral("已从同步目录拉取较新配置（旧配置已自动备份）。");
-    } else {
-        if (!copyAtomic(localConfigPath, remoteConfig, error))
-            return res;
-        res.ok = true;
-        res.direction = QStringLiteral("pushed");
-        res.message = QStringLiteral("已推送本地较新配置至同步目录。");
+    if (!plan.hadLocal || (hadRemote && remote.lastModified() > local.lastModified())) {
+        Document checked;
+        if (!ActionStore::decode(other, checked, error)) {
+            error = QStringLiteral("同步目录中的配置无效：%1").arg(error);
+            return plan;
+        }
+        plan.incoming = std::move(other);
+        result.direction = QStringLiteral("pulled");
+        return plan;
     }
-    return res;
+    if (hadRemote && local.lastModified() == remote.lastModified()) {
+        error = QStringLiteral("两端时间相同但内容不同，请先核对配置。");
+        return plan;
+    }
+    QByteArray latest;
+    if (QFileInfo::exists(remotePath) != hadRemote ||
+        (hadRemote && (!readSyncFile(remotePath, latest, error) || latest != originalRemote))) {
+        error = QStringLiteral("同步目录中的配置已变化或不可读，请重试。");
+        return plan;
+    }
+    if (!writeSyncFile(remotePath, plan.original, error)) return plan;
+    result = {true, "pushed", hadRemote ? QStringLiteral("已推送本地较新配置至同步目录。")
+                                        : QStringLiteral("已首次推送本地配置至同步目录。")};
+    return plan;
+}
+
+SyncResult FolderSyncManager::finish(const QString& localPath, const FolderSyncPlan& plan, QString& error)
+{
+    error.clear();
+    if (plan.result.direction != "pulled") {
+        if (!plan.result.ok) error = plan.result.message;
+        return plan.result;
+    }
+    const auto fail = [&error](const QString& message) {
+        error = message;
+        return SyncResult{false, {}, message};
+    };
+    const QFileInfo local(localPath);
+    QByteArray current;
+    if (local.exists() != plan.hadLocal || (plan.hadLocal &&
+        (!readSyncFile(localPath, current, error) || current != plan.original)))
+        return fail(QStringLiteral("同步期间本机配置已变化或不可读，请重试。"));
+    if (plan.hadLocal) {
+        QString backup;
+        if (!BackupManager::createBackup(localPath, local.absolutePath() + "/backups", "pre-sync", backup, error))
+            return fail(QStringLiteral("同步前备份失败，已保留本机配置。%1").arg(error));
+    }
+    if (!writeSyncFile(localPath, plan.incoming, error)) return {false, {}, error};
+    return {true, "pulled", plan.hadLocal ? QStringLiteral("已拉取较新配置，原配置已自动备份。")
+                                          : QStringLiteral("已从同步目录拉取配置。")};
+}
+
+SyncResult FolderSyncManager::syncBidirectional(const QString& localPath, const QString& folder, QString& error)
+{
+    return finish(localPath, prepare(localPath, folder), error);
 }
 
 // ============================================================================

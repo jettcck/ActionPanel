@@ -30,8 +30,29 @@ struct SyncResult {
     QString message;
 };
 
+// Remote I/O may run on a worker. Only the owner of the live document can
+// authorize a pull after checking for edits made while waiting for the folder.
+struct FolderSyncPlan {
+    SyncResult result;
+    bool hadLocal = false;
+    QByteArray original;
+    QByteArray incoming;
+};
+
+struct SyncRecord {
+    QDateTime time;
+    QString direction;
+    QString message;
+    bool failed() const { return direction == QStringLiteral("failed"); }
+};
+
 class FolderSyncManager {
 public:
+    static constexpr int HistoryLimit = 100;
+    static QVector<SyncRecord> history(const QString& config, QString& error);
+    static bool saveHistory(const QString& config, const QVector<SyncRecord>& records, QString& error);
+    static FolderSyncPlan prepare(const QString& localConfigPath, const QString& syncFolder);
+    static SyncResult finish(const QString& localConfigPath, const FolderSyncPlan& plan, QString& error);
     static SyncResult syncBidirectional(const QString& localConfigPath, const QString& syncFolder, QString& error);
 };
 
