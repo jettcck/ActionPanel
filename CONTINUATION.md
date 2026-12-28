@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.69.0 文本片段搜索扩展
+
+- 已发布并回下载核验，提交 afd13df。https://github.com/jettcck/ActionPanel/releases/tag/v1.69.0 无需重做。
+- 自 v1.60.0 后按标签计 9 轮，距 80 轮检查点还有 71 轮。下一项继续对照搜索手册的本地文本指令搜索、反引号和间隔号触发词，以及选择后的执行行为。Everything、浏览器标签与历史、多屏 DPI、跨应用焦点、云端和其他页面仍待对照。
+
 ## v1.68.0 同分搜索结果按最近使用排序
 
 - 已发布并回下载核验，提交 e40fcd4。https://github.com/jettcck/ActionPanel/releases/tag/v1.68.0 无需重做。

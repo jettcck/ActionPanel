@@ -2018,3 +2018,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 CTest 7/7 通过，耗时 87.08 秒。Windows 和离屏搜索专项各 37 项通过，含初始化与清理。日志见 artifacts/v1.69.0-package.log、artifacts/v1.69.0-search-windows.txt 和 artifacts/v1.69.0-search-offscreen.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.69.0-package-smoke.json。未执行物理多屏和第三方应用焦点测试。
 - ActionPanel-1.69.0-win-x64.zip 共 15,345,990 字节，SHA-256 为 b23b8062984671943f49d74839cf68383e0ccba66912198c3a43e81bf5977849。EXE SHA-256 为 5fa380aabb583e993ce80ca7759d994d59ab0ae6f6a44e8a0c6d2bb560bf6806。
+
+### v1.69.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 afd13df，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.69.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.69.0-remote-verification.json。
