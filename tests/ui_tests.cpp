@@ -4811,6 +4811,148 @@ private slots:
         }
     }
 
+    void superSearchProgramIndex()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto folder=temp.filePath(QStringLiteral("自定义 目录"));
+        const auto path=temp.filePath("Tools");
+        const auto menu=temp.filePath("Menu");
+        QVERIFY(QDir().mkpath(folder+"/child/deeper"));
+        QVERIFY(QDir().mkpath(path+"/sub"));
+        QVERIFY(QDir().mkpath(menu+"/sub"));
+        for (const auto& name:QStringList{folder+"/zzIndexRoot.exe",folder+"/zzIndexDoc.pdf",
+                folder+"/child/zzIndexChild.EXE",folder+"/child/deeper/zzIndexHidden.exe",
+                path+"/zzIndexPath.exe",path+"/sub/zzIndexIgnored.exe",menu+"/sub/zzIndexMenu.appref-ms"}) {
+            QFile file(name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        QVERIFY(QFile::link(QCoreApplication::applicationFilePath(),folder+"/zzIndexLink.lnk"));
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["programs"];
+        const auto scan=[&] {
+            return ap::SuperSearchEngine::scanPrograms(config,{menu},"\""+path+"\";"+path+";;relative");
+        };
+        config.programFolders=folder+"|0\n"+folder+"|0\n"+temp.filePath("missing")+"|2";
+        QCOMPARE(scan().size(),3);
+        config.indexPath=true;
+        QCOMPARE(scan().size(),4);
+        config.programFolders+="\n"+folder+"|1";
+        const auto items=scan();
+        QCOMPARE(items.size(),5);
+        ap::SuperSearchEngine engine;
+        engine.setPrograms(items);
+        engine.reloadLocalFiles({folder},1);
+        QCOMPARE(engine.search(doc,"#zzIndex").size(),5);
+        QVERIFY(engine.search(doc,"#zzIndexHidden").isEmpty());
+        QVERIFY(engine.search(doc,"#zzIndexIgnored").isEmpty());
+        QVERIFY(engine.search(doc,"#zzIndexDoc").isEmpty());
+        QCOMPARE(engine.search(doc,"zzIndexPath @#").first().title,QString("zzIndexPath.exe"));
+        config.enabled=false;
+        QVERIFY(scan().isEmpty());
+        QVERIFY(engine.search(doc,"#zzIndex").isEmpty());
+        config.enabled=true;
+        config.indexPath=false;
+        config.programFolders=folder+"|1";
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        search.presentCentered("#zzIndexChild");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && pin);
+        pin->click();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,8000);
+        QVERIFY(list->item(0)->text().contains("zzIndexChild.EXE"));
+        // Mutate through QMap on each edit so the window retains its old snapshot.
+        doc.panel.searchExtensions["programs"].programFolders=folder+"|2";
+        search.setDocument(doc);
+        doc.panel.searchExtensions["programs"].programFolders=path+"|0";
+        search.setDocument(doc);
+        input->setText("#zzIndexPath");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,8000);
+        input->setText("#zzIndexChild");
+        QCOMPARE(list->count(),0);
+        input->setText("#zzIndexPath");
+        QVERIFY(QFile::rename(path+"/zzIndexPath.exe",path+"/zzIndexFresh.exe"));
+        auto* refresh=search.findChild<QAction*>("searchRefreshIndexes");
+        QVERIFY(refresh);
+        refresh->trigger();
+        input->setText("#zzIndexFresh");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,8000);
+        input->setText("#zzIndexPath");
+        QCOMPARE(list->count(),0);
+    }
+
+    void superSearchProgramOptions()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_programs");
+        QVERIFY(edit);
+        const auto folders=QStringLiteral("D:\\Tools|2\nE:\\绿色软件|0");
+        bool done=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto cleanup=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* enabled=dialog->findChild<QCheckBox*>("extensionIndexPath");
+            auto* paths=dialog->findChild<QPlainTextEdit*>("extensionProgramFolders");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            auto* problem=dialog->findChild<QLabel*>("extensionError");
+            QVERIFY(enabled && paths && save && problem);
+            QVERIFY(!enabled->isChecked() && paths->toPlainText().isEmpty());
+            enabled->click();
+            for (const auto& bad:QStringList{"relative|1","D:/Tools|-1","D:/Tools|33","D:/Tools|x","D:/Tools","D:/Bad|1|2"}) {
+                paths->setPlainText(bad);
+                save->click();
+                QVERIFY(dialog->isVisible() && !problem->text().isEmpty());
+            }
+            dialog->findChild<QPushButton*>("extensionReset")->click();
+            QVERIFY(!enabled->isChecked() && paths->toPlainText().isEmpty());
+            enabled->click();
+            paths->setPlainText(folders);
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-programs-"+QGuiApplication::platformName()+".png")));
+            save->click();
+            done=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(done && settings.apply());
+        ap::Document loaded;
+        QString error;
+        auto json=ap::serialize(doc);
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        const auto config=loaded.panel.searchExtensions.value("programs");
+        QVERIFY(config.indexPath);
+        QCOMPARE(config.programFolders,folders);
+        auto panel=json["panel"].toObject();
+        auto ext=panel["searchExtensions"].toObject();
+        auto obj=ext["programs"].toObject();
+        obj.insert("indexPath","true");
+        ext.insert("programs",obj);
+        panel.insert("searchExtensions",ext);
+        json.insert("panel",panel);
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        QCOMPARE(loaded.panel.searchExtensions.value("programs").programFolders,folders);
+        obj.remove("indexPath");
+        obj.remove("programFolders");
+        ext.insert("programs",obj);
+        panel.insert("searchExtensions",ext);
+        json.insert("panel",panel);
+        QVERIFY(ap::deserialize(json,loaded,error));
+        QVERIFY(!loaded.panel.searchExtensions.value("programs").indexPath);
+        QVERIFY(loaded.panel.searchExtensions.value("programs").programFolders.isEmpty());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

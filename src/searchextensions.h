@@ -19,6 +19,8 @@ struct SearchExtension {
     int minimum=1;
     QString condition;
     QVector<SearchTrigger> triggers;
+    bool indexPath=false;
+    QString programFolders;
     bool operator==(const SearchExtension&) const = default;
 };
 
@@ -31,6 +33,7 @@ using SearchExtensions=QMap<QString,SearchExtension>;
 const QVector<SearchSource>& searchSources();
 SearchExtensions defaultSearchExtensions();
 QString visibleTrigger(QString value);
+bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error);
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error);
 bool searchWordConflict(const SearchExtensions& settings,const QMap<QString,QString>& words,QString& error);
 QJsonObject serializeSearchExtensions(const SearchExtensions& settings);

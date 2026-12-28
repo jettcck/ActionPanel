@@ -1,5 +1,6 @@
 #include "searchextensions.h"
 #include <QJsonArray>
+#include <QDir>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -10,7 +11,7 @@ const QVector<SearchSource>& searchSources()
         {"actions",QStringLiteral("本地动作"),QStringLiteral("搜索动作名称、描述和拼音"),{true,true}},
         {"settings",QStringLiteral("ActionPanel 设置"),QStringLiteral("搜索设置页"),{true,true,100,1,{},{{"sz "}}}},
         {"system",QStringLiteral("Windows 设置"),QStringLiteral("搜索系统设置项"),{true,false,100,1,{},{{"#"}}}},
-        {"programs",QStringLiteral("Windows 应用程序"),QStringLiteral("搜索本地索引中的程序和快捷方式"),{true,false,100,1,{},{{"#"}}}},
+        {"programs",QStringLiteral("Windows 应用程序"),QStringLiteral("搜索开始菜单、绿色软件目录和 PATH 中的程序"),{true,false,100,1,{},{{"#"}}}},
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
@@ -37,8 +38,41 @@ QString visibleTrigger(QString value)
     return value.replace(' ',QChar(0x23B5));
 }
 
+bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error)
+{
+    if (text.size()>65536 || text.count('\n')>=128 || text.contains(QChar::Null)) {
+        error=QStringLiteral("绿色软件文件夹最多 128 行，共 65536 个字符。");
+        return false;
+    }
+    QVector<QPair<QString,int>> parsed;
+    int number=0;
+    const auto lines=text.split('\n');
+    for (const auto& item:lines) {
+        ++number;
+        const auto line=item.trimmed();
+        if (line.isEmpty()) continue;
+        const auto parts=line.split('|');
+        const auto path=QDir::fromNativeSeparators(parts.first().trimmed());
+        bool ok=false;
+        const auto depth=parts.value(1).trimmed().toInt(&ok);
+        if (parts.size()!=2 || !ok || depth<0 || depth>32 || path.startsWith(':') ||
+            !QDir::isAbsolutePath(path) || path.contains('"') || path.contains('\r') ||
+            path.contains('*') || path.contains('?') || path.startsWith("//./")) {
+            error=QStringLiteral("第 %1 行请填写“绝对路径|扫描深度”，深度为 0 到 32。").arg(number);
+            return false;
+        }
+        parsed.append({QDir::cleanPath(path),depth});
+    }
+    roots=parsed;
+    return true;
+}
+
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error)
 {
+    if (key=="programs") {
+        QVector<QPair<QString,int>> roots;
+        if (!parseProgramFolders(settings.programFolders,roots,error)) return false;
+    }
     const auto validCondition=[&](const QString& condition) {
         static const QRegularExpression filter(QStringLiteral(
             R"(^(?:pinyin(?: |$))?(?:file:?|folder:?|ext:\.?[\p{L}\p{N}_+-]+(?:;\.?[\p{L}\p{N}_+-]+)*;?)?\z)"),
@@ -86,8 +120,13 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
         QJsonArray triggers;
         for (const auto& rule:it->triggers)
             triggers.append(QJsonObject{{"prefix",rule.prefix},{"condition",rule.condition},{"priority",rule.priority}});
-        result.insert(it.key(),QJsonObject{{"enabled",it->enabled},{"global",it->global},{"minimum",it->minimum},
-            {"priority",it->priority},{"condition",it->condition},{"triggers",triggers}});
+        QJsonObject record{{"enabled",it->enabled},{"global",it->global},{"minimum",it->minimum},
+            {"priority",it->priority},{"condition",it->condition},{"triggers",triggers}};
+        if (it.key()=="programs") {
+            record.insert("indexPath",it->indexPath);
+            record.insert("programFolders",it->programFolders);
+        }
+        result.insert(it.key(),record);
     }
     return result;
 }
@@ -104,6 +143,12 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             !obj["condition"].isString() || !obj["triggers"].isArray() || obj["triggers"].toArray().size()>32)
             return invalid();
         auto& s=next[it.key()];
+        if (it.key()=="programs") {
+            if ((obj.contains("indexPath") && !obj["indexPath"].isBool()) ||
+                (obj.contains("programFolders") && !obj["programFolders"].isString())) return invalid();
+            s.indexPath=obj["indexPath"].toBool();
+            s.programFolders=obj["programFolders"].toString();
+        }
         s.enabled=obj["enabled"].toBool();
         s.global=obj["global"].toBool();
         s.priority=obj["priority"].toInt(-1);

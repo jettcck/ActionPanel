@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
@@ -91,6 +92,26 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     form->addRow(QStringLiteral("条件参数"),condition);
     form->setRowVisible(condition,files);
     layout->addWidget(group);
+    QCheckBox* indexPath=nullptr;
+    QPlainTextEdit* folders=nullptr;
+    if (source.key=="programs") {
+        auto* programs=new QGroupBox(QStringLiteral("Windows 应用程序"));
+        auto* rows=new QVBoxLayout(programs);
+        indexPath=new QCheckBox(QStringLiteral("索引 PATH 环境变量中的路径"));
+        indexPath->setObjectName("extensionIndexPath");
+        rows->addWidget(indexPath);
+        auto* label=new QLabel(QStringLiteral("绿色软件文件夹    每行填写 目录路径|扫描深度，0 表示仅当前目录。"));
+        label->setWordWrap(true);
+        rows->addWidget(label);
+        folders=new QPlainTextEdit;
+        folders->setObjectName("extensionProgramFolders");
+        folders->setAccessibleName(QStringLiteral("绿色软件文件夹"));
+        folders->setPlaceholderText(QStringLiteral("D:\\Tools|2\nE:\\Portable|0"));
+        folders->setTabChangesFocus(true);
+        folders->setFixedHeight(86);
+        rows->addWidget(folders);
+        layout->addWidget(programs);
+    }
     auto* info=new QLabel(QStringLiteral("触发词    ⎵ 表示空格。同一触发词可以启用多个扩展，优先级越大，排名越靠前。"));
     info->setWordWrap(true);
     layout->addWidget(info);
@@ -168,6 +189,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         weight->setValue(config.priority/100.0);
         minimum->setValue(config.minimum);
         condition->setText(config.condition);
+        if (indexPath) {
+            indexPath->setChecked(config.indexPath);
+            folders->setPlainText(config.programFolders);
+        }
         table->setRowCount(0);
         for (const auto& rule:config.triggers) addRow(rule);
         error->clear();
@@ -188,6 +213,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             const auto filter=static_cast<QLineEdit*>(table->cellWidget(i,1))->text().trimmed();
             const int priority=qRound(static_cast<QDoubleSpinBox*>(table->cellWidget(i,2))->value()*100);
             next.triggers.append({prefix,filter,priority});
+        }
+        if (indexPath) {
+            next.indexPath=indexPath->isChecked();
+            next.programFolders=folders->toPlainText().trimmed();
         }
         QString problem;
         if (!validSearchExtension(source.key,next,problem)) {error->setText(problem);return;}

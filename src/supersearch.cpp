@@ -12,6 +12,10 @@
 #include <QCursor>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
+#include <QSet>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -378,6 +382,53 @@ void SuperSearchEngine::reloadBookmarks(const QStringList& customPaths)
     }
 }
 
+QVector<LocalFileEntry> SuperSearchEngine::scanPrograms(const SearchExtension& config,const QStringList& startMenus,
+                                                       const QString& pathVariable)
+{
+    QVector<LocalFileEntry> entries;
+    QVector<QPair<QString,int>> pending;
+    QString error;
+    if (!config.enabled || !parseProgramFolders(config.programFolders,pending,error)) return entries;
+    for (const auto& start:startMenus) if (!start.isEmpty()) pending.append({start,32});
+    if (config.indexPath) {
+        const auto parts=pathVariable.split(';',Qt::SkipEmptyParts);
+        for (const auto& part:parts) {
+            auto path=part.trimmed();
+            if (path.startsWith('"') && path.endsWith('"')) path=path.mid(1,path.size()-2);
+            path=QDir::fromNativeSeparators(path);
+            if (!path.isEmpty() && !path.startsWith(':') && QDir::isAbsolutePath(path))
+                pending.append({QDir::cleanPath(path),0});
+        }
+    }
+    QMap<QString,int> visited;
+    QSet<QString> paths;
+    for (qsizetype i=0;i<pending.size() && visited.size()<10000 && entries.size()<20000;++i) {
+        const auto [root,depth]=pending.at(i);
+        const auto key=QDir::cleanPath(root).toCaseFolded();
+        if (visited.value(key,-1)>=depth) continue;
+        visited.insert(key,depth);
+        QDirIterator children(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot);
+        while (children.hasNext() && entries.size()<20000) {
+            const auto file=children.nextFileInfo();
+            const auto name=file.fileName();
+            const auto suffix=file.suffix().toLower();
+            const bool link=suffix=="lnk";
+            if (!link && file.isDir()) {
+                if (depth>0 && pending.size()<10000 && !file.isSymLink() && !file.isJunction())
+                    pending.append({file.absoluteFilePath(),depth-1});
+                continue;
+            }
+            if (!link && suffix!="exe" && suffix!="appref-ms") continue;
+            const auto path=QDir::toNativeSeparators(file.absoluteFilePath());
+            const auto normalized=path.toCaseFolded();
+            if (paths.contains(normalized)) continue;
+            paths.insert(normalized);
+            entries.append({name,path,false,pinyinInitials(name)});
+        }
+    }
+    return entries;
+}
+
 void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int maxEntries)
 {
     localFiles_.clear();
@@ -726,22 +777,24 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             const bool programs=key=="programs";
             const FileFilter filter(programs ? QStringLiteral("ext:lnk;exe;appref-ms") :
                                     global ? config.condition : trigger.condition);
-            for (const auto& file:localFiles_) {
-                if (!filter.accepts(file)) continue;
+            const auto appendFile=[&](const LocalFileEntry& file) {
+                if (!filter.accepts(file)) return;
                 const int rank=file.name.compare(q,Qt::CaseInsensitive)==0 ? 950 :
                     file.name.startsWith(q,Qt::CaseInsensitive) ? 850 : matches(file.name) ? 750 :
-                    filter.initials && matches(file.initials) ? 650 : !global && matches(file.path) ? 550 : 0;
-                if (!rank) continue;
+                    (programs || filter.initials) && matches(file.initials) ? 650 : !global && matches(file.path) ? 550 : 0;
+                if (!rank) return;
                 const auto badge=file.isDir ? QStringLiteral("目录") :
                     programs ? QStringLiteral("程序") : QStringLiteral("文件");
                 results.append({SearchResultKind::LocalFile,file.name,file.path,file.path,badge,rank});
-            }
+            };
+            for (const auto& file:localFiles_) appendFile(file);
+            if (programs) for (const auto& file:programs_) appendFile(file);
         }
         for (auto i=start;i<results.size();++i)
             results[i].score=std::max(1,(results[i].score*weight+50)/100);
     }
     // A program can also appear in the file index. Keep the highest weighted hit.
-    if ((global && settings.value("programs").global) || (query.sources.contains("programs") && query.sources.contains("files"))) {
+    if ((global && settings.value("programs").global) || query.sources.contains("programs")) {
         QMap<QString,int> best;
         for (const auto& item:std::as_const(results)) if (item.kind==SearchResultKind::LocalFile)
             best[item.payload]=std::max(best.value(item.payload),item.score);
@@ -1100,8 +1153,11 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool changed = realtime_ && (!before || !after || !(*before==*after));
     if (doc.panel.searchHintKey!=document_.panel.searchHintKey) showHints(false);
     const bool updated=doc.panel.searchExtensions!=document_.panel.searchExtensions;
+    const bool programsChanged=updated && doc.panel.searchExtensions.value("programs")!=
+                                          document_.panel.searchExtensions.value("programs");
     document_ = doc;
     if (updated) refreshSearchScopes();
+    if (indexed_ && programsChanged) refreshPrograms();
     fitResultRows();
     if (!parameterAction_.isEmpty()) {
         const auto* selected = findAction(document_,parameterAction_);
@@ -1113,8 +1169,42 @@ void SuperSearchWindow::setDocument(const Document& doc)
     if (isVisible()) updateResults();
 }
 
+void SuperSearchWindow::refreshPrograms()
+{
+    const auto generation=++programGeneration_;
+    engine_.setPrograms({});
+    const auto config=document_.panel.searchExtensions.value("programs");
+    if (!config.enabled) return;
+    QStringList menus;
+    for (const auto* variable:{"APPDATA","ProgramData"}) {
+        const auto base=qEnvironmentVariable(variable);
+        if (!base.isEmpty()) menus.append(QDir::fromNativeSeparators(base)+"/Microsoft/Windows/Start Menu/Programs");
+    }
+    auto* watcher=new QFutureWatcher<QVector<LocalFileEntry>>(this);
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,generation] {
+        watcher->deleteLater();
+        if (generation!=programGeneration_) return;
+        engine_.setPrograms(watcher->result());
+        if (!isVisible() || !parameterAction_.isEmpty()) return;
+        const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
+        if (!query.sources.contains("programs") &&
+            !(query.scope==SearchScope::Global && document_.panel.searchExtensions.value("programs").global)) return;
+        const int row=results_->currentRow();
+        const auto selected=currentResults_.value(row);
+        updateResults();
+        if (row>=0) for (int i=0;i<currentResults_.size();++i) {
+            if (currentResults_[i].kind==selected.kind && currentResults_[i].payload==selected.payload) {
+                results_->setCurrentRow(i);
+                break;
+            }
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(&SuperSearchEngine::scanPrograms,config,menus,qEnvironmentVariable("PATH")));
+}
+
 void SuperSearchWindow::refreshIndexes()
 {
+    refreshPrograms();
     engine_.reloadBookmarks();
     engine_.reloadLocalFiles();
     indexed_ = true;

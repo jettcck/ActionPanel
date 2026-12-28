@@ -89,6 +89,9 @@ public:
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
 
+    static QVector<LocalFileEntry> scanPrograms(const SearchExtension& config,const QStringList& startMenus,
+                                                const QString& pathVariable);
+    void setPrograms(QVector<LocalFileEntry> programs) { programs_=std::move(programs); }
     const QVector<BookmarkEntry>& bookmarks() const { return bookmarks_; }
     const QVector<LocalFileEntry>& localFiles() const { return localFiles_; }
 
@@ -99,7 +102,7 @@ private:
     QStringList addedIds_;
     QVector<SearchSettingsEntry> settingsPages_;
     QVector<BookmarkEntry> bookmarks_;
-    QVector<LocalFileEntry> localFiles_;
+    QVector<LocalFileEntry> localFiles_, programs_;
 };
 
 class SuperSearchWindow : public QDialog {
@@ -200,6 +203,8 @@ private:
     QListWidget* results_ = nullptr;
     QLabel* footer_ = nullptr;
     QVector<SearchResultItem> currentResults_;
+    void refreshPrograms();
+    quint64 programGeneration_=0;
     bool indexed_ = false;
 };
 
