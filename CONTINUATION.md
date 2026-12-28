@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.76.0 网络搜索自动补全
+
+- 已发布并回下载核验，提交 47f957a。https://github.com/jettcck/ActionPanel/releases/tag/v1.76.0 无需重做。
+- 自 v1.60.0 后按标签计 16 轮，距 80 轮检查点还有 64 轮。下一项按搜索框设置手册补齐常用文本直接输入，保留复制和拖放。其余待核包括搜索引擎仓库和排序、Everything、浏览器书签范围、标签与历史、云端和其他页面。
+
 ## v1.75.0 网络搜索引擎和自定义网址
 
 - 已发布并回下载核验，提交 897320e。https://github.com/jettcck/ActionPanel/releases/tag/v1.75.0 无需重做。
