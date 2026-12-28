@@ -1414,3 +1414,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - tests/workflow_tests.cpp:475 验证子程序依赖检查、改名、清理、删除保护和导入重名映射。tests/ui_tests.cpp:4728 验证子程序筛选、输入校验、切换模式、保存、取消和序列化。首轮截图发现错误提示在选择后未清除，修复后核对 Windows 截图 artifacts/v1.26.0-http-sse-windows.png。原版布局、多 DPI 和公网长时间推流未验证。
 - 独立解压启动、隔离配置、响应和版本检查通过。包内文档、CRC、EXE 和清单核验通过，URI 注册已恢复。见 artifacts/v1.26.0-package-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 14,916,933 字节，SHA-256 为 7e7de9d5d1164002489f6cb098376d968fad20f2e57cd9ae65090b1ba89f9f8e。EXE SHA-256 为 963d2cf7503da138d8fe1671564cd7eacd94bf60fcbe5d47866a7a564d7c9b29。
+
+## v1.26.0 GitHub 发布核验
+
+- 发布提交 251b7b0，远端 main 与 v1.26.0 解引用后的提交一致。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.26.0。
+- 两个附件从公开地址重新下载后与本地逐字节一致。远端 ZIP 内的 ActionPanel.exe 与独立冒烟所用程序的 SHA-256 一致。见 artifacts/v1.26.0-remote-verification.json。
+- ActionPanel-1.26.0-win-x64.zip 共 14,916,933 字节，SHA-256 为 7e7de9d5d1164002489f6cb098376d968fad20f2e57cd9ae65090b1ba89f9f8e。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 472868449f7a0cc192aa16352f33487d63cc5336050c68a58a61814f79d38cc7。
