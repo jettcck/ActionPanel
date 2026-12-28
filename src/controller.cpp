@@ -444,6 +444,13 @@ Controller::Controller(QString configPath, QObject* parent)
 {
     const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
     runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
+    connect(&runner_, &ActionRunner::webSocketServerClosed, this, [this](const QString& id) {
+        if (quitting_) return;
+        pendingWebSocketClosures_.append(id);
+        dispatchWebSocketClose();
+    }, Qt::QueuedConnection);
+    connect(&runner_, &ActionRunner::finished, this, &Controller::dispatchWebSocketClose, Qt::QueuedConnection);
+    connect(&quickRunner_, &QuickActionRunner::finished, this, &Controller::dispatchWebSocketClose, Qt::QueuedConnection);
     connect(&runner_, &ActionRunner::webSocketHandlerFailed, this, [this](const QString& id, const QString& message) {
         status(QStringLiteral("WebSocket 连接 %1 已关闭，消息处理失败：%2").arg(id, message));
     });
@@ -1494,6 +1501,18 @@ bool Controller::startAction(const QString& id,const QString& parameters,bool de
         error.clear();return true;
     }
     error=QStringLiteral("未找到动作：%1").arg(id);return false;
+}
+
+void Controller::dispatchWebSocketClose()
+{
+    // A disconnect may arrive inside another action's event loop. Wait for both runners.
+    while (!quitting_ && !busy() && !pendingWebSocketClosures_.isEmpty()) {
+        const auto id = pendingWebSocketClosures_.takeFirst();
+        if (!findAction(document_, id)) continue;
+        QString error;
+        if (startAction(id, QStringLiteral("websocketclosed"), false, error, false)) return;
+        status(error);
+    }
 }
 
 bool Controller::busy() const { return runner_.busy()||quickRunner_.busy(); }

@@ -1,5 +1,6 @@
 #include "websocketpool.h"
 
+#include <QAuthenticator>
 #include <QEventLoop>
 #include <QQueue>
 #include <QTimer>
@@ -28,7 +29,11 @@ public:
             schedule();
         });
         connect(&socket, &QWebSocket::disconnected, this, [this] {
-            if (!opening) retire();
+            // Local close, same-ID replacement, errors and shutdown all retire before closing.
+            if (opening || retired) return;
+            const auto actionId = notifyAction;
+            retire();
+            if (!actionId.isEmpty()) emit pool->serverClosed(actionId);
         });
     }
 
@@ -75,6 +80,7 @@ public:
 
     WebSocketPool* pool;
     QString id;
+    QString notifyAction;
     QWebSocket socket;
     QString handler;
     ModuleServices::MessageHandler dispatch;
@@ -88,18 +94,27 @@ public:
 bool WebSocketPool::open(const QString& id, const Options& options,
                          const ModuleServices& services, QString& error)
 {
-    if (channels_.contains(id)) {
-        error = QStringLiteral("连接 ID 已在使用中：%1").arg(id);
-        return false;
-    }
     if (!options.handler.isEmpty() && !services.webSocketMessage) {
         error = QStringLiteral("当前环境不支持消息处理子程序。");
         return false;
     }
+    // Quicker replaces the previous client when a connection ID is reused.
+    close(id);
     QPointer<Channel> channel = new Channel(this, id, options, services.webSocketMessage);
+    if (options.notifyClosed) channel->notifyAction = services.actionId;
     channels_.insert(id, channel);
     auto& socket = channel->socket;
     QEventLoop loop;
+    // Qt handles the server's Basic/Digest challenge. Never send credentials preemptively.
+    bool answered = false;
+    if (!options.username.isEmpty()) {
+        connect(&socket, &QWebSocket::authenticationRequired, &loop, [&](QAuthenticator* auth) {
+            if (answered || !channel || channel->retired || (services.cancelled && services.cancelled())) return;
+            answered = true;
+            auth->setUser(options.username);
+            auth->setPassword(options.password);
+        });
+    }
     connect(&socket, &QWebSocket::connected, &loop, &QEventLoop::quit);
     connect(&socket, &QWebSocket::errorOccurred, &loop, &QEventLoop::quit);
     connect(&socket, &QWebSocket::disconnected, &loop, &QEventLoop::quit);

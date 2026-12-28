@@ -54,6 +54,11 @@ int DebugLog::beginStep(const Step& step,const ExecutionContext& context,const Q
     if(isDataModule(step.type)){
         for(const auto& field:dataModuleFields(step.type)){
             const auto raw=step.parameters.value(field.key,field.initial);
+            if (step.type == StepType::WebSocketClient &&
+                (field.key == "credentials" || field.key == "cookies" || field.key == "headers")) {
+                if (!raw.isEmpty()) record.inputs.insert(field.label, QStringLiteral("[已隐藏]"));
+                continue;
+            }
             if(field.kind!=ModuleFieldKind::Output)input(field.label,raw,field.kind!=ModuleFieldKind::Choice && field.kind!=ModuleFieldKind::Subprogram);
         }
     }else{

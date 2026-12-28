@@ -33,6 +33,11 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
+#include <QToolButton>
+#include <QStyleOptionButton>
+#include <QStyle>
+#include <QPainter>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -125,6 +130,13 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
                 step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
                 step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
                 step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
+            if (step.type == StepType::WebSocketClient) {
+                const auto mode = step.parameters.value("operation");
+                if (mode == "send" || mode == "status" || mode == "close")
+                    detail = step.parameters.value("connectionId");
+                const auto note = step.parameters.value("note").trimmed();
+                if (!note.isEmpty()) detail = note + "  " + detail;
+            }
             if(!operation.isEmpty())detail=detail.isEmpty()?operation:(operation+QStringLiteral(" · ")+detail);
         }
         const auto delay=step.postDelayMs?QStringLiteral("  · 后续延迟 %1 ms").arg(step.postDelayMs):QString();
@@ -299,6 +311,324 @@ private:
     int wheelRemainder_=0;
     bool wheelCoarse_=false;
 };
+QString moduleWidgetValue(QWidget* widget)
+{
+    if (auto* combo = qobject_cast<QComboBox*>(widget)) return combo->currentData().toString();
+    if (auto* check = qobject_cast<QCheckBox*>(widget)) return check->isChecked() ? "true" : "false";
+    if (auto* text = qobject_cast<QPlainTextEdit*>(widget)) return text->toPlainText();
+    return qobject_cast<QLineEdit*>(widget)->text();
+}
+
+class SocketCombo final : public QComboBox {
+    void paintEvent(QPaintEvent* event) override
+    {
+        QComboBox::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor("#68717c"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const QPoint c(width()-14,height()/2);
+        painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
+        painter.drawLine(c+QPoint(0,2),c+QPoint(4,-2));
+    }
+};
+
+// The application theme paints checked indicators solid. Draw the check on top for this dialog.
+class SocketCheckBox final : public QCheckBox {
+    void paintEvent(QPaintEvent* event) override
+    {
+        QCheckBox::paintEvent(event);
+        if (!isChecked()) return;
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const auto box = style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Qt::white, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const QPoint c = box.center();
+        painter.drawLine(c + QPoint(-4,0), c + QPoint(-1,3));
+        painter.drawLine(c + QPoint(-1,3), c + QPoint(5,-3));
+    }
+};
+
+void setupWebSocketDialog(QDialog* dialog, QVBoxLayout* layout, QSpinBox* delay,
+                          const QMap<QString,QWidget*>& fields, const Action& action, Step& result)
+{
+    dialog->setWindowTitle(QStringLiteral("Websocket"));
+    dialog->setObjectName("webSocketDialog");
+    dialog->setStyleSheet(QStringLiteral(R"(
+        QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QScrollArea { border: none; border-top: 1px solid #ededed; }
+        QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
+        QToolButton:hover { color:#3369d9; }
+        QLabel { color:#151a22; }
+        QLabel#wsHint { color:#767e89; font-size:12px; }
+        QLabel#wsHeading { color:#525b66; }
+        QLabel#wsError { color:#b42318; }
+        QLineEdit, QComboBox, QPlainTextEdit, QSpinBox {
+            border:1px solid #dedede; border-radius:3px; padding:3px 8px; background:white; }
+        QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color:#386fff; }
+        QComboBox { padding-right:24px; }
+        QComboBox::down-arrow { image:none; }
+        QToolButton#wsPick, QToolButton#wsExpand { color:#2487ed; font-weight:600; padding:1px; }
+        QToolButton#wsPick:hover, QToolButton#wsExpand:hover { background:#eef6ff; }
+        QToolButton#wsPick::menu-indicator { image:none; }
+        QCheckBox { spacing:6px; }
+        QCheckBox::indicator { width:14px; height:14px; border:1px solid #bfc8d4; border-radius:2px; background:white; }
+        QCheckBox::indicator:checked { background:#376cfa; border-color:#376cfa; }
+        QWidget#wsFooter { background:#fafafa; border-top:1px solid #dedede; }
+        QPushButton { border-radius:3px; padding:5px 11px; border:1px solid #d8d8d8; }
+        QPushButton#wsSave { background:#356bfa; border:1px solid #356bfa; color:white; }
+        QPushButton#wsSave:hover { background:#2553d1; }
+        QPushButton#wsHelp { border:none; color:#4077de; background:white; }
+    )"));
+    layout->setContentsMargins(0,0,0,0);
+    layout->setSpacing(0);
+    auto* top = new QHBoxLayout;
+    top->setContentsMargins(12,3,4,3);
+    auto* heading = new QLabel(QStringLiteral("Websocket相关操作"));
+    heading->setObjectName("wsHeading");
+    top->addWidget(heading);
+    top->addStretch();
+    auto* help = new QPushButton(QStringLiteral("❔ 查看帮助"));
+    help->setObjectName("wsHelp");
+    help->setAutoDefault(false);
+    QObject::connect(help,&QPushButton::clicked,dialog,[]{
+        QDesktopServices::openUrl(QUrl("https://getquicker.net/KC/Help/Doc/websocket"));
+    });
+    top->addWidget(help);
+    layout->addLayout(top);
+
+    auto* scroll = new QScrollArea;
+    auto* content = new QWidget;
+    content->setObjectName("wsContent");
+    auto* stack = new QVBoxLayout(content);
+    stack->setContentsMargins(16,12,18,16);
+    stack->setSpacing(8);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(content);
+    layout->addWidget(scroll,1);
+    const auto section = [stack](const QString& label, const QString& id, bool expanded) {
+        auto* toggle = new QToolButton;
+        toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        toggle->setText(label);
+        toggle->setObjectName(id);
+        toggle->setCheckable(true);
+        toggle->setChecked(expanded);
+        toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        stack->addWidget(toggle,0,Qt::AlignLeft);
+        auto* pane = new QWidget;
+        pane->setObjectName("wsFields");
+        pane->setVisible(expanded);
+        stack->addWidget(pane);
+        QObject::connect(toggle,&QToolButton::toggled,pane,[toggle,pane](bool show){
+            pane->setVisible(show);
+            toggle->setArrowType(show ? Qt::DownArrow : Qt::RightArrow);
+        });
+        auto* form = new QFormLayout(pane);
+        form->setContentsMargins(8,0,14,5);
+        form->setLabelAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setHorizontalSpacing(14);
+        form->setVerticalSpacing(8);
+        return form;
+    };
+    auto* general = section(QStringLiteral("常规"),"wsGeneral",true);
+    auto* outputs = section(QStringLiteral("输出到变量"),"wsOutputs",true);
+    auto* more = new QToolButton;
+    more->setObjectName("wsMoreOutputs");
+    more->setText(QStringLiteral("更多输出"));
+    more->setCheckable(true);
+    more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    more->setArrowType(Qt::RightArrow);
+    outputs->addRow(QString(),more);
+    auto* other = section(QStringLiteral("其它"),"wsOther",true);
+    auto* extra = section(QStringLiteral("高级网络选项"),"wsAdvanced",false);
+    auto* advanced = content->findChild<QToolButton*>("wsAdvanced");
+    stack->addStretch(1);
+    auto* mode = qobject_cast<QComboBox*>(fields.value("operation"));
+    const QMap<QString,QString> hints{
+        {"connectionId",QStringLiteral("用于区分不同的客户端连接。使用相同 ID 连接时，前一个连接会自动关闭。")},
+        {"messageHandler",QStringLiteral("子程序用 Data 接收文本消息，Response 非空时回复服务器。")},
+        {"message",QStringLiteral("可选。连接成功后立即发送此消息。")},
+        {"credentials",QStringLiteral("支持 Basic 和 Digest。第一行账号，第二行密码。直接填写会保存到动作中，也可引用 {vault:名称}。")},
+        {"cookies",QStringLiteral("每行填写一个 name:value。")},
+        {"origin",QStringLiteral("仅在服务端要求时填写。")},
+        {"notifyClosed",QStringLiteral("动作通过 {quicker_in_param} 接收断开通知。")},
+        {"stopIfFail",QStringLiteral("失败后是否停止动作。")}
+    };
+    QMap<QString,QWidget*> rows;
+    QMap<QString,QFormLayout*> forms;
+    for (const auto& field : dataModuleFields(StepType::WebSocketClient)) {
+        const auto key = field.key;
+        auto* widget = fields.value(key);
+        const bool isExtra = key=="headers" || key=="ignoreSslErrors" || key=="timeoutMs" ||
+                             key=="maxRetries" || key=="retryDelayMs";
+        auto* form = field.kind==ModuleFieldKind::Output ? outputs : isExtra ? extra : general;
+        auto* row = new QWidget;
+        auto* box = new QVBoxLayout(row);
+        box->setContentsMargins(0,0,0,0);
+        box->setSpacing(3);
+        if (field.kind==ModuleFieldKind::Text || field.kind==ModuleFieldKind::Multiline) {
+            auto* line = new QHBoxLayout;
+            line->setSpacing(1);
+            line->addWidget(widget,1);
+            const auto setValue = [widget](const QString& value){
+                if (auto* edit=qobject_cast<QLineEdit*>(widget)) edit->setText(value);
+                else qobject_cast<QPlainTextEdit*>(widget)->setPlainText(value);
+            };
+            auto* expand = new QToolButton;
+            expand->setObjectName("wsExpand");
+            expand->setProperty("key",key);
+            expand->setText(QStringLiteral("•••"));
+            expand->setToolTip(QStringLiteral("编辑%1").arg(field.label));
+            expand->setFixedSize(26,26);
+            QObject::connect(expand,&QToolButton::clicked,dialog,[dialog,widget,setValue,field]{
+                bool accepted=false;
+                const auto value=field.kind==ModuleFieldKind::Multiline
+                    ? QInputDialog::getMultiLineText(dialog,field.label,field.label,moduleWidgetValue(widget),&accepted)
+                    : QInputDialog::getText(dialog,field.label,field.label,QLineEdit::Normal,moduleWidgetValue(widget),&accepted);
+                if (accepted) setValue(value);
+            });
+            line->addWidget(expand,0,Qt::AlignTop);
+            auto* pick = new QToolButton;
+            pick->setObjectName("wsPick");
+            pick->setProperty("key",key);
+            pick->setToolTip(QStringLiteral("选择变量"));
+            pick->setArrowType(Qt::DownArrow);
+            pick->setFixedSize(22,26);
+            auto* menu = new QMenu(pick);
+            const auto addVariable = [menu,setValue](const QString& name) {
+                menu->addAction(name,menu,[setValue,name]{setValue("{"+name+"}");});
+            };
+            for (const auto& variable : action.variables) addVariable(variable.name);
+            if (!menu->actions().isEmpty()) menu->addSeparator();
+            addVariable("quicker_in_param");
+            pick->setMenu(menu);
+            pick->setPopupMode(QToolButton::InstantPopup);
+            line->addWidget(pick,0,Qt::AlignTop);
+            box->addLayout(line);
+        } else box->addWidget(widget);
+        auto* label = new QLabel(field.label);
+        label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        label->setMinimumWidth(112);
+        label->setBuddy(widget);
+        if (auto* check = qobject_cast<QCheckBox*>(widget)) {
+            label->clear();
+            check->setText(key=="notifyClosed"
+                ? QStringLiteral("服务断开时通知动作（调用动作并传入参数 websocketclosed）") : field.label);
+        } else if (auto* text = qobject_cast<QPlainTextEdit*>(widget)) {
+            text->setFixedHeight(text->fontMetrics().lineSpacing()*(key=="cookies" ? 1 : 2)+14);
+            if (key=="credentials") text->setPlaceholderText(QStringLiteral("账号\n密码"));
+        } else if (auto* combo = qobject_cast<QComboBox*>(widget)) {
+            if (key=="operation") {
+                int width = 270;
+                for (int i = 0; i < combo->count(); ++i)
+                    width = std::max(width, combo->fontMetrics().horizontalAdvance(combo->itemText(i)) + 64);
+                combo->setFixedWidth(width);
+            }
+            if (field.kind==ModuleFieldKind::Output) combo->setMaximumWidth(195);
+        }
+        if (hints.contains(key)) {
+            auto* hint = new QLabel(hints.value(key));
+            hint->setObjectName("wsHint");
+            hint->setWordWrap(true);
+            box->addWidget(hint);
+        }
+        form->addRow(label,row);
+        rows.insert(key,row);
+        forms.insert(key,form);
+    }
+    auto* note = new QLineEdit(result.parameters.value("note"));
+    note->setObjectName("parameter_note");
+    auto* noteLabel = new QLabel(QStringLiteral("步骤注释"));
+    noteLabel->setMinimumWidth(112);
+    noteLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    other->addRow(noteLabel,note);
+    auto* error = new QLabel;
+    error->setObjectName("wsError");
+    error->setWordWrap(true);
+    error->setContentsMargins(16,4,16,4);
+    error->hide();
+    layout->addWidget(error);
+    auto* footer = new QWidget;
+    footer->setObjectName("wsFooter");
+    auto* bottom = new QHBoxLayout(footer);
+    bottom->setContentsMargins(15,12,15,12);
+    auto* disabled = new SocketCheckBox;
+    disabled->setObjectName("wsDisabled");
+    disabled->setText(QStringLiteral("停用此步骤"));
+    disabled->setChecked(!result.enabled);
+    bottom->addWidget(disabled);
+    bottom->addWidget(new QLabel(QStringLiteral("运行延迟")));
+    delay->setMaximumWidth(105);
+    bottom->addWidget(delay);
+    bottom->addStretch();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    auto* save = buttons->button(QDialogButtonBox::Ok);
+    save->setObjectName("wsSave");
+    save->setText(QStringLiteral("保存(&S)"));
+    save->setDefault(true);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    bottom->addWidget(buttons);
+    layout->addWidget(footer);
+    const auto refresh = [=] {
+        const auto op = mode->currentData().toString();
+        const bool opening = op=="connect";
+        const bool byId = op=="send" || op=="close" || op=="status";
+        const bool single = !opening && !byId;
+        const auto show = [&](const QString& key, bool visible) {
+            forms.value(key)->setRowVisible(rows.value(key),visible);
+        };
+        show("url",!byId);
+        show("connectionId",!single);
+        // Keep optional outputs available on upgraded steps without crowding the common case.
+        const bool expanded=more->isChecked();
+        more->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        more->setVisible(!single);
+        show("connected",op=="status" || (!single && (expanded || !moduleWidgetValue(fields.value("connected")).isEmpty())));
+        show("elapsedMs",single || expanded || !moduleWidgetValue(fields.value("elapsedMs")).isEmpty());
+        show("message",opening || op=="send" || (single && op!="receiveOnly"));
+        rows.value("message")->findChild<QLabel*>("wsHint")->setVisible(opening);
+        for (const auto* key:{"messageHandler","credentials","cookies","origin","notifyClosed"}) show(key,opening);
+        for (const auto* key:{"headers","timeoutMs","ignoreSslErrors"}) show(key,!byId);
+        for (const auto* key:{"maxRetries","retryDelayMs","result","messages","closeCode"}) show(key,single);
+        show("maxMessages",single && op!="sendOnly");
+        advanced->setVisible(!byId);
+        extra->parentWidget()->setVisible(!byId && advanced->isChecked());
+        error->hide();
+    };
+    QObject::connect(mode,&QComboBox::currentIndexChanged,dialog,refresh);
+    QObject::connect(more,&QToolButton::toggled,dialog,refresh);
+    refresh();
+    QObject::connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,dialog,[=,&result] {
+        auto next = result;
+        next.enabled = !disabled->isChecked();
+        next.postDelayMs = delay->value();
+        for (auto it=fields.cbegin(); it!=fields.cend(); ++it)
+            next.parameters[it.key()] = moduleWidgetValue(it.value());
+        next.parameters["note"] = note->text();
+        if (next.parameters.value("operation")!="connect") {
+            for (const auto* key:{"messageHandler","notifyClosed","credentials","cookies","origin"})
+                next.parameters.remove(key);
+        }
+        const auto issue = validateDataModule(next);
+        if (!issue.isEmpty()) {
+            error->setText(issue);
+            error->show();
+            return;
+        }
+        result = std::move(next);
+        dialog->accept();
+    });
+    for(auto* line : content->findChildren<QLineEdit*>())
+        QObject::connect(line,&QLineEdit::textChanged,error,&QLabel::hide);
+    for(auto* text : content->findChildren<QPlainTextEdit*>())
+        QObject::connect(text,&QPlainTextEdit::textChanged,error,&QLabel::hide);
+    const auto available = dialog->screen()->availableGeometry().size();
+    dialog->resize(std::min(838,available.width()-40),std::min(905,available.height()-75));
+}
+
 class StepDialog:public QDialog {
 public:
     Step result;
@@ -308,9 +638,13 @@ public:
     {
         setWindowTitle(stepTypeLabel(source.type));resize(590,430);auto* layout=new QVBoxLayout(this);auto* form=new QFormLayout;
         auto* postDelay=new QSpinBox;postDelay->setObjectName("stepPostDelay");postDelay->setRange(0,60000);postDelay->setSingleStep(50);postDelay->setSuffix(QStringLiteral(" ms"));postDelay->setValue(source.postDelayMs);
-        form->addRow(QStringLiteral("后续延迟"),postDelay);
+        const bool socketDialog = source.type == StepType::WebSocketClient;
+        if (!socketDialog) form->addRow(QStringLiteral("后续延迟"),postDelay);
         if(isDataModule(source.type)){
-            auto* enabled=new QCheckBox(QStringLiteral("启用此步骤"));enabled->setChecked(source.enabled);form->addRow(enabled);
+            QCheckBox* enabled = nullptr;
+            if (!socketDialog) {
+                enabled=new QCheckBox(QStringLiteral("启用此步骤"));enabled->setChecked(source.enabled);form->addRow(enabled);
+            }
             QMap<QString,QWidget*> fields;const auto definitions=dataModuleFields(source.type);
             for(const auto& f:definitions){
                 auto initial=source.parameters.value(f.key,f.initial);QWidget* widget=nullptr;
@@ -320,7 +654,7 @@ public:
                     if(f.key=="output")initial.clear();
                 }
                 if(f.kind==ModuleFieldKind::Subprogram){
-                    auto* choice=new QComboBox;
+                    auto* choice=socketDialog?new SocketCombo:new QComboBox;
                     const bool ws=source.type==StepType::WebSocketClient;
                     choice->addItem(ws?QStringLiteral("不处理接收消息"):QStringLiteral("请选择含 data 输入的子程序"),QString());
                     for(const auto& sub:action.subprograms)
@@ -334,7 +668,7 @@ public:
                                          :QStringLiteral("每收到一行就调用一次子程序。data 须为文本或对象输入变量，包含原始行前缀。"));
                     widget=choice;
                 }else if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
-                    auto* choice=new QComboBox;
+                    auto* choice=socketDialog?new SocketCombo:new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
                     else {
                         choice->addItem(QStringLiteral("不选择"),QString());
@@ -345,10 +679,15 @@ public:
                         }
                     }
                     choice->setCurrentIndex(std::max(0,choice->findData(initial)));widget=choice;
-                }else if(f.kind==ModuleFieldKind::Boolean){auto* check=new QCheckBox;check->setChecked(initial=="true");widget=check;}
+                }else if(f.kind==ModuleFieldKind::Boolean){auto* check=socketDialog?new SocketCheckBox:new QCheckBox;check->setChecked(initial=="true");widget=check;}
                 else if(f.kind==ModuleFieldKind::Multiline){auto* text=new QPlainTextEdit(initial);text->setMaximumHeight(90);widget=text;}
                 else widget=new QLineEdit(initial);
-                widget->setObjectName("parameter_"+f.key);fields.insert(f.key,widget);form->addRow(f.label,widget);
+                widget->setObjectName("parameter_"+f.key);fields.insert(f.key,widget);if(!socketDialog)form->addRow(f.label,widget);
+            }
+            if(socketDialog){
+                delete form;
+                setupWebSocketDialog(this,layout,postDelay,fields,action,result);
+                return;
             }
             const auto refreshFields=[fields,form,type=source.type]{
                 const auto operationKey=type==StepType::ImageProcess?QStringLiteral("type"):QStringLiteral("operation");
@@ -522,24 +861,6 @@ public:
                     visible("uploadMethod",!isDownload);
                     visible("fieldName",method=="uploadMultipart");visible("extraFields",method=="uploadMultipart");
                 }
-                if(type==StepType::WebSocketClient){
-                    const bool opening=method=="connect";
-                    const bool byId=method=="send" || method=="status" || method=="close";
-                    const bool single=!opening && !byId;
-                    visible("connectionId",!single);
-                    visible("connected",!single);
-                    visible("messageHandler",opening);
-                    visible("origin",opening);
-                    visible("cookies",opening);
-                    for(const auto* key:{"url","headers","ignoreSslErrors","timeoutMs"})visible(key,!byId);
-                    for(const auto* key:{"maxRetries","retryDelayMs","result","messages","closeCode"})visible(key,single);
-                    visible("message",method=="send" || opening || (single && method!="receiveOnly"));
-                    visible("maxMessages",single && method!="sendOnly");
-                    if(auto* label=qobject_cast<QLabel*>(form->labelForField(fields.value("message"))))
-                        label->setText(opening?QStringLiteral("连接后发送的消息（可选）"):QStringLiteral("发送消息"));
-                    form->invalidate();
-                    form->activate();
-                }
                 if(type==StepType::QrCode){
                     const bool gen=method=="generate";
                     const auto srcType=qobject_cast<QComboBox*>(fields.value("sourceType"))->currentData().toString();
@@ -615,12 +936,6 @@ public:
             auto* hint=new QLabel(QStringLiteral("文本参数支持 {变量}、$$ 插值及 $= 表达式。"));hint->setWordWrap(true);layout->addWidget(hint);
             auto* error=new QLabel;error->setWordWrap(true);layout->addWidget(error);
             auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addWidget(buttons);
-            if(source.type==StepType::WebSocketClient){
-                buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
-                buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-                connect(qobject_cast<QComboBox*>(fields.value("operation")),&QComboBox::currentIndexChanged,error,&QLabel::clear);
-                connect(qobject_cast<QLineEdit*>(fields.value("connectionId")),&QLineEdit::textChanged,error,&QLabel::clear);
-            }
             if (source.type==StepType::HttpRequest) {
                 auto* handler=qobject_cast<QComboBox*>(fields.value("sseHandler"));
                 connect(handler,&QComboBox::currentIndexChanged,error,&QLabel::clear);
@@ -633,18 +948,11 @@ public:
             connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
             connect(buttons,&QDialogButtonBox::accepted,this,[=,this]{
                 auto next=result;next.parameters.clear();next.enabled=enabled->isChecked();next.postDelayMs=postDelay->value();
-                for(const auto& f:definitions){auto* widget=fields.value(f.key);QString value;
-                    if(auto* combo=qobject_cast<QComboBox*>(widget))value=combo->currentData().toString();
-                    else if(auto* check=qobject_cast<QCheckBox*>(widget))value=check->isChecked()?"true":"false";
-                    else if(auto* text=qobject_cast<QPlainTextEdit*>(widget))value=text->toPlainText();
-                    else value=qobject_cast<QLineEdit*>(widget)->text();next.parameters.insert(f.key,value);
-                }
+                for(const auto& f:definitions)next.parameters.insert(f.key,moduleWidgetValue(fields.value(f.key)));
                 if(next.type==StepType::HttpRequest){
                     if(next.parameters.value("resultType")!="text")next.parameters["useSse"]="false";
                     if(next.parameters.value("useSse")=="false")next.parameters.remove("sseHandler");
                 }
-                if(next.type==StepType::WebSocketClient && next.parameters.value("operation")!="connect")
-                    next.parameters.remove("messageHandler");
                 const auto message=validateDataModule(next);if(!message.isEmpty()){error->setText(message);return;}result=next;accept();
             });resize(650,680);return;
         }

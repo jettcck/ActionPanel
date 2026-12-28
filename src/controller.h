@@ -83,6 +83,7 @@ private:
     bool busy() const;
     void setBusy(bool busy);
     void cancelExecution();
+    void dispatchWebSocketClose();
     void showClipboardMenu();
     void runQuickAction(const QuickAction& action);
     bool runApplicationOperation(const QuickAction& action, quint64 requestId, QString& error, bool& deferred);
@@ -123,6 +124,7 @@ private:
     HotkeyBindings hotkeys_;
     HotkeyReleaseWait hotkeyRelease_{platform::hotkeyModifiersReleased};
     platform::Window pendingHotkeyTarget_ = 0;
+    QStringList pendingWebSocketClosures_;
     ActionRunner runner_;
     QuickActionRunner quickRunner_;
     QuickCaptureWindow quickCapture_;

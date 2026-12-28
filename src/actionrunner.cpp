@@ -251,6 +251,47 @@ bool ActionRunner::leaveIgnoringGroup()
     return false;
 }
 
+void ActionRunner::configureWebSockets(ModuleServices& services)
+{
+    auto* owner = socketOwner_;
+    if (!owner->webSockets_) {
+        owner->webSockets_ = std::make_unique<WebSocketPool>();
+        connect(owner->webSockets_.get(), &WebSocketPool::serverClosed,
+                owner, &ActionRunner::webSocketServerClosed);
+        connect(owner->webSockets_.get(), &WebSocketPool::handlerFailed,
+                owner, &ActionRunner::webSocketHandlerFailed);
+    }
+    services.webSockets = owner->webSockets_.get();
+    // Freeze the handler's action and context. The owner can run a different action later.
+    services.webSocketMessage = [owner, action = action_, target = target_, extra = extraContext_]
+            (QObject* channel, const QString& name, const QString& text, ModuleServices::MessageDone done) {
+        const auto it = std::find_if(action.subprograms.cbegin(), action.subprograms.cend(),
+                                     [&](const auto& sub) { return sub.name == name; });
+        if (it == action.subprograms.cend() || !acceptsWebSocketMessage(*it)) {
+            done(false, QStringLiteral("消息处理子程序无效：%1").arg(name));
+            return;
+        }
+        if (it->steps.isEmpty()) { done(true, {}); return; }
+        Action slice = action;
+        slice.steps = it->steps;
+        slice.variables = it->variables;
+        auto* child = new ActionRunner(owner);
+        child->socketOwner_ = owner;
+        child->stateStore_ = owner->stateStore_;
+        child->stateDirectory_ = owner->stateDirectory_;
+        child->pageLoader_ = owner->pageLoader_;
+        child->shellLauncher_ = owner->shellLauncher_;
+        connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
+        connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);
+        connect(child, &ActionRunner::finished, child, [child, done](bool ok, const QString& reason) {
+            const auto response = ExecutionContext::text(child->variables().value("Response"));
+            child->deleteLater();
+            done(ok, ok ? response : reason);
+        });
+        child->startPrepared(slice, target, name, {{"Data", text}}, {}, false, false, extra);
+    };
+}
+
 void ActionRunner::executeNext()
 {
     if (!busy_) return;
@@ -300,43 +341,7 @@ void ActionRunner::executeNext()
                                   const std::function<bool()>& cancelled, QString& message) {
             return runSseLine(name, line, cancelled, message);
         };
-        if (step.type == StepType::WebSocketClient) {
-            auto* owner = socketOwner_;
-            if (!owner->webSockets_) {
-                owner->webSockets_ = std::make_unique<WebSocketPool>();
-                connect(owner->webSockets_.get(), &WebSocketPool::handlerFailed,
-                        owner, &ActionRunner::webSocketHandlerFailed);
-            }
-            services.webSockets = owner->webSockets_.get();
-            // Freeze the handler's action and context. The owner can run a different action later.
-            services.webSocketMessage = [owner, action = action_, target = target_, extra = extraContext_]
-                    (QObject* channel, const QString& name, const QString& text, ModuleServices::MessageDone done) {
-                const auto it = std::find_if(action.subprograms.cbegin(), action.subprograms.cend(),
-                                             [&](const auto& sub) { return sub.name == name; });
-                if (it == action.subprograms.cend() || !acceptsWebSocketMessage(*it)) {
-                    done(false, QStringLiteral("消息处理子程序无效：%1").arg(name));
-                    return;
-                }
-                if (it->steps.isEmpty()) { done(true, {}); return; }
-                Action slice = action;
-                slice.steps = it->steps;
-                slice.variables = it->variables;
-                auto* child = new ActionRunner(owner);
-                child->socketOwner_ = owner;
-                child->stateStore_ = owner->stateStore_;
-                child->stateDirectory_ = owner->stateDirectory_;
-                child->pageLoader_ = owner->pageLoader_;
-                child->shellLauncher_ = owner->shellLauncher_;
-                connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
-                connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);
-                connect(child, &ActionRunner::finished, child, [child, done](bool ok, const QString& reason) {
-                    const auto response = ExecutionContext::text(child->variables().value("Response"));
-                    child->deleteLater();
-                    done(ok, ok ? response : reason);
-                });
-                child->startPrepared(slice, target, name, {{"Data", text}}, {}, false, false, extra);
-            };
-        }
+        if (step.type == StepType::WebSocketClient) configureWebSockets(services);
         services.targetWindow=target_;
         services.extraContext=&extraContext_;
         auto next=context_;const bool success=executeDataModule(step,next,error,services);
@@ -488,6 +493,35 @@ void ActionRunner::executeNext()
             for (const auto& child : source_->children) {
                 if (!child.enabled) continue;
                 const int branch = static_cast<int>(futures.size()) + 1;
+                // Named sockets and their callbacks stay on the pool's Qt thread. A promise
+                // lets these branches participate in the same ordered merge and waitAny race.
+                if (child.type == StepType::WebSocketClient &&
+                    QStringList{"connect","send","status","close"}.contains(child.parameters.value("operation"))) {
+                    auto result = std::make_shared<std::promise<BranchOutcome>>();
+                    futures.push_back(result->get_future());
+                    QMetaObject::invokeMethod(this, [this, run, child, baseCtx, actId, branch,
+                                                    waitAny, stopped, winner, result] {
+                        const auto interrupted = [this, run, stopped, winner, branch] {
+                            const int first = winner->load();
+                            return stopped->load() || !busy_ || runId_ != run || (first && first != branch);
+                        };
+                        if (interrupted()) return;
+                        auto ctx = baseCtx;
+                        ctx.clearAssignments();
+                        ModuleServices services;
+                        services.actionId = actId;
+                        services.cancelled = interrupted;
+                        configureWebSockets(services);
+                        BranchOutcome out;
+                        out.ok = executeDataModule(child, ctx, out.error, services);
+                        if (out.ok) for (const auto& name : ctx.assignedVariables())
+                            out.assigned.insert(name, ctx.values().value(name));
+                        int first = 0;
+                        if (waitAny) winner->compare_exchange_strong(first, branch);
+                        result->set_value(std::move(out));
+                    }, Qt::QueuedConnection);
+                    continue;
+                }
                 futures.push_back(std::async(std::launch::async, [this, child, baseCtx, baseTarget, baseExtra,
                         actId, run, stepNumber, count, stopped, branch, finishedBranches, winner, waitAny]() -> BranchOutcome {
                     const auto signalCompletion = qScopeGuard([&] {
@@ -527,6 +561,7 @@ void ActionRunner::executeNext()
                         svc.actionId = actId;
                         svc.targetWindow = baseTarget;
                         svc.extraContext = &baseExtra;
+                        if (child.type == StepType::WebSocketClient) svc.cancelled = interrupted;
                         if (child.type == StepType::HttpRequest || child.type == StepType::FileTransfer) {
                             svc.cancelled = interrupted;
                             // GUI-dependent steps must run on the runner thread. A worker must also

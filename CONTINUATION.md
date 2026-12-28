@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.28.0 WebSocket 客户端与断开通知
+
+- 客户端参数窗已根据手册截图调整，补齐同 ID 替换、websocketclosed 动作通知、并行步骤和 Qt 认证。完整构建、独立包与四档缩放专项见 VERIFICATION.md。
+- 下一项对照 WebSocket 服务手册中的客户端广播，核对文本和文件格式。保留公网 WSS、原版实机多 DPI 和功能矩阵中未完成项。目标继续进行。
+
 ## v1.27.0 WebSocket 长连接和消息子程序
 
 - v1.27.0 已发布，提交 e2205d5。公开 ZIP 和校验清单回下载后逐字节一致，远端 EXE 与独立启动版本哈希一致。https://github.com/jettcck/ActionPanel/releases/tag/v1.27.0 无需重做。

@@ -18,6 +18,7 @@
 namespace ap {
 
 class WebSocketPool;
+struct ModuleServices;
 class ActionRunner : public QObject {
     Q_OBJECT
 public:
@@ -60,12 +61,14 @@ signals:
     void variablesChanged(const QVariantMap& variables);
     void adornmentChanged(const QString& actionId, const ap::ActionAdornment& adornment);
     void stateFlushFailed(const QString& error);
+    void webSocketServerClosed(const QString& actionId);
     void webSocketHandlerFailed(const QString& id, const QString& message);
 private:
     bool startPrepared(const Action& action, platform::Window target, const QString& scope, const QVariantMap& values,
                        const QString& parameters, bool writeParameterVariables, bool persistState,
                        const ActionExtraContextData& extraContext);
     void executeNext();
+    void configureWebSockets(ModuleServices& services);
     bool runSseLine(const QString& name, const QString& line,
                     const std::function<bool()>& cancelled, QString& error);
     void finish(bool success, const QString& message);

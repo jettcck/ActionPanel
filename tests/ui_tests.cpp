@@ -36,6 +36,9 @@
 #include <QSignalSpy>
 #include <QScopeGuard>
 #include <QTcpServer>
+#include <QToolButton>
+#include <QWebSocketServer>
+#include <QWebSocket>
 #include <QTcpSocket>
 #include <QElapsedTimer>
 #include <QTest>
@@ -4725,6 +4728,63 @@ private slots:
         }
     }
 
+    void webSocketClosedNotifiesOriginalActionAfterCurrentRun()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QWebSocketServer server("test",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QPointer<QWebSocket> peer;
+        connect(&server,&QWebSocketServer::newConnection,&server,[&]{
+            peer=server.nextPendingConnection();
+            peer->setParent(&server);
+        });
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.panel.middleButton=false;
+        ap::Step open;
+        open.type=ap::StepType::WebSocketClient;
+        open.parameters={{"operation","connect"},{"connectionId","client"},{"url",server.serverUrl().toString()},
+                         {"notifyClosed","true"},{"timeoutMs","2000"}};
+        const auto path=dir.filePath("event.txt");
+        ap::Step write;
+        write.type=ap::StepType::WriteTextFile;
+        write.parameters={{"path",path},{"content","{quicker_in_param}"}};
+        ap::Step branch{ap::StepType::If,"$= {quicker_in_param} == \"websocketclosed\""};
+        branch.children={write};
+        branch.otherwise={open};
+        doc.actions[0].steps={branch};
+        doc.actions[1].steps={{ap::StepType::Wait,"350"},{ap::StepType::Return,"foreground"}};
+        const auto config=dir.filePath("ws-test.json");
+        ap::ActionStore store(config);
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller controller(config);
+        QVERIFY(controller.initialize(false,true));
+        ap::ExternalCommand command;
+        command.command="run";
+        command.waitMilliseconds=3000;
+        command.selector=doc.actions[0].id;
+        QList<ap::CommandReply> replies;
+        const auto done=[&](const ap::CommandReply& reply){replies.append(reply);};
+        QVERIFY(controller.executeExternalAsync(command,done).accepted);
+        QTRY_COMPARE_WITH_TIMEOUT(replies.size(),1,3500);
+        QVERIFY2(replies[0].success,qPrintable(replies[0].error));
+        QTRY_VERIFY(peer);
+        command.selector=doc.actions[1].id;
+        QVERIFY(controller.executeExternalAsync(command,done).accepted);
+        peer->close();
+        QTest::qWait(90);
+        QVERIFY(!QFileInfo::exists(path));
+        QTRY_COMPARE_WITH_TIMEOUT(replies.size(),2,2000);
+        QCOMPARE(replies[1].result,QString("foreground"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path),2000);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),QByteArray("websocketclosed"));
+        QCOMPARE(replies.size(),2);
+    }
+
     void webSocketEditorPersistsConnectionAndHandler()
     {
         auto doc=ap::starterDocument();
@@ -4759,19 +4819,77 @@ private slots:
                 op->setCurrentIndex(op->findData(mode));
                 QVERIFY(id->isVisibleTo(dialog));
                 const auto shown=[&](const QString& key){return dialog->findChild<QWidget*>("parameter_"+key)->isVisibleTo(dialog);};
-                for(const auto* key:{"url","headers","origin","cookies","messageHandler","timeoutMs"})
+                auto* general=dialog->findChild<QToolButton*>("wsGeneral");
+                auto* advanced=dialog->findChild<QToolButton*>("wsAdvanced");
+                auto* outputs=dialog->findChild<QToolButton*>("wsOutputs");
+                auto* notify=dialog->findChild<QCheckBox*>("parameter_notifyClosed");
+                auto* credentials=dialog->findChild<QPlainTextEdit*>("parameter_credentials");
+                auto* note=dialog->findChild<QLineEdit*>("parameter_note");
+                auto* delay=dialog->findChild<QSpinBox*>("stepPostDelay");
+                auto* disabled=dialog->findChild<QCheckBox*>("wsDisabled");
+                QVERIFY(general && advanced && outputs && notify && credentials && note && delay && disabled);
+                QVERIFY(!shown("timeoutMs") && !shown("headers"));
+                QCOMPARE(advanced->isVisibleTo(dialog),mode=="connect");
+                if(mode=="connect"){
+                    advanced->click();
+                    QVERIFY(shown("timeoutMs") && shown("headers"));
+                    advanced->click();
+                }
+                general->click();
+                QVERIFY(!id->isVisibleTo(dialog));
+                general->click();
+                outputs->click();
+                QVERIFY(!shown("connected"));
+                outputs->click();
+                for(const auto* key:{"url","origin","cookies","credentials","messageHandler","notifyClosed"})
                     QCOMPARE(shown(key),mode=="connect");
-                QVERIFY(!shown("result") && !shown("maxMessages") && shown("connected"));
+                auto* more=dialog->findChild<QToolButton*>("wsMoreOutputs");
+                QVERIFY(more && more->isVisibleTo(dialog));
+                QCOMPARE(shown("connected"),mode=="status");
+                more->click();
+                QVERIFY(!shown("result") && !shown("maxMessages") && shown("connected") && shown("elapsedMs"));
+                more->click();
+                if(mode=="connect"){
+                    bool variableSelected=false;
+                    for(auto* pick:dialog->findChildren<QToolButton*>("wsPick")){
+                        if(pick->property("key").toString()!="connectionId")continue;
+                        pick->menu()->actions().last()->trigger();
+                        QCOMPARE(id->text(),QString("{quicker_in_param}"));
+                        id->clear();
+                        variableSelected=true;
+                        break;
+                    }
+                    QVERIFY(variableSelected);
+                }
                 QCOMPARE(shown("message"),mode=="connect" || mode=="send");
                 if(mode=="connect"){
                     buttons->button(QDialogButtonBox::Ok)->click();
                     QVERIFY(dialog->isVisible());
                     id->setText("工作台");
+                    credentials->setPlainText("invalid");
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    QVERIFY(dialog->isVisible());
+                    credentials->setPlainText("{vault:example}");
+                    notify->setChecked(true);
+                    note->setText("测试连接");
+                    delay->setValue(125);
+                    disabled->setChecked(true);
                     QCOMPARE(handler->count(),2);
                     handler->setCurrentIndex(handler->findData("回复"));
                 }
                 QCOMPARE(id->text(),QStringLiteral("工作台"));
+                QCOMPARE(note->text(),QStringLiteral("测试连接"));
+                QCOMPARE(delay->value(),125);
+                QVERIFY(disabled->isChecked());
+                if(mode=="send"){
+                    QCOMPARE(credentials->toPlainText(),QString("{vault:example}"));
+                    QVERIFY(notify->isChecked());
+                }
                 QCoreApplication::sendPostedEvents(nullptr,QEvent::LayoutRequest);
+                QVERIFY(op->width() >= op->fontMetrics().horizontalAdvance(op->currentText())+55);
+                auto* scroll=dialog->findChild<QScrollArea*>();
+                QVERIFY(scroll);
+                QVERIFY(buttons->geometry().width()>=buttons->minimumSizeHint().width());
                 const auto path=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
                     "../artifacts/ws-"+mode+"-"+QGuiApplication::platformName()+".png");
                 QVERIFY(dialog->grab().save(path));
@@ -4786,6 +4904,11 @@ private slots:
             const auto params=loaded.actions[0].steps[0].parameters;
             QCOMPARE(params.value("operation"),mode);
             QCOMPARE(params.value("connectionId"),QStringLiteral("工作台"));
+            QCOMPARE(params.value("credentials"),mode=="connect"?QString("{vault:example}"):QString());
+            QCOMPARE(params.value("notifyClosed"),mode=="connect"?QString("true"):QString());
+            QCOMPARE(params.value("note"),QStringLiteral("测试连接"));
+            QCOMPARE(loaded.actions[0].steps[0].postDelayMs,125);
+            QVERIFY(!loaded.actions[0].steps[0].enabled);
             QCOMPARE(params.value("messageHandler"),mode=="connect"?QStringLiteral("回复"):QString());
         }
     }

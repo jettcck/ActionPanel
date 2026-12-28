@@ -178,6 +178,17 @@ bool configureProxy(QNetworkAccessManager& manager, const QString& proxyText, QS
     return true;
 }
 
+bool splitWebSocketCredentials(QString text, QString& username, QString& password)
+{
+    if (text.isEmpty()) return true;
+    text.replace("\r\n", "\n");
+    const auto lines = text.split('\n');
+    if (lines.size() != 2 || lines[0].trimmed().isEmpty() || text.contains('\r')) return false;
+    username = lines[0];
+    password = lines[1];
+    return true;
+}
+
 QVector<QPair<QString, QString>> parseHeaderLines(const QString& text)
 {
     QVector<QPair<QString, QString>> headers;
@@ -697,22 +708,23 @@ QVector<ModuleField> networkModuleFields(StepType type)
     }
     if (type == StepType::WebSocketClient) {
         return {
-            choices("operation", QStringLiteral("通信模式"),
+            choices("operation", QStringLiteral("操作类型"),
                     {{QStringLiteral("发送并等待接收"), "sendAndReceive"},
                      {QStringLiteral("仅发送消息"), "sendOnly"},
                      {QStringLiteral("仅等待接收"), "receiveOnly"},
-                     {QStringLiteral("连接到 WebSocket 服务"), "connect"},
-                     {QStringLiteral("向 WebSocket 服务发送消息"), "send"},
+                     {QStringLiteral("客户端：连接到 WebSocket 服务"), "connect"},
+                     {QStringLiteral("客户端：向 WebSocket 服务发送消息"), "send"},
                      {QStringLiteral("获取连接状态"), "status"},
                      {QStringLiteral("关闭连接"), "close"}}),
-            field("connectionId", QStringLiteral("连接 ID")),
-            field("url", QStringLiteral("服务器地址 (ws:// 或 wss://)")),
+            field("url", QStringLiteral("服务器地址")),
+            field("connectionId", QStringLiteral("连接ID")),
             field("messageHandler", QStringLiteral("消息处理子程序"), Kind::Subprogram),
-            field("origin", QStringLiteral("Origin（可选）")),
-            field("cookies", QStringLiteral("Cookie（每行 name:value）"), Kind::Multiline),
-            field("connected", QStringLiteral("是否已连接"), Kind::Output),
-            field("headers", QStringLiteral("握手请求头（每行 Name: Value）"), Kind::Multiline),
-            field("message", QStringLiteral("发送消息"), Kind::Multiline),
+            field("message", QStringLiteral("消息内容"), Kind::Multiline),
+            field("credentials", QStringLiteral("账号密码"), Kind::Multiline),
+            field("cookies", QStringLiteral("Cookie"), Kind::Multiline),
+            field("origin", QStringLiteral("Origin")),
+            field("notifyClosed", QStringLiteral("服务断开时通知动作"), Kind::Boolean, "false"),
+            field("headers", QStringLiteral("握手请求头"), Kind::Multiline),
             field("maxMessages", QStringLiteral("最多接收条数 (1–100)"), Kind::Text, "1"),
             field("ignoreSslErrors", QStringLiteral("忽略 SSL 证书错误"), Kind::Boolean, "false"),
             field("maxRetries", QStringLiteral("连接失败重试次数 (0–5)"), Kind::Text, "0"),
@@ -722,6 +734,7 @@ QVector<ModuleField> networkModuleFields(StepType type)
             field("result", QStringLiteral("接收消息文本"), Kind::Output),
             field("messages", QStringLiteral("消息列表"), Kind::Output),
             field("closeCode", QStringLiteral("关闭状态码"), Kind::Output),
+            field("connected", QStringLiteral("是否已连接"), Kind::Output),
             field("elapsedMs", QStringLiteral("耗时（毫秒）"), Kind::Output),
             field("isSuccess", QStringLiteral("是否成功"), Kind::Output)};
     }
@@ -799,6 +812,11 @@ QString validateNetworkModule(const Step& step)
             return QStringLiteral("请填写连接 ID。");
         if (!byId && step.parameters.value("url").trimmed().isEmpty())
             return QStringLiteral("请填写 WebSocket 服务器地址。");
+        const auto credentials = step.parameters.value("credentials");
+        QString username, password;
+        if (mode == "connect" && !isExprOrVar(credentials) &&
+            !splitWebSocketCredentials(credentials, username, password))
+            return QStringLiteral("账号密码请分两行填写，第一行账号，第二行密码。");
         const auto handler = step.parameters.value("messageHandler");
         if (mode == "connect" && !handler.isEmpty() && !validVariableName(handler))
             return QStringLiteral("消息处理子程序名称无效。");
@@ -1386,6 +1404,8 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                 const auto cookies = parseHeaderLines(op.text("cookies"));
                 options.origin = op.text("origin").trimmed();
                 options.handler = op.raw("messageHandler");
+                options.notifyClosed = op.flag("notifyClosed");
+                const auto credentials = op.text("credentials");
                 options.initialMessage = op.text("message");
                 options.ignoreSslErrors = op.flag("ignoreSslErrors");
                 options.timeoutMs = op.text("timeoutMs").toInt();
@@ -1394,9 +1414,14 @@ bool executeNetworkModule(const Step& step, ExecutionContext& context, QString& 
                     return op.failOrRecover(QStringLiteral("WebSocket 服务器地址无效。"), stopIfFail);
                 if (options.timeoutMs < 100 || options.timeoutMs > 120000)
                     return op.failOrRecover(QStringLiteral("连接超时时间应为 100–120000 毫秒。"), stopIfFail);
+                if (!splitWebSocketCredentials(credentials, options.username, options.password))
+                    return op.failOrRecover(QStringLiteral("账号密码请分两行填写，第一行账号，第二行密码。"), stopIfFail);
                 options.request.setUrl(url);
                 for (const auto& header : headers)
                     options.request.setRawHeader(header.first.toUtf8(), header.second.toUtf8());
+                if (!options.username.isEmpty() && (options.request.hasRawHeader("Authorization") ||
+                    !url.userInfo().isEmpty()))
+                    return op.failOrRecover(QStringLiteral("账号密码与 URL 用户信息或 Authorization 请求头不能同时填写。"), stopIfFail);
                 QStringList pairs;
                 for (const auto& cookie : cookies) pairs.append(cookie.first + "=" + cookie.second);
                 if (!pairs.isEmpty()) options.request.setRawHeader("Cookie", pairs.join("; ").toUtf8());

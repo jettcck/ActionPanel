@@ -18,6 +18,9 @@ public:
         QString origin;
         QString handler;
         QString initialMessage;
+        QString username;
+        QString password;
+        bool notifyClosed = false;
         int timeoutMs = 10000;
         bool ignoreSslErrors = false;
     };
@@ -27,6 +30,7 @@ public:
     void close(const QString& id);
     void clear();
 signals:
+    void serverClosed(const QString& actionId);
     void handlerFailed(const QString& id, const QString& message);
 private:
     class Channel;

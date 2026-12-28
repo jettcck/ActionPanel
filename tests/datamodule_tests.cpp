@@ -2753,8 +2753,15 @@ private slots:
         QCOMPARE(peers[0]->origin(),QString("https://example.test"));
         QCOMPARE(peers[0]->request().rawHeader("X-Client"),QByteArray("test"));
         QCOMPARE(peers[0]->request().rawHeader("Cookie"),QByteArray("lang=zh"));
-        QVERIFY(!run(action));
-        QVERIFY(info().contains("room"));
+        // Reconnecting to the same ID must retire the previous client without a server-close event.
+        QSignalSpy closed(&runner,&ap::ActionRunner::webSocketServerClosed);
+        action.steps[0].parameters["notifyClosed"]="true";
+        action.steps[0].parameters.remove("message");
+        QVERIFY2(run(action),qPrintable(info()));
+        QTRY_COMPARE(peers.size(),2);
+        QTRY_COMPARE(peers[0]->state(),QAbstractSocket::UnconnectedState);
+        peers.removeFirst();
+        QVERIFY(closed.isEmpty());
         ap::Action other=action;
         other.id=ap::newId();
         other.title="Use connection";
@@ -2783,6 +2790,7 @@ private slots:
         QVERIFY(run(other));
         QVERIFY(!runner.variables().value("active").toBool());
         QTRY_COMPARE(peers[0]->state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(closed.isEmpty());
         other.steps={byId};
         QVERIFY(run(other));
         QVERIFY(!runner.variables().value("active").toBool());
@@ -2795,7 +2803,8 @@ private slots:
         QTRY_COMPARE(handled.last(),QString("silent"));
         QCOMPARE(messages.size(),4);
         peers[1]->close();
-        QTest::qWait(60);
+        QTRY_COMPARE(closed.size(),1);
+        QCOMPARE(closed.first().first().toString(),action.id);
         QVERIFY(run(other));
         QVERIFY(!runner.variables().value("active").toBool());
         ap::Step fail{ap::StepType::Return,"handler failed"};
@@ -2807,8 +2816,148 @@ private slots:
         QTRY_COMPARE(errors.size(),1);
         QCOMPARE(errors[0][0].toString(),QString("room"));
         QVERIFY(errors[0][1].toString().contains("handler failed"));
+        QCOMPARE(closed.size(),1);
         QVERIFY(run(other));
         QVERIFY(!runner.variables().value("active").toBool());
+    }
+
+    void webSocketParallelBranchesKeepIndependentConnectionsAndCancelLosers()
+    {
+        QWebSocketServer server("parallel",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QMap<QString,QWebSocket*> peers;
+        QStringList sent;
+        connect(&server,&QWebSocketServer::newConnection,&server,[&]{
+            auto* peer=server.nextPendingConnection();
+            peer->setParent(&server);
+            const auto path=peer->requestUrl().path();
+            peers.insert(path,peer);
+            connect(peer,&QWebSocket::textMessageReceived,&server,[&,path](const QString& text){sent.append(path+text);});
+        });
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QSignalSpy closed(&runner,&ap::ActionRunner::webSocketServerClosed);
+        ap::Action action;
+        action.id=ap::newId();
+        action.title="Parallel sockets";
+        action.variables={{"a",ap::VariableType::Boolean,"false",{}},{"b",ap::VariableType::Boolean,"false",{}}};
+        auto step=[&](const QString& name,const QString& op){
+            auto url=server.serverUrl();
+            url.setPath("/"+name);
+            return module(ap::StepType::WebSocketClient,{{"operation",op},{"url",url.toString()},
+                {"connectionId","room-"+name},{"connected",name},{"timeoutMs","3000"}});
+        };
+        auto group=module(ap::StepType::Group,{{"executionMode","parallel"}});
+        const auto run=[&]{
+            action.steps={group};
+            done.clear();
+            return runner.start(action,0) && done.wait(4500) && done[0][0].toBool();
+        };
+        const auto info=[&](){return done.isEmpty()?QString("no result"):done[0][1].toString();};
+        group.children={step("a","connect"),step("b","connect")};
+        QVERIFY2(run(),qPrintable(info()));
+        QTRY_COMPARE(peers.size(),2);
+        QVERIFY(runner.variables()["a"].toBool() && runner.variables()["b"].toBool());
+        group.children={step("a","send"),step("b","send")};
+        group.children[0].parameters["message"]="1";
+        group.children[1].parameters["message"]="2";
+        QVERIFY2(run(),qPrintable(info()));
+        QTRY_COMPARE(sent.size(),2);
+        sent.sort();
+        QCOMPARE(sent,QStringList({"/a1","/b2"}));
+        group.children={step("a","close"),step("b","status")};
+        QVERIFY2(run(),qPrintable(info()));
+        QVERIFY(!runner.variables()["a"].toBool() && runner.variables()["b"].toBool());
+        peers["/b"]->close();
+        QTest::qWait(80);
+        QVERIFY(closed.isEmpty());
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        auto slow=step("a","connect");
+        slow.parameters["url"]=QString("ws://127.0.0.1:%1").arg(silent.serverPort());
+        group.children={slow,ap::Step{ap::StepType::Wait,"160"}};
+        group.parameters["executionMode"]="waitAny";
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY2(run(),qPrintable(info()));
+        QVERIFY(timer.elapsed()<1700);
+        QVERIFY(silent.hasPendingConnections());
+        QScopedPointer<QTcpSocket> pending(silent.nextPendingConnection());
+        QTRY_COMPARE(pending->state(),QAbstractSocket::UnconnectedState);
+        group.parameters["executionMode"]="parallel";
+        group.children={slow};
+        QTimer::singleShot(100,&runner,&ap::ActionRunner::cancel);
+        QVERIFY(!run());
+        QVERIFY(!runner.busy());
+        group.children={step("a","status")};
+        QVERIFY(run());
+        QVERIFY(!runner.variables()["a"].toBool());
+    }
+
+    void webSocketServerChallengesUseQtAuthenticationAndHideRequestFields()
+    {
+        for(const auto& scheme:QStringList({"Basic","Digest"})){
+            QTcpServer server;
+            QVERIFY(server.listen(QHostAddress::LocalHost));
+            int challenges=0,authenticated=0;
+            bool premature=false;
+            connect(&server,&QTcpServer::newConnection,&server,[&]{
+                auto* client=server.nextPendingConnection();
+                connect(client,&QTcpSocket::readyRead,client,[&,client]{
+                    if(!client->peek(8192).contains("\r\n\r\n"))return;
+                    const auto request=client->readAll();
+                    QByteArray authorization,key;
+                    for(const auto& line:request.split('\n')){
+                        if(line.toLower().startsWith("authorization:"))authorization=line.mid(14).trimmed();
+                        if(line.toLower().startsWith("sec-websocket-key:"))key=line.mid(18).trimmed();
+                    }
+                    if(authorization.isEmpty()){
+                        ++challenges;
+                        const QByteArray challenge=scheme=="Basic"?QByteArray("Basic realm=\"local\""):
+                            QByteArray("Digest realm=\"local\", nonce=\"test-nonce\", qop=\"auth\", algorithm=MD5");
+                        client->write("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: "+challenge+
+                                      "\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+                        return;
+                    }
+                    premature=challenges==0;
+                    const bool valid=scheme=="Basic"
+                        ?authorization=="Basic "+QByteArray("local-user:demo-value").toBase64()
+                        :authorization.startsWith("Digest ") && authorization.contains("username=\"local-user\"")
+                         && authorization.contains("response=") && authorization.contains("test-nonce");
+                    if(!valid){client->disconnectFromHost();return;}
+                    ++authenticated;
+                    const auto accept=QCryptographicHash::hash(key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+                                                              QCryptographicHash::Sha1).toBase64();
+                    client->write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+accept+"\r\n\r\n");
+                });
+            });
+            ap::WebSocketPool pool;
+            ap::ModuleServices services;
+            services.webSockets=&pool;
+            ap::ExecutionContext context;
+            QString error;
+            QVERIFY(context.initialize({},error));
+            auto request=module(ap::StepType::WebSocketClient,{{"operation","connect"},{"connectionId","test"},
+                {"url",QString("ws://127.0.0.1:%1").arg(server.serverPort())},{"timeoutMs","2400"},
+                {"credentials","local-user\r\ndemo-value"},{"cookies","lang:example-cookie"},{"headers","X-Example: private-field"}});
+            ap::DebugLog log;
+            log.beginRun({},true);
+            log.beginStep(request,context,"1","main",0);
+            const auto html=log.html();
+            QVERIFY(!html.contains("demo-value") && !html.contains("example-cookie") && !html.contains("private-field"));
+            QVERIFY2(ap::executeDataModule(request,context,error,services),qPrintable(scheme+" "+error));
+            QVERIFY(pool.connected("test"));
+            QCOMPARE(challenges,1);
+            QCOMPARE(authenticated,1);
+            QVERIFY(!premature);
+            request.parameters["credentials"]="one line";
+            QVERIFY(!ap::validateDataModule(request).isEmpty());
+            request.parameters["credentials"]="local-user\ndemo-value";
+            request.parameters["headers"]="Authorization: conflict";
+            QVERIFY(!ap::executeDataModule(request,context,error,services));
+            QVERIFY(pool.connected("test"));
+            pool.close("test");
+        }
     }
 
     void webSocketPersistentHandshakeCancelTimeoutAndValidation()
