@@ -5084,6 +5084,171 @@ private slots:
         qInfo("IME native switch, restore and pinned refocus verified");
     }
 
+    void superSearchFileIndex()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto left=temp.filePath(QStringLiteral("工作 空间"));
+        const auto right=temp.filePath(QStringLiteral("工作 空间2"));
+        const auto deep=left+"/one/two/three/four";
+        for (const auto& dir:QStringList{deep,left+"/node_modules/ignore",left+"/one/.git",right})
+            QVERIFY(QDir().mkpath(dir));
+        for (const auto& path:QStringList{deep+QStringLiteral("/测试报告.PDF"),left+"/one/IndexFile.txt",
+                left+"/node_modules/ignore/Ignored.pdf",left+"/one/.git/Hidden.pdf",
+                left+"/NoSuffix",right+"/zzSecond.docx"}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        auto doc=ap::starterDocument();
+        auto& config=doc.panel.searchExtensions["files"];
+        config.indexFolders=left+"\n"+right+"\n"+temp.filePath("offline");
+        config.excludedFolders=".git;\nNODE_MODULES";
+        config.includeFolders=false;
+        config.fileTypes=".pdf;DOCX;";
+        ap::FileIndexFilter filter;
+        QString error;
+        QVERIFY2(ap::parseFileIndex(config,filter,error),qPrintable(error));
+        const auto rows=ap::SuperSearchEngine::scanFileIndex(filter);
+        QCOMPARE(rows.size(),2);
+        ap::SuperSearchEngine engine;
+        engine.setIndexedFiles(rows);
+        QCOMPARE(engine.search(doc,"ff csbg").value(0).title,QStringLiteral("测试报告.PDF"));
+        QCOMPARE(engine.search(doc,"zzSecond @fw").value(0).title,QString("zzSecond.docx"));
+        QVERIFY(engine.search(doc,"f Ignored").isEmpty());
+        QVERIFY(engine.search(doc,"f Hidden").isEmpty());
+        config.includeFolders=true;
+        config.fileTypes="";
+        QVERIFY(ap::parseFileIndex(config,filter,error));
+        const auto directories=ap::SuperSearchEngine::scanFileIndex(filter);
+        QCOMPARE(directories.size(),4);
+        for (const auto& item:directories) QVERIFY(item.isDir);
+        config.fileTypes="*";
+        QVERIFY(ap::parseFileIndex(config,filter,error));
+        QCOMPARE(ap::SuperSearchEngine::scanFileIndex(filter).size(),8);
+        QVERIFY(ap::SuperSearchEngine::scanFileIndex(filter,std::make_shared<std::atomic_bool>(true)).isEmpty());
+        config.indexFolders=left;
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* refresh=search.findChild<QAction*>("searchRefreshIndexes");
+        QVERIFY(input && list && pin && refresh);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered("ff csbg");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,5000);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("测试报告.PDF")));
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(open.size(),1);
+        QCOMPARE(open.first()[0].toString(),QDir::toNativeSeparators(deep+QStringLiteral("/测试报告.PDF")));
+        doc.panel.searchExtensions["files"].indexFolders=deep;
+        search.setDocument(doc);
+        doc.panel.searchExtensions["files"].indexFolders=right;
+        search.setDocument(doc);
+        input->setText("zzSecond");
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(open.size(),1);
+        QTRY_VERIFY_WITH_TIMEOUT(list->count()>0 && list->item(0)->text().contains("zzSecond.docx"),5000);
+        input->setText("ff csbg");
+        QCOMPARE(list->count(),0);
+        QVERIFY(QFile::rename(right+"/zzSecond.docx",right+"/zzRenamed.docx"));
+        refresh->trigger();
+        input->setText("fw zzRenamed");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),1,5000);
+        doc.panel.searchExtensions["files"].enabled=false;
+        search.setDocument(doc);
+        QCOMPARE(list->count(),0);
+    }
+
+    void superSearchFileIndexOptions()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* edit=settings.findChild<QPushButton*>("extensionEdit_files");
+        QVERIFY(edit);
+        const auto paths=QStringLiteral("D:\\Work\nE:\\文档");
+        bool handled=false;
+        QTimer::singleShot(0,&settings,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto* roots=dialog->findChild<QPlainTextEdit*>("extensionIndexFolders");
+            auto* exclude=dialog->findChild<QPlainTextEdit*>("extensionExcludedFolders");
+            auto* folders=dialog->findChild<QCheckBox*>("extensionIncludeFolders");
+            auto* types=dialog->findChild<QLineEdit*>("extensionFileTypes");
+            auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+            auto* save=dialog->findChild<QPushButton*>("extensionSave");
+            auto* scroll=dialog->findChild<QScrollArea*>("extensionScroll");
+            auto* problem=dialog->findChild<QLabel*>("extensionError");
+            QVERIFY(roots && exclude && folders && types && save && reset && scroll && problem);
+            QVERIFY(roots->toPlainText().isEmpty() && folders->isChecked());
+            for (const auto& bad:QStringList{"relative","C:/test\nc:/TEST/","D:/work/sub\nD:/work","D:/bad?name"}) {
+                roots->setPlainText(bad);
+                save->click();
+                QVERIFY(dialog->isVisible() && !problem->text().isEmpty());
+            }
+            roots->setPlainText(paths);
+            exclude->setPlainText("c:/bad");
+            save->click();
+            QVERIFY(dialog->isVisible());
+            exclude->setPlainText(".git;node_modules\noutput");
+            folders->click();
+            for (const auto& bad:QStringList{"","*.pdf","*;pdf","docx,xls"}) {
+                types->setText(bad);
+                save->click();
+                QVERIFY(dialog->isVisible());
+            }
+            reset->click();
+            QVERIFY(roots->toPlainText().isEmpty() && folders->isChecked());
+            QCOMPARE(types->text(),QString("*"));
+            roots->setPlainText(paths);
+            exclude->setPlainText(".git;node_modules\noutput");
+            types->setText(".docx;.pdf;txt");
+            folders->click();
+            QCoreApplication::processEvents();
+            scroll->ensureWidgetVisible(types,10,80);
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-file-index-"+QGuiApplication::platformName()+".png")));
+            save->click();
+            handled=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(handled && settings.apply());
+        ap::Document loaded;
+        QString error;
+        auto json=ap::serialize(doc);
+        QVERIFY2(ap::deserialize(json,loaded,error),qPrintable(error));
+        const auto config=loaded.panel.searchExtensions.value("files");
+        QCOMPARE(config.indexFolders,paths);
+        QCOMPARE(config.excludedFolders,QString(".git;node_modules\noutput"));
+        QCOMPARE(config.fileTypes,QString(".docx;.pdf;txt"));
+        QVERIFY(!config.includeFolders);
+        auto panel=json["panel"].toObject();
+        auto ext=panel["searchExtensions"].toObject();
+        auto record=ext["files"].toObject();
+        record["includeFolders"]="false";
+        ext["files"]=record;
+        panel["searchExtensions"]=ext;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        QVERIFY(loaded.panel.searchExtensions.value("files")==config);
+        for (const auto* key:{"includeFolders","excludedFolders","fileTypes","indexFolders"}) record.remove(key);
+        ext["files"]=record;
+        panel["searchExtensions"]=ext;
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,loaded,error));
+        QVERIFY(loaded.panel.searchExtensions.value("files")==ap::defaultSearchExtensions().value("files"));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

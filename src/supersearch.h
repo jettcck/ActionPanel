@@ -7,6 +7,8 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVector>
+#include <atomic>
+#include <memory>
 
 class QLabel;
 class QLineEdit;
@@ -89,6 +91,9 @@ public:
     void reloadBookmarks(const QStringList& customPaths = {});
     void reloadLocalFiles(const QStringList& customRoots = {}, int maxEntries = 1200);
 
+    static QVector<LocalFileEntry> scanFileIndex(const FileIndexFilter& filter,
+                                                  const std::shared_ptr<std::atomic_bool>& cancelled={});
+    void setIndexedFiles(QVector<LocalFileEntry> files) { indexedFiles_=std::move(files); }
     static QVector<LocalFileEntry> scanPrograms(const SearchExtension& config,const QStringList& startMenus,
                                                 const QString& pathVariable);
     void setPrograms(QVector<LocalFileEntry> programs) { programs_=std::move(programs); }
@@ -103,6 +108,7 @@ private:
     QVector<SearchSettingsEntry> settingsPages_;
     QVector<BookmarkEntry> bookmarks_;
     QVector<LocalFileEntry> localFiles_, programs_;
+    std::optional<QVector<LocalFileEntry>> indexedFiles_;
 };
 
 class SuperSearchWindow : public QDialog {
@@ -210,6 +216,9 @@ private:
     std::optional<bool> previousIme_;
     quintptr imeContext_=0;
     quintptr imeLayout_=0;
+    void refreshFileIndex();
+    void updateIndexedResults(const QString& source);
+    std::shared_ptr<std::atomic_bool> fileScan_;
     void refreshPrograms();
     quint64 programGeneration_=0;
     bool indexed_ = false;

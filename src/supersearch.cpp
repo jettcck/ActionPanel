@@ -430,8 +430,34 @@ QVector<LocalFileEntry> SuperSearchEngine::scanPrograms(const SearchExtension& c
     return entries;
 }
 
+QVector<LocalFileEntry> SuperSearchEngine::scanFileIndex(const FileIndexFilter& filter,
+                                                          const std::shared_ptr<std::atomic_bool>& cancelled)
+{
+    QVector<LocalFileEntry> entries;
+    QStringList pending=filter.roots;
+    constexpr int limit=100000;
+    for (qsizetype index=0;index<pending.size() && entries.size()<limit;++index) {
+        if (cancelled && cancelled->load()) return {};
+        QDirIterator children(pending.at(index),QDir::Dirs|QDir::Files|QDir::NoDotAndDotDot|QDir::Hidden);
+        while (entries.size()<limit && children.hasNext()) {
+            if (cancelled && cancelled->load()) return {};
+            const auto file=children.nextFileInfo();
+            const auto name=file.fileName();
+            const bool folder=file.isDir() && file.suffix().compare("lnk",Qt::CaseInsensitive)!=0;
+            if (folder) {
+                if (filter.excluded.contains(name.toCaseFolded()) || file.isSymLink() || file.isJunction()) continue;
+                if (pending.size()<limit) pending.append(file.absoluteFilePath());
+                if (!filter.folders) continue;
+            } else if (!filter.allFiles && !filter.suffixes.contains(file.suffix().toCaseFolded())) continue;
+            entries.append({name,QDir::toNativeSeparators(file.absoluteFilePath()),folder,pinyinInitials(name)});
+        }
+    }
+    return entries;
+}
+
 void SuperSearchEngine::reloadLocalFiles(const QStringList& customRoots, int maxEntries)
 {
+    indexedFiles_.reset();
     localFiles_.clear();
     QStringList roots = customRoots;
     if (roots.isEmpty()) {
@@ -788,7 +814,8 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                     programs ? QStringLiteral("程序") : QStringLiteral("文件");
                 results.append({SearchResultKind::LocalFile,file.name,file.path,file.path,badge,rank});
             };
-            for (const auto& file:localFiles_) appendFile(file);
+            const auto& files=(!programs && indexedFiles_) ? *indexedFiles_ : localFiles_;
+            for (const auto& file:files) appendFile(file);
             if (programs) for (const auto& file:programs_) appendFile(file);
         }
         for (auto i=start;i<results.size();++i)
@@ -1156,8 +1183,11 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool updated=doc.panel.searchExtensions!=document_.panel.searchExtensions;
     const bool programsChanged=updated && doc.panel.searchExtensions.value("programs")!=
                                           document_.panel.searchExtensions.value("programs");
+    const bool filesChanged=updated && doc.panel.searchExtensions.value("files")!=
+                                       document_.panel.searchExtensions.value("files");
     document_ = doc;
     if (updated) refreshSearchScopes();
+    if (indexed_ && filesChanged) refreshFileIndex();
     if (indexed_ && programsChanged) refreshPrograms();
     fitResultRows();
     if (!parameterAction_.isEmpty()) {
@@ -1186,21 +1216,71 @@ void SuperSearchWindow::refreshPrograms()
         watcher->deleteLater();
         if (generation!=programGeneration_) return;
         engine_.setPrograms(watcher->result());
-        if (!isVisible() || !parameterAction_.isEmpty()) return;
-        const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
-        if (!query.sources.contains("programs") &&
-            !(query.scope==SearchScope::Global && document_.panel.searchExtensions.value("programs").global)) return;
-        const int row=results_->currentRow();
-        const auto selected=currentResults_.value(row);
-        updateResults();
-        if (row>=0) for (int i=0;i<currentResults_.size();++i) {
-            if (currentResults_[i].kind==selected.kind && currentResults_[i].payload==selected.payload) {
-                results_->setCurrentRow(i);
-                break;
-            }
-        }
+        updateIndexedResults("programs");
     });
     watcher->setFuture(QtConcurrent::run(&SuperSearchEngine::scanPrograms,config,menus,qEnvironmentVariable("PATH")));
+}
+
+void SuperSearchWindow::updateIndexedResults(const QString& source)
+{
+    if (!isVisible() || !parameterAction_.isEmpty() || input_->text().startsWith(' ')) return;
+    const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
+    if (!query.sources.contains(source) &&
+        !(query.scope==SearchScope::Global && document_.panel.searchExtensions.value(source).global)) return;
+    const int row=results_->currentRow();
+    const auto selected=currentResults_.value(row);
+    updateResults();
+    // Preserve a deliberate selection. A default command is only a placeholder
+    // while the index is loading and must yield to an actual match.
+    if (row<0 || selected.kind==SearchResultKind::DefaultCommand ||
+        selected.kind==SearchResultKind::DefaultAction) return;
+    for (int i=0;i<currentResults_.size();++i) {
+        if (currentResults_[i].kind==selected.kind && currentResults_[i].payload==selected.payload) {
+            results_->setCurrentRow(i);
+            break;
+        }
+    }
+}
+
+void SuperSearchWindow::refreshFileIndex()
+{
+    if (fileScan_) fileScan_->store(true);
+    fileScan_.reset();
+    engine_.setIndexedFiles({});
+    const auto config=document_.panel.searchExtensions.value("files");
+    FileIndexFilter filter;
+    QString error;
+    if (!config.enabled || !parseFileIndex(config,filter,error)) return;
+    if (filter.roots.isEmpty()) {
+        QVector<LocalFileEntry> filtered;
+        for (const auto& file:engine_.localFiles()) {
+            const auto path=QDir::fromNativeSeparators(file.path);
+            bool excluded=false;
+            const auto relative=path.section('/',0,file.isDir ? -1 : -2);
+            const auto parts=relative.split('/',Qt::SkipEmptyParts);
+            for (const auto& part:parts) if (filter.excluded.contains(part.toCaseFolded())) {
+                excluded=true;
+                break;
+            }
+            if (excluded) continue;
+            if (file.isDir ? filter.folders : filter.allFiles || filter.suffixes.contains(QFileInfo(file.name).suffix().toCaseFolded()))
+                filtered.append(file);
+        }
+        engine_.setIndexedFiles(std::move(filtered));
+        return;
+    }
+    fileScan_=std::make_shared<std::atomic_bool>(false);
+    const auto cancelled=fileScan_;
+    auto* watcher=new QFutureWatcher<QVector<LocalFileEntry>>(this);
+    connect(watcher,&QObject::destroyed,[cancelled]{cancelled->store(true);});
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,cancelled] {
+        watcher->deleteLater();
+        if (cancelled!=fileScan_ || cancelled->load()) return;
+        fileScan_.reset();
+        engine_.setIndexedFiles(watcher->result());
+        updateIndexedResults("files");
+    });
+    watcher->setFuture(QtConcurrent::run(&SuperSearchEngine::scanFileIndex,filter,cancelled));
 }
 
 void SuperSearchWindow::refreshIndexes()
@@ -1208,6 +1288,7 @@ void SuperSearchWindow::refreshIndexes()
     refreshPrograms();
     engine_.reloadBookmarks();
     engine_.reloadLocalFiles();
+    refreshFileIndex();
     indexed_ = true;
 }
 
@@ -1517,9 +1598,18 @@ void SuperSearchWindow::updateResults()
     middleRow_ = -1;
     if (resultMenu_->isVisible()) resultMenu_->hide();
     currentResults_ = engine_.search(document_, input_->text());
-    const auto scope=parseScope(input_->text(),document_.panel.searchExtensions).scope;
-    const bool forced = input_->text().startsWith(' ');
-    if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
+    const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
+    const auto scope=query.scope;
+    const bool forced=input_->text().startsWith(' ');
+    const auto files=document_.panel.searchExtensions.value("files");
+    const bool waiting=fileScan_ && !forced && (query.sources.contains("files") ||
+        (scope==SearchScope::Global && files.global && !query.term.startsWith('>') &&
+         !query.term.isEmpty() && query.term.size()>=files.minimum));
+    if (waiting && !currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
+                                                currentResults_.first().kind==SearchResultKind::DefaultCommand))
+        currentResults_.clear();
+    if (waiting) setSearchStatus(QStringLiteral("正在索引文件，完成后自动刷新搜索结果"));
+    else if (!currentResults_.isEmpty() && (currentResults_.first().kind==SearchResultKind::DefaultAction ||
                                      currentResults_.first().kind==SearchResultKind::DefaultCommand))
         setSearchStatus(forced ? QStringLiteral("已跳过匹配  ·  Enter 执行默认处理") :
                                  QStringLiteral("没有匹配项  ·  Enter 执行默认处理  ·  ↓ 切换到网络搜索"));

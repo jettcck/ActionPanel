@@ -3,6 +3,8 @@
 #include <QMap>
 #include <QString>
 #include <QVector>
+#include <QSet>
+#include <QStringList>
 
 namespace ap {
 struct SearchTrigger {
@@ -21,6 +23,10 @@ struct SearchExtension {
     QVector<SearchTrigger> triggers;
     bool indexPath=false;
     QString programFolders;
+    QString indexFolders;
+    QString excludedFolders = QStringLiteral(".git;.svn;node_modules;tmp;obj");
+    bool includeFolders=true;
+    QString fileTypes = QStringLiteral("*");
     bool operator==(const SearchExtension&) const = default;
 };
 
@@ -33,6 +39,14 @@ using SearchExtensions=QMap<QString,SearchExtension>;
 const QVector<SearchSource>& searchSources();
 SearchExtensions defaultSearchExtensions();
 QString visibleTrigger(QString value);
+struct FileIndexFilter {
+    QStringList roots;
+    QSet<QString> excluded;
+    QSet<QString> suffixes;
+    bool allFiles=false;
+    bool folders=false;
+};
+bool parseFileIndex(const SearchExtension& settings,FileIndexFilter& filter,QString& error);
 bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error);
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error);
 bool searchWordConflict(const SearchExtensions& settings,const QMap<QString,QString>& words,QString& error);

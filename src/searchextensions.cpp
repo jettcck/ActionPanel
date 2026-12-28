@@ -15,7 +15,7 @@ const QVector<SearchSource>& searchSources()
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},
-        {"files",QStringLiteral("文件和文件夹"),QStringLiteral("按名称、路径、拼音或扩展名筛选"),
+        {"files",QStringLiteral("文件（指定位置和文件类型）"),QStringLiteral("按名称、路径、拼音或扩展名筛选"),
             {true,true,100,1,{},{{"f "},{"fd ","folder"},{"fi ","file"},{"fw ","ext:doc;docx;docm;dotx"},
                                 {"fx ","ext:xls;xlsx;xlsm;xlsb;csv"},{"fpdf ","ext:pdf"},
                                 {"ff ","pinyin"},{"ffw ","pinyin ext:doc;docx;docm;dotx"}}}}
@@ -67,8 +67,81 @@ bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,
     return true;
 }
 
+bool parseFileIndex(const SearchExtension& settings,FileIndexFilter& filter,QString& error)
+{
+    FileIndexFilter next;
+    next.folders=settings.includeFolders;
+    if (settings.indexFolders.size()>65536 || settings.indexFolders.count('\n')>=128 ||
+        settings.excludedFolders.size()>16384 || settings.fileTypes.size()>4096) {
+        error=QStringLiteral("索引目录最多 128 行。请检查目录、排除项和扩展名列表的长度。");
+        return false;
+    }
+    static const QRegularExpression invalidPath(QStringLiteral(R"([<>|"?*\x00-\x1F])"));
+    const auto lines=settings.indexFolders.split('\n');
+    for (const auto& line:lines) {
+        const auto field=QDir::fromNativeSeparators(line.trimmed());
+        if (field.isEmpty()) continue;
+        const auto path=QDir::cleanPath(field);
+        if (!QDir::isAbsolutePath(path) || path.startsWith(':') || field.startsWith("//./") ||
+            invalidPath.match(field).hasMatch() || field.indexOf(':',2)>=0) {
+            error=QStringLiteral("请每行填写一个完整目录路径。");
+            return false;
+        }
+        const auto under=[](const QString& child,const QString& parent) {
+            return child.compare(parent,Qt::CaseInsensitive)==0 ||
+                child.startsWith(parent.endsWith('/') ? parent : parent+'/',Qt::CaseInsensitive);
+        };
+        for (const auto& previous:std::as_const(next.roots)) {
+            if (under(path,previous) || under(previous,path)) {
+                error=QStringLiteral("索引目录重复或互相包含，请只保留上级目录。");
+                return false;
+            }
+        }
+        next.roots.append(path);
+    }
+    static const QRegularExpression separator(QStringLiteral("[;\\r\\n]"));
+    const auto names=settings.excludedFolders.split(separator,Qt::SkipEmptyParts);
+    for (const auto& item:names) {
+        const auto name=item.trimmed().toCaseFolded();
+        if (name.isEmpty()) continue;
+        if (name=="." || name==".." || invalidPath.match(name).hasMatch() || name.contains(':') ||
+            name.contains('/') || name.contains('\\')) {
+            error=QStringLiteral("排除项请填写文件夹名称，用分号或换行分隔。");
+            return false;
+        }
+        next.excluded.insert(name);
+    }
+    static const QRegularExpression suffix(QStringLiteral(R"(^[\p{L}\p{N}_+-]+\z)"));
+    const auto types=settings.fileTypes.split(';',Qt::SkipEmptyParts);
+    for (const auto& item:types) {
+        auto type=item.trimmed().toCaseFolded();
+        if (type.isEmpty()) continue;
+        if (type=="*") {next.allFiles=true;continue;}
+        if (type.startsWith('.')) type.remove(0,1);
+        if (!suffix.match(type).hasMatch()) {
+            error=QStringLiteral("扩展名请用半角分号分隔，如 .docx;.pdf，全部文件请填 *。");
+            return false;
+        }
+        next.suffixes.insert(type);
+    }
+    if (next.allFiles && !next.suffixes.isEmpty()) {
+        error=QStringLiteral("全部文件请只填写 *。");
+        return false;
+    }
+    if (!next.folders && !next.allFiles && next.suffixes.isEmpty()) {
+        error=QStringLiteral("请选择文件夹或填写要索引的文件扩展名。");
+        return false;
+    }
+    filter=std::move(next);
+    return true;
+}
+
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error)
 {
+    if (key=="files") {
+        FileIndexFilter filter;
+        if (!parseFileIndex(settings,filter,error)) return false;
+    }
     if (key=="programs") {
         QVector<QPair<QString,int>> roots;
         if (!parseProgramFolders(settings.programFolders,roots,error)) return false;
@@ -126,6 +199,12 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             record.insert("indexPath",it->indexPath);
             record.insert("programFolders",it->programFolders);
         }
+        if (it.key()=="files") {
+            record.insert("indexFolders",it->indexFolders);
+            record.insert("excludedFolders",it->excludedFolders);
+            record.insert("includeFolders",it->includeFolders);
+            record.insert("fileTypes",it->fileTypes);
+        }
         result.insert(it.key(),record);
     }
     return result;
@@ -148,6 +227,15 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
                 (obj.contains("programFolders") && !obj["programFolders"].isString())) return invalid();
             s.indexPath=obj["indexPath"].toBool();
             s.programFolders=obj["programFolders"].toString();
+        }
+        if (it.key()=="files") {
+            for (const auto* key:{"indexFolders","excludedFolders","fileTypes"})
+                if (obj.contains(key) && !obj[key].isString()) return invalid();
+            if (obj.contains("includeFolders") && !obj["includeFolders"].isBool()) return invalid();
+            s.indexFolders=obj["indexFolders"].toString();
+            s.excludedFolders=obj["excludedFolders"].toString(s.excludedFolders);
+            s.fileTypes=obj["fileTypes"].toString(s.fileTypes);
+            s.includeFolders=obj["includeFolders"].toBool(true);
         }
         s.enabled=obj["enabled"].toBool();
         s.global=obj["global"].toBool();

@@ -11,6 +11,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
+#include <QGridLayout>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -61,8 +63,23 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         "QHeaderView::section{background:white;color:#25364d;font-weight:normal;border:0;border-bottom:1px solid #e6ebf2;}"
         "QPushButton#extensionSave{color:white;background:#3269ee;border:1px solid #3269ee;}"));
     dialog.setWindowTitle(source.title+QStringLiteral(" - 搜索插件设置"));
-    dialog.resize(610,qMin(680,owner->screen()->availableGeometry().height()-80));
-    auto* layout=new QVBoxLayout(&dialog);
+    const bool files=source.key=="files";
+    const auto available=owner->screen()->availableGeometry();
+    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : 680,available.height()-80));
+    auto* outer=new QVBoxLayout(&dialog);
+    auto* contents=new QWidget;
+    if (files) {
+        auto* scroll=new QScrollArea;
+        scroll->setObjectName("extensionScroll");
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidget(contents);
+        scroll->setStyleSheet("QScrollArea#extensionScroll,QWidget#extensionContent{background:white;}");
+        contents->setObjectName("extensionContent");
+        outer->addWidget(scroll,1);
+    } else outer->addWidget(contents,1);
+    auto* layout=new QVBoxLayout(contents);
+    layout->setContentsMargins(0,0,0,0);
     layout->setSpacing(10);
     auto* group=new QGroupBox(QStringLiteral("包含在全局搜索中"));
     group->setObjectName("extensionGlobal");
@@ -88,7 +105,6 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     };
     addNumber(QStringLiteral("排序优先级"),weight,QStringLiteral("1.00 为标准值，数值越大排序越靠前。"));
     addNumber(QStringLiteral("最少字符数"),minimum,QStringLiteral("输入达到此长度后才参与全局搜索。"));
-    const bool files=source.key=="files";
     form->addRow(QStringLiteral("条件参数"),condition);
     form->setRowVisible(condition,files);
     layout->addWidget(group);
@@ -128,7 +144,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setColumnWidth(3,76);
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setShowGrid(false);
-    table->setMinimumHeight(100);
+    table->setMinimumHeight(files ? 144 : 100);
     layout->addWidget(table,1);
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
@@ -163,11 +179,59 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         hint->setWordWrap(true);
         layout->addWidget(hint);
     }
+    QPlainTextEdit* roots=nullptr;
+    QPlainTextEdit* exclusions=nullptr;
+    QLineEdit* types=nullptr;
+    QCheckBox* includeFolders=nullptr;
+    if (files) {
+        auto* options=new QGroupBox(QStringLiteral("扩展设置"));
+        auto* grid=new QGridLayout(options);
+        grid->setHorizontalSpacing(12);
+        const auto field=[&](const QString& name,const QString& title,const QString& tip,int column) {
+            auto* editor=new QPlainTextEdit;
+            editor->setObjectName(name);
+            editor->setAccessibleName(title);
+            editor->setTabChangesFocus(true);
+            editor->setFixedHeight(72);
+            auto* label=new QLabel(title);
+            label->setBuddy(editor);
+            auto* description=new QLabel(tip);
+            description->setWordWrap(true);
+            description->setStyleSheet("font-size:12px;color:#708097;");
+            grid->addWidget(label,0,column);
+            grid->addWidget(editor,1,column);
+            grid->addWidget(description,2,column,Qt::AlignTop);
+            grid->setColumnStretch(column,1);
+            return editor;
+        };
+        roots=field("extensionIndexFolders",QStringLiteral("索引目录"),
+                    QStringLiteral("每行一个完整路径。留空沿用桌面、文档、下载和开始菜单。"),0);
+        roots->setPlaceholderText(QStringLiteral("D:\\Work\nE:\\CloudStation"));
+        exclusions=field("extensionExcludedFolders",QStringLiteral("排除的文件夹名称"),
+                         QStringLiteral("跳过这些目录和子目录，用分号或换行分隔。"),1);
+        auto* entries=new QGroupBox(QStringLiteral("索引的条目"));
+        auto* fields=new QVBoxLayout(entries);
+        includeFolders=new QCheckBox(QStringLiteral("文件夹"));
+        includeFolders->setObjectName("extensionIncludeFolders");
+        fields->addWidget(includeFolders);
+        fields->addWidget(new QLabel(QStringLiteral("指定扩展名的文件")));
+        types=new QLineEdit;
+        types->setObjectName("extensionFileTypes");
+        types->setAccessibleName(QStringLiteral("指定扩展名的文件"));
+        types->setPlaceholderText(QStringLiteral(".docx;.xlsx;.pdf"));
+        fields->addWidget(types);
+        auto* tip=new QLabel(QStringLiteral("扩展名用半角分号分隔。输入 * 收录全部文件，留空仅收录文件夹。"));
+        tip->setWordWrap(true);
+        tip->setStyleSheet("font-size:12px;color:#708097;");
+        fields->addWidget(tip);
+        grid->addWidget(entries,3,0,1,2);
+        layout->addWidget(options);
+    }
     auto* error=new QLabel;
     error->setObjectName("extensionError");
     error->setStyleSheet("color:#bd3636;");
     error->setWordWrap(true);
-    layout->addWidget(error);
+    outer->addWidget(error);
     auto* buttons=new QHBoxLayout;
     auto* reset=new QPushButton(QStringLiteral("恢复默认值(&R)"));
     auto* save=new QPushButton(QStringLiteral("保存(&S)"));
@@ -181,7 +245,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     buttons->addStretch();
     buttons->addWidget(save);
     buttons->addWidget(cancel);
-    layout->addLayout(buttons);
+    outer->addLayout(buttons);
     bool enabled=settings.enabled;
     const auto populate=[&](const SearchExtension& config) {
         enabled=config.enabled;
@@ -192,6 +256,12 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         if (indexPath) {
             indexPath->setChecked(config.indexPath);
             folders->setPlainText(config.programFolders);
+        }
+        if (files) {
+            roots->setPlainText(config.indexFolders);
+            exclusions->setPlainText(config.excludedFolders);
+            types->setText(config.fileTypes);
+            includeFolders->setChecked(config.includeFolders);
         }
         table->setRowCount(0);
         for (const auto& rule:config.triggers) addRow(rule);
@@ -217,6 +287,12 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         if (indexPath) {
             next.indexPath=indexPath->isChecked();
             next.programFolders=folders->toPlainText().trimmed();
+        }
+        if (files) {
+            next.indexFolders=roots->toPlainText().trimmed();
+            next.excludedFolders=exclusions->toPlainText().trimmed();
+            next.includeFolders=includeFolders->isChecked();
+            next.fileTypes=types->text().trimmed();
         }
         QString problem;
         if (!validSearchExtension(source.key,next,problem)) {error->setText(problem);return;}
