@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.78.0 浏览器书签搜索范围
+
+- 已发布并回下载核验，提交 8befd17。https://github.com/jettcck/ActionPanel/releases/tag/v1.78.0 无需重做。
+- 自 v1.60.0 后按标签计 18 轮，距 80 轮检查点还有 62 轮。下一项对照浏览器书签设置，修正勾选标志和布局，核对搜索结果的来源、文件夹层级、菜单和刷新。未连接浏览器扩展。其他待核包括 Everything、浏览器标签与历史、网络搜索仓库和排序、多屏及云端。
+
 ## v1.77.0 常用文本粘贴到原输入框
 
 - 已发布并回下载核验，提交 43ca7a3。https://github.com/jettcck/ActionPanel/releases/tag/v1.77.0 无需重做。
