@@ -43,6 +43,7 @@
 #include <cmath>
 #include <windows.h>
 #include <dwmapi.h>
+#include <imm.h>
 
 namespace ap {
 namespace {
@@ -1210,12 +1211,61 @@ void SuperSearchWindow::refreshIndexes()
     indexed_ = true;
 }
 
+void SuperSearchWindow::applyOpeningIme()
+{
+    if (!pendingIme_ || !isVisible() || !input_->hasFocus()) return;
+    if (QGuiApplication::platformName()!="windows") {pendingIme_.reset();return;}
+    // The Qt line edit normally shares the dialog's native window. Never
+    // change the context of another window when activation is delayed.
+    const auto window=reinterpret_cast<HWND>(input_->effectiveWinId());
+    if (!window || window!=GetFocus()) return;
+    const bool requested=*pendingIme_;
+    pendingIme_.reset();
+    const auto context=ImmGetContext(window);
+    if (!context) return;
+    const bool previous=ImmGetOpenStatus(context)!=FALSE;
+    if (previous!=requested && ImmSetOpenStatus(context,requested) &&
+        (ImmGetOpenStatus(context)!=FALSE)==requested) {
+        previousIme_=previous;
+        imeContext_=reinterpret_cast<quintptr>(context);
+        imeLayout_=reinterpret_cast<quintptr>(GetKeyboardLayout(0));
+    }
+    ImmReleaseContext(window,context);
+}
+
+void SuperSearchWindow::restoreOpeningIme()
+{
+    pendingIme_.reset();
+    if (addedLatinHint_) {
+        input_->setInputMethodHints(input_->inputMethodHints().setFlag(Qt::ImhPreferLatin,false));
+        addedLatinHint_=false;
+    }
+    if (!previousIme_) return;
+    const bool original=*previousIme_;
+    previousIme_.reset();
+    const auto window=reinterpret_cast<HWND>(input_->effectiveWinId());
+    if (!window || imeLayout_!=reinterpret_cast<quintptr>(GetKeyboardLayout(0))) return;
+    const auto context=ImmGetContext(window);
+    if (!context) return;
+    if (imeContext_==reinterpret_cast<quintptr>(context) && (ImmGetOpenStatus(context)!=FALSE)!=original)
+        ImmSetOpenStatus(context,original);
+    ImmReleaseContext(window,context);
+}
+
 void SuperSearchWindow::presentCentered(const QString& preset)
 {
+    if (!isVisible()) {
+        const auto& mode=document_.panel.searchImeMode;
+        if (mode=="on" || mode=="off") pendingIme_=mode=="on";
+        addedLatinHint_=mode=="off" && !input_->inputMethodHints().testFlag(Qt::ImhPreferLatin);
+        if (addedLatinHint_) input_->setInputMethodHints(input_->inputMethodHints() | Qt::ImhPreferLatin);
+    }
     if (!indexed_) refreshIndexes();
     if (isVisible() && pin_->isChecked()) {
-        raise();
-        activateWindow();
+        if (!isActiveWindow()) {
+            raise();
+            activateWindow();
+        }
         input_->setFocus();
         if (preset.isEmpty()) {
             input_->selectAll();
@@ -1237,6 +1287,10 @@ void SuperSearchWindow::presentCentered(const QString& preset)
     raise();
     activateWindow();
     input_->setFocus(Qt::OtherFocusReason);
+    if (pendingIme_) {
+        applyOpeningIme();
+        if (pendingIme_) QTimer::singleShot(0,this,&SuperSearchWindow::applyOpeningIme);
+    }
     if (!preset.isEmpty()) {
         selectActionWord(preset);
         input_->deselect();
@@ -1840,6 +1894,7 @@ void SuperSearchWindow::cancelActionDrag()
 
 void SuperSearchWindow::hideEvent(QHideEvent* event)
 {
+    restoreOpeningIme();
     cancelWindowDrag();
     windowMenu_->hide();
     cancelActionDrag();
@@ -1850,6 +1905,12 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
 
 bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched==input_ && pendingIme_) {
+        if (event->type()==QEvent::FocusIn)
+            QTimer::singleShot(0,this,&SuperSearchWindow::applyOpeningIme);
+        else if (event->type()==QEvent::KeyPress || event->type()==QEvent::InputMethod)
+            pendingIme_.reset();
+    }
     if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Resize)
         hintPanel_->setGeometry(results_->viewport()->rect());
     if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Wheel) return true;

@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.65.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，依据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)在搜索框首次获得输入焦点时应用开关，保留手动切换、预置文字和动作参数。使用当前 Windows 输入法的开关，不切换系统键盘布局。第三方输入法兼容性和原版选项措辞待核。
+
 v1.64.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，对照[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)增加 Windows 应用程序的独立后台索引。扫描开始菜单、自定义目录和可选的 PATH 目录。路径按 Windows 大小写规则去重，未挂载目录保留配置，跳过目录联接。为控制本地开销，本项目限制 128 行、深度 0 到 32、最多 20000 个程序及 10000 个目录。PATH 默认关闭。尚未验证网络盘和所有 Windows 应用类型。
 
 v1.63.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)接入本地动作、设置页、Windows 应用和设置、窗口、计算器、书签与文件的独立开关、全局范围、权重、最少字符数和多触发词。匹配最长前缀，支持后置词和共享触发词。沿用本地文件和书签的全局检索。优先级 0.01 到 100，最少字符 0 到 64，每项最多 32 个触发词为本项目选择。按匹配分值乘权重排序，最近使用时间加权、Everything 和原版像素仍待对照。

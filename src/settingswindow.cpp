@@ -1059,6 +1059,13 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     searchRow->addWidget(resetSearch);
     searchPage->addRow(QStringLiteral("全局快捷键"),searchRow);
     connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
+    searchImeMode_=new QComboBox;
+    searchImeMode_->setObjectName("settingsSearchImeMode");
+    searchImeMode_->addItem(QStringLiteral("保持当前状态"),"keep");
+    searchImeMode_->addItem(QStringLiteral("关闭输入法"),"off");
+    searchImeMode_->addItem(QStringLiteral("开启输入法"),"on");
+    searchImeMode_->setToolTip(QStringLiteral("只在打开搜索框时设置一次。习惯按拼音首字母搜索时，可选择关闭输入法。"));
+    searchPage->addRow(QStringLiteral("搜索框输入法状态"),searchImeMode_);
     searchHintKey_ = new QComboBox;
     searchHintKey_->setObjectName("settingsSearchHintKey");
     searchHintKey_->addItem(QStringLiteral("禁用"),0);
@@ -1127,6 +1134,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketReceiveFolder_->setText(QDir::toNativeSeparators(displayPanel.webSocketReceiveFolder));
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
+    searchImeMode_->setCurrentIndex(searchImeMode_->findData(displayPanel.searchImeMode));
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
     extensions_->setSettings(displayPanel.searchExtensions);
     searchVisibleRows_->setValue(displayPanel.searchVisibleRows);
@@ -1339,6 +1347,7 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketReceiveFolder = QDir::fromNativeSeparators(webSocketReceiveFolder_->text().trimmed());
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
+    panel.searchImeMode=searchImeMode_->currentData().toString();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
     panel.searchExtensions=extensions_->settings();
     panel.searchVisibleRows=searchVisibleRows_->value();

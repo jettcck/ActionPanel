@@ -203,6 +203,13 @@ private:
     QListWidget* results_ = nullptr;
     QLabel* footer_ = nullptr;
     QVector<SearchResultItem> currentResults_;
+    void applyOpeningIme();
+    void restoreOpeningIme();
+    bool addedLatinHint_=false;
+    std::optional<bool> pendingIme_;
+    std::optional<bool> previousIme_;
+    quintptr imeContext_=0;
+    quintptr imeLayout_=0;
     void refreshPrograms();
     quint64 programGeneration_=0;
     bool indexed_ = false;

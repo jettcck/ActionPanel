@@ -166,7 +166,7 @@ private:
     QLineEdit *syncFolder_, *remoteDashboardToken_, *clipboardExcludedProcesses_, *superSearchHotkey_, *updateCustomMirror_;
     QComboBox *updateMirrorMode_;
     SearchExtensionEditor* extensions_;
-    QComboBox* searchHintKey_;
+    QComboBox *searchImeMode_, *searchHintKey_;
     QSpinBox* searchVisibleRows_;
     QComboBox *searchDefaultMode_, *searchDefaultAction_;
     QLineEdit* searchDefaultTemplate_;

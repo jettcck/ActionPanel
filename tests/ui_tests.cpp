@@ -88,6 +88,7 @@
 #include <QTimer>
 #include <windows.h>
 #include <dwmapi.h>
+#include <imm.h>
 #include <algorithm>
 
 class ScopedShiftState {
@@ -4951,6 +4952,136 @@ private slots:
         QVERIFY(ap::deserialize(json,loaded,error));
         QVERIFY(!loaded.panel.searchExtensions.value("programs").indexPath);
         QVERIFY(loaded.panel.searchExtensions.value("programs").programFolders.isEmpty());
+    }
+
+    void superSearchImeSettings()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* mode=settings.findChild<QComboBox*>("settingsSearchImeMode");
+        auto* stack=settings.findChild<QStackedWidget*>("settingsContent");
+        QVERIFY(mode && stack);
+        QCOMPARE(mode->currentData().toString(),QString("keep"));
+        auto* scroll=qobject_cast<QScrollArea*>(stack->currentWidget());
+        QVERIFY(scroll);
+        QCoreApplication::processEvents();
+        scroll->ensureWidgetVisible(mode,12,200);
+        ap::Document loaded;
+        QString error;
+        for (const auto& value:QStringList{"off","on","keep"}) {
+            mode->setCurrentIndex(mode->findData(value));
+            QVERIFY(settings.apply());
+            QCOMPARE(doc.panel.searchImeMode,value);
+            QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));
+            QCOMPARE(loaded.panel.searchImeMode,value);
+            settings.setSettings(loaded.panel,loaded.hotkey);
+            QCOMPARE(mode->currentData().toString(),value);
+            if (value=="off") {
+                QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+                QCoreApplication::processEvents();
+                scroll->ensureWidgetVisible(mode,12,200);
+                QVERIFY(mode->isVisible() && scroll->viewport()->rect().contains(
+                    mode->mapTo(scroll->viewport(),mode->rect().center())));
+                QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-search-ime-"+QGuiApplication::platformName()+".png")));
+            }
+        }
+        auto json=ap::serialize(doc);
+        auto panel=json["panel"].toObject();
+        loaded.panel.searchImeMode="on";
+        for (const auto& invalid:QList<QJsonValue>{"","open",false,1,QJsonValue::Null}) {
+            panel.insert("searchImeMode",invalid);
+            json.insert("panel",panel);
+            QVERIFY(!ap::deserialize(json,loaded,error));
+            QCOMPARE(loaded.panel.searchImeMode,QString("on"));
+        }
+        panel.remove("searchImeMode");
+        json.insert("panel",panel);
+        QVERIFY(ap::deserialize(json,loaded,error));
+        QCOMPARE(loaded.panel.searchImeMode,QString("keep"));
+    }
+
+    void superSearchImeOnOpen()
+    {
+        auto doc=ap::starterDocument();
+        ap::SuperSearchWindow search;
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && pin);
+        pin->setChecked(true);
+        const auto original=input->inputMethodHints();
+        const auto open=[&](const QString& mode) {
+            doc.panel.searchImeMode=mode;
+            search.setDocument(doc);
+            search.presentCentered("sz ");
+            QCoreApplication::processEvents();
+        };
+        open("off");
+        QVERIFY(input->inputMethodHints().testFlag(Qt::ImhPreferLatin));
+        QCOMPARE(input->text(),QString("sz "));
+        QTest::keyClicks(input,"sbss");
+        QCOMPARE(input->text(),QString("sz sbss"));
+        doc.panel.searchImeMode="on";
+        search.setDocument(doc);
+        search.presentCentered();
+        QCOMPARE(input->selectedText(),QString("sz sbss"));
+        QVERIFY(input->inputMethodHints().testFlag(Qt::ImhPreferLatin));
+        search.hide();
+        QCOMPARE(input->inputMethodHints(),original);
+        open("keep");
+        QCOMPARE(input->inputMethodHints(),original);
+        search.hide();
+        open("on");
+        QCOMPARE(input->inputMethodHints(),original);
+        search.hide();
+        if (QGuiApplication::platformName()!="windows") return;
+
+        // Exercise the real IME when the test desktop has a switchable context.
+        open("keep");
+        const auto window=reinterpret_cast<HWND>(input->effectiveWinId());
+        const auto context=ImmGetContext(window);
+        if (!context || window!=GetFocus()) {
+            if (context) ImmReleaseContext(window,context);
+            qInfo("IME probe unavailable: no focused native input context");
+            return;
+        }
+        const bool initial=ImmGetOpenStatus(context)!=FALSE;
+        const auto cleanup=qScopeGuard([&]{
+            search.hide();
+            ImmSetOpenStatus(context,initial);
+            ImmReleaseContext(window,context);
+        });
+        if (!ImmSetOpenStatus(context,!initial) || (ImmGetOpenStatus(context)!=FALSE)==initial) {
+            qInfo("IME probe unavailable: current keyboard does not support the switch");
+            return;
+        }
+        QVERIFY(ImmSetOpenStatus(context,initial));
+        search.hide();
+        open(initial ? "off" : "on");
+        QTRY_COMPARE_WITH_TIMEOUT(ImmGetOpenStatus(context)!=FALSE,!initial,1500);
+        QTest::qWait(120);
+        QCOMPARE(ImmGetOpenStatus(context)!=FALSE,!initial);
+        search.hide();
+        QCOMPARE(ImmGetOpenStatus(context)!=FALSE,initial);
+        open(initial ? "on" : "off");
+        QTRY_VERIFY_WITH_TIMEOUT(window==GetFocus() && input->hasFocus(),1500);
+        QTest::qWait(120);
+        QCOMPARE(ImmGetOpenStatus(context)!=FALSE,initial);
+        QVERIFY(ImmSetOpenStatus(context,!initial));
+        QTest::qWait(120);
+        QCOMPARE(ImmGetOpenStatus(context)!=FALSE,!initial);
+        search.presentCentered();
+        QTest::qWait(120);
+        QCOMPARE(ImmGetOpenStatus(context)!=FALSE,!initial);
+        qInfo("IME native switch, restore and pinned refocus verified");
     }
 
     void superSearchRecentActions()

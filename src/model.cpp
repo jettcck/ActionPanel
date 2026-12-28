@@ -791,6 +791,7 @@ QJsonObject serialize(const Document& document)
             {"searchDefaultTemplate",document.panel.searchDefaultTemplate},
             {"searchExtensions",serializeSearchExtensions(document.panel.searchExtensions)},
             {"searchActionWords",words},
+            {"searchImeMode",document.panel.searchImeMode},
             {"searchHintKey",document.panel.searchHintKey},
             {"searchVisibleRows",document.panel.searchVisibleRows},
             {"autoCheckUpdates",document.panel.autoCheckUpdates},
@@ -1083,6 +1084,12 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         if (panel.contains("searchExtensions") &&
             !deserializeSearchExtensions(panel.value("searchExtensions"),next.panel.searchExtensions,error)) return false;
         if (searchWordConflict(next.panel.searchExtensions,next.panel.searchActionWords,error)) return false;
+        if (panel.contains("searchImeMode")) {
+            const auto mode=panel.value("searchImeMode").toString();
+            if (mode!="keep" && mode!="off" && mode!="on")
+                return fail(QStringLiteral("搜索框输入法状态必须为 keep、off 或 on。"));
+            next.panel.searchImeMode=mode;
+        }
         if (panel.contains("searchHintKey")) {
             const int key = panel.value("searchHintKey").toInt(-1);
             if (key<0 || key>12) return fail(QStringLiteral("搜索提示键必须为 0–12 的整数。"));
