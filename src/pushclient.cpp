@@ -239,18 +239,21 @@ void PushClient::receive(const QString& text)
     const auto serial=data["serial"].toInteger(-1);
     const auto op=data.value("operation");
     const auto value=data["data"].toString();
-    QString error;
+    QString error,reason;
     if (serial<0 || (!op.isUndefined() && op.toString()!="copy"))
         error=QStringLiteral("仅支持复制文本。");
-    else if (!profile_.allowCopy)
+    else if (!profile_.allowCopy) {
+        reason="copyDisabled";
         error=QStringLiteral("未允许推送写入剪贴板。");
-    else if (value.isEmpty() || value.contains(QChar::Null))
+    } else if (value.isEmpty() || value.contains(QChar::Null))
         error=QStringLiteral("需要非空文本。");
-    else if (!writeText(value))
+    else if (!writeText(value)) {
+        reason="clipboardBusy";
         error=QStringLiteral("剪贴板写入失败。");
+    }
     if (socket_!=peer) return;
     if (peer->bytesToWrite()>maxMessage || peer->sendTextMessage(compact(
-        {{"messageType",4},{"replyTo",serial},{"isSuccess",error.isEmpty()},{"message",error}}))<=0)
+        {{"messageType",4},{"replyTo",serial},{"isSuccess",error.isEmpty()},{"message",error},{"reason",reason}}))<=0)
         retry();
 }
 } // namespace ap

@@ -19,6 +19,10 @@ button:disabled{opacity:.6}output{display:block;margin-top:12px;color:#164a9f;fo
 #devices button{margin:0;width:auto;max-width:100%;padding:6px 10px;font-size:14px;overflow-wrap:anywhere;background:#edf4ff;color:#1752a2}
 #devices button[aria-pressed=true]{border-color:#155ecd}
 #deviceStatus{font-size:13px;color:#536480;overflow-wrap:anywhere}
+#results{list-style:none;padding:0;margin:0;font-size:14px}
+#results li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:8px;padding:10px 12px;border-radius:9px;background:#fff2e7;color:#88420b;overflow-wrap:anywhere}
+#results li.ok{color:#096844;background:#e8f7ee}
+#results b{max-width:48%}#results span{text-align:right}
 </style>
 <main>
 <form id="push" autocomplete="off">
@@ -34,11 +38,39 @@ button:disabled{opacity:.6}output{display:block;margin-top:12px;color:#164a9f;fo
 <label>文字<textarea name="data" required placeholder="输入或粘贴需要复制的文字"></textarea></label>
 <button type="submit">发送到剪贴板</button>
 <output aria-live="polite"></output>
+<ul id="results" aria-label="各设备回执"></ul>
 </form>
 </main>
 <script>
 const form = document.querySelector('form');
 const output = document.querySelector('output');
+const results = document.querySelector('#results');
+const outcomes = new Map([
+  ['ok','已写入'], ['copyDisabled','未允许推送写入剪贴板'], ['clipboardBusy','剪贴板写入失败'],
+  ['tooLarge','消息过长'], ['rejected','设备拒绝写入'], ['timeout','等待超时，写入结果未知'],
+  ['disconnected','连接中断，写入结果未知']
+]);
+let generation = 0;
+function clearResults() {
+  ++generation;
+  output.textContent = '';
+  results.replaceChildren();
+}
+function showResults(result) {
+  const entries = Object.entries(result.devices);
+  const elapsed = Number.isInteger(result.timeCost) ? ' · ' + result.timeCost + ' 毫秒' : '';
+  output.textContent = entries.length ? '已写入 ' + result.successCount + ' / ' + entries.length + ' 台电脑的剪贴板' + elapsed : '未找到在线设备。请检查目标设备名。';
+  for (const [name, success] of entries) {
+    const row = document.createElement('li');
+    const label = document.createElement('b');
+    const state = document.createElement('span');
+    label.textContent = name;
+    if (success) row.className = 'ok';
+    state.textContent = success ? '已写入' : (outcomes.get(result.outcomes?.[name]) || '未确认写入');
+    row.append(label, state);
+    results.append(row);
+  }
+}
 const refresh = document.querySelector('#refresh');
 const target = document.querySelector('#target');
 const devices = document.querySelector('#devices');
@@ -55,7 +87,10 @@ function markDevice() {
     button.setAttribute('aria-pressed', String(button.value === target.value));
 }
 target.addEventListener('input', markDevice);
-for (const input of [toUser, code]) input.addEventListener('input', clearDevices);
+for (const input of [toUser, code]) input.addEventListener('input', () => {
+  clearDevices();
+  clearResults();
+});
 refresh.addEventListener('click', async () => {
   clearDevices();
   if (!toUser.reportValidity() || !code.reportValidity()) return;
@@ -95,6 +130,8 @@ refresh.addEventListener('click', async () => {
 });
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  clearResults();
+  const current = generation;
   const body = JSON.stringify(Object.fromEntries(new FormData(form)));
   if (new TextEncoder().encode(body).length >= 30720) {
     output.textContent = '请求过长，请缩短文字后重试。';
@@ -107,15 +144,17 @@ form.addEventListener('submit', async event => {
     const response = await fetch('/to/quicker', {
       method:'POST', headers:{'Content-Type':'application/json'}, body, redirect:'error'
     });
+    if (current !== generation) return;
     if (!response.ok) {
-      output.textContent = response.status === 401 ? '用户或验证码不正确。' : '发送失败，请检查推送设置。';
+      output.textContent = response.status === 401 ? '用户或验证码不正确。' :
+        response.status === 429 ? '等待回执的请求太多，请稍后再试。' :
+        response.status === 413 ? '请求过长，请缩短文字后重试。' : '发送失败，请检查推送设置。';
       return;
     }
     const result = await response.json();
-    const count = Object.keys(result.devices).length;
-    output.textContent = count ? '已写入 ' + result.successCount + ' / ' + count + ' 台电脑的剪贴板。' : '未找到在线设备。';
+    if (current === generation) showResults(result);
   } catch {
-    output.textContent = '未能连接到中继，请检查网络。';
+    if (current === generation) output.textContent = '未收到中继确认，写入结果未知。';
   } finally {
     submit.disabled = false;
   }

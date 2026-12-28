@@ -3217,6 +3217,8 @@ private slots:
         QTRY_COMPARE(messages.size(),3);
         QCOMPARE(messages.last()["replyTo"].toInt(),8);
         QCOMPARE(messages.last()["isSuccess"],QJsonValue(false));
+        QCOMPARE(messages.last()["reason"].toString(),QStringLiteral("copyDisabled"));
+        QVERIFY(!messages.last().contains("data"));
         sockets.last()->close();
         QTRY_COMPARE(client.state(),State::Retrying);
         QTRY_COMPARE_WITH_TIMEOUT(messages.size(),4,4000);

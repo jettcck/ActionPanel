@@ -36,6 +36,10 @@ class PushRelayTests(AioHTTPTestCase):
         async with self.client.post("/to/quicker", json=body) as response:
             self.assertEqual(response.status, status)
             if status == 200:
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                if options.get("txt"):
+                    self.assertEqual(response.content_type, "text/plain")
+                    return await response.text()
                 return await response.json()
 
     async def route(self, name, deliveries):
@@ -48,8 +52,13 @@ class PushRelayTests(AioHTTPTestCase):
             self.assertEqual(packet["messageType"], 2)
             await ws.send_json(dict(messageType=4, replyTo=packet["serial"], isSuccess=success))
             expected[key] = success
-        self.assertEqual(await task, dict(devices=expected, isSuccess=any(expected.values()),
-                                          successCount=sum(expected.values())))
+        result = await task
+        self.assertEqual(result["devices"], expected)
+        self.assertEqual(result["successCount"], sum(expected.values()))
+        self.assertEqual(result["isSuccess"], any(expected.values()))
+        self.assertEqual(result["outcomes"], {key: "ok" if ok else "rejected" for key, ok in expected.items()})
+        self.assertGreaterEqual(result["timeCost"], 0)
+        self.assertEqual(result["errorMessage"] is None, bool(expected) and all(expected.values()))
 
     async def test_form_and_authentication(self):
         async with self.client.get("/") as page:
@@ -120,6 +129,36 @@ class PushRelayTests(AioHTTPTestCase):
         await two.close()
         await check_list()
 
+    async def test_outcomes_and_text_response(self):
+        await self.post(400, txt="true")
+        self.assertTrue((await self.post(txt=True)).startswith("ERROR:"))
+        one = await self.login("one")
+        two = await self.login("two")
+
+        async def respond(peer, ok, reason=""):
+            packet = await peer.receive_json(timeout=2)
+            await peer.send_json(dict(messageType=4, replyTo=packet["serial"], isSuccess=ok,
+                                      reason=reason, message="private-reply"))
+
+        task = asyncio.create_task(self.post(toDevice="*"))
+        await respond(two, False, "copyDisabled")
+        await respond(one, True)
+        result = await task
+        self.assertEqual(result["outcomes"], {"one": "ok", "two": "copyDisabled"})
+        self.assertEqual(result["successCount"], 1)
+        self.assertIn("1 台", result["errorMessage"])
+        self.assertNotIn("private-reply", str(result))
+        task = asyncio.create_task(self.post(toDevice="*", txt=True))
+        await respond(two, True)
+        await respond(one, True)
+        self.assertEqual(await task, "SUCCESS:2")
+        task = asyncio.create_task(self.post(txt=True))
+        await respond(two, False, "clipboardBusy")
+        self.assertEqual(await task, "ERROR:剪贴板写入失败")
+        task = asyncio.create_task(self.post())
+        await respond(two, False, "unknown")
+        self.assertEqual((await task)["outcomes"], {"two": "rejected"})
+
     async def test_timeout_disconnect_and_reply_correlation(self):
         one = await self.login("one")
         two = await self.login("two")
@@ -128,12 +167,15 @@ class PushRelayTests(AioHTTPTestCase):
         reply = dict(messageType=4, replyTo=packet["serial"], isSuccess=True)
         await two.send_json(reply)
         await one.send_json(dict(reply, replyTo=packet["serial"] + 1))
-        self.assertEqual((await task)["devices"], {"one": False})
+        timeout = await task
+        self.assertEqual(timeout["devices"], {"one": False})
+        self.assertEqual(timeout["outcomes"], {"one": "timeout"})
+        self.assertIn("未知", timeout["errorMessage"])
         await one.send_json(reply)
         task = asyncio.create_task(self.post(toDevice="one"))
         await one.receive_json(timeout=2)
         await one.close()
-        self.assertEqual((await asyncio.wait_for(task, 1))["devices"], {"one": False})
+        self.assertEqual((await asyncio.wait_for(task, 1))["outcomes"], {"one": "disconnected"})
         await self.route("one", [])
         await self.route("*", [("two", two, True)])
 

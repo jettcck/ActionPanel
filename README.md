@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.36.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.37.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.37.0 推送回执与设备明细
+
+- 发送后按电脑显示结果，分别标明成功写入、未允许写入、设备拒绝、剪贴板写入失败、消息过长、断线或超时。断线和超时仅表示没有收到确认，建议先核对电脑剪贴板。页面同时显示成功数和中继处理耗时。
+- 向独立中继的 `/to/quicker` 发送 JSON POST 请求，填写 `toUser`、`code`、`data` 和可选的 `toDevice`。用 `maxWaitMs` 指定 1 到 30000 毫秒的等待时间，默认 3000。消息和回执都只用于复制文字。
+- 默认响应保留 `devices` 中的成功布尔值，`outcomes` 给出各设备的状态码。至少一台确认写入时 `isSuccess` 为真，`successCount` 为确认数，`timeCost` 单位为毫秒。所有目标成功时 `errorMessage` 为 null。设置 `"txt":true` 可获得 `SUCCESS:数量` 或 `ERROR:原因`。参数、身份验证和请求限制错误仍以 HTTP 状态码返回。
 
 ### v1.36.0 活动电脑与在线设备
 

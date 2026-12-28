@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.37.0 对照 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 的 JSON 和纯文本回执，增加耗时、错误原因、设备明细和等待超时反馈。复制操作等待设备确认。保留既有 devices 布尔映射，新增 outcomes 描述原因。动作运行和返回值未接入。
+
 v1.36.0 依据 [推送服务手册](https://getquicker.net/KC/Manual/Doc/connection) 的多台电脑连接与已连接设备列表，增加活动设备绿点、非活动灰点、切换菜单和网页选设备。独立中继使用 POST 请求体传递查询参数，离线时按最近激活的顺序回退。官方 GET 接口、同步通知与真实跨设备测试仍待补。
 
 v1.35.0 参照 [主面板](https://getquicker.net/KC/Manual/Doc/panel-window) 和 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 的头像、用户中心、推送状态、连接切换、推送工具与连接手机 APP 入口。图标和配置页为独立设计。示例中继支持文字复制、设备选择与回执。未接入原版账号、云服务或独立 APP，其他推送操作与跨设备实测仍待补。

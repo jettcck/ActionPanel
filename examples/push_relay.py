@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import os
+import time
 from pathlib import Path
 
 from aiohttp import web, WSMsgType
@@ -107,7 +108,12 @@ def create_app(user, code):
                     continue
                 waiter = pending.get((ws, number))
                 if waiter is not None and not waiter.done():
-                    waiter.set_result(reply.get("isSuccess") is True)
+                    if reply.get("isSuccess") is True:
+                        waiter.set_result("ok")
+                    else:
+                        # Forward only known outcome codes, never arbitrary text from a peer.
+                        reason = reply.get("reason")
+                        waiter.set_result(reason if reason in ("copyDisabled", "clipboardBusy") else "rejected")
         finally:
             subscribers.discard(ws)
             was_active = device == active_name()
@@ -115,7 +121,7 @@ def create_app(user, code):
                 del devices[device]
             for (target, _), waiter in list(pending.items()):
                 if target is ws and not waiter.done():
-                    waiter.set_result(False)
+                    waiter.set_result("disconnected")
             if was_active:
                 await notify_activity(active_name())
         return ws
@@ -126,14 +132,20 @@ def create_app(user, code):
         key = (target, serial)
         packet = json.dumps({"messageType": 2, "serial": serial, "operation": "copy",
                              "data": content}, ensure_ascii=False, separators=(",", ":"))
-        if len(packet.encode("utf-8")) > LIMIT:
-            return False
+        if len(packet.encode("utf-8")) >= LIMIT:
+            return "tooLarge"
         done = pending[key] = asyncio.get_running_loop().create_future()
-        try:
+
+        async def send_and_wait():
             await target.send_str(packet)
-            return await asyncio.wait_for(done, timeout)
-        except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-            return False
+            return await done
+
+        try:
+            return await asyncio.wait_for(send_and_wait(), timeout)
+        except asyncio.TimeoutError:
+            return "timeout"
+        except (ConnectionError, RuntimeError):
+            return "disconnected"
         finally:
             pending.pop(key, None)
 
@@ -155,7 +167,11 @@ def create_app(user, code):
                                  headers={"Cache-Control": "no-store"})
 
     async def post(request):
+        start = time.monotonic()
         data = await authenticated_body(request)
+        plain = data.get("txt", False)
+        if type(plain) is not bool:
+            raise web.HTTPBadRequest()
         content = data.get("data")
         name = data.get("toDevice", "")
         delay = data.get("maxWaitMs", 3000)
@@ -180,8 +196,29 @@ def create_app(user, code):
             raise web.HTTPTooManyRequests()
         results = await asyncio.gather(*(deliver(ws, content, delay / 1000)
                                          for ws in chosen.values()))
-        return web.json_response({"isSuccess": any(results), "successCount": sum(results),
-                                  "devices": dict(zip(chosen, results))})
+        details = dict(zip(chosen, results))
+        succeeded = results.count("ok")
+        messages = {"ok": "已写入", "timeout": "等待回执超时，写入结果未知",
+                    "disconnected": "连接中断，写入结果未知", "rejected": "设备拒绝写入",
+                    "tooLarge": "消息过长", "copyDisabled": "未允许推送写入剪贴板",
+                    "clipboardBusy": "剪贴板写入失败"}
+        if not results:
+            error = "未找到匹配的在线设备"
+        elif succeeded == len(results):
+            error = None
+        elif len(set(results)) == 1:
+            error = messages[results[0]]
+        else:
+            error = f"{len(results) - succeeded} 台设备未确认写入"
+        headers = {"Cache-Control": "no-store"}
+        if plain:
+            text = f"SUCCESS:{succeeded}" if succeeded else f"ERROR:{error}"
+            return web.Response(text=text, headers=headers)
+        return web.json_response({"isSuccess": bool(succeeded), "successCount": succeeded,
+                                  "timeCost": int((time.monotonic() - start) * 1000),
+                                  "errorMessage": error, "outcomes": details,
+                                  "devices": {key: status == "ok" for key, status in details.items()}},
+                                 headers=headers)
 
     async def shutdown(application):
         await asyncio.gather(*(ws.close() for ws in list(devices.values())))

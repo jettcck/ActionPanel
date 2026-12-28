@@ -1584,3 +1584,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.36.0-remote-verification.json。
 - ActionPanel-1.36.0-win-x64.zip 共 15,126,456 字节，SHA-256 为 85ab866f4d979a1a3b286a152e7f5f106ca7369d0a77357c7c51dc7052476878。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 cef5b810de261d1eb885e525653f8341a188c765264b220e819ae106ababbd8e。
+
+## v1.37.0 推送回执与设备明细
+
+- 对照 [推送服务](https://getquicker.net/KC/Manual/Doc/connection) 的推送响应格式和时间限制。独立中继保留设备成功标记，增加耗时、错误原因、各设备状态和纯文本响应。回执仅确认复制文字。
+- 完整 CTest 7/7 通过，用时 98.73 秒。Windows 与离屏各 20 项通过，1、1.25、1.5、2 模拟缩放各 6 项通过，含初始化和清理。ZXing 独立解码 18 份样本通过。见 artifacts/v1.37.0-package.log 和 artifacts/v1.37.0-ui-{windows,offscreen}.txt。Windows 快速切换手机连接窗口的尺寸警告和离屏字形限制仍存在。
+- tests/ui_tests.cpp:3220 验证未授权回执。python -B tests/push_relay_tests.py 通过 5 组，tests/push_relay_tests.py:132 核对部分成功、纯文本和未知错误，162 核对超时、断线与迟到的回执。
+- 独立包在本机运行两份配置，一份允许写入，一份拒绝。Chromium 375 像素视口验证两条不同明细、处理耗时、纯文本成功和拒绝、修改用户后清除记录。见 artifacts/v1.37.0-relay-smoke.json 与 artifacts/v1.37.0-push-receipts.png。离屏插件取自构建目录，真实手机、跨电脑和实机多 DPI 未验证。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.37.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,128,397 字节，SHA-256 为 c7f453f4532ec0f48e3f16dc0b3efb1c3d1df5774a58aeb4546d07a9f3a0a88b。EXE SHA-256 为 b0f198d1040db07e270531b7089e9c34d962846d33ab37eb7ff0bd123f2e5875。
