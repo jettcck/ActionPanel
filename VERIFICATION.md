@@ -1809,3 +1809,12 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.50.0-remote-verification.json。
 - ActionPanel-1.50.0-win-x64.zip 共 15,188,291 字节，SHA-256 为 ec5bd6f95159c56647835802300061f9e0df7333f819d96250a8e2b9938180d2。
 - SHA256SUMS.txt 共 181 字节，SHA-256 为 981b26072117d77e72f7c50d6e7cff3cb136a8ca31ae417ba030930af26f215e。
+
+## v1.51.0 搜索历史与复制快捷键
+
+- 参照 reference/searching.md:286-303。src/supersearch.cpp:676 进入新会话时清理历史索引，src/supersearch.cpp:782 记录执行查询，src/supersearch.cpp:812 浏览历史，src/supersearch.cpp:837 处理复制与 F1 提示。动作参数提交路径不调用历史记录。
+- tests/ui_tests.cpp:4143 覆盖 Alt 正反浏览、草稿恢复、重复查询去重、参数排除、Ctrl+C 选区和结果复制、Ctrl+Shift+C 文件 URL、失效文件保护及 F1 提示。见 artifacts/v1.51.0-ws-search-help-windows-1.png。未执行真实 Windows 文件对话框 Ctrl+G 联动。
+- 完整 CTest 7/7 通过，用时 104.81 秒。Windows 与离屏各 42 项，1、1.25、1.5、2 模拟缩放各 19 项通过，含初始化和清理。见 artifacts/v1.51.0-package.log 和 artifacts/v1.51.0-ui-{windows,offscreen}.txt。
+- ZXing 逐字节核对 26 个样本，8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
+- 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.51.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
+- ZIP 共 15,189,754 字节，SHA-256 为 fe6c5631996970713cb6eeb0dee987e49f38f8d73451b387edc7e9b054e12048。EXE SHA-256 为 c953433a25e19a1f47c95fe88459d9df87ce72eda3d3badb144527fb32c542bf。
