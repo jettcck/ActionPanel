@@ -1721,3 +1721,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - ZXing 逐字节核对 26 个样本，含 8 张推送二维码和 8 张手机遥控二维码。8 组地址列表往返截图尺寸一致。中继 5 组测试和本机双实例回环通过。离屏插件取自构建目录，中文字形以 Windows 为准。未执行真实跨设备和多 DPI 实机测试。
 - 独立 ZIP 启动、版本、文档、推送示例、清单、CRC 通过。HTTP 与 TLSv1.3 测试覆盖遥控令牌、证书复用、文件接收与粘贴权限，见 artifacts/v1.45.0-wss-smoke.json。windeployqt 仍报告 Qt 翻译目录不可用。
 - ZIP 共 15,173,804 字节，SHA-256 为 e4da8122aa6a2701b5cd2642b77aa5a449b3f3d404ac5c3015c3326a4e981634。EXE SHA-256 为 2822f577109860c442dbce3e980441ac256492f8f37978c0ed265f4b89a8485d。
+
+## v1.45.0 GitHub 发布核验
+
+- 发布提交 5e57cc6，已核对远端 main 和 v1.45.0 解引用后的提交。Release 为 https://github.com/jettcck/ActionPanel/releases/tag/v1.45.0。
+- 两个附件从公开地址下载后均与本地逐字节一致，ZIP CRC 及其中 ActionPanel.exe 的 SHA-256 与独立启动测试一致。见 artifacts/v1.45.0-remote-verification.json。
+- ActionPanel-1.45.0-win-x64.zip 共 15,173,804 字节，SHA-256 为 e4da8122aa6a2701b5cd2642b77aa5a449b3f3d404ac5c3015c3326a4e981634。
+- SHA256SUMS.txt 共 181 字节，SHA-256 为 5f144dde5011963ac2e9e2143d9001bcd7bb75d1744dbdaa848a8a793753c728。
