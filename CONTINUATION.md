@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.81.0 浏览器标签页、历史和书签实时搜索
+
+- 已发布并回下载核验，提交 748a1bc。https://github.com/jettcck/ActionPanel/releases/tag/v1.81.0 无需重做。
+- 自 v1.60.0 后按标签计 21 轮，距 80 轮检查点还有 59 轮。下一项继续核验扩展在 Chrome 和 Edge 的真实装载、连接与标签切换，优化浏览器搜索图标、连接提示和权限管理。其余待核包括搜索引擎仓库和排序、词典、文档、多屏及云端。
+
 ## v1.80.0 Everything 文件搜索
 
 - 已发布并回下载核验，提交 cb0476d。https://github.com/jettcck/ActionPanel/releases/tag/v1.80.0 无需重做。
