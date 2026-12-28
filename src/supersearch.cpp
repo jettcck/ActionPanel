@@ -293,7 +293,8 @@ bool tryUnitConversion(const QString& q, QString& outFormatted, QString& outCopy
 }
 
 constexpr int MaxBookmarks=50000;
-void collectBookmarkNode(const QJsonObject& node, const QString& source, QVector<BookmarkEntry>& out,int depth=0)
+void collectBookmarkNode(const QJsonObject& node,const QString& source,QVector<BookmarkEntry>& out,
+                         QString folder={},int depth=0)
 {
     if (depth>128 || out.size()>=MaxBookmarks) return;
     const QString type = node.value(QStringLiteral("type")).toString();
@@ -301,12 +302,17 @@ void collectBookmarkNode(const QJsonObject& node, const QString& source, QVector
         const QString name = node.value(QStringLiteral("name")).toString().trimmed();
         const QString url = node.value(QStringLiteral("url")).toString().trimmed();
         if (!url.isEmpty() && !url.startsWith(QStringLiteral("javascript:"), Qt::CaseInsensitive)) {
-            out.append({name.isEmpty() ? url : name, url, source});
+            out.append({name.isEmpty() ? url : name,url,source,folder});
         }
     } else {
+        const auto name=node.value("name").toString().simplified();
+        if (!name.isEmpty()) {
+            if (!folder.isEmpty()) folder+=QStringLiteral(" / ");
+            folder+=name;
+        }
         for (const auto& child : node.value(QStringLiteral("children")).toArray()) {
             if (out.size()>=MaxBookmarks) break;
-            if (child.isObject()) collectBookmarkNode(child.toObject(), source, out,depth+1);
+            if (child.isObject()) collectBookmarkNode(child.toObject(),source,out,folder,depth+1);
         }
     }
 }
@@ -1027,8 +1033,11 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             }
         } else if (key=="bookmarks") {
             for (const auto& bm : bookmarks_) {
-                const int rank = matches(bm.name) ? 800 : matches(bm.url) ? 600 : 0;
-                if (rank) results.append({SearchResultKind::Bookmark,bm.name,bm.url,bm.url,bm.source,rank});
+                const int rank=matches(bm.name) ? 800 : matches(bm.url) ? 600 :
+                    !bm.folder.isEmpty() && matches(bm.folder) ? 480 : 0;
+                if (!rank) continue;
+                results.append({SearchResultKind::Bookmark,bm.name,bm.url,bm.url,bm.source,rank});
+                results.last().bookmarkFolder=bm.folder;
             }
         } else if (key=="system") {
             for (const auto& page : windowsSettings()) {
@@ -1263,6 +1272,25 @@ QIcon searchResultIcon(const SearchResultItem& item)
     badge.paint(&painter,QRect(16,16,16,16));
     painter.end();
     return QIcon(canvas);
+}
+
+QIcon bookmarkIcon()
+{
+    static const QIcon icon=[] {
+        QPixmap image(64,64);
+        image.fill(Qt::transparent);
+        QPainter p(&image);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(2,2);
+        p.setPen(QPen(QColor("#41658f"),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.setBrush(QColor("#e9f2ff"));
+        p.drawPolygon(QPolygonF{{7,3},{25,3},{25,29},{16,22},{7,29}});
+        p.drawLine(QPointF(12,10),QPointF(20,10));
+        p.drawLine(QPointF(12,15),QPointF(18,15));
+        p.end();
+        return QIcon(image);
+    }();
+    return icon;
 }
 
 QIcon snippetIcon()
@@ -1651,7 +1679,10 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
     if (row<0 || selected.kind==SearchResultKind::DefaultCommand ||
         selected.kind==SearchResultKind::DefaultAction) return;
     for (int i=0;i<currentResults_.size();++i) {
-        if (currentResults_[i].kind==selected.kind && currentResults_[i].payload==selected.payload) {
+        const auto& candidate=currentResults_.at(i);
+        if (candidate.kind==selected.kind && candidate.payload==selected.payload &&
+            (selected.kind!=SearchResultKind::Bookmark ||
+             (candidate.badge==selected.badge && candidate.bookmarkFolder==selected.bookmarkFolder))) {
             results_->setCurrentRow(i);
             break;
         }
@@ -2223,6 +2254,15 @@ void SuperSearchWindow::renderResults()
         } else if (item.kind==SearchResultKind::WebSearch) {
             lw->setIcon(searchSymbol(item.icon));
             SearchFileDelegate::populate(*lw,item,{},number);
+        } else if (item.kind==SearchResultKind::Bookmark) {
+            auto display=item;
+            display.subtitle=item.badge;
+            if (!item.bookmarkFolder.isEmpty()) display.subtitle+=QStringLiteral("  ·  ")+item.bookmarkFolder;
+            display.subtitle+=QStringLiteral("  ·  ")+item.payload;
+            lw->setIcon(bookmarkIcon());
+            SearchFileDelegate::populate(*lw,display,term,number);
+            lw->setToolTip(display.subtitle.toHtmlEscaped().prepend("<qt>").append("</qt>"));
+            lw->setData(Qt::AccessibleDescriptionRole,display.subtitle);
         } else if (item.kind==SearchResultKind::Snippet) {
             lw->setIcon(snippetIcon());
             SearchFileDelegate::populate(*lw,item,term,number);
@@ -2436,6 +2476,7 @@ void SuperSearchWindow::updateGroupSummary()
     if (row<0 || row>=currentResults_.size() ||
         std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
             return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet ||
+                   item.kind==SearchResultKind::Bookmark ||
                    (item.kind==SearchResultKind::WebSearch && item.score>0) || item.isDefaultOperation();
         })) {
         groups_->hide();
@@ -2501,13 +2542,15 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
                          item.kind == SearchResultKind::OpenWindow ? QStringLiteral("切换到窗口") :
+                         item.kind == SearchResultKind::Bookmark ? QStringLiteral("打开书签") :
                          QStringLiteral("打开");
     auto* primary = resultMenu_->addAction(execute,this,[this,row] {
         results_->setCurrentRow(row);
         activateCurrent();
     });
     primary->setObjectName("searchMenuRun");
-    resultMenu_->addAction(QStringLiteral("执行并保留搜索框"),this,[this,row] {
+    resultMenu_->addAction(item.kind==SearchResultKind::Bookmark ? QStringLiteral("打开并保留搜索框") :
+                           QStringLiteral("执行并保留搜索框"),this,[this,row] {
         results_->setCurrentRow(row);
         activateCurrent(true);
     })->setObjectName("searchMenuKeep");
@@ -2516,6 +2559,11 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         if (kind==SearchResultKind::Snippet) copySnippet(title);
         else QApplication::clipboard()->setText(title);
     })->setObjectName("searchMenuTitle");
+    if (item.kind==SearchResultKind::Bookmark && !item.bookmarkFolder.isEmpty()) {
+        resultMenu_->addAction(QStringLiteral("复制书签文件夹路径"),this,[folder=item.bookmarkFolder] {
+            QApplication::clipboard()->setText(folder);
+        })->setObjectName("searchMenuBookmarkFolder");
+    }
     if (item.kind == SearchResultKind::LocalFile) {
         resultMenu_->addAction(QStringLiteral("复制为动作"),this,[this,item] {
             const QFileInfo info(item.payload);
@@ -2552,6 +2600,13 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
             if (kind==SearchResultKind::Snippet) copySnippet(value);
             else QApplication::clipboard()->setText(value);
         })->setObjectName("searchMenuValue");
+    }
+    if (item.kind==SearchResultKind::Bookmark) {
+        resultMenu_->addSeparator();
+        resultMenu_->addAction(QStringLiteral("刷新书签"),this,[this] {
+            refreshBookmarks();
+            updateResults();
+        })->setObjectName("searchMenuRefreshBookmarks");
     }
     resultMenu_->popup(globalPoint);
     resultMenu_->setActiveAction(primary);

@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.79.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的浏览器书签截图调整全局开关、触发词分组、说明和勾选状态。保留原配置。书签行复用双行布局，加入本地书签图标、来源和目录。对同网址不同目录分别展示，原网址用于打开、复制和拖放。目录筛选、刷新菜单和图标是本地实现，未实测原版菜单及像素。浏览器扩展、标签和历史仍待接入。
+
 v1.78.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)补齐本地书签读取开关、进程名、注释、指定路径和 %LOCALAPPDATA% 展开。沿用原有默认范围和全局设置，内置 Chrome、Edge、Brave、Vivaldi 和 360ChromeX 路径。异步刷新，配置变化后丢弃旧结果。仅支持本机 Chromium 格式文件，单个文件上限 32 MiB，最多 5 万项。浏览器扩展连接、在线标签和历史待核。
 
 v1.77.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)中常用文本的快速输入用途，选择按回车或单击复制正文并粘贴回原输入框。右键提供复制标题和正文。未捕获外部焦点时沿用复制行为。粘贴前再次核对窗口、进程、控件和剪贴板。原版的具体菜单、剪贴板保留方式及各应用焦点行为待实测。

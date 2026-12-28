@@ -92,6 +92,7 @@
 | 网络搜索补全 | 指定引擎的关键词 | 可选请求模板、JSONPath | 原词后显示最多 10 个建议 | 取消旧请求、限时限长、去重、失败保留原词 | panel.searchExtensions.web.engines | src/websuggestions.cpp、src/supersearch.cpp | superSearchWebCompletionData、superSearchWebCompletionWindow、superSearchWebEditor | 支持常用 JSONPath 子集 |
 | 常用文本输入 | 搜索结果正文和原焦点 | 回车、单击或右键 | 粘贴原文、复制正文或标题 | 原控件失效或剪贴板变化时停止粘贴 | 复用文本片段设置 | src/supersearch.cpp、src/controller.cpp | superSearchSnippetInput、superSearchTextCommandWindow | 原版菜单、跨应用焦点待核 |
 | 浏览器书签范围 | 进程名或进程名加路径 | ##、@、后置词、全局 | 按来源加载本地书签 | 跳过注释、无效文件和重复路径，关闭后清除结果 | panel.searchExtensions.bookmarks | src/searchextensions.cpp、src/searchextensioneditor.cpp、src/supersearch.cpp | superSearchBookmarkSettings、superSearchBookmarkSources | 未连接浏览器扩展 |
+| 书签结果与设置 | 书签标题、网址、文件夹 | ##、@ 及后置触发 | 分组、双行结果、目录复制、刷新书签 | 仅在有目录时提供目录复制，刷新沿用当前关键词 | 复用本地书签配置 | src/supersearch.cpp、src/searchextensioneditor.cpp | superSearchBookmarkSettings、superSearchBookmarkRows | 原版菜单和像素待核 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |

@@ -17,6 +17,10 @@
 #include <QScrollArea>
 #include <QGridLayout>
 #include <QSignalBlocker>
+#include <QStyleOptionButton>
+#include <QStyleOptionGroupBox>
+#include <QStyleOptionSpinBox>
+#include <QStyle>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -41,9 +45,79 @@ protected:
     }
 };
 
-QDoubleSpinBox* weightBox(int value)
+// Keep the native checkable controls for keyboard input, focus and accessibility.
+// Only replace their indicator painting in the bookmark settings dialog.
+class BookmarkCheck final : public QCheckBox {
+public:
+    using QCheckBox::QCheckBox;
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QCheckBox::paintEvent(event);
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const auto rect=style()->subElementRect(QStyle::SE_CheckBoxIndicator,&option,this);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(hasFocus() ? "#244998" : isChecked() ? "#3269ee" : "#b5c3d6"),1));
+        p.setBrush(isChecked() ? QColor("#3269ee") : QColor(Qt::white));
+        p.drawRoundedRect(QRectF(rect).adjusted(0.5,0.5,-0.5,-0.5),2,2);
+        if (!isChecked()) return;
+        p.translate(rect.topLeft());
+        p.scale(rect.width()/16.0,rect.height()/16.0);
+        p.setPen(QPen(Qt::white,2.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.drawPolyline(QPolygonF{{3,8},{6.5,11.5},{13,5}});
+    }
+};
+
+class BookmarkGlobalGroup final : public QGroupBox {
+public:
+    using QGroupBox::QGroupBox;
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QGroupBox::paintEvent(event);
+        QStyleOptionGroupBox option;
+        initStyleOption(&option);
+        const auto rect=style()->subControlRect(QStyle::CC_GroupBox,&option,QStyle::SC_GroupBoxCheckBox,this);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(rect.center()+QPointF(0.5,0.5));
+        p.setPen(QPen(QColor(hasFocus() ? "#244998" : "#cbd5df"),1));
+        p.setBrush(QColor(isChecked() ? "#3269ee" : "#eeeeee"));
+        p.drawRoundedRect(QRectF(-15,-8.5,30,17),8.5,8.5);
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(isChecked() ? 6 : -6,0),8,8);
+    }
+};
+
+template<class Base>
+class ExtensionNumber final : public Base {
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        Base::paintEvent(event);
+        QStyleOptionSpinBox option;
+        this->initStyleOption(&option);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(this->isEnabled() ? "#8395ae" : "#d5dce6"),1.2,
+                            Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        for (auto part:{QStyle::SC_SpinBoxUp,QStyle::SC_SpinBoxDown}) {
+            const auto area=this->style()->subControlRect(QStyle::CC_SpinBox,&option,part,this);
+            if (area.isEmpty()) continue;
+            painter.save();
+            painter.translate(area.center());
+            if (part==QStyle::SC_SpinBoxDown) painter.scale(1,-1);
+            painter.drawPolyline(QPolygonF{{-4,2},{0,-2},{4,2}});
+            painter.restore();
+        }
+    }
+};
+
+QDoubleSpinBox* weightBox(int value,bool chevrons=false)
 {
-    auto* box=new QDoubleSpinBox;
+    QDoubleSpinBox* box=chevrons ? new ExtensionNumber<QDoubleSpinBox> : new QDoubleSpinBox;
     box->setRange(0.01,100);
     box->setDecimals(2);
     box->setSingleStep(0.1);
@@ -268,7 +342,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool snippets=source.key=="snippets";
     const bool hasConditions=files || snippets;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(610,available.width()-36),qMin(files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 715 : 680,available.height()-80));
+    dialog.resize(qMin(bookmarks ? 590 : 610,available.width()-36),qMin(files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
     if (hasConditions || operations || web || bookmarks) {
@@ -284,13 +358,31 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     auto* layout=new QVBoxLayout(contents);
     layout->setContentsMargins(0,0,0,0);
     layout->setSpacing(10);
-    auto* group=new QGroupBox(QStringLiteral("包含在全局搜索中"));
+    QGroupBox* group=bookmarks ? new BookmarkGlobalGroup : new QGroupBox;
+    group->setTitle(QStringLiteral("包含在全局搜索中"));
+    if (bookmarks) {
+        outer->setContentsMargins(16,12,16,13);
+        layout->setContentsMargins(1,2,1,0);
+        layout->setSpacing(12);
+        dialog.setStyleSheet(dialog.styleSheet()+QStringLiteral(
+            "QGroupBox#extensionGlobal::indicator{width:32px;height:19px;border:0;background:transparent;}"
+            "QCheckBox#extensionReadBookmarks::indicator{width:16px;height:16px;border:0;background:transparent;}"
+            "QDoubleSpinBox:disabled,QSpinBox:disabled{color:#96a4b5;border-color:#e4e9ef;}"
+            "QDoubleSpinBox::up-button,QSpinBox::up-button{border:0;subcontrol-origin:border;subcontrol-position:top right;width:22px;background:transparent;}"
+            "QDoubleSpinBox::down-button,QSpinBox::down-button{border:0;subcontrol-origin:border;subcontrol-position:bottom right;width:22px;background:transparent;}"
+            "QDoubleSpinBox::up-arrow,QSpinBox::up-arrow,QDoubleSpinBox::down-arrow,QSpinBox::down-arrow{width:0;height:0;}"
+            "QHeaderView{background:white;}"
+            "QTableWidget#extensionTriggers{border:0;border-radius:0;}"
+            "QHeaderView::section{background:#fafafa;border:1px solid #eceff3;padding:2px;}"
+            "QPlainTextEdit#extensionBookmarkBrowsers{border:1px solid #cbd5e1;border-radius:4px;padding:3px 5px;}"
+            "QPushButton{border-radius:4px;padding:5px 10px;}"));
+    }
     group->setObjectName("extensionGlobal");
     group->setCheckable(true);
     auto* form=new QFormLayout(group);
-    auto* weight=weightBox(settings.priority);
+    auto* weight=weightBox(settings.priority,bookmarks);
     weight->setObjectName("extensionPriority");
-    auto* minimum=new QSpinBox;
+    QSpinBox* minimum=bookmarks ? new ExtensionNumber<QSpinBox> : new QSpinBox;
     minimum->setObjectName("extensionMinimum");
     minimum->setRange(0,64);
     auto* condition=new QLineEdit;
@@ -334,7 +426,17 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     }
     auto* info=new QLabel(QStringLiteral("触发词    ⎵ 表示空格。同一触发词可以启用多个扩展，优先级越大，排名越靠前。"));
     info->setWordWrap(true);
-    layout->addWidget(info);
+    auto* triggerLayout=layout;
+    if (bookmarks) {
+        auto* triggers=new QGroupBox(QStringLiteral("触发词"));
+        triggers->setObjectName("bookmarkTriggerGroup");
+        triggerLayout=new QVBoxLayout(triggers);
+        triggerLayout->setSpacing(5);
+        info->setText(QStringLiteral("在搜索框输入触发词和关键词即可搜索书签。⎵ 表示空格。"));
+        info->setStyleSheet("color:#708097;font-size:12px;");
+        layout->addWidget(triggers);
+    }
+    triggerLayout->addWidget(info);
     auto* table=new QTableWidget(0,4);
     table->setObjectName("extensionTriggers");
     table->setHorizontalHeaderLabels({QStringLiteral("触发词"),QStringLiteral("条件参数"),QStringLiteral("排序优先级"),QStringLiteral("操作")});
@@ -350,7 +452,15 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setShowGrid(false);
     table->setMinimumHeight(files ? 144 : 100);
     if (snippets || web || bookmarks) table->setMaximumHeight(123);
-    layout->addWidget(table,1);
+    if (bookmarks) {
+        table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Interactive);
+        table->setColumnWidth(0,132);
+        table->setColumnWidth(2,108);
+        table->setColumnWidth(3,70);
+        table->horizontalHeader()->setFixedHeight(23);
+        table->setFixedHeight(100);
+    }
+    triggerLayout->addWidget(table,1);
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
         table->insertRow(row);
@@ -364,7 +474,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         });
         table->setCellWidget(row,0,prefix);
         table->setCellWidget(row,1,new QLineEdit(rule.condition));
-        table->setCellWidget(row,2,weightBox(rule.priority));
+        table->setCellWidget(row,2,weightBox(rule.priority,bookmarks));
         auto* remove=new QPushButton(QStringLiteral("删除"));
         remove->setObjectName("extensionRemove");
         remove->setAutoDefault(false);
@@ -378,7 +488,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     auto* add=new QPushButton(QStringLiteral("添加触发词"));
     add->setObjectName("extensionAdd");
     add->setAutoDefault(false);
-    layout->addWidget(add,0,Qt::AlignLeft);
+    triggerLayout->addWidget(add,0,Qt::AlignLeft);
     if (files) {
         auto* hint=new QLabel(QStringLiteral("folder 仅目录，file 仅文件，ext:docx;pdf 指定类型。前面加 pinyin 和空格可匹配拼音首字母。"));
         hint->setWordWrap(true);
@@ -393,7 +503,8 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     if (bookmarks) {
         auto* box=new QGroupBox(QStringLiteral("扩展设置"));
         auto* rows=new QVBoxLayout(box);
-        readBookmarks=new QCheckBox(QStringLiteral("未连接浏览器扩展时，尝试读取 Bookmarks 文件"));
+        rows->setSpacing(5);
+        readBookmarks=new BookmarkCheck(QStringLiteral("未连接浏览器扩展时，尝试读取 Bookmarks 文件"));
         readBookmarks->setObjectName("extensionReadBookmarks");
         rows->addWidget(readBookmarks);
         auto* label=new QLabel(QStringLiteral("包含的浏览器"));
@@ -401,7 +512,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         browsers->setObjectName("extensionBookmarkBrowsers");
         browsers->setAccessibleName(label->text());
         browsers->setTabChangesFocus(true);
-        browsers->setFixedHeight(92);
+        browsers->setFixedHeight(72);
         browsers->setPlaceholderText(QStringLiteral("chrome\n#msedge\nvivaldi:%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Bookmarks"));
         label->setBuddy(browsers);
         rows->addWidget(label);
@@ -413,7 +524,8 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         hint->setWordWrap(true);
         hint->setStyleSheet("font-size:12px;color:#68778c;");
         rows->addWidget(hint);
-        layout->addWidget(box);
+        rows->addStretch();
+        layout->addWidget(box,1);
     }
     QTableWidget* paths=nullptr;
     const auto addPath=[&](const QString& value) {

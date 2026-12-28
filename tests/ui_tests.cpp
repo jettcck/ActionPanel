@@ -6898,7 +6898,17 @@ private slots:
             auto* save=dialog->findChild<QPushButton*>("extensionSave");
             auto* reset=dialog->findChild<QPushButton*>("extensionReset");
             auto* problem=dialog->findChild<QLabel*>("extensionError");
-            QVERIFY(field && read && save && reset && problem);
+            auto* group=dialog->findChild<QGroupBox*>("extensionGlobal");
+            auto* minimum=dialog->findChild<QSpinBox*>("extensionMinimum");
+            auto* triggerGroup=dialog->findChild<QGroupBox*>("bookmarkTriggerGroup");
+            QVERIFY(field && read && save && reset && problem && group && minimum && triggerGroup);
+            QVERIFY(triggerGroup->findChild<QTableWidget*>("extensionTriggers"));
+            QVERIFY(read->isChecked());
+            group->setChecked(false);
+            QVERIFY(!minimum->isEnabled() && read->isEnabled());
+            QTest::keyClick(read,Qt::Key_Space);
+            QVERIFY(!read->isChecked());
+            QTest::keyClick(read,Qt::Key_Space);
             QVERIFY(read->isChecked());
             field->setPlainText("chrome\nbad:relative");
             save->click();
@@ -6906,8 +6916,11 @@ private slots:
             read->setChecked(false);
             reset->click();
             QVERIFY(read->isChecked());
+            QVERIFY(group->isChecked() && minimum->isEnabled());
             QCOMPARE(field->toPlainText(),QString("chrome\nmsedge\nbrave"));
             field->setPlainText(custom);
+            group->setChecked(false);
+            minimum->setValue(2);
             QCoreApplication::processEvents();
             QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
                 "../artifacts/ws-search-bookmarks-"+QGuiApplication::platformName()+".png")));
@@ -6922,6 +6935,8 @@ private slots:
         ap::SearchExtensions loaded;
         QVERIFY2(ap::deserializeSearchExtensions(json,loaded,error),qPrintable(error));
         QCOMPARE(loaded.value("bookmarks").bookmarkBrowsers,custom);
+        QVERIFY(!loaded.value("bookmarks").global);
+        QCOMPARE(loaded.value("bookmarks").minimum,2);
         QVERIFY(!loaded.value("bookmarks").readBookmarkFiles);
         auto item=json["bookmarks"].toObject();
         item["readBookmarkFiles"]="no";
@@ -7012,6 +7027,86 @@ private slots:
         search.setDocument(doc);
         QCOMPARE(list->count(),0);
         QVERIFY(search.engine().bookmarks().isEmpty());
+    }
+
+    void superSearchBookmarkRows()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("Bookmarks");
+        const auto url=QStringLiteral("https://example.org/guide?page=1&lang=zh");
+        const auto make=[&](const QString& name) {
+            const QJsonObject item{{"type","url"},{"name",name},{"url",url}};
+            const QJsonObject folder{{"name",QStringLiteral("设计参考")},{"children",QJsonArray{item}}};
+            const QJsonObject other{{"name",QStringLiteral("开发文档")},{"children",QJsonArray{item}}};
+            const QJsonObject bar{{"name",QStringLiteral("书签栏")},{"children",QJsonArray{folder,other}}};
+            const QJsonObject unnamed{{"children",QJsonArray{item}}};
+            const QJsonObject roots{{"bookmark_bar",bar},{"other",unnamed}};
+            QFile file(path);
+            const auto bytes=QJsonDocument(QJsonObject{{"roots",roots}}).toJson();
+            return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size();
+        };
+        QVERIFY(make(QStringLiteral("界面指南")));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].bookmarkBrowsers="chrome:"+path;
+        ap::SuperSearchWindow search;
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && menu && groups && pin);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.presentCentered(QStringLiteral("##指南"));
+        QTRY_COMPARE(list->count(),3);
+        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("书签")));
+        const auto folder=QStringLiteral("书签栏 / 设计参考");
+        const auto detail=list->item(0)->data(Qt::AccessibleDescriptionRole).toString();
+        QVERIFY(detail.contains(folder) && detail.contains("Chrome") && detail.contains(url));
+        QVERIFY(list->item(1)->toolTip().contains(QStringLiteral("开发文档")));
+        QVERIFY(!list->item(0)->icon().isNull() && list->sizeHintForRow(0)>=54);
+        QScopedPointer<QMimeData> mime(list->model()->mimeData({list->model()->index(0,0)}));
+        QVERIFY(mime && mime->hasUrls());
+        QCOMPARE(mime->text(),url);
+        QCOMPARE(mime->urls().first(),QUrl(url));
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-bookmark-rows-"+QGuiApplication::platformName()+".png")));
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        list->setCurrentRow(2);
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(!menu->findChild<QAction*>("searchMenuBookmarkFolder"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        input->setText(QStringLiteral("@设计"));
+        QCOMPARE(list->count(),1);
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        auto* copy=menu->findChild<QAction*>("searchMenuBookmarkFolder");
+        QVERIFY(copy);
+        QCOMPARE(menu->actions().first()->text(),QStringLiteral("打开书签"));
+        menu->setActiveAction(copy);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),folder);
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),url);
+        QVERIFY(opened.isEmpty());
+        input->setText(QStringLiteral("开发文档 @##"));
+        QCOMPARE(list->count(),1);
+        QVERIFY(make(QStringLiteral("更新后的指南")));
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        auto* reload=menu->findChild<QAction*>("searchMenuRefreshBookmarks");
+        QVERIFY(reload);
+        menu->setActiveAction(reload);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_COMPARE(list->count(),1);
+        QCOMPARE(input->text(),QStringLiteral("开发文档 @##"));
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("更新后的指南")));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.takeFirst()[0].toString(),url);
     }
 
     void superSearchRecentActions()

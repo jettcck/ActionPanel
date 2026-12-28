@@ -76,6 +76,7 @@ struct SearchResultItem {
     qsizetype commandIndex = -1;
     quint64 commandRevision = 0;
     QString webKeyword;
+    QString bookmarkFolder;
     bool isDefaultOperation() const { return kind==SearchResultKind::DefaultOperation ||
         (kind==SearchResultKind::DefaultCommand && operation=="run"); }
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
@@ -86,6 +87,7 @@ struct BookmarkEntry {
     QString name;
     QString url;
     QString source; // Chrome / Edge / Custom
+    QString folder;
 };
 
 struct SearchSettingsEntry {
