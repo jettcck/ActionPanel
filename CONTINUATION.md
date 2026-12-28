@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.57.0 快速操作预置搜索词
+
+- 已发布并回下载核验，提交 f589c56。https://github.com/jettcck/ActionPanel/releases/tag/v1.57.0 无需重做。
+- 自 v0.80.0 后按标签计 77 轮，距 80 轮检查点还有 3 轮。下一轮新增独立搜索框设置页、提示键和显示行数。之后补 Windows 设置与窗口搜索。
+
 ## v1.56.0 搜索结果填写文件对话框
 
 - 已发布并回下载核验，提交 4329008。https://github.com/jettcck/ActionPanel/releases/tag/v1.56.0 无需重做。
