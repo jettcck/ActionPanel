@@ -28,6 +28,8 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
+#include <QScopedValueRollback>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -2932,6 +2934,65 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         if (!error.isEmpty() || !ActionClipboard::copy(action,error)) { report(error); return; }
         report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
     })->setObjectName("searchMenuCopyAction");
+
+    auto* move=resultMenu_->addMenu(style()->standardIcon(QStyle::SP_DirLinkIcon),QStringLiteral("移动到..."));
+    move->setObjectName("searchFileMoveMenu");
+    move->menuAction()->setObjectName("searchMenuMove");
+    move->addAction(QStringLiteral("选择路径..."),this,[this,path] {
+        const auto report=[this](const QString& message) {
+            if (isVisible()) setSearchStatus(message);
+            else QToolTip::showText(QCursor::pos(),message);
+        };
+        const QFileInfo original(path);
+        if (!original.exists()) return report(QStringLiteral("目标已不存在，未移动。"));
+        if (original.isRoot() || original.fileName().isEmpty())
+            return report(QStringLiteral("不能移动根目录。"));
+        const auto query=input_->text();
+        QScopedValueRollback<bool> keep(keepAfterMiddleClick_,true);
+        QFileDialog picker(this,QStringLiteral("选择要移动到的文件夹"),original.absolutePath());
+        picker.setObjectName("searchMoveDestination");
+        picker.setFileMode(QFileDialog::Directory);
+        picker.setOption(QFileDialog::ShowDirsOnly);
+        if (picker.exec()!=QDialog::Accepted) return;
+        const auto selected=picker.selectedFiles().value(0);
+        if (selected.isEmpty()) return;
+        const QFileInfo source(path),destination(selected);
+        if (!source.exists()) return report(QStringLiteral("目标已不存在，未移动。"));
+        if (!destination.isDir()) return report(QStringLiteral("目标文件夹已不存在。"));
+        const auto folder=destination.canonicalFilePath();
+        const auto canonical=source.canonicalFilePath();
+        if (folder.isEmpty() || canonical.isEmpty())
+            return report(QStringLiteral("无法确认目标路径，未移动。"));
+        if (source.absoluteDir().canonicalPath().compare(folder,Qt::CaseInsensitive)==0)
+            return report(QStringLiteral("目标已在此文件夹中。"));
+        if (source.isDir() && (folder.compare(canonical,Qt::CaseInsensitive)==0 ||
+                               folder.startsWith(canonical+'/',Qt::CaseInsensitive)))
+            return report(QStringLiteral("不能将文件夹移入自身或其子目录。"));
+        const auto target=QDir(folder).filePath(source.fileName());
+        if (QFileInfo::exists(target)) return report(QStringLiteral("目标文件夹存在同名项目，未覆盖。"));
+        const auto from=QDir::toNativeSeparators(path).toStdWString();
+        const auto nativeTarget=QDir::toNativeSeparators(target);
+        const auto to=nativeTarget.toStdWString();
+        // Neither overwrite a racing destination nor silently copy across volumes.
+        if (!MoveFileExW(from.c_str(),to.c_str(),0)) {
+            const auto error=GetLastError();
+            if (error==ERROR_ALREADY_EXISTS || error==ERROR_FILE_EXISTS)
+                return report(QStringLiteral("目标文件夹存在同名项目，未覆盖。"));
+            if (error==ERROR_NOT_SAME_DEVICE)
+                return report(QStringLiteral("暂不支持跨卷移动。"));
+            return report(QStringLiteral("移动失败，Windows 错误 %1。").arg(error));
+        }
+        cancelEverything();
+        if (indexed_) {
+            engine_.reloadLocalFiles();
+            refreshFileIndex();
+            refreshPrograms();
+        }
+        if (input_->text()==query && QDir::fromNativeSeparators(query).compare(path,Qt::CaseInsensitive)==0)
+            input_->setText(nativeTarget);
+        else updateResults();
+        report(QStringLiteral("已移动到 %1").arg(nativeTarget));
+    })->setObjectName("searchMenuMoveChoose");
 }
 
 void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)

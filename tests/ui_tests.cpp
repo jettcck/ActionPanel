@@ -8541,6 +8541,110 @@ private slots:
         QVERIFY(opened.isEmpty());
     }
 
+    void superSearchMoveFile()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto source=temp.filePath(QStringLiteral("文件 & 1 #.txt"));
+        const auto folder=temp.filePath(QStringLiteral("目录.v2"));
+        const auto nested=folder+"/child";
+        const auto target=temp.filePath("out");
+        const auto moved=QDir(target).filePath(QFileInfo(source).fileName());
+        QVERIFY(QDir().mkpath(nested) && QDir().mkpath(target));
+        const auto create=[](const QString& name,const QByteArray& data) {
+            QFile f(name);
+            return f.open(QIODevice::WriteOnly|QIODevice::NewOnly) && f.write(data)==data.size();
+        };
+        const auto contents=[](const QString& name) {
+            QFile f(name);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray{};
+        };
+        QVERIFY(create(source,"original"));
+        QVERIFY(create(moved,"existing"));
+        QVERIFY(create(nested+"/sample.txt","inside"));
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        ap::SuperSearchWindow search;
+        search.setDocument(ap::starterDocument());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* main=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && main && pin && footer);
+        pin->setChecked(true);
+        search.show();
+        const auto choose=[&](const QString& path,const QString& destination,bool remove=false) {
+            input->setText(path);
+            input->setCursorPosition(path.size());
+            QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(main->isVisible());
+            auto* move=main->findChild<QMenu*>("searchFileMoveMenu");
+            auto* command=main->findChild<QAction*>("searchMenuMoveChoose");
+            QVERIFY(move && command);
+            QCOMPARE(main->actions().at(4),move->menuAction());
+            QCOMPARE(move->actions().first(),command);
+            main->setActiveAction(move->menuAction());
+            QTest::keyClick(main,Qt::Key_Right);
+            QTRY_VERIFY(move->isVisible());
+            if (destination.isEmpty()) {
+                const auto dir=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+                QVERIFY(move->grab().save(dir.absoluteFilePath(
+                    "../artifacts/ws-search-move-"+QGuiApplication::platformName()+".png")));
+            }
+            move->hide();
+            main->hide();
+            if (remove) QVERIFY(QFile::remove(path));
+            bool seen=false;
+            QTimer handle;
+            handle.setSingleShot(true);
+            connect(&handle,&QTimer::timeout,&search,[&] {
+                auto* dialog=search.findChild<QFileDialog*>("searchMoveDestination");
+                if (!dialog) return;
+                seen=true;
+                if (destination.isEmpty()) { dialog->reject(); return; }
+                dialog->setDirectory(destination);
+                static_cast<QDialog*>(dialog)->accept();
+            });
+            QTimer fallback;
+            fallback.setSingleShot(true);
+            connect(&fallback,&QTimer::timeout,&search,[&] {
+                if (auto* dialog=search.findChild<QFileDialog*>("searchMoveDestination")) dialog->reject();
+            });
+            handle.start(0);
+            fallback.start(2000);
+            command->trigger();
+            QCOMPARE(seen,!remove);
+        };
+        choose(source,{});
+        QCOMPARE(contents(source),QByteArray("original"));
+        choose(source,temp.path());
+        QVERIFY(footer->text().contains(QStringLiteral("已在")));
+        choose(source,target);
+        QVERIFY(footer->text().contains(QStringLiteral("同名")));
+        QCOMPARE(contents(source),QByteArray("original"));
+        QCOMPARE(contents(moved),QByteArray("existing"));
+        QVERIFY(QFile::remove(moved));
+        choose(source,target);
+        QVERIFY(!QFileInfo::exists(source));
+        QCOMPARE(contents(moved),QByteArray("original"));
+        QCOMPARE(input->text(),QDir::toNativeSeparators(moved));
+        choose(folder,folder);
+        QVERIFY(footer->text().contains(QStringLiteral("自身")));
+        choose(folder,nested);
+        QVERIFY(footer->text().contains(QStringLiteral("子目录")));
+        choose(folder,target);
+        QVERIFY(!QFileInfo::exists(folder));
+        QCOMPARE(contents(target+QStringLiteral("/目录.v2/child/sample.txt")),QByteArray("inside"));
+        choose(moved,target,true);
+        QVERIFY(footer->text().contains(QStringLiteral("不存在")));
+        input->setText("https://example.org/");
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(main->isVisible());
+        QVERIFY(!main->findChild<QMenu*>("searchFileMoveMenu"));
+        main->hide();
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
