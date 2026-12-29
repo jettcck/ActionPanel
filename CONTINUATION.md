@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.93.0 文件搜索工具、设置和菜单样式
+
+- 已发布并回下载核验，提交 4c5aaeb。https://github.com/jettcck/ActionPanel/releases/tag/v1.93.0 无需重做。
+- 自 v1.60.0 后按标签计 33 轮，距 80 轮检查点还有 47 轮。下一项核对搜索框其他结果类型的右键菜单、可用动作和选中项反馈。第三方扩展、跨卷移动、导航、真实多屏、桌面焦点及云端仍待核。
+
 ## v1.92.0 文件搜索结果移动到文件夹
 
 - 已发布并回下载核验，提交 acb8c9e。https://github.com/jettcck/ActionPanel/releases/tag/v1.92.0 无需重做。
