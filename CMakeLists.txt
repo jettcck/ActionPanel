@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.84.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.85.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -55,6 +55,7 @@ add_library(actionpanel_core STATIC
     src/credentialvault.cpp src/credentialvault.h
     src/supersearch.cpp src/supersearch.h src/searchresults.cpp
     src/searchfiledelegate.cpp src/searchfiledelegate.h
+    src/searchlookup.cpp src/searchlookup.h
     src/searchextensions.cpp src/searchextensions.h
     src/everythingsearch.cpp src/everythingsearch.h
     src/browsersearch.cpp src/browsersearch.h
@@ -102,6 +103,17 @@ qt_add_executable(ActionPanel WIN32
 )
 target_link_libraries(ActionPanel PRIVATE actionpanel_core Qt6::Network)
 target_include_directories(ActionPanel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Copy search data for direct build runs as well as the portable package.
+set(lookup_files
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lookup/manual.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lookup/english.apd")
+add_custom_target(ActionPanelSearchData
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:ActionPanel>/search-data"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${lookup_files} "$<TARGET_FILE_DIR:ActionPanel>/search-data"
+    VERBATIM)
+add_dependencies(ActionPanel ActionPanelSearchData)
+install(FILES ${lookup_files} DESTINATION search-data)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -155,6 +167,7 @@ if(BUILD_TESTING)
         src/editorwindow.cpp src/editorwindow.h
         src/palettewindow.cpp src/palettewindow.h
         src/theme.cpp src/theme.h)
+    add_dependencies(ActionPanelUiTests ActionPanelSearchData)
     target_link_libraries(ActionPanelUiTests PRIVATE actionpanel_core Qt6::Test)
     add_test(NAME ui COMMAND ActionPanelUiTests -o -,txt)
     # Full Windows UI runs include preparation timers and asynchronous index reloads.

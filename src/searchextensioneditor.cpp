@@ -57,6 +57,19 @@ QPixmap sourceIcon(const QString& key)
         p.drawPolygon(QPolygonF{{12,4},{21,2.5},{21,11},{12,11}});
         p.drawPolygon(QPolygonF{{3,13},{10,13},{10,20},{3,19}});
         p.drawPolygon(QPolygonF{{12,13},{21,13},{21,21.5},{12,20}});
+    } else if (key=="documents") {
+        p.drawRoundedRect(QRectF(3,2,18,20),2,2);
+        p.drawLine(8,3,8,21);
+        for (int y:{7,11,15}) p.drawLine(11,y,18,y);
+    } else if (key=="dictionary") {
+        p.drawRoundedRect(QRectF(1,5,22,14),1,1);
+        p.drawLine(12,6,12,18);
+        p.drawPolyline(QPolygonF{{3,16},{6.5,8},{10,16}});
+        p.drawLine(5,13,8,13);
+        p.drawLine(14,10,21,10);
+        p.drawLine(17,8,17,10);
+        p.drawLine(15,10,20,16);
+        p.drawLine(20,10,15,16);
     } else if (key=="windows" || key=="browserTabs") {
         p.drawRoundedRect(QRectF(2,4,20,16),1.5,1.5);
         p.drawLine(2,10,22,10);
@@ -592,13 +605,14 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool snippets=source.key=="snippets";
     const bool everything=source.key=="everything";
     const bool browser=source.key=="browserTabs" || source.key=="browserHistory";
-    const bool grouped=bookmarks || everything || browser;
+    const bool lookup=source.key=="documents" || source.key=="dictionary";
+    const bool grouped=bookmarks || everything || browser || lookup;
     const bool hasConditions=files || snippets || everything;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin(browser ? 526 : everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
+    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin((browser || lookup) ? 526 : everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
-    if (hasConditions || operations || web || bookmarks || browser) {
+    if (hasConditions || operations || web || bookmarks || browser || lookup) {
         auto* scroll=new QScrollArea;
         scroll->setObjectName("extensionScroll");
         scroll->setWidgetResizable(true);
@@ -706,10 +720,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     auto* triggerLayout=layout;
     if (grouped) {
         auto* triggers=new QGroupBox(QStringLiteral("触发词"));
-        triggers->setObjectName(everything ? "everythingTriggerGroup" : browser ? "browserTriggerGroup" : "bookmarkTriggerGroup");
+        triggers->setObjectName(lookup ? "lookupTriggerGroup" : everything ? "everythingTriggerGroup" : browser ? "browserTriggerGroup" : "bookmarkTriggerGroup");
         triggerLayout=new QVBoxLayout(triggers);
         triggerLayout->setSpacing(5);
-        info->setText((everything || browser) ? QStringLiteral("搜索框中输入触发词+关键词即可得到本扩展的搜索结果。⎵ 表示空格。") :
+        info->setText((everything || browser || lookup) ? QStringLiteral("搜索框中输入触发词+关键词即可得到本扩展的搜索结果。⎵ 表示空格。") :
                                   QStringLiteral("在搜索框输入触发词和关键词即可搜索书签。⎵ 表示空格。"));
         info->setStyleSheet("color:#708097;font-size:12px;");
         layout->addWidget(triggers);
@@ -730,7 +744,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     table->setShowGrid(false);
     table->setMinimumHeight(files ? 144 : 100);
     if (snippets || web || bookmarks) table->setMaximumHeight(123);
-    if (bookmarks || browser) {
+    if (bookmarks || browser || lookup) {
         table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Interactive);
         table->setColumnWidth(0,132);
         table->setColumnWidth(2,108);
@@ -777,6 +791,16 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     add->setObjectName("extensionAdd");
     add->setAutoDefault(false);
     triggerLayout->addWidget(add,0,Qt::AlignLeft);
+    if (lookup) {
+        auto* help=new QLabel(source.key=="documents" ?
+            QStringLiteral("在本机按标题、分类、页面标识和拼音首字母检索 Quicker 手册目录。按 Enter 在浏览器打开原文。") :
+            QStringLiteral("使用本地 ECDICT 词库查英文单词和短语。优先显示完全匹配的单词。按 Enter 复制中文释义。"));
+        help->setWordWrap(true);
+        help->setObjectName("lookupHelp");
+        help->setStyleSheet("color:#62748c;font-size:12px;");
+        layout->addWidget(help);
+        layout->addStretch();
+    }
     if (browser) {
         auto* help=new QLabel(source.key=="browserTabs" ?
             QStringLiteral("连接 ActionPanel 浏览器扩展后，可搜索 Chrome 和 Edge 的标签页。按 Enter 切换到原标签页。") :

@@ -1,4 +1,5 @@
 #include "supersearch.h"
+#include "searchlookup.h"
 #include "websuggestions.h"
 #include "everythingsearch.h"
 #include "searchfiledelegate.h"
@@ -845,8 +846,9 @@ bool SuperSearchEngine::clearUsage()
 }
 
 QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const QString& rawQuery, int maxResults,
-                                                   const QVector<LocalFileEntry>& everythingFiles) const
+                                                   const QVector<LocalFileEntry>& everythingFiles,QString* lookupError) const
 {
+    if (lookupError) lookupError->clear();
     QVector<SearchResultItem> results;
     if (maxResults<=0) return results;
     const auto appendDefault = [&](const QString& text) {
@@ -935,6 +937,14 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (!action.hotkey.isEmpty()) sub=sub.isEmpty() ? action.hotkey : sub+QStringLiteral(" · ")+action.hotkey;
                 results.append({SearchResultKind::Action,action.title,sub,action.id,
                                 action.supportsRealtimeSearch ? QStringLiteral("实时 · Tab") : QStringLiteral("动作"),score});
+            }
+        } else if (key=="documents" || key=="dictionary") {
+            const bool docs=key=="documents";
+            const auto reply=docs ? searchManual(q,maxResults) : searchDictionary(q,maxResults);
+            if (!global && lookupError && !reply.error.isEmpty()) *lookupError=reply.error;
+            for (const auto& match:reply.matches) {
+                results.append({docs ? SearchResultKind::ManualTopic : SearchResultKind::DictionaryEntry,
+                    match.title,match.subtitle,match.value,docs ? QStringLiteral("文档") : QStringLiteral("词典"),match.rank});
             }
         } else if (key=="calculator") {
             QString display,copy;
@@ -1264,6 +1274,7 @@ protected:
             mime->setText(result.title);
         } else {
             if (result.kind != SearchResultKind::Calculator && result.kind != SearchResultKind::Snippet &&
+                result.kind != SearchResultKind::DictionaryEntry &&
                 result.kind != SearchResultKind::TextCommand) {
                 const QUrl url(result.payload);
                 if (url.isValid() && (url.scheme() == "https" || url.scheme() == "http"))
@@ -1306,6 +1317,33 @@ QIcon searchResultIcon(const SearchResultItem& item)
     badge.paint(&painter,QRect(16,16,16,16));
     painter.end();
     return QIcon(canvas);
+}
+
+QIcon lookupIcon(bool manual)
+{
+    QPixmap image(64,64);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2,2);
+    p.setPen(QPen(QColor("#41658f"),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    p.setBrush(QColor("#edf5ff"));
+    if (manual) {
+        p.drawRoundedRect(QRectF(5,3,22,26),2,2);
+        p.drawLine(10,4,10,28);
+        for (int y:{10,15,20}) p.drawLine(14,y,23,y);
+    } else {
+        p.drawRoundedRect(QRectF(2,7,28,18),2,2);
+        p.drawLine(16,8,16,24);
+        p.drawPolyline(QPolygonF{{5,21},{9,11},{13,21}});
+        p.drawLine(7,17,11,17);
+        p.drawLine(19,14,27,14);
+        p.drawLine(23,11,23,14);
+        p.drawPolyline(QPolygonF{{20,14},{22,18},{26,21}});
+        p.drawPolyline(QPolygonF{{26,14},{24,18},{20,21}});
+    }
+    p.end();
+    return QIcon(image);
 }
 
 QIcon browserResultIcon(bool tab)
@@ -2269,7 +2307,8 @@ void SuperSearchWindow::updateResults()
     }
     browsers_.search(query.term,browserSources,allowedBookmarks);
     engine_.setBrowserHits(browsers_.hits(),browsers_.liveBookmarks());
-    currentResults_ = engine_.search(document_,input_->text(),SuperSearchEngine::DefaultLimit,everythingFiles_);
+    QString lookupError;
+    currentResults_ = engine_.search(document_,input_->text(),SuperSearchEngine::DefaultLimit,everythingFiles_,&lookupError);
     if (isVisible()) updateSuggestions();
     const auto files=document_.panel.searchExtensions.value("files");
     const bool waiting=fileScan_ && !forced && (query.sources.contains("files") ||
@@ -2298,6 +2337,16 @@ void SuperSearchWindow::updateResults()
     if (waiting) setSearchStatus(QStringLiteral("正在索引文件，完成后自动刷新搜索结果"));
     else if (everythingRequest_) setSearchStatus(QStringLiteral("正在使用 Everything 搜索文件…"));
     else if (scopedEverything && currentResults_.isEmpty() && !everythingError_.isEmpty()) setSearchStatus(everythingError_);
+    else if (currentResults_.isEmpty() && !lookupError.isEmpty()) setSearchStatus(lookupError);
+    else if (currentResults_.isEmpty() && query.sources.contains("dictionary"))
+        setSearchStatus(query.term.isEmpty() ? QStringLiteral("输入英文单词或短语，例如 computer 或 look up") :
+                        QStringLiteral("离线词典没有匹配项，请检查英文拼写"));
+    else if (currentResults_.isEmpty() && query.sources.contains("documents"))
+        setSearchStatus(QStringLiteral("未找到相关文档，可输入标题、拼音首字母或页面标识"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::ManualTopic)
+        setSearchStatus(QStringLiteral("Enter 打开在线文档  ·  Ctrl+C 复制网址  ·  → 更多操作"));
+    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::DictionaryEntry)
+        setSearchStatus(QStringLiteral("Enter 或 Ctrl+C 复制释义  ·  → 复制单词"));
     else if (browsers_.pending()) setSearchStatus(QStringLiteral("正在搜索浏览器…"));
     else if (pending) setSearchStatus(QStringLiteral("正在加载文本片段…"));
     else if (reading) setSearchStatus(QStringLiteral("正在加载浏览器书签…"));
@@ -2429,6 +2478,13 @@ void SuperSearchWindow::renderResults()
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
             lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+        } else if (item.kind==SearchResultKind::ManualTopic || item.kind==SearchResultKind::DictionaryEntry) {
+            const bool doc=item.kind==SearchResultKind::ManualTopic;
+            lw->setIcon(lookupIcon(doc));
+            SearchFileDelegate::populate(*lw,item,term,number);
+            const auto detail=doc ? item.subtitle+"\n"+item.payload : item.title+"\n"+item.payload;
+            lw->setToolTip("<qt>"+detail.toHtmlEscaped().replace("\n","<br>")+"</qt>");
+            lw->setData(Qt::AccessibleDescriptionRole,detail);
         } else if (item.kind==SearchResultKind::WebSearch) {
             lw->setIcon(searchSymbol(item.icon));
             SearchFileDelegate::populate(*lw,item,{},number);
@@ -2472,7 +2528,7 @@ bool SuperSearchWindow::copySnippet(const QString& text)
         clipboard->setText(text);
         if (clipboard->text()==text) return true;
     }
-    const auto reason=QStringLiteral("剪贴板不可用或已变化，请重新复制文本片段");
+    const auto reason=QStringLiteral("剪贴板不可用或已变化，请重新复制");
     if (isVisible()) setSearchStatus(reason);
     else QToolTip::showText(QCursor::pos(),reason);
     return false;
@@ -2534,6 +2590,9 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
         if (snippetTargetAvailable_) emit snippetPasteRequested(item.payload);
         else if (isVisible()) setSearchStatus(QStringLiteral("已复制文本片段"));
         break;
+    case SearchResultKind::DictionaryEntry:
+        if (copySnippet(item.payload) && isVisible()) setSearchStatus(QStringLiteral("已复制中文释义"));
+        break;
     case SearchResultKind::Calculator:
         QApplication::clipboard()->setText(item.payload);
         emit copyResultRequested(item.payload);
@@ -2545,6 +2604,7 @@ void SuperSearchWindow::activateCurrent(bool keepOpen)
     case SearchResultKind::WindowsSetting:
     case SearchResultKind::Bookmark:
     case SearchResultKind::BrowserHistory:
+    case SearchResultKind::ManualTopic:
     case SearchResultKind::LocalFile:
     case SearchResultKind::DefaultCommand:
     case SearchResultKind::DefaultOperation:
@@ -2667,7 +2727,8 @@ void SuperSearchWindow::updateGroupSummary()
         std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
             return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet ||
                    item.kind==SearchResultKind::Bookmark || item.kind==SearchResultKind::BrowserTab ||
-                   item.kind==SearchResultKind::BrowserHistory ||
+                   item.kind==SearchResultKind::BrowserHistory || item.kind==SearchResultKind::ManualTopic ||
+                   item.kind==SearchResultKind::DictionaryEntry ||
                    (item.kind==SearchResultKind::WebSearch && item.score>0) || item.isDefaultOperation();
         })) {
         groups_->hide();
@@ -2731,6 +2792,8 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                          item.kind == SearchResultKind::TextCommand ? QStringLiteral("执行文本指令") :
                          item.kind == SearchResultKind::Snippet ? (snippetTargetAvailable_ ?
                              QStringLiteral("粘贴到原输入框") : QStringLiteral("复制文本片段")) :
+                         item.kind == SearchResultKind::ManualTopic ? QStringLiteral("打开在线文档") :
+                         item.kind == SearchResultKind::DictionaryEntry ? QStringLiteral("复制释义") :
                          item.kind == SearchResultKind::Calculator ? QStringLiteral("复制计算结果") :
                          item.kind == SearchResultKind::Action ? QStringLiteral("运行动作") :
                          item.kind == SearchResultKind::SystemCommand ? QStringLiteral("执行命令") :
@@ -2750,7 +2813,8 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         activateCurrent(true);
     })->setObjectName("searchMenuKeep");
     resultMenu_->addSeparator();
-    resultMenu_->addAction(QStringLiteral("复制标题"),this,[this,kind=item.kind,title=item.title] {
+    resultMenu_->addAction(item.kind==SearchResultKind::DictionaryEntry ? QStringLiteral("复制单词") :
+                           QStringLiteral("复制标题"),this,[this,kind=item.kind,title=item.title] {
         if (kind==SearchResultKind::Snippet) copySnippet(title);
         else QApplication::clipboard()->setText(title);
     })->setObjectName("searchMenuTitle");
@@ -2781,7 +2845,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         resultMenu_->addAction(QStringLiteral("复制进程名称"),this,[process=item.subtitle] {
             QApplication::clipboard()->setText(process);
         })->setObjectName("searchMenuProcess");
-    } else if (item.kind != SearchResultKind::Calculator) {
+    } else if (item.kind != SearchResultKind::Calculator && item.kind != SearchResultKind::DictionaryEntry) {
         const auto copy = (operationCommand || item.kind == SearchResultKind::DefaultCommand) ? QStringLiteral("复制命令") :
                           item.kind == SearchResultKind::DefaultAction ? QStringLiteral("复制动作 ID") :
                           item.kind == SearchResultKind::Action ? QStringLiteral("复制动作 ID") :

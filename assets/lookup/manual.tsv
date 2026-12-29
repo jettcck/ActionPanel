@@ -1,0 +1,110 @@
+video-tutorial	视频教程	使用教程
+install	安装与更新	准备
+quick-demo	3分钟快速体验Quicker	准备
+reg	注册与登录	准备
+intro	入门	使用教程
+define-quicker	Quicker是什么	入门
+glossary	概念与术语	入门
+ui-intro	主要界面介绍	入门
+panel-window	面板窗口	入门
+tray-icon	托盘图标和菜单	入门
+settings-window	软件设置窗口	入门
+profiles	场景与动作管理	入门
+action-pages	动作页管理	入门
+create-edit-actions	创建和编辑动作	入门
+install-action	安装分享的动作	入门
+share-action	分享动作	入门
+sharebase-202408	动作库优化202408	入门 / 分享动作
+share-to-lib	动作库收录说明	入门 / 分享动作
+data-sync	数据同步	入门
+settings-syncsettingpage	设置 - 数据同步	入门 / 数据同步
+how2buy	如何购买	入门
+recommend-code	推荐码	入门 / 如何购买
+pro-version	专业版功能概述	入门 / 如何购买
+settings-basicinfo	设置页 - 常规	基本设置
+settings-panelpopupsettings	设置页 - 弹出面板	基本设置
+settings-paneltriggerkeysettings	设置页 - 动作触发按键	基本设置
+settings-functionhotkeys	设置页 - 功能快捷键	基本设置
+settings-blacklistsettings	设置页 - 黑名单	基本设置
+settings-uisettingspage	设置页 - 面板窗口外观	基本设置
+settings-blockoptions	设置页 - 组合动作模块选项	基本设置
+settings-actiondesignersettingspage	设置页 - 动作设计窗口	基本设置
+settings-helperfunctionssettingpage	设置页 - 常用辅助功能	基本设置
+settings-aboutsettingpage	设置页 - 关于Quicker	基本设置
+settings-privacypolicy	设置页 - 隐私声明	基本设置 / 设置页 - 关于Quicker
+settings-usagestatisticsinfopage	设置页 - 用量统计	基本设置 / 设置页 - 关于Quicker
+theme	深色主题模式	基本设置
+simple-actions	创建基础动作	使用教程
+run-or-open	运行程序或打开文件	创建基础动作
+chh2pc	启动软件	创建基础动作 / 运行程序或打开文件
+open-file	打开文件	创建基础动作 / 运行程序或打开文件
+open-folder	打开文件夹	创建基础动作 / 运行程序或打开文件
+keyboard-input	模拟按键	创建基础动作
+open-url	打开网址	创建基础动作
+send-text	发送文本	创建基础动作
+run-script	执行脚本	创建基础动作
+switch-profile	加载动作页（原“切换面板”）	创建基础动作
+set-action-icon	为动作设置图标的几种方法	创建基础动作
+svg-icon	使用矢量图标	创建基础动作 / 为动作设置图标的几种方法
+additionalfunctions	辅助功能	使用教程
+circle-menu	轮盘菜单	辅助功能 / 基于鼠标的快捷操作触发
+settings-circlemenusettingpage	设置页 - 轮盘菜单设置	辅助功能 / 基于鼠标的快捷操作触发 / 轮盘菜单
+settings-circlemenumanagepage	设置页 - 轮盘菜单动作管理	辅助功能 / 基于鼠标的快捷操作触发 / 轮盘菜单
+quick-actions	轮盘/文本指令/扩展热键的快速操作设置	辅助功能 / 基于鼠标的快捷操作触发 / 轮盘菜单
+gestures	鼠标手势	辅助功能 / 基于鼠标的快捷操作触发
+settings-gesturessettingpage	设置页 - 鼠标手势设置	辅助功能 / 基于鼠标的快捷操作触发 / 鼠标手势
+settings-gesturesmanagepage	设置页 - 鼠标手势管理	辅助功能 / 基于鼠标的快捷操作触发 / 鼠标手势
+floating-button	悬浮动作按钮	辅助功能 / 基于鼠标的快捷操作触发 / 桌面浮标
+floating-page	悬浮动作页	辅助功能 / 基于鼠标的快捷操作触发 / 桌面浮标
+text-select-float-panel	文本悬浮窗	辅助功能 / 基于鼠标的快捷操作触发 / 桌面浮标
+float-trigger	面板触发浮标	辅助功能 / 基于鼠标的快捷操作触发 / 桌面浮标
+quick-shot	快速截图	辅助功能 / 基于鼠标的快捷操作触发
+settings-quickcapturesettings	设置页 - 快速截图	辅助功能 / 基于鼠标的快捷操作触发 / 快速截图
+action-hotkey	为动作设置全局快捷键	辅助功能 / 基于键盘的快捷操作触发
+settings-actionhotkeyssettingpage	设置页 - 动作快捷键	辅助功能 / 基于键盘的快捷操作触发 / 为动作设置全局快捷键
+searching	搜索功能	辅助功能 / 基于键盘的快捷操作触发
+settings-searchsettings	设置页 - 搜索框	辅助功能 / 基于键盘的快捷操作触发 / 搜索功能
+powerkeys	扩展热键	辅助功能 / 基于键盘的快捷操作触发
+settings-powerkeysmanagementpage	设置页 - 扩展热键管理	辅助功能 / 基于键盘的快捷操作触发 / 扩展热键
+settings-powerkeyssettingspage	设置页 - 扩展热键功能选项	辅助功能 / 基于键盘的快捷操作触发 / 扩展热键
+textcommand	文本指令	辅助功能 / 基于键盘的快捷操作触发
+settings-textcommandmanagepage	设置页 - 文本指令管理	辅助功能 / 基于键盘的快捷操作触发 / 文本指令
+settings-textcommandsettingpage	设置页 - 文本指令参数	辅助功能 / 基于键盘的快捷操作触发 / 文本指令
+settings-keyactionmanagepage	按键双击触发	辅助功能 / 基于键盘的快捷操作触发
+settings-hotkeywatchersettingspage	热键联动	辅助功能 / 基于键盘的快捷操作触发
+leftbuttonplus	左键辅助	辅助功能 / 基于键鼠结合的快捷操作触发
+settings-leftbuttonplussettingpage	设置页 - 左键辅助	辅助功能 / 基于键鼠结合的快捷操作触发 / 左键辅助
+adv-mouse-actions	高级鼠标触发	辅助功能 / 基于键鼠结合的快捷操作触发
+settings-mouseactionmanagepage	设置页 - 高级鼠标触发	辅助功能 / 基于键鼠结合的快捷操作触发 / 高级鼠标触发
+content-contextmenu	内容上下文菜单	辅助功能
+settings-contextmenugeneralsettings	设置页 - 上下文菜单基本设置	辅助功能 / 内容上下文菜单
+settings-textcontextmenusettings	设置页 - 文本内容上下文菜单	辅助功能 / 内容上下文菜单
+settings-imagecontextmenusettings	设置页 - 图片内容上下文菜单	辅助功能 / 内容上下文菜单
+settings-filecontextmenusettings	设置页 - 文件内容上下文菜单	辅助功能 / 内容上下文菜单
+settings-autorunactions	自动运行动作	辅助功能
+event-triggers	事件触发	辅助功能
+quicker-starter	从外部启动Quicker动作	辅助功能
+connection	推送服务(长连接功能)	辅助功能
+websocketservice	WebSocket 服务	辅助功能
+mobile-app	手机APP	辅助功能
+settings-appsettings	设置 - APP连接	辅助功能 / 手机APP
+dashboard-view	仪表盘视图	辅助功能
+settings-basictoolssettingpage	设置页 - 维护工具	辅助功能 / 维护工具
+settings-updateactionspage	设置页 - 批量更新动作	辅助功能 / 维护工具
+settings-actionrecyclebinsettingpage	设置页 - 动作回收站	辅助功能 / 维护工具
+view-log	如何查看Quicker的LOG日志	辅助功能 / 维护工具
+action-history	动作定义的备份和恢复	辅助功能 / 维护工具
+faq	常见问题	其他 / 故障排除
+error-can-not-start	无法启动软件	其他 / 故障排除
+error-exception	使用中异常	其他 / 故障排除
+cannot_open_panel	无法激活Quicker面板	其他 / 故障排除
+cannot_get_selected_text	无法获取选中的文本	其他 / 故障排除
+menu-left-problem	无法点选右键菜单的子菜单	其他 / 故障排除
+error_0x80072ee4	异常来自 HRESULT:0x80072EE4	其他 / 故障排除
+360-bug	360软件的设置	其他 / 故障排除
+getquicker_net	网站使用	其他
+web-action-list	动作单	其他 / 网站使用
+batch-share	批量分享动作页和设置	其他 / 网站使用
+links	推荐资源	其他
+quick-operations	快捷操作	其他
+userpoints	用户积分	其他

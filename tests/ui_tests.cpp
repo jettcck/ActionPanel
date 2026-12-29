@@ -7752,6 +7752,169 @@ private slots:
         QCOMPARE(engine.search(restored,"gh example").first().payload,QString("https://github.com/search?q=example"));
     }
 
+    void superSearchLookupSources()
+    {
+        auto doc=ap::starterDocument();
+        ap::SuperSearchEngine engine;
+        const auto hits=[&](const QString& input,int limit=16) {return engine.search(doc,input,limit);};
+        auto& settings=doc.panel.searchExtensions;
+        QVERIFY(!settings.value("documents").global && !settings.value("dictionary").global);
+        QCOMPARE(hits("?",256).size(),110);
+        const QString page="https://getquicker.net/KC/Manual/Doc/gestures";
+        for (const auto& input:QStringList{QStringLiteral("?鼠标手势"),QStringLiteral("？鼠标 手势"),
+                QStringLiteral("鼠标手势 @?"),"?sbss","?gestures"}) {
+            const auto rows=hits(input);
+            QVERIFY2(!rows.isEmpty(),qPrintable(input));
+            QCOMPARE(rows.first().kind,ap::SearchResultKind::ManualTopic);
+            QCOMPARE(rows.first().payload,page);
+        }
+        QCOMPARE(hits(QStringLiteral("？搜索框")).value(0).payload,QString("https://getquicker.net/KC/Manual/Doc/settings-searchsettings"));
+        QVERIFY(hits("?no_such__doc__zz").isEmpty());
+        QVERIFY(hits("w ").isEmpty());
+        QVERIFY(hits("w zzxxx-no-hit").isEmpty());
+        QVERIFY(hits("w "+QString(300,'a')).isEmpty());
+        QCOMPARE(hits("w a",300).size(),300);
+        QCOMPARE(hits("w a",1).size(),1);
+        const auto words=hits("W CoMPuTER");
+        QVERIFY(words.size()>1);
+        QCOMPARE(words.first().kind,ap::SearchResultKind::DictionaryEntry);
+        QCOMPARE(words.first().title,QString("computer"));
+        QVERIFY(words.first().payload.contains(QStringLiteral("电脑")));
+        QVERIFY(words.first().payload.contains('\n'));
+        for (const auto& word:words) QVERIFY(word.title.startsWith("computer",Qt::CaseInsensitive));
+        QCOMPARE(hits("computer @w").value(0).payload,words.first().payload);
+        QCOMPARE(hits("w look   up").value(0).title,QString("look up"));
+        QCOMPARE(hits("https://example.org/?w=1").value(0).kind,ap::SearchResultKind::Url);
+        settings["documents"].enabled=false;
+        QVERIFY(hits("?gestures").isEmpty());
+        settings["dictionary"].enabled=false;
+        QVERIFY(hits("w computer").isEmpty());
+        settings["web"].engines.append({"Wiki","w","https://example.org/search?q=%[s]"});
+        settings["actions"].triggers.append({"?"});
+        auto legacy=ap::serialize(doc);
+        auto panel=legacy["panel"].toObject();
+        auto sources=panel["searchExtensions"].toObject();
+        sources.remove("dictionary");
+        sources.remove("documents");
+        panel["searchExtensions"]=sources;
+        panel["searchActionWords"]=QJsonObject{{"fy",doc.actions.first().id}};
+        legacy["panel"]=panel;
+        QString error;
+        ap::Document loaded;
+        QVERIFY2(ap::deserialize(legacy,loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchActionWords.value("fy"),doc.actions.first().id);
+        QVERIFY(loaded.panel.searchExtensions.value("dictionary").triggers.isEmpty());
+        QCOMPARE(loaded.panel.searchExtensions.value("documents").triggers.size(),1);
+        QCOMPARE(loaded.panel.searchExtensions.value("documents").triggers.first().prefix,QStringLiteral("？"));
+        QCOMPARE(engine.search(loaded,"w computer").value(0).payload,QString("https://example.org/search?q=computer"));
+        loaded.panel.searchExtensions["dictionary"].triggers={{"w "}};
+        ap::Document shared;
+        QVERIFY2(ap::deserialize(ap::serialize(loaded),shared,error),qPrintable(error));
+        QCOMPARE(shared.panel.searchExtensions.value("dictionary").triggers.size(),1);
+    }
+
+    void superSearchLookupWindow()
+    {
+        ap::SuperSearchWindow search;
+        search.setDocument(ap::starterDocument());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* status=search.findChild<QLabel*>("superSearchFooter");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* hint=search.findChild<QLabel*>("searchHintPanel");
+        QVERIFY(input && list && groups && status && pin && menu && hint);
+        QVERIFY(hint->text().contains(QStringLiteral("简易词典")));
+        pin->setChecked(true);
+        search.show();
+        const auto capture=[&](const QString& name) {
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        input->setText(QStringLiteral("？鼠标手势"));
+        QTRY_VERIFY(list->count()>=3);
+        QVERIFY(!list->item(0)->icon().isNull());
+        QVERIFY(groups->text().contains(QStringLiteral("文档")));
+        QVERIFY(capture("documents"));
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),QString("https://getquicker.net/KC/Manual/Doc/gestures"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.first().first().toString(),QApplication::clipboard()->text());
+        input->setText("w ");
+        QVERIFY(status->text().contains(QStringLiteral("英文单词")));
+        input->setText("w computer");
+        QTRY_VERIFY(list->count()>1);
+        QVERIFY(groups->text().contains(QStringLiteral("词典")));
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("电脑")));
+        QVERIFY(!list->item(0)->icon().isNull());
+        QVERIFY(capture("dictionary"));
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        const auto translation=QApplication::clipboard()->text();
+        QVERIFY(translation.contains(QStringLiteral("电脑")));
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        auto* title=menu->findChild<QAction*>("searchMenuTitle");
+        QVERIFY(title && title->text()==QStringLiteral("复制单词"));
+        title->trigger();
+        menu->hide();
+        QCOMPARE(QApplication::clipboard()->text(),QString("computer"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),translation);
+        QCOMPARE(opened.size(),1);
+        input->setText("w zz-no-such-entry");
+        QCOMPARE(list->count(),0);
+        QVERIFY(status->text().contains(QStringLiteral("没有匹配")));
+        search.hide();
+    }
+
+    void superSearchLookupSettings()
+    {
+        ap::SearchExtensionEditor editor;
+        editor.show();
+        for (const auto& key:QStringList{"documents","dictionary"}) {
+            auto* edit=editor.findChild<QPushButton*>("extensionEdit_"+key);
+            QVERIFY(edit);
+            bool handled=false;
+            QTimer::singleShot(0,&editor,[&] {
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto close=qScopeGuard([&]{if(dialog->isVisible())dialog->reject();});
+                auto* group=dialog->findChild<QGroupBox*>("extensionGlobal");
+                auto* table=dialog->findChild<QTableWidget*>("extensionTriggers");
+                auto* save=dialog->findChild<QPushButton*>("extensionSave");
+                QVERIFY(group && !group->isChecked() && table && save && dialog->findChild<QLabel*>("lookupHelp"));
+                auto* prefix=qobject_cast<QLineEdit*>(table->cellWidget(0,0));
+                QVERIFY(prefix && table->isColumnHidden(1));
+                QCOMPARE(table->rowCount(),key=="documents" ? 2 : 1);
+                prefix->setText(key=="documents" ? "manual " : "dict ");
+                group->setChecked(true);
+                save->click();
+                handled=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(handled);
+        }
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions=editor.settings();
+        ap::Document loaded;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchExtensions.value("dictionary").triggers.first().prefix,QString("dict "));
+        QVERIFY(loaded.panel.searchExtensions.value("documents").global);
+        ap::SuperSearchEngine engine;
+        QCOMPARE(engine.search(loaded,"manual searching").value(0).kind,ap::SearchResultKind::ManualTopic);
+        QCOMPARE(engine.search(loaded,"dict fly").value(0).title,QString("fly"));
+        QCOMPARE(engine.search(loaded,"hello @dict").value(0).kind,ap::SearchResultKind::DictionaryEntry);
+        const auto global=engine.search(loaded,"computer");
+        QVERIFY(std::any_of(global.cbegin(),global.cend(),[](const auto& r) {
+            return r.kind==ap::SearchResultKind::DictionaryEntry && r.title=="computer";
+        }));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

@@ -40,7 +40,9 @@ enum class SearchResultKind {
     DefaultAction,
     WebSearch,
     Url,
-    Realtime
+    Realtime,
+    ManualTopic,
+    DictionaryEntry
 };
 
 struct SearchMenuItem {
@@ -149,7 +151,7 @@ public:
 
     static constexpr int DefaultLimit=16;
     QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = DefaultLimit,
-                                     const QVector<LocalFileEntry>& everythingFiles = {}) const;
+                                     const QVector<LocalFileEntry>& everythingFiles = {},QString* lookupError=nullptr) const;
 
 private:
     QPointer<AutomationTriggerEngine> textSource_;

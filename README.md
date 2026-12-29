@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.84.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.85.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.85.0 文档搜索与离线英汉词典
+
+输入 ?鼠标手势 或 ？搜索框 即可匹配 Quicker 公开手册的标题、分类、页面标识和拼音首字母。按 Enter 打开原文，Ctrl+C 复制网址。随包提供 110 篇文档的目录，阅读原文需要联网。
+
+输入 w computer 可离线查英文单词和短语，先显示精确匹配，再列出同前缀的词条。按 Enter 或 Ctrl+C 复制中文释义，右键可复制单词。ECDICT 索引包含 770,237 个词条。两个插件都可配置触发词、权重和全局搜索范围。升级时若旧插件或网络引擎已使用相同触发词，新插件会让出该词。请完整解压并保留 search-data 目录。
 
 ### v1.84.0 网络搜索引擎仓库与排序
 
@@ -479,7 +485,7 @@ python -B examples/push_relay.py
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.84.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.85.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；在“设置 → 搜索框”中指定快捷键（如 `Ctrl+Alt+Space`）呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -568,7 +574,7 @@ python -B examples/push_relay.py
 .\scripts\build.ps1 -QtRoot "C:\Qt\6.8.3\msvc2022_64" -Package
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.84.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.85.0-win-x64.zip`。
 
 ---
 

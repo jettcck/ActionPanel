@@ -1090,6 +1090,21 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                 return next.panel.searchActionWords.contains(rule.prefix.trimmed().toCaseFolded());
             });
         }
+        // Upgrade only absent lookup plugins. Explicitly shared triggers stay shared.
+        const auto savedSources=panel.value("searchExtensions").toObject();
+        for (const auto* key:{"documents","dictionary"}) {
+            if (savedSources.contains(key)) continue;
+            auto& extensions=next.panel.searchExtensions;
+            QSet<QString> occupied;
+            for (auto it=savedSources.constBegin();it!=savedSources.constEnd();++it) {
+                const auto source=extensions.value(it.key());
+                for (const auto& rule:source.triggers) occupied.insert(rule.prefix.trimmed().toCaseFolded());
+                for (const auto& engine:source.engines) occupied.insert(engine.keyword.toCaseFolded());
+            }
+            extensions[key].triggers.removeIf([&](const SearchTrigger& rule) {
+                return occupied.contains(rule.prefix.trimmed().toCaseFolded());
+            });
+        }
         if (!panel.value("searchExtensions").toObject().contains("web") && next.panel.searchActionWords.contains("web"))
             next.panel.searchExtensions["web"].triggers.clear();
         if (searchWordConflict(next.panel.searchExtensions,next.panel.searchActionWords,error)) return false;

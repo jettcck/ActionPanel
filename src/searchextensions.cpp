@@ -68,10 +68,12 @@ const QVector<SearchSource>& searchSources()
     static const QVector<SearchSource> sources{
         {"actions",QStringLiteral("本地动作"),QStringLiteral("搜索动作名称、描述和拼音"),{true,true}},
         {"settings",QStringLiteral("ActionPanel 设置"),QStringLiteral("搜索设置页"),{true,true,100,1,{},{{"sz "}}}},
+        {"documents",QStringLiteral("Quicker 文档"),QStringLiteral("搜索 Quicker 在线文档"),{true,false,100,1,{},{{"?"},{QStringLiteral("？")}}}},
         {"system",QStringLiteral("Windows 设置"),QStringLiteral("搜索系统设置项"),{true,false,100,1,{},{{"#"}}}},
         {"programs",QStringLiteral("Windows 应用程序"),QStringLiteral("搜索开始菜单、绿色软件目录和 PATH 中的程序"),{true,false,100,1,{},{{"#"}}}},
         {"windows",QStringLiteral("窗口"),QStringLiteral("查找已打开的窗口"),{true,false,100,1,{},{{"<"}}}},
         {"calculator",QStringLiteral("计算器"),QStringLiteral("计算表达式或换算单位"),{true,true,100,1,{},{{"="}}}},
+        {"dictionary",QStringLiteral("简易词典"),QStringLiteral("离线查询英文单词和短语"),{true,false,100,2,{},{{"w "}}}},
         {"browserTabs",QStringLiteral("浏览器标签页"),QStringLiteral("搜索当前打开的浏览器标签"),{true,false,100,1,{},{{"<"},{"@"}}}},
         {"browserHistory",QStringLiteral("浏览器历史"),QStringLiteral("搜索浏览器浏览历史"),{true,false,100,1,{},{{"!"},{"@"}}}},
         {"bookmarks",QStringLiteral("浏览器书签"),QStringLiteral("搜索本机书签名称和网址"),{true,true,100,1,{},{{"##"},{"@"}}}},

@@ -16,3 +16,11 @@ Qt DLLs remain separate and can be replaced by compatible builds. No Quicker bin
 The Windows deployment includes Microsoft Visual C++ 2022 runtime DLLs from the installed Microsoft Build Tools redistributable directory. Microsoft runtime information: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
 
 Font Awesome 4.7.0 by Dave Gandy (Copyright Dave Gandy 2016) supplies the embedded badge icon font, licensed under SIL OFL 1.1. The icon name/codepoint map is extracted from its MIT-licensed CSS. License texts: `licenses/Font-Awesome-OFL-1.1.txt` and `licenses/Font-Awesome-MIT.txt`. Unmodified font source: https://github.com/FortAwesome/Font-Awesome/tree/v4.7.0/fonts ; CSS source: https://github.com/FortAwesome/Font-Awesome/blob/v4.7.0/css/font-awesome.css . The font and map are compiled into the application; no system font installation is performed.
+
+## Search data
+
+The offline English–Chinese index in search-data/english.apd is generated from [ECDICT](https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a) by Linwei and contributors. The MIT license is included in licenses/ECDICT-MIT.txt. The index contains printable ASCII headwords with Chinese translations and optional phonetics. It folds case for lookup and groups records into compressed blocks.
+
+The manual index in search-data/manual.tsv lists titles, sections and page identifiers from the [public Quicker manual](https://getquicker.net/KC/Manual). Selecting a topic opens its original page on getquicker.net.
+
+To regenerate the bundled data, save the manual table of contents as manual.html next to ecdict.csv from the revision linked above. Run "python scripts/build_lookup.py INPUT_DIRECTORY assets/lookup" from the repository root. The table of contents may change over time.
