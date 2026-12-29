@@ -2575,3 +2575,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 353 项通过、3 项跳过，见 artifacts/v1.119.0-full-ui.txt。核对普通和实时动作的右键菜单、文本编辑、Esc 返回、动作关键词、切换设置与移除动作。禁用的插件不会因恢复菜单而启用，实时搜索结果的自定义菜单仍独立生效。Windows 截图见 artifacts/ws-search-action-input-windows.png，简化菜单显示 6 项。离屏截图中文字为方框，仅用于结构和交互检查。原版保留菜单项和尺寸未实测。见 artifacts/v1.119.0-focus-windows.txt、artifacts/v1.119.0-focus-offscreen.txt 和 artifacts/v1.119.0-scale-*.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.119.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.119.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.119.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @音yue 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.119.0-icons-chrome.png 和 artifacts/v1.119.0-icons-edge.png。见 artifacts/v1.119.0-live-chrome.json、artifacts/v1.119.0-live-edge.json、artifacts/v1.119.0-browser-host.txt、artifacts/v1.119.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
 - ActionPanel-1.119.0-win-x64.zip 共 32,489,587 字节，SHA-256 为 4a7f39e7f5be1b3aa788bad4fc19431aff0e38d018ed7f1eaeca38bff60d0742。EXE SHA-256 为 360063d33122bb202fad4e83564ec7b3b13ab0658e50ae0602c4776e8b58d82a。
+
+### v1.119.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 36c830d，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.119.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.119.0-remote-verification.json。
