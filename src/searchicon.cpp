@@ -2,15 +2,126 @@
 #include "actionadornment.h"
 #include "actionicon.h"
 #include "model.h"
+#include <QApplication>
 #include <QCache>
+#include <QDir>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QStyle>
+#include <QUrl>
 #include <QFontMetricsF>
 #include <QHash>
 #include <QPainter>
 #include <QRegularExpression>
 #include <algorithm>
+#include <windows.h>
+#include <shellapi.h>
 
 namespace ap {
+QIcon searchFileTypeIcon(const QString& path,bool folder)
+{
+    // Query the association without accessing the file or resolving a shortcut.
+    static QCache<QString,QIcon> icons(128);
+    const auto suffix=folder ? QString() : QFileInfo(path).suffix().toLower();
+    const auto key=folder ? QStringLiteral("/") : "."+suffix;
+    if (const auto* cached=icons.object(key)) return *cached;
+    const auto sample=(folder || suffix.isEmpty() ? QStringLiteral("item") : "item"+key).toStdWString();
+    SHFILEINFOW info{};
+    QIcon icon;
+    if (SHGetFileInfoW(sample.c_str(),folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL,
+                       &info,sizeof(info),SHGFI_ICON|SHGFI_LARGEICON|SHGFI_USEFILEATTRIBUTES) && info.hIcon) {
+        icon=QIcon(QPixmap::fromImage(QImage::fromHICON(info.hIcon)));
+        DestroyIcon(info.hIcon);
+    }
+    if (icon.isNull()) icon=QApplication::style()->standardIcon(folder ? QStyle::SP_DirIcon : QStyle::SP_FileIcon);
+    icons.insert(key,new QIcon(icon));
+    return icon;
+}
+
 namespace {
+// Provider icon names can contain local paths. Do not pass URLs, device paths or
+// network shares to file or shell APIs from a result's paint path.
+QString localIconPath(QString path)
+{
+    if (path.isEmpty() || path.size()>32767 || path.contains(QChar::Null)) return {};
+    if (path.startsWith("file:",Qt::CaseInsensitive)) {
+        const QUrl url(path,QUrl::StrictMode);
+        if (!url.isLocalFile() || !url.host().isEmpty()) return {};
+        path=url.toLocalFile();
+    }
+    if (path.startsWith('%')) {
+        const auto input=path.toStdWString();
+        const auto size=ExpandEnvironmentStringsW(input.c_str(),nullptr,0);
+        if (!size || size>32768) return {};
+        std::wstring expanded(size,0);
+        const auto written=ExpandEnvironmentStringsW(input.c_str(),expanded.data(),size);
+        if (!written || written>size) return {};
+        path=QString::fromWCharArray(expanded.c_str());
+    }
+    path=QDir::fromNativeSeparators(path);
+    if (path.size()<3 || !path.at(0).isLetter() || path.mid(1,2)!=":/" ||
+        path.indexOf(':',2)>=0 || path.contains(QChar::Null)) return {};
+    const auto drive=GetDriveTypeW(path.left(3).replace('/','\\').toStdWString().c_str());
+    if (drive!=DRIVE_FIXED && drive!=DRIVE_REMOVABLE && drive!=DRIVE_RAMDISK) return {};
+    return QDir::cleanPath(path);
+}
+
+QIcon systemSymbol(const QString& spec)
+{
+    if (spec.isEmpty() || spec.contains(QChar::Null)) return {};
+    static const QRegularExpression indexed(R"(^(.+\.(?:dll|exe|icl))\s*,\s*(-?\d+)$)",
+                                             QRegularExpression::CaseInsensitiveOption);
+    const auto index=indexed.match(spec);
+    const auto path=localIconPath(index.hasMatch() ? index.captured(1) : spec);
+    if (path.isEmpty()) {
+        if (spec.contains('/') || spec.contains('\\') || spec.contains(':') || index.hasMatch()) return {};
+        return searchFileTypeIcon(spec,false);
+    }
+    const QFileInfo file(path);
+    if (file.isDir()) return searchFileTypeIcon(path,true);
+    if (index.hasMatch()) {
+        bool ok=false;
+        const int number=index.captured(2).toInt(&ok);
+        if (!ok || !file.isFile()) return {};
+        HICON icon=nullptr;
+        ExtractIconExW(QDir::toNativeSeparators(path).toStdWString().c_str(),number,&icon,nullptr,1);
+        if (!icon) return {};
+        const auto image=QImage::fromHICON(icon);
+        DestroyIcon(icon);
+        return QIcon(QPixmap::fromImage(image));
+    }
+    const auto suffix=file.suffix().toLower();
+    if (suffix=="exe" || suffix=="lnk" || suffix=="dll" || suffix=="icl") {
+        const auto icon=actionIcon(path,{});
+        if (!icon.isNull()) return icon;
+    }
+    return searchFileTypeIcon(path,false);
+}
+
+QIcon imageSymbol(const QString& source,bool preview)
+{
+    const auto path=localIconPath(source);
+    if (path.isEmpty()) return {};
+    const QFileInfo file(path);
+    if (!file.isFile()) return {};
+    const auto suffix=file.suffix().toLower();
+    if (suffix=="lnk" || suffix=="url" || suffix=="appref-ms" ||
+        suffix=="exe" || suffix=="dll" || suffix=="icl") return {};
+    if (!preview || suffix=="svg") return actionIcon(path,{});
+    // Read a snapshot, not a file-backed QIcon. Rows already cache the resulting pixmap.
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const auto size=reader.size();
+    if (size.isEmpty() || size.width()>16384 || size.height()>16384 ||
+        qint64(size.width())*size.height()>64000000) return {};
+    if (size.width()>128 || size.height()>128) {
+        const auto scaled=size.scaled(128,128,Qt::KeepAspectRatio);
+        reader.setScaledSize(scaled.expandedTo(QSize(1,1)));
+    }
+    const auto image=reader.read();
+    return image.isNull() ? QIcon() : QIcon(QPixmap::fromImage(image));
+}
+
 QIcon vectorSymbol(const QString& spec,const PanelSettings& panel)
 {
     const auto fields=spec.split(':');
@@ -91,6 +202,9 @@ QIcon searchSymbol(const QString& specification,const Document& document)
 {
     const auto name=specification.trimmed();
     if (name.isEmpty()) return {};
+    if (name.startsWith("icon:",Qt::CaseInsensitive)) return systemSymbol(name.mid(5).trimmed());
+    if (name.startsWith("previmg:",Qt::CaseInsensitive)) return imageSymbol(name.mid(8).trimmed(),true);
+    if (name.startsWith("url:",Qt::CaseInsensitive)) return imageSymbol(name.mid(4).trimmed(),false);
     if (name.startsWith("action:",Qt::CaseInsensitive)) {
         QString error;
         const auto id=resolveActionSelector(document,name.mid(7).trimmed(),error);

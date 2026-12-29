@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.127.0 对照[动作图标文档](https://getquicker.net/KC/Help/Doc/use-icon-in-actions)，加入文件类型图标、带索引的本机图标、环境变量路径、本地图片和缩略预览。大图预览限制为 6400 万像素和单边 16384 像素。网络图片与远程共享路径未接入。
+
 v1.126.0 按[操作模块](https://getquicker.net/KC/Help/Doc/quickeroperations)与[动作实时搜索](https://getquicker.net/KC/Help/Doc/search-adv)接入显示、关闭、当前动作和指定动作搜索。覆盖动作 ID、唯一名称、搜索词、固定窗口更新与旧查询取消。查询执行器不允许递归打开搜索。其余应用操作及物理热键尚待核对。
 
 v1.125.0 依据[图标格式](https://getquicker.net/KC/Help/Doc/use-icon-in-actions)和[自定义菜单](https://getquicker.net/KC/Help/Doc/action-custom-context-menu)，支持 fa、text、action，含数字字符引用、多级菜单、说明和键盘回调。复用内置 Font Awesome 4.7 字形，部分新版图标及字重使用近似映射。文件预览、网络图标及物理屏幕像素仍待核对。

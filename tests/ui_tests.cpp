@@ -11547,6 +11547,86 @@ private slots:
         }
     }
 
+    void superSearchRealtimeLocalIcons()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzPreviewProvider";
+        doc.actions[0].supportsRealtimeSearch=true;
+        const auto symbol=[&](const QString& name){return ap::searchSymbol(name,doc);};
+        const auto word=symbol("icon:.docx");
+        QVERIFY(!word.isNull());
+        QCOMPARE(word.cacheKey(),symbol("icon:missing.DOCX").cacheKey());
+        QCOMPARE(word.cacheKey(),symbol("icon:"+temp.filePath("missing.docx")).cacheKey());
+        const auto folder=symbol("icon:"+temp.path());
+        QVERIFY(!folder.isNull());
+        QCOMPARE(folder.cacheKey(),ap::searchFileTypeIcon(temp.path(),true).cacheKey());
+        QVERIFY(!symbol("icon:%windir%\\explorer.exe").isNull());
+        QVERIFY(!symbol("icon:%windir%\\System32\\shell32.dll,3").isNull());
+        QVERIFY(symbol("icon:%windir%\\System32\\shell32.dll,9999999999999").isNull());
+        QVERIFY(symbol("icon:"+temp.filePath("missing.dll,-1")).isNull());
+        QVERIFY(symbol("url:https://example.invalid/a.png").isNull());
+        QVERIFY(symbol("previmg:file://example.invalid/a.png").isNull());
+        QVERIFY(symbol("icon://example.invalid/a.docx").isNull());
+        QVERIFY(symbol("previmg:relative.png").isNull());
+
+        const auto path=temp.filePath(QStringLiteral("蓝 色 + 1.png"));
+        QImage source(800,400,QImage::Format_RGB32);
+        source.fill(QColor("#149bd4"));
+        QVERIFY(source.save(path));
+        const auto local=symbol("url:"+QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded));
+        QVERIFY(!local.isNull());
+        QCOMPARE(local.pixmap(64,64).toImage().pixelColor(16,16),QColor("#149bd4"));
+        const auto native=QDir::toNativeSeparators(path);
+        const auto original=symbol("previmg:"+native);
+        QCOMPARE(original.availableSizes().value(0),QSize(128,64));
+        const auto renamed=temp.filePath("moved.png");
+        QVERIFY(QFile::rename(path,renamed));
+        QVERIFY(symbol("previmg:"+native).isNull());
+        QVERIFY(QFile::remove(renamed));
+        source.fill(QColor("#dc4411"));
+        QVERIFY(source.save(path));
+        const auto updated=symbol("previmg:"+native);
+        QCOMPARE(updated.pixmap(64,64).toImage().pixelColor(10,10),QColor("#dc4411"));
+        QCOMPARE(original.pixmap(64,64).toImage().pixelColor(10,10),QColor("#149bd4"));
+        const auto large=temp.filePath("large.bmp");
+        QImage big(2400,1200,QImage::Format_RGB32);
+        big.fill(Qt::green);
+        QVERIFY(big.save(large));
+        QVERIFY(QFileInfo(large).size()>8*1024*1024);
+        const auto preview=symbol("previmg:"+large);
+        QCOMPARE(preview.availableSizes().value(0),QSize(128,64));
+        QVERIFY(QFile::remove(large));
+
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && menu);
+        QSignalSpy request(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        search.show();
+        input->setText("zzPreviewProvider");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QTRY_COMPARE(request.size(),1);
+        const auto command="[url:"+native+"]Preview|pick";
+        search.setRealtimeResults(request.first()[2].toULongLong(),
+            "[previmg:"+native+"]Snapshot|datatype=custom&data=one&menu="+
+            QString::fromLatin1(QUrl::toPercentEncoding(command))+"\n[icon:.docx]Word|data=two");
+        QCOMPARE(list->count(),2);
+        QCOMPARE(list->item(0)->icon().availableSizes().value(0),QSize(128,64));
+        QCOMPARE(list->item(1)->icon().cacheKey(),word.cacheKey());
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().size(),1);
+        const auto thumb=menu->actions().first()->icon();
+        QVERIFY(!thumb.isNull());
+        QVERIFY(QFile::remove(path));
+        QCOMPARE(thumb.pixmap(64,64).toImage().pixelColor(10,10),QColor("#dc4411"));
+        menu->hide();
+    }
+
     void superSearchRealtimeIcons()
     {
         QTemporaryDir temp;

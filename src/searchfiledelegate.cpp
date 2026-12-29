@@ -1,15 +1,13 @@
 #include "searchfiledelegate.h"
 #include "supersearch.h"
 #include "pinyinsearch.h"
-#include <QApplication>
+#include "searchicon.h"
 #include <QDir>
-#include <QFileInfo>
 #include <QListWidgetItem>
 #include <QPainter>
 #include <QStyle>
 #include <QTextLayout>
 #include <windows.h>
-#include <shellapi.h>
 
 namespace ap {
 namespace {
@@ -212,25 +210,6 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Qt::AccessibleDescriptionRole,(details+"  "+shortcut).trimmed());
 }
 
-QIcon SearchFileDelegate::fileIcon(const QString& path,bool folder) const
-{
-    // Query the association without accessing the file or resolving a shortcut.
-    const auto suffix=folder ? QString() : QFileInfo(path).suffix().toLower();
-    const auto key=folder ? QStringLiteral("/") : "."+suffix;
-    if (const auto* cached=icons_.object(key)) return *cached;
-    const auto sample=(folder || suffix.isEmpty() ? QStringLiteral("item") : "item"+key).toStdWString();
-    SHFILEINFOW info{};
-    QIcon icon;
-    if (SHGetFileInfoW(sample.c_str(),folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL,
-                       &info,sizeof(info),SHGFI_ICON|SHGFI_LARGEICON|SHGFI_USEFILEATTRIBUTES) && info.hIcon) {
-        icon=QIcon(QPixmap::fromImage(QImage::fromHICON(info.hIcon)));
-        DestroyIcon(info.hIcon);
-    }
-    if (icon.isNull()) icon=QApplication::style()->standardIcon(folder ? QStyle::SP_DirIcon : QStyle::SP_FileIcon);
-    icons_.insert(key,new QIcon(icon));
-    return icon;
-}
-
 QSize SearchFileDelegate::sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index) const
 {
     if (!index.data(Name).isValid()) return QStyledItemDelegate::sizeHint(option,index);
@@ -253,7 +232,7 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     const auto term=index.data(Term).toString();
     const bool browser=index.data(BrowserRow).toBool();
     auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-    if (icon.isNull()) icon=fileIcon(path,index.data(Folder).toBool());
+    if (icon.isNull()) icon=searchFileTypeIcon(path,index.data(Folder).toBool());
     icon.paint(painter,QRect(rect.left()+9,rect.top()+(rect.height()-32)/2,32,32));
     auto titleFont=rowFont(option.font,16);
     if (selected && index.data(RealtimeRow).toBool()) titleFont.setBold(true);
