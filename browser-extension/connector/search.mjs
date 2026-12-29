@@ -63,7 +63,7 @@ function mixedPinyin(value, term) {
     let last = 0;
     for (let i = 0; i < value.length; ++i) {
         const ch = value[i];
-        const py = readings.get(ch) || (/[a-z0-9]/.test(ch) ? ch : "");
+        const py = readings.get(ch) || (/[a-z0-9\u3400-\u9fff]/.test(ch) ? ch : "");
         if (!py) {
             if (/[\p{L}\p{N}]/u.test(ch)) {
                 active.fill(0, 0, last + 1);
@@ -73,14 +73,14 @@ function mixedPinyin(value, term) {
         }
         const extra = ch.charCodeAt(0) < 0x3400 ? "" :
             (i && paired[1].get(value.slice(i-1, i+1))) || paired[0].get(value.slice(i, i+2)) || "";
-        if (!last && term[0] !== py[0] && term[0] !== extra[0]) continue;
+        if (!last && term[0] !== ch && term[0] !== py[0] && term[0] !== extra[0]) continue;
         active[0] = 1;
         const bound = last;
         last = 0;
         for (let j = bound; j >= 0; --j) {
             if (!active[j]) continue;
             active[j] = 0;
-            if (term[j] !== py[0] && term[j] !== extra[0]) continue;
+            if (term[j] !== ch && term[j] !== py[0] && term[j] !== extra[0]) continue;
             active[j + 1] = 1;
             last = Math.max(last, j + 1);
             if (py.length > 1 && term.startsWith(py, j)) {
@@ -117,11 +117,12 @@ function relevance(row, terms, fuzzy) {
     for (const term of terms) {
         if (title.includes(term)) continue;
         const latin = /^[a-z0-9]+$/.test(term);
-        if (latin && ((titleKey ??= initials(title)).includes(term) || mixedPinyin(title, term))) rank += 1;
+        const phonetic = latin || /^[a-z0-9\u3400-\u9fff]+$/.test(term);
+        if ((latin && (titleKey ??= initials(title)).includes(term)) ||
+            (phonetic && mixedPinyin(title, term))) rank += 1;
         else if (url.includes(term)) rank += 2;
-        else if (folder.includes(term) || (latin &&
-            ((folderKey ??= initials(folder)).includes(term) || mixedPinyin(folder, term))))
-            rank += 3;
+        else if (folder.includes(term) || (latin && (folderKey ??= initials(folder)).includes(term)) ||
+            (phonetic && mixedPinyin(folder, term))) rank += 3;
         else if (fuzzy && (ordered(title, term) || ordered(url, term))) rank += 4;
         else return -1;
     }

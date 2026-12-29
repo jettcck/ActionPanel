@@ -877,6 +877,29 @@ private slots:
         QCOMPARE(mosaic.pixelColor(5,5),mosaic.pixelColor(9,9));
         QVERIFY(mosaic.pixelColor(5,5)!=gradient.pixelColor(5,5));
     }
+    void hanPinyinAndWildcards()
+    {
+        const auto text=QStringLiteral("文档：搜索功能 · 重庆银行");
+        for (const auto& query:QStringList{QStringLiteral("搜suog能"),QStringLiteral("搜索GN"),QStringLiteral("sou索功n")}) {
+            const auto span=ap::matchPinyin(text,query);
+            QCOMPARE(span.start,3);
+            QCOMPARE(span.end,7);
+        }
+        QVERIFY(ap::matchSearchWords(text,QStringLiteral("搜s  重Q 银 hang")));
+        QVERIFY(!ap::matchSearchWords(text,QStringLiteral("搜 sou")));
+        QVERIFY(!ap::matchSearchWords(text,QStringLiteral("银行 搜s")));
+        QVERIFY(!ap::matchPinyin(text,QStringLiteral("搜sug能")));
+        QVERIFY(!ap::matchPinyin(text,QStringLiteral("搜sou索")));
+        // A later literal must not hide an earlier phonetic match.
+        QVERIFY(ap::matchSearchWords(QStringLiteral("音乐播放器 yinyue"),QStringLiteral("yinyue 播f")));
+        ap::Action action{ap::newId(),QStringLiteral("截取屏幕图片"),QStringLiteral("生成测试报告"),{},{}};
+        QVERIFY(ap::scoreActionSearch(action,QStringLiteral("截 图"))>0);
+        QVERIFY(ap::scoreActionSearch(action,QStringLiteral("jie取 图p"))>0);
+        QCOMPARE(ap::scoreActionSearch(action,QStringLiteral("生 报gao")),320);
+        QCOMPARE(ap::scoreActionSearch(action,QStringLiteral("图 截")),0);
+        QCOMPARE(ap::scoreActionSearch(action,QStringLiteral("截 报")),0);
+    }
+
     void mixedPinyinPhrases()
     {
         const auto words=QStringLiteral("听音乐，去重庆银行，长按重新加载");

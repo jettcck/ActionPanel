@@ -142,6 +142,33 @@ assert.ok(manifest.permissions.includes("favicon"));
     console.log("PASS browser initials, multi-field terms, native history, exclusions and ranked limits");
 }
 
+{
+    const title = "搜索功能 · 重庆银行";
+    const page = {id: 71, title, url: "https://example.org/docs"};
+    const rows = Array.from({length: 28}, (_, i) => ({...page, title: "Other", id: i}));
+    rows.push(page);
+    const fixture = {
+        permissions: api.permissions,
+        tabs: {query: async () => [...rows, {...page, incognito: true, id: 99}]},
+        bookmarks: {getTree: async () => [{title: "音乐", children: rows}]},
+        history: {search: async () => rows}
+    };
+    const find = async text => (await query(fixture, {request:"han", text, sources})).items;
+    assert.deepEqual((await find("搜suog能")).map(row => row.tab), [71]);
+    granted.add("bookmarks");
+    granted.add("history");
+    for (const text of ["搜suog能", "搜Suo功n", "搜索gn", "重qing银hang", "chong庆银H example"]) {
+        const hits = await find(text);
+        assert.equal(hits.length, 3, text);
+        assert.ok(hits.every(hit => hit.title === title));
+    }
+    assert.deepEqual((await find("搜s功n 音yue")).map(row => row.source), ["bookmarks"]);
+    assert.equal((await find("搜sou索")).length, 0);
+    assert.equal((await find("搜sug能")).length, 0);
+    granted.clear();
+    console.log("PASS han pinyin, literal characters, positions, permissions, folders and boundaries");
+}
+
 // Do not add every pronunciation of a character in unrelated contexts.
 {
     const titles = ["音乐", "银行", "重庆", "重新加载", "长按", "运行", "重量", "快乐", "音-乐", "換行"];

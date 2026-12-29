@@ -10163,6 +10163,30 @@ private slots:
         QCOMPARE(ap::scoreActionSearch(doc.actions.first(),"changanchongxinjiazai"),650);
     }
 
+    void superSearchHanPinyin()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions={{ap::newId(),QStringLiteral("截取屏幕图片"),{}, {}, {}},
+                     {ap::newId(),"Other",QStringLiteral("截取屏幕图片"), {}, {}}};
+        ap::SuperSearchEngine engine;
+        for (const auto& query:QStringList{QStringLiteral("截 图"),QStringLiteral("截qu 图p"),QStringLiteral("jie取pm图p")}) {
+            const auto hits=engine.search(doc,query);
+            QVERIFY(hits.size()>=2);
+            QCOMPARE(hits[0].payload,doc.actions.first().id);
+            QCOMPARE(hits[1].payload,doc.actions.last().id);
+        }
+        const auto name=QStringLiteral("测试报告.docx");
+        engine.setIndexedFiles({{name,"C:/"+name,false,ap::pinyinInitials(name),{}}});
+        QCOMPARE(engine.search(doc,QStringLiteral("ff 测shi报g")).size(),1);
+        QCOMPARE(engine.search(doc,QStringLiteral("ffw 测s 报gao")).size(),1);
+        QVERIFY(engine.search(doc,QStringLiteral("f 测shi报g")).isEmpty());
+        QCOMPARE(engine.search(doc,QStringLiteral("?搜suog能")).value(0).payload,
+                 QString("https://getquicker.net/KC/Manual/Doc/searching"));
+        engine.setBookmarks({{QStringLiteral("重庆银行"),"https://example.org","Local",QStringLiteral("音乐")}});
+        QCOMPARE(engine.search(doc,QStringLiteral("##重qing银hang 音yue")).size(),1);
+        QVERIFY(engine.search(doc,QStringLiteral("##重qing银hang 缺失")).isEmpty());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
@@ -13989,6 +14013,9 @@ private slots:
         QCoreApplication::processEvents();
         auto* original=palette.findChild<QWidget*>("searchContent");
         QVERIFY(original && original->layout());
+        QCOMPARE(original->layout()->count(),2);
+        search->setText(QStringLiteral("季du 周b"));
+        QCoreApplication::processEvents();
         QCOMPARE(original->layout()->count(),2);
         search->setText(QStringLiteral("jidZhouB"));
         QCoreApplication::processEvents();

@@ -344,7 +344,8 @@ void PanelToolsWindow::filterResults()
         auto* item = list_->item(i);
         const auto entry = entries_.constFind(item->data(DragKey).toByteArray());
         const bool match = item->data(SearchText).toString().contains(query)
-            || (entry != entries_.cend() && matchPinyin(entry->title, query));
+            || (entry != entries_.cend() && (matchSearchWords(entry->title, query)
+                || (entry->kind == PanelToolEntry::Existing && matchSearchWords(entry->detail, query))));
         item->setHidden(!match);
         if (match) ++count;
     }

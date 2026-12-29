@@ -87,8 +87,9 @@ QStringView phraseReading(QStringView text,qsizetype i)
 PinyinSpan matchPinyin(QStringView text,QStringView term,qsizetype from)
 {
     if (from<0 || from>=text.size() || term.isEmpty() || term.size()>(text.size()-from)*6) return {};
+    const auto han=[](QChar c) { return c.unicode()>=0x3400 && c.unicode()<=0x9fff; };
     for (const auto c:term)
-        if (c.unicode()>=128 || !c.isLetterOrNumber()) return {};
+        if (!han(c) && (c.unicode()>=128 || !c.isLetterOrNumber())) return {};
 
     // At each character boundary keep only the earliest start reaching
     // each query offset. Descending updates cannot reuse a character.
@@ -98,7 +99,7 @@ PinyinSpan matchPinyin(QStringView text,QStringView term,qsizetype from)
     for (qsizetype i=from;i<text.size();++i) {
         const auto c=text[i];
         const auto py=reading(c);
-        if (py.isEmpty() && !(c.unicode()<128 && c.isLetterOrNumber())) {
+        if (py.isEmpty() && !han(c) && !(c.unicode()<128 && c.isLetterOrNumber())) {
             if (c.isLetterOrNumber()) {
                 std::fill_n(starts.begin(),last+1,-1);
                 last=0;
@@ -108,7 +109,7 @@ PinyinSpan matchPinyin(QStringView text,QStringView term,qsizetype from)
         const auto first=py.isEmpty() ? c.toLower() : py[0];
         const auto extra=py.isEmpty() ? QStringView{} : phraseReading(text,i);
         const auto accepts=[&](QChar ch) {
-            return ch==first || (!extra.isEmpty() && ch==extra[0]);
+            return ch==c || ch==first || (!extra.isEmpty() && ch==extra[0]);
         };
         if (!last && !accepts(term[0].toLower())) continue;
         starts[0]=i;
@@ -159,6 +160,32 @@ QString pinyinInitials(const QString& text)
     return out;
 }
 
+PinyinSpan matchSearchWords(QStringView text,QStringView query)
+{
+    PinyinSpan range;
+    qsizetype next=0;
+    while (!query.isEmpty()) {
+        query=query.trimmed();
+        if (query.isEmpty()) break;
+        const auto space=query.indexOf(u' ');
+        const auto word=space<0 ? query : query.first(space);
+        const auto literal=text.indexOf(word,next,Qt::CaseInsensitive);
+        const auto phonetic=matchPinyin(text,word,next);
+        // The earliest end leaves the most room for subsequent words.
+        if (phonetic && (literal<0 || phonetic.end<literal+word.size())) {
+            if (!range) range.start=phonetic.start;
+            next=phonetic.end;
+        } else if (literal>=0) {
+            if (!range) range.start=literal;
+            next=literal+word.size();
+        } else return {};
+        range.end=next;
+        if (space<0) break;
+        query=query.sliced(space+1);
+    }
+    return range;
+}
+
 int scoreActionSearch(const Action& action, const QString& rawQuery)
 {
     const QString query = rawQuery.trimmed();
@@ -184,7 +211,7 @@ int scoreActionSearch(const Action& action, const QString& rawQuery)
             return 520;
     }
 
-    if (const auto span=matchPinyin(action.title,qLower))
+    if (const auto span=matchSearchWords(action.title,qLower))
         return span.start==0 ? (span.end==action.title.size() ? 650 : 600) : 520;
 
     const QString descLower = action.description.toLower();
@@ -192,7 +219,7 @@ int scoreActionSearch(const Action& action, const QString& rawQuery)
         return 400;
 
     const QString descPy = pinyinInitials(action.description);
-    if (descPy.contains(qLower) || matchPinyin(action.description,qLower))
+    if (descPy.contains(qLower) || matchSearchWords(action.description,qLower))
         return 320;
 
     for (const auto& step : action.steps) {
