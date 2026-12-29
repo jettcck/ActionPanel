@@ -2353,3 +2353,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 0ce8c32，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.99.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.99.0-remote-verification.json。
+
+## v1.100.0 浏览器历史搜索范围与域名黑名单
+
+- 完整 CTest 7/7 通过，耗时 113.18 秒。Windows 和离屏搜索专项各 85 项通过，含初始化与清理。日志见 artifacts/v1.100.0-package.log、artifacts/v1.100.0-search-windows.txt 和 artifacts/v1.100.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.100.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。Windows 与离屏验证历史条件及域名的保存、还原、无效输入、旧配置、前后置触发词、相同关键词切换条件、无历史权限的连接和迟到响应。Node 测试验证 4 天与 1000 条候选、按序字符匹配、指定天数、先过滤再限制条数以及查询中撤销权限。截图见 artifacts/ws-search-browserHistory-windows.png。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.100.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.100.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 <tangerine 并回车后，两张本地页面分别上报可见性切换。见 artifacts/v1.100.0-live-chrome.json、artifacts/v1.100.0-live-edge.json、artifacts/v1.100.0-browser-host.txt、artifacts/v1.100.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.100.0-win-x64.zip 共 32,325,071 字节，SHA-256 为 4040043137e2aadc71bb25f301ce21374e7c5d287e523b2a6e54bdd9237eb68a。EXE SHA-256 为 1617506cbf67c64829ed250391aac944548dafe9490b8a7fd3b7cf7b4c7f01c0。

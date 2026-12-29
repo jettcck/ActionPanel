@@ -54,6 +54,38 @@ granted.clear();
 assert.equal((await search("示例")).items.length,1);
 assert.equal((await search("资料")).bookmarkSearch,false);
 
+// Search the recent candidate set locally; full mode delegates text search.
+const historyCalls=[];
+const now=Date.now();
+const visit=(host,title,hours=2)=>({title,url:"https://"+host+"/blocked",lastVisitTime:now-hours*3600000});
+const historyRows=[...Array.from({length:26},()=>visit("news.Blocked.org","报告")),
+    visit("other.org","浏览器工作报告"),visit("old.org","工作报告",150),visit("example.org","无关")];
+const historyApi={...api,history:{search:async options=>{
+    historyCalls.push(options);
+    return historyRows.filter(row=>row.title.includes(options.text));
+}}};
+const historyQuery=options=>query(historyApi,{request:"h",text:"工作报告",sources:["browserHistory"],
+    excludedDomains:[" BLOCKED ",""],...options});
+assert.equal((await historyQuery({})).items.length,0);
+assert.equal(historyCalls.length,0);
+granted.add("history");
+assert.deepEqual((await historyQuery({text:"工报"})).items.map(row=>row.url),["https://other.org/blocked"]);
+assert.equal(historyCalls[0].text,"");
+assert.equal(historyCalls[0].maxResults,1000);
+assert.ok(Math.abs(historyCalls[0].startTime-(now-4*86400000))<5000);
+assert.equal((await historyQuery({text:"报告"})).items.length,1);
+assert.equal((await historyQuery({text:"工报",historyDays:10})).items.length,0);
+assert.equal(historyCalls.at(-1).text,"工报");
+assert.ok(Math.abs(historyCalls.at(-1).startTime-(now-10*86400000))<5000);
+assert.deepEqual((await historyQuery({historyDays:10})).items.map(row=>row.url),
+    ["https://other.org/blocked","https://old.org/blocked"]);
+assert.equal((await historyQuery({text:"报告",excludedDomains:[]})).items.length,24);
+assert.equal((await historyQuery({text:"",excludedDomains:["other","blocked","example"]})).items.length,0);
+historyApi.history.search=async()=>{granted.delete("history");return historyRows;};
+assert.equal((await historyQuery({})).items.length,0);
+assert.equal(granted.size,0);
+console.log("PASS history range, fuzzy search, exclusions before limit, permission revocation");
+
 const events = () => ({
     handlers:[],
     addListener(fn){this.handlers.push(fn);},

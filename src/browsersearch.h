@@ -18,7 +18,8 @@ public:
     explicit BrowserSearch(QObject* parent=nullptr);
     ~BrowserSearch() override;
     bool listen(const QString& name, const QString& hostPath);
-    void search(const QString& text,const QStringList& sources,const QStringList& bookmarkBrowsers);
+    void search(const QString& text,const QStringList& sources,const QStringList& bookmarkBrowsers,
+                int historyDays=0,const QStringList& excludedDomains={});
     void cancel();
     bool pending() const {return !waiting_.isEmpty();}
     bool timedOut() const {return timedOut_;}
@@ -51,6 +52,8 @@ private:
     quint64 generation_=0;
     QStringList sources_,bookmarkBrowsers_,liveBookmarks_;
     QString text_;
+    int historyDays_=0;
+    QStringList excludedDomains_;
     QVector<BrowserHit> hits_;
     QSet<int> waiting_;
 };

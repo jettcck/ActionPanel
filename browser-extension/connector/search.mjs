@@ -18,12 +18,15 @@ export async function query(api, message) {
         return safe(row.url) && terms.every(part => value.includes(part));
     };
     const granted = name => api.permissions.contains({permissions: [name]});
-    const append = (rows, source) => {
-        for (const row of rows.filter(matches).slice(0, 24)) {
+    const append = (rows, source, accept = matches) => {
+        let count = 0;
+        for (const row of rows) {
+            if (!accept(row)) continue;
             const hit = {source, url: row.url, title: (row.title || row.url).slice(0, 512)};
             if (source === "browserTabs") hit.tab = row.id;
             if (row.folder) hit.folder = row.folder.slice(0, 512);
             answer.items.push(hit);
+            if (++count === 24) break;
         }
     };
     if (sources.has("browserTabs")) {
@@ -32,7 +35,38 @@ export async function query(api, message) {
     }
     if (sources.has("browserHistory") && await granted("history")) {
         try {
-            append(await api.history.search({text, startTime: 0, maxResults: 64}), "browserHistory");
+            const full = Number.isInteger(message.historyDays) && message.historyDays > 0;
+            const days = full ? message.historyDays : 4;
+            const startTime = Math.max(0, Date.now() - days * 86400000);
+            const blocked = new Set();
+            for (const part of message.excludedDomains || []) {
+                if (typeof part !== "string" || !part.trim()) continue;
+                const fragment = part.trim().toLowerCase();
+                blocked.add(fragment);
+                if (/[^\x00-\x7f]/.test(fragment)) {
+                    try { blocked.add(new URL("https://" + fragment).hostname); } catch { /* Partial label. */ }
+                }
+            }
+            const candidates = await api.history.search({text: full ? text : "", startTime, maxResults: 1000});
+            const stillAllowed = await granted("history");
+            const ordered = (value, term) => {
+                let next = 0;
+                for (const char of term) {
+                    const pos = value.indexOf(char, next);
+                    if (pos === -1) return false;
+                    next = pos + char.length;
+                }
+                return true;
+            };
+            if (stillAllowed) append(candidates, "browserHistory", row => {
+                if (!safe(row.url) || row.lastVisitTime < startTime) return false;
+                const host = new URL(row.url).hostname.toLowerCase();
+                for (const domain of blocked) if (host.includes(domain)) return false;
+                if (full) return true;
+                const title = (row.title || "").toLowerCase();
+                const url = row.url.toLowerCase();
+                return terms.every(term => ordered(title, term) || ordered(url, term));
+            });
         } catch { /* Permission may have been revoked while searching. */ }
     }
     if (sources.has("bookmarks") && await granted("bookmarks")) {

@@ -1,6 +1,7 @@
 #include "browsersearch.h"
 #include <QCoreApplication>
 #include <utility>
+#include <algorithm>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -138,6 +139,13 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
             const QUrl parsed(url,QUrl::StrictMode);
             if (!it->requested.contains(source) || url.size()>4096 || !parsed.isValid() || parsed.host().isEmpty() ||
                 !parsed.userInfo().isEmpty() || (parsed.scheme()!="https" && parsed.scheme()!="http")) continue;
+            // Older connectors do not apply the exclusions themselves.
+            if (source=="browserHistory" && !excludedDomains_.isEmpty()) {
+                const auto host=parsed.host().toLower();
+                const auto ace=QString::fromLatin1(QUrl::toAce(host));
+                if (std::any_of(excludedDomains_.cbegin(),excludedDomains_.cend(),
+                    [&](const auto& domain){return host.contains(domain) || ace.contains(domain);})) continue;
+            }
             const auto tab=row["tab"].toInt(-1);
             if (source=="browserTabs" && tab<0) continue;
             auto title=row["title"].toString().left(512).simplified();
@@ -160,6 +168,8 @@ void BrowserSearch::cancel()
     sources_.clear();
     text_.clear();
     bookmarkBrowsers_.clear();
+    historyDays_=0;
+    excludedDomains_.clear();
     waiting_.clear();
     hits_.clear();
     liveBookmarks_.clear();
@@ -171,14 +181,18 @@ bool BrowserSearch::available(const QString& source) const
     return false;
 }
 
-void BrowserSearch::search(const QString& text,const QStringList& sources,const QStringList& bookmarkBrowsers)
+void BrowserSearch::search(const QString& text,const QStringList& sources,const QStringList& bookmarkBrowsers,
+                           int historyDays,const QStringList& excludedDomains)
 {
-    if (sources_==sources && text_==text && bookmarkBrowsers_==bookmarkBrowsers) return;
+    if (sources_==sources && text_==text && bookmarkBrowsers_==bookmarkBrowsers &&
+        historyDays_==historyDays && excludedDomains_==excludedDomains) return;
     cancel();
     if (sources.isEmpty() || text.size()>1024) return;
     sources_=sources;
     text_=text;
     bookmarkBrowsers_=bookmarkBrowsers;
+    historyDays_=historyDays;
+    excludedDomains_=excludedDomains;
     for (auto it=clients_.begin();it!=clients_.end();++it) {
         it->requested.clear();
         for (const auto& source:sources) {
@@ -195,8 +209,13 @@ void BrowserSearch::dispatch()
     const auto ids=waiting_;
     for (int id:ids) {
         const auto client=clients_.value(id);
-        if (!sendPacket(client.socket,{{"type","search"},{"request",QString::number(generation_)},
-                {"text",text_},{"sources",QJsonArray::fromStringList(client.requested)}})) waiting_.remove(id);
+        QJsonObject packet{{"type","search"},{"request",QString::number(generation_)},
+                           {"text",text_},{"sources",QJsonArray::fromStringList(client.requested)}};
+        if (client.requested.contains("browserHistory")) {
+            packet.insert("historyDays",historyDays_);
+            packet.insert("excludedDomains",QJsonArray::fromStringList(excludedDomains_));
+        }
+        if (!sendPacket(client.socket,packet)) waiting_.remove(id);
     }
     if (waiting_.isEmpty()) emit changed();
     else timeout_.start(1800);

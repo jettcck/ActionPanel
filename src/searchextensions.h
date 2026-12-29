@@ -50,6 +50,7 @@ struct SearchExtension {
     bool everythingNewest=false;
     bool readBookmarkFiles=true;
     QString bookmarkBrowsers=QStringLiteral("chrome\nmsedge\nbrave");
+    QString historyExclusions;
     bool operator==(const SearchExtension&) const = default;
 };
 
@@ -79,6 +80,9 @@ bool parseBookmarkFiles(const QString& text,const QString& localAppData,QVector<
 bool parseSearchOperations(const QString& text,QVector<SearchOperation>& out,QString& error);
 bool parseFileIndex(const SearchExtension& settings,FileIndexFilter& filter,QString& error);
 bool parseProgramFolders(const QString& text,QVector<QPair<QString,int>>& roots,QString& error);
+// Zero means recent fuzzy matching, -1 means invalid.
+int historySearchDays(const QString& condition);
+QStringList historyDomainFilters(const QString& text);
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error);
 bool searchWordConflict(const SearchExtensions& settings,const QMap<QString,QString>& words,QString& error);
 QJsonObject serializeSearchExtensions(const SearchExtensions& settings);

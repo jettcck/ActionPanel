@@ -2478,7 +2478,15 @@ void SuperSearchWindow::updateResults()
             }
         }
     }
-    browsers_.search(query.term,browserSources,allowedBookmarks);
+    int historyDays=0;
+    QStringList excludedDomains;
+    if (browserSources.contains("browserHistory")) {
+        const auto config=document_.panel.searchExtensions.value("browserHistory");
+        historyDays=historySearchDays(query.sources.contains("browserHistory")
+            ? query.sources.value("browserHistory").condition : config.condition);
+        excludedDomains=historyDomainFilters(config.historyExclusions);
+    }
+    browsers_.search(query.term,browserSources,allowedBookmarks,historyDays,excludedDomains);
     engine_.setBrowserHits(browsers_.hits(),browsers_.liveBookmarks());
     QString lookupError;
     currentResults_ = engine_.search(document_,input_->text(),SuperSearchEngine::DefaultLimit,everythingFiles_,&lookupError);

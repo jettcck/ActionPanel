@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.100.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索框设置手册](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的浏览器历史部分，增加逐行域名片段排除、最近 4 天最多 1000 条候选、触发词条件和全局条件。默认按标题与网址分词匹配并支持按序字符，full maxdays:N 使用浏览器的文本查询。保留现有每来源每浏览器 24 条返回上限。原版模糊排序和特殊域名规则仍待核。
+
 v1.99.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[窗口搜索示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655781581777-0e0f6143-24fd-4acc-9547-86363b9f94e3.png)增加应用图标、蓝色窗口徽标、进程文件名、双行信息和命中加粗。最小化状态移到悬停说明，窗口组名称不再随首行状态变化。使用独立测试窗口核对最小化恢复和前台句柄，受系统权限限制的窗口和多桌面仍待验证。
 
 v1.98.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，对照[默认操作示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1656914660475-aff9dbd3-66c0-4dee-b077-660090bffae7.png)和[窗口示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655781581777-0e0f6143-24fd-4acc-9547-86363b9f94e3.png)，独立绘制分组标签和白色浮窗，混合结果按行收起。保留图钉、错误和模式状态、提示键。使用当前屏幕工作区限制展开位置。阴影、默认宽度与物理多屏仍需对照。

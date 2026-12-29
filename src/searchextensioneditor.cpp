@@ -604,12 +604,13 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     const bool bookmarks=source.key=="bookmarks";
     const bool snippets=source.key=="snippets";
     const bool everything=source.key=="everything";
-    const bool browser=source.key=="browserTabs" || source.key=="browserHistory";
+    const bool history=source.key=="browserHistory";
+    const bool browser=source.key=="browserTabs" || history;
     const bool lookup=source.key=="documents" || source.key=="dictionary";
     const bool grouped=bookmarks || everything || browser || lookup;
-    const bool hasConditions=files || snippets || everything;
+    const bool hasConditions=files || snippets || everything || history;
     const auto available=owner->screen()->availableGeometry();
-    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin((browser || lookup) ? 526 : everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
+    dialog.resize(qMin(grouped ? 590 : 610,available.width()-36),qMin(history ? 725 : (browser || lookup) ? 526 : everything ? 906 : files ? 860 : web ? 780 : snippets ? 750 : bookmarks ? 643 : 680,available.height()-80));
     auto* outer=new QVBoxLayout(&dialog);
     auto* contents=new QWidget;
     if (hasConditions || operations || web || bookmarks || browser || lookup) {
@@ -693,6 +694,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         form->addRow(QStringLiteral("条件参数"),condition);
         form->setRowVisible(condition,hasConditions);
     }
+    if (history) condition->setPlaceholderText(QStringLiteral("留空使用最近 4 天，或填写 full maxdays:10"));
     if (snippets) condition->setPlaceholderText(QStringLiteral("文件名关键词:匹配方式，如 C#:1"));
     layout->addWidget(group);
     QCheckBox* indexPath=nullptr;
@@ -750,7 +752,11 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         table->setColumnWidth(2,108);
         table->setColumnWidth(3,70);
         table->horizontalHeader()->setFixedHeight(23);
-        table->setFixedHeight(100);
+        table->setFixedHeight(history ? 134 : 100);
+        if (history) {
+            table->setColumnWidth(0,110);
+            table->setColumnWidth(2,94);
+        }
     }
     if (everything) {
         table->setColumnWidth(0,120);
@@ -763,6 +769,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         table->setFixedHeight(262);
     }
     triggerLayout->addWidget(table,1);
+    auto* error=new QLabel;
     auto addRow=[&](const SearchTrigger& rule) {
         const auto row=table->rowCount();
         table->insertRow(row);
@@ -775,7 +782,9 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             prefix->setCursorPosition(pos);
         });
         table->setCellWidget(row,0,prefix);
-        table->setCellWidget(row,1,new QLineEdit(rule.condition));
+        auto* filter=new QLineEdit(rule.condition);
+        table->setCellWidget(row,1,filter);
+        if (history) QObject::connect(filter,&QLineEdit::textChanged,error,&QLabel::clear);
         table->setCellWidget(row,2,weightBox(rule.priority,grouped));
         auto* remove=new QPushButton(QStringLiteral("删除"));
         remove->setObjectName("extensionRemove");
@@ -800,6 +809,32 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         help->setStyleSheet("color:#62748c;font-size:12px;");
         layout->addWidget(help);
         layout->addStretch();
+    }
+    QPlainTextEdit* historyExclusions=nullptr;
+    if (history) {
+        auto* sample=new QLabel(QStringLiteral("留空时模糊匹配最近 4 天内最多 1000 条记录。full maxdays:10 使用浏览器文本搜索查找最近 10 天的记录。"));
+        sample->setWordWrap(true);
+        sample->setStyleSheet("color:#708097;font-size:12px;");
+        triggerLayout->addWidget(sample);
+        auto* options=new QGroupBox(QStringLiteral("扩展设置"));
+        options->setObjectName("historyOptions");
+        auto* rows=new QVBoxLayout(options);
+        auto* title=new QLabel(QStringLiteral("域名黑名单"));
+        historyExclusions=new QPlainTextEdit;
+        historyExclusions->setObjectName("extensionHistoryExclusions");
+        historyExclusions->setAccessibleName(title->text());
+        historyExclusions->setFixedHeight(68);
+        historyExclusions->setTabChangesFocus(true);
+        historyExclusions->setStyleSheet("QPlainTextEdit{border:1px solid #cbd5e1;border-radius:5px;padding:3px 5px;}"
+                                         "QPlainTextEdit:focus{border-color:#3269ee;}");
+        title->setBuddy(historyExclusions);
+        rows->addWidget(title);
+        rows->addWidget(historyExclusions);
+        auto* tip=new QLabel(QStringLiteral("从历史结果中排除域名。每行一条，只需输入域名的一部分，如 sina。"));
+        tip->setWordWrap(true);
+        tip->setStyleSheet("color:#708097;font-size:12px;");
+        rows->addWidget(tip);
+        layout->addWidget(options);
     }
     if (browser) {
         auto* help=new QLabel(source.key=="browserTabs" ?
@@ -850,7 +885,6 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         hint->setWordWrap(true);
         layout->addWidget(hint);
     }
-    auto* error=new QLabel;
     error->setTextFormat(Qt::PlainText);
     auto* engines=web ? new EngineList : nullptr;
     if (engines) layout->addWidget(engines,2);
@@ -1104,6 +1138,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     outer->addLayout(buttons);
     bool enabled=settings.enabled;
     const auto populate=[&](const SearchExtension& config) {
+        if (history) historyExclusions->setPlainText(config.historyExclusions);
         if (bookmarks) {
             readBookmarks->setChecked(config.readBookmarkFiles);
             browsers->setPlainText(config.bookmarkBrowsers);
@@ -1147,6 +1182,10 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         for (const auto& rule:config.triggers) addRow(rule);
         error->clear();
     };
+    if (history) {
+        QObject::connect(condition,&QLineEdit::textChanged,error,&QLabel::clear);
+        QObject::connect(historyExclusions,&QPlainTextEdit::textChanged,error,&QLabel::clear);
+    }
     populate(settings);
     QObject::connect(add,&QPushButton::clicked,&dialog,[&] {
         if (table->rowCount()>=32) {error->setText(QStringLiteral("触发词最多 32 个。"));return;}
@@ -1178,6 +1217,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
             next.everythingExclusions=excludedPaths->toPlainText().trimmed();
             next.everythingNewest=newest->isChecked();
         }
+        if (history) next.historyExclusions=historyExclusions->toPlainText().trimmed();
         if (bookmarks) {
             next.readBookmarkFiles=readBookmarks->isChecked();
             next.bookmarkBrowsers=browsers->toPlainText();

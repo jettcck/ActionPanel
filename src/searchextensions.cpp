@@ -300,8 +300,41 @@ bool parseSearchOperations(const QString& text,QVector<SearchOperation>& out,QSt
     return true;
 }
 
+int historySearchDays(const QString& condition)
+{
+    if (condition.isEmpty()) return 0;
+    if (condition.size()>64) return -1;
+    static const QRegularExpression full(QStringLiteral(R"(^full +maxdays:([1-9][0-9]{0,7})\z)"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    const auto days=full.match(condition).captured(1).toInt();
+    return days>0 ? days : -1;
+}
+
+QStringList historyDomainFilters(const QString& text)
+{
+    QStringList domains;
+    for (const auto& line:text.split('\n')) {
+        const auto domain=line.trimmed().toLower();
+        if (!domain.isEmpty() && !domains.contains(domain)) domains.append(domain);
+    }
+    return domains;
+}
+
 bool validSearchExtension(const QString& key,const SearchExtension& settings,QString& error)
 {
+    if (key=="browserHistory") {
+        const auto& exclusions=settings.historyExclusions;
+        if (exclusions.size()>8192 || exclusions.count('\n')>=128 || exclusions.contains(QChar::Null)) {
+            error=QStringLiteral("域名黑名单最多 128 行、8192 个字符。");
+            return false;
+        }
+        for (const auto& domain:historyDomainFilters(exclusions)) {
+            if (domain.size()>253 || domain.contains(QRegularExpression(QStringLiteral(R"([\s/\\?#@\x00-\x1f])")))) {
+                error=QStringLiteral("每行填写一个域名片段，不含协议、路径或空格。");
+                return false;
+            }
+        }
+    }
     if (key=="defaultOperations") {
         if (!settings.triggers.isEmpty()) {
             error=QStringLiteral("默认操作无需触发词，请移除触发词。");
@@ -352,6 +385,7 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
         return false;
     }
     const auto validCondition=[&](const QString& condition) {
+        if (key=="browserHistory") return historySearchDays(condition)>=0;
         if (key=="everything") return condition.size()<=4096 &&
             !condition.contains(QRegularExpression(QStringLiteral("[\\x00-\\x1f]")));
         if (key=="snippets") {
@@ -365,7 +399,9 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
     };
     if (settings.priority<1 || settings.priority>10000 || settings.minimum<0 || settings.minimum>64 ||
         settings.triggers.size()>32 || !validCondition(settings.condition)) {
-        error=QStringLiteral("请检查优先级、最少字符数或条件参数，触发词最多 32 个。");
+        error=key=="browserHistory" && !validCondition(settings.condition)
+            ? QStringLiteral("历史条件请留空或填写 full maxdays:10，天数须为正整数。")
+            : QStringLiteral("请检查优先级、最少字符数或条件参数，触发词最多 32 个。");
         return false;
     }
     QSet<QString> seen;
@@ -378,7 +414,9 @@ bool validSearchExtension(const QString& key,const SearchExtension& settings,QSt
             return false;
         }
         if (trigger.priority<1 || trigger.priority>10000 || !validCondition(trigger.condition)) {
-            error=QStringLiteral("请检查触发词的条件参数和优先级。");
+            error=key=="browserHistory" && !validCondition(trigger.condition)
+                ? QStringLiteral("触发词条件请留空或填写 full maxdays:10，天数须为正整数。")
+                : QStringLiteral("请检查触发词的条件参数和优先级。");
             return false;
         }
         seen.insert(word.trimmed());
@@ -418,6 +456,8 @@ QJsonObject serializeSearchExtensions(const SearchExtensions& settings)
             triggers.append(QJsonObject{{"prefix",rule.prefix},{"condition",rule.condition},{"priority",rule.priority}});
         QJsonObject record{{"enabled",it->enabled},{"global",it->global},{"minimum",it->minimum},
             {"priority",it->priority},{"condition",it->condition},{"triggers",triggers}};
+        if (it.key()=="browserHistory" && !it->historyExclusions.isEmpty())
+            record.insert("historyExclusions",it->historyExclusions);
         if (it.key()=="bookmarks") {
             record.insert("readBookmarkFiles",it->readBookmarkFiles);
             record.insert("bookmarkBrowsers",it->bookmarkBrowsers);
@@ -473,6 +513,10 @@ bool deserializeSearchExtensions(const QJsonValue& json,SearchExtensions& out,QS
             !obj["condition"].isString() || !obj["triggers"].isArray() || obj["triggers"].toArray().size()>32)
             return invalid();
         auto& s=next[it.key()];
+        if (it.key()=="browserHistory" && obj.contains("historyExclusions")) {
+            if (!obj["historyExclusions"].isString()) return invalid();
+            s.historyExclusions=obj["historyExclusions"].toString();
+        }
         if (it.key()=="everything") {
             if ((obj.contains("everythingExclusions") && !obj["everythingExclusions"].isString()) ||
                 (obj.contains("everythingNewest") && !obj["everythingNewest"].isBool())) return invalid();

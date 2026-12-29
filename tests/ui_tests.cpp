@@ -7426,7 +7426,43 @@ private slots:
                 auto* table=dialog->findChild<QTableWidget*>("extensionTriggers");
                 QVERIFY(group && table && save && !group->isChecked());
                 QCOMPARE(table->rowCount(),2);
-                QVERIFY(table->isColumnHidden(1));
+                QCOMPARE(table->isColumnHidden(1),key=="browserTabs");
+                auto* domains=dialog->findChild<QPlainTextEdit*>("extensionHistoryExclusions");
+                auto* global=dialog->findChild<QLineEdit*>("extensionCondition");
+                QVERIFY(global);
+                if (key=="browserHistory") {
+                    auto* reset=dialog->findChild<QPushButton*>("extensionReset");
+                    auto* add=dialog->findChild<QPushButton*>("extensionAdd");
+                    auto* error=dialog->findChild<QLabel*>("extensionError");
+                    QVERIFY(domains && reset && add && error && global->isVisible());
+                    QVERIFY(domains->toPlainText().isEmpty() && global->text().isEmpty());
+                    group->setChecked(true);
+                    global->setText("full maxdays:0");
+                    save->click();
+                    QVERIFY(dialog->isVisible() && error->text().contains("maxdays"));
+                    global->clear();
+                    domains->setPlainText("https://example.org/path");
+                    save->click();
+                    QVERIFY(dialog->isVisible() && error->text().contains(QStringLiteral("域名")));
+                    reset->click();
+                    QVERIFY(!group->isChecked() && error->text().isEmpty());
+                    QVERIFY(domains->toPlainText().isEmpty() && global->text().isEmpty());
+                    group->setChecked(true);
+                    global->setText("full maxdays:7");
+                    domains->setPlainText("sina\nNews.test");
+                    add->click();
+                    QCOMPARE(table->rowCount(),3);
+                    auto* prefix=qobject_cast<QLineEdit*>(table->cellWidget(2,0));
+                    auto* filter=qobject_cast<QLineEdit*>(table->cellWidget(2,1));
+                    QVERIFY(prefix && filter);
+                    prefix->setText("!!");
+                    filter->setText("full maxdays:-1");
+                    save->click();
+                    QVERIFY(dialog->isVisible() && error->text().contains("maxdays"));
+                    filter->setText("full maxdays:10");
+                } else {
+                    QVERIFY(!domains && !global->isVisible());
+                }
                 group->setChecked(true);
                 auto* word=qobject_cast<QLineEdit*>(table->cellWidget(0,0));
                 QVERIFY(word);
@@ -7445,7 +7481,13 @@ private slots:
         QString error;
         QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));
         QCOMPARE(loaded.panel.searchExtensions.value("browserTabs").triggers.first().prefix,QString("tab "));
-        QCOMPARE(loaded.panel.searchExtensions.value("browserHistory").triggers.first().prefix,QString("hist "));
+        const auto restored=loaded.panel.searchExtensions.value("browserHistory");
+        QCOMPARE(restored.triggers.first().prefix,QString("hist "));
+        QCOMPARE(restored.triggers.last().prefix,QString("!!"));
+        QCOMPARE(restored.triggers.last().condition,QString("full maxdays:10"));
+        QCOMPARE(restored.condition,QString("full maxdays:7"));
+        QCOMPARE(restored.historyExclusions,QString("sina\nNews.test"));
+        QVERIFY(restored.global);
         QVERIFY(loaded.panel.searchExtensions.value("browserTabs").global);
         ap::SuperSearchEngine engine;
         engine.setBrowserHits({{"browserTabs","chrome","tab","https://example.org/1",{},1,7},
@@ -7464,6 +7506,11 @@ private slots:
         QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
         auto doc=ap::starterDocument();
         doc.panel.searchExtensions["windows"].enabled=false;
+        auto& options=doc.panel.searchExtensions["browserHistory"];
+        options.global=true;
+        options.condition="full maxdays:7";
+        options.historyExclusions=" BlOcKed \nblocked\n\nSKIP.";
+        options.triggers.append(ap::SearchTrigger{"!!","full maxdays:10"});
         search.setDocument(doc);
         const auto local=QString("https://example.org/local");
         search.engine().setBookmarks({{"demo local",local,"Chrome",{}}});
@@ -7497,12 +7544,39 @@ private slots:
         QTRY_VERIFY(edge.canReadLine());
         const auto stale=next(edge);
         QCOMPARE(stale["sources"].toArray(),QJsonArray{"browserHistory"});
+        QCOMPARE(stale["historyDays"].toInt(-1),0);
+        const QJsonArray exclusions{"blocked","skip."};
+        QCOMPARE(stale["excludedDomains"].toArray(),exclusions);
+        input->setText("!!demo");
+        QTRY_VERIFY(edge.canReadLine());
+        const auto full=next(edge);
+        QCOMPARE(full["historyDays"].toInt(),10);
+        QCOMPARE(full["text"].toString(),QString("demo"));
+        QVERIFY(full["request"]!=stale["request"]);
+        input->setText("demo @!");
+        QTRY_VERIFY(edge.canReadLine());
+        const auto recent=next(edge);
+        QCOMPARE(recent["historyDays"].toInt(-1),0);
+        input->setText("demo @!!");
+        QTRY_VERIFY(edge.canReadLine());
+        const auto suffix=next(edge);
+        QCOMPARE(suffix["historyDays"].toInt(),10);
+        QCOMPARE(suffix["text"].toString(),QString("demo"));
+        QVERIFY(!chrome.canReadLine());
+        input->setText("demo");
+        QTRY_VERIFY(edge.canReadLine() && chrome.canReadLine());
+        const auto global=next(edge);
+        QCOMPARE(global["historyDays"].toInt(),7);
+        QVERIFY(!next(chrome).contains("excludedDomains"));
         input->setText("@demo");
         QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
         const auto a=next(chrome), b=next(edge);
         QCOMPARE(a["request"].toString(),b["request"].toString());
         QVERIFY(a["request"]!=stale["request"]);
         QVERIFY(!a["sources"].toArray().contains("browserHistory"));
+        QVERIFY(!a.contains("historyDays") && !a.contains("excludedDomains"));
+        QCOMPARE(b["historyDays"].toInt(-1),0);
+        QCOMPARE(b["excludedDomains"].toArray(),exclusions);
         QVERIFY(!b["sources"].toArray().contains("bookmarks"));
         const QJsonObject tab{{"source","browserTabs"},{"url","https://example.org/page"},{"title",QStringLiteral("demo 标签")},{"tab",7}};
         const QJsonObject history{{"source","browserHistory"},{"url","https://example.org/history"},{"title",QStringLiteral("demo 历史")}};
@@ -7512,8 +7586,16 @@ private slots:
             send(peer,{{"type","results"},{"request",query["request"]},{"items",hits},{"bookmarkSearch",true}});
         };
         respond(edge,stale,{history,history});
-        respond(chrome,a,{tab,history,invalid,bookmark});
-        respond(edge,b,{history,bookmark});
+        respond(edge,full,{history,history});
+        auto blocked=history;
+        blocked["url"]="https://www.Blocked.test/demo";
+        auto kept=history;
+        kept["url"]="https://example.org/blocked?name=skip.com";
+        auto allowedTab=tab,allowedBookmark=bookmark;
+        allowedTab["url"]="https://blocked.test/page";
+        allowedBookmark["url"]="https://skip.test/guide";
+        respond(chrome,a,{allowedTab,history,invalid,allowedBookmark});
+        respond(edge,b,{blocked,kept,bookmark});
         QTRY_COMPARE(list->count(),3);
         QTRY_VERIFY(resultGroupCount(groups,QStringLiteral("历史"))>0);
         QVERIFY(resultGroupCount(groups,QStringLiteral("标签页"))>0);
@@ -7526,13 +7608,13 @@ private slots:
             "../artifacts/ws-search-browser-combined-"+QGuiApplication::platformName()+".png")));
         QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
         QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
-        QCOMPARE(QApplication::clipboard()->text(),tab["url"].toString());
+        QCOMPARE(QApplication::clipboard()->text(),allowedTab["url"].toString());
         QTest::keyClick(input,Qt::Key_Return);
         QTRY_VERIFY(chrome.canReadLine());
         const auto activation=next(chrome);
         QCOMPARE(activation["type"].toString(),QString("activate"));
         QCOMPARE(activation["tab"].toInt(),7);
-        QCOMPARE(activation["url"].toString(),tab["url"].toString());
+        QCOMPARE(activation["url"].toString(),allowedTab["url"].toString());
         QVERIFY(!activation["request"].toString().isEmpty());
         send(chrome,{{"type","activationResult"},{"request",activation["request"]},{"ok",true}});
         QTRY_VERIFY(status->text().contains(QStringLiteral("已切换到标签页")));
@@ -7540,7 +7622,7 @@ private slots:
         list->setCurrentRow(2);
         QTest::keyClick(input,Qt::Key_Return);
         QCOMPARE(opened.size(),1);
-        QCOMPARE(opened.first().first().toString(),history["url"].toString());
+        QCOMPARE(opened.first().first().toString(),kept["url"].toString());
         input->setText("demo @<");
         QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
         QCOMPARE(next(chrome)["sources"].toArray(),QJsonArray{"browserTabs"});
@@ -9247,6 +9329,42 @@ private slots:
         QVERIFY(list.sizeHintForRow(0)>=54);
         QVERIFY(list.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/ws-search-window-rows-"+QGuiApplication::platformName()+".png")));
+    }
+
+    void superSearchHistoryFilters()
+    {
+        QCOMPARE(ap::historySearchDays({}),0);
+        QCOMPARE(ap::historySearchDays("full maxdays:10"),10);
+        QCOMPARE(ap::historySearchDays("FULL  MaxDays:1"),1);
+        for (const auto& bad:QStringList{"full","full maxdays:0","full maxdays:01","maxdays:10",
+                                         "full maxdays:1.5","full maxdays:10\n","full maxdays:100000000"})
+            QCOMPARE(ap::historySearchDays(bad),-1);
+        QCOMPARE(ap::historyDomainFilters(" SiNa \n\nsina\r\nNEWS.test \n"),(QStringList{"sina","news.test"}));
+        const auto defaults=ap::defaultSearchExtensions();
+        auto json=ap::serializeSearchExtensions(defaults);
+        auto browser=json["browserHistory"].toObject();
+        QVERIFY(!browser.contains("historyExclusions"));
+        ap::SearchExtensions restored;
+        QString error;
+        QVERIFY2(ap::deserializeSearchExtensions(json,restored,error),qPrintable(error));
+        QVERIFY(restored.value("browserHistory")==defaults.value("browserHistory"));
+        auto config=defaults.value("browserHistory");
+        for (const auto& invalid:QStringList{"a/b","https://test","name .org","domain?query","user@host",
+                                             QString(254,'a'),QString(128,'\n'),QString(8193,' ')}) {
+            config.historyExclusions=invalid;
+            QVERIFY(!ap::validSearchExtension("browserHistory",config,error));
+        }
+        browser["historyExclusions"]=QJsonArray{"unexpected"};
+        json["browserHistory"]=browser;
+        QVERIFY(!ap::deserializeSearchExtensions(json,restored,error));
+        browser["historyExclusions"]="sina";
+        browser["condition"]="full maxdays:-5";
+        json["browserHistory"]=browser;
+        QVERIFY(!ap::deserializeSearchExtensions(json,restored,error));
+        QVERIFY(restored.value("browserHistory")==defaults.value("browserHistory"));
+        config=defaults.value("browserTabs");
+        config.condition="full maxdays:10";
+        QVERIFY(!ap::validSearchExtension("browserTabs",config,error));
     }
 
     void superSearchRecentActions()
