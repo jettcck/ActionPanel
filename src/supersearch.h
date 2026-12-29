@@ -313,6 +313,8 @@ private:
     QVector<SearchResultItem> allResults_;
     void selectGroup(int index);
     void displayGroup();
+    bool displayingGroup_=false;
+    bool resultChosen_=false;
     QVector<SearchResultItem> currentResults_;
     void applyOpeningIme();
     void restoreOpeningIme();

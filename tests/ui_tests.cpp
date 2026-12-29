@@ -9875,7 +9875,67 @@ private slots:
             QCOMPARE(groups->count(),3);
             QCOMPARE(list->item(0)->data(ap::SearchFileDelegate::NameRole).toString(),title);
             QVERIFY(list->item(0)->toolTip().contains("Chrome"));
+            QCOMPARE(list->currentRow(),0);
             QVERIFY(save(term=="ssgn" ? "main" : "mixed"));
+        }
+    }
+
+    void superSearchBrowserSelection()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.Selection."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        doc.panel.searchVisibleRows=5;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && groups && pin);
+        pin->setChecked(true);
+        search.show();
+        const auto send=[](QLocalSocket& s,const QJsonObject& obj) {
+            s.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            s.flush();
+        };
+        const auto read=[](QLocalSocket& s){return QJsonDocument::fromJson(s.readLine()).object();};
+        QLocalSocket chrome,edge;
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"},
+                        {"bookmarks",true},{"history",true}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
+        }
+        for (int trial=0;trial<5;++trial) {
+            const auto term=QString("match%1").arg(trial);
+            input->setText("@"+term);
+            QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+            const auto a=read(chrome),b=read(edge);
+            const auto url="https://example.org/"+term;
+            const QJsonObject weak{{"source","browserTabs"},{"title","Other"},{"tab",7},{"url",url}};
+            const QJsonObject strong{{"source","browserTabs"},{"title",term},{"tab",7},{"url",url}};
+            send(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{weak}}});
+            QTRY_COMPARE(list->count(),1);
+            if (trial==0) QTest::keyClick(input,Qt::Key_1,Qt::AltModifier);
+            if (trial==1) QTest::keyClick(input,Qt::Key_Home);
+            if (trial==2) QTest::keyClick(input,Qt::Key_Down);
+            if (trial==3) QTest::keyClick(input,Qt::Key_End);
+            send(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{strong}}});
+            QTRY_COMPARE(list->count(),2);
+            const bool manual=trial<4;
+            QCOMPARE(list->currentRow(),manual ? 1 : 0);
+            QVERIFY(list->currentItem()->toolTip().contains(manual ? "Edge" : "Chrome"));
+            QTest::keyClick(input,Qt::Key_Return);
+            auto& target=manual ? edge : chrome;
+            QTRY_VERIFY(target.canReadLine());
+            const auto activation=read(target);
+            QCOMPARE(activation["type"].toString(),QString("activate"));
+            QCOMPARE(activation["tab"].toInt(),7);
+            QCOMPARE(activation["url"].toString(),url);
         }
     }
 

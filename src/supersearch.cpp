@@ -1751,6 +1751,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     results_->setObjectName(QStringLiteral("superSearchResults"));
     results_->setItemDelegate(new SearchFileDelegate(results_));
     connect(results_,&QListWidget::currentRowChanged,this,[this](int row) {
+        if (!displayingGroup_ && row>=0) resultChosen_=true;
         if (row<0 || row>=currentResults_.size() || groupKeys_.isEmpty()) return;
         const QSignalBlocker block(groups_);
         const auto kind=currentResults_.at(row).kind;
@@ -1929,6 +1930,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
 
     connect(input_, &QLineEdit::textChanged, this, [this](const QString& query) {
+        resultChosen_=false;
         activationInput_.reset();
         activeGroup_.reset();
         if (!selectActionWord(query)) updateResults();
@@ -2084,7 +2086,11 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
         !(query.scope==SearchScope::Global && document_.panel.searchExtensions.value(source).global)) return;
     const int row=results_->currentRow();
     const auto selected=currentResults_.value(row);
+    const bool followFirst=!resultChosen_ && browserLink(selected.kind);
     updateResults();
+    // A slow browser can provide a better match. Keep following the top
+    // result only while the user hasn't chosen a target.
+    if (followFirst) return;
     // Preserve a deliberate selection. A default command is only a placeholder
     // while the index is loading and must yield to an actual match.
     if (row<0 || selected.kind==SearchResultKind::DefaultCommand ||
@@ -2984,6 +2990,7 @@ private:
 
 void SuperSearchWindow::displayGroup()
 {
+    const QScopedValueRollback<bool> refreshing(displayingGroup_,true);
     currentResults_=allResults_;
     if (activeGroup_) {
         currentResults_.removeIf([this](const auto& item){return groupOf(item)!=*activeGroup_;});
@@ -3285,6 +3292,7 @@ void SuperSearchWindow::selectGroup(int index)
 {
     if (groupKeys_.size()<2 || index < -1 || index>=groupKeys_.size()) return;
     const auto selected=currentResults_.value(results_->currentRow());
+    resultChosen_=true;
     if (index<0) activeGroup_.reset();
     else activeGroup_=groupKeys_.at(index);
     cancelActionDrag();
@@ -3512,6 +3520,7 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
 void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
 {
     if (row < 0 || row >= currentResults_.size()) return;
+    resultChosen_=true;
     results_->setCurrentRow(row);
     const auto item = currentResults_[row];
     resultMenu_->clear();
@@ -3910,11 +3919,17 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
         }
         if (mods==Qt::AltModifier && key>=Qt::Key_1 && key<=Qt::Key_9) {
             const int row=key-Qt::Key_1;
-            if (row<results_->count()) results_->setCurrentRow(row);
+            if (row<results_->count()) {
+                resultChosen_=true;
+                results_->setCurrentRow(row);
+            }
             return true;
         }
         if (mods==Qt::NoModifier && (key==Qt::Key_Home || key==Qt::Key_End)) {
-            if (results_->count()) results_->setCurrentRow(key==Qt::Key_Home ? 0 : results_->count()-1);
+            if (results_->count()) {
+                resultChosen_=true;
+                results_->setCurrentRow(key==Qt::Key_Home ? 0 : results_->count()-1);
+            }
             return true;
         }
         if ((key==Qt::Key_Right && mods==Qt::NoModifier &&
@@ -3927,10 +3942,12 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             }
         }
         if (ke->key() == Qt::Key_Down) {
+            if (results_->count()>0) resultChosen_=true;
             if (results_->count() > 0) results_->setCurrentRow((results_->currentRow() + 1) % results_->count());
             return true;
         }
         if (ke->key() == Qt::Key_Up) {
+            if (results_->count()>0) resultChosen_=true;
             if (results_->count() > 0) results_->setCurrentRow((results_->currentRow() - 1 + results_->count()) % results_->count());
             return true;
         }

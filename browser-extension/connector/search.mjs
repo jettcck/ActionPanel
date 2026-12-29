@@ -111,7 +111,8 @@ export async function query(api, message) {
     };
     if (sources.has("browserTabs")) {
         const tabs = await api.tabs.query({windowType: "normal"}).catch(() => []);
-        append(tabs.filter(tab => !tab.incognito && tab.id >= 0), "browserTabs");
+        append(tabs.filter(tab => !tab.incognito && tab.id >= 0 &&
+            (!tab.pendingUrl || tab.pendingUrl === tab.url)), "browserTabs");
     }
     if (sources.has("browserHistory") && await granted("history")) {
         try {

@@ -215,6 +215,47 @@ try {
     mismatch.tabs.get=async()=>({...tab,pendingUrl:"https://example.org/new"});
     assert.equal(await activate(mismatch,{tab:7,url:tab.url}),false);
     console.log("PASS tab invalidation, request scope, replacement and pending navigation");
+    // Hold the bookmark promise to reproduce tab changes after the tab snapshot.
+    {
+        granted.add("bookmarks");
+        const originalTabs = chrome.tabs;
+        const many = [7,8,9,10,11,12].map(id=>({...tab,id}));
+        many[4].pendingUrl="https://example.org/redirect";
+        chrome.tabs={...originalTabs,query:async()=>many};
+        const delayed=async request=>{
+            let finish,flight;
+            await new Promise(entered=>{
+                chrome.bookmarks={getTree:()=>new Promise(resolve=>{finish=resolve;entered();})};
+                flight=port.onMessage.fire({type:"search",request,text:"示例",sources:["browserTabs","bookmarks"]});
+            });
+            return async()=>{finish([{title:"示例 书签",url:tab.url}]);await flight;};
+        };
+        const before=packets.length;
+        const complete=await delayed("slow");
+        await tabEvents.onRemoved.fire(7,{windowId:2,isWindowClosing:false});
+        await tabEvents.onUpdated.fire(7,{url:tab.url});
+        await tabEvents.onReplaced.fire(88,8);
+        await tabEvents.onUpdated.fire(9,{url:"https://example.org/new"});
+        await tabEvents.onUpdated.fire(10,{url:tab.url});
+        await tabEvents.onUpdated.fire(12,{title:"new"});
+        assert.equal(packets.length,before);
+        await complete();
+        assert.equal(packets.at(-1).request,"slow");
+        assert.deepEqual(packets.at(-1).items.map(row=>row.tab ?? row.source),[10,12,"bookmarks"]);
+        await tabEvents.onRemoved.fire(10,{windowId:2});
+        assert.deepEqual(packets.at(-1),{type:"tabClosed",request:"slow",tab:10});
+        const outdated=await delayed("outdated");
+        await tabEvents.onRemoved.fire(7);
+        await listTabs("current");
+        await outdated();
+        assert.equal(packets.at(-1).request,"current");
+        assert.equal(packets.at(-1).items[0].tab,7);
+        assert.ok(!packets.some(item=>item.request==="outdated"));
+        chrome.tabs=originalTabs;
+        chrome.bookmarks=api.bookmarks;
+        granted.clear();
+        console.log("PASS pending tabs, mixed replies, same URL, navigation, replacement and superseded search");
+    }
     let finishTree;
     const entered=new Promise(resolve=>{
         chrome.bookmarks={getTree:()=>new Promise(done=>{finishTree=done;resolve();})};
