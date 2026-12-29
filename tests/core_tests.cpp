@@ -877,6 +877,22 @@ private slots:
         QCOMPARE(mosaic.pixelColor(5,5),mosaic.pixelColor(9,9));
         QVERIFY(mosaic.pixelColor(5,5)!=gradient.pixelColor(5,5));
     }
+    void mixedPinyinPhrases()
+    {
+        const auto words=QStringLiteral("听音乐，去重庆银行，长按重新加载");
+        for (const auto& key:QStringList{"yinyue","yy","yinle","chongqing","chongqYinh","yinhang","changan","chongxinjiazai"})
+            QVERIFY2(ap::matchPinyin(words,key),qPrintable(key));
+        const auto music=ap::matchPinyin(words,QStringLiteral("yue"),2);
+        QCOMPARE(music.start,2);
+        QCOMPARE(music.end,3);
+        QVERIFY(!ap::matchPinyin(QStringLiteral("音-乐"),QStringLiteral("yinyue")));
+        QVERIFY(!ap::matchPinyin(QStringLiteral("快乐"),QStringLiteral("kuaiyue")));
+        QVERIFY(!ap::matchPinyin(QStringLiteral("运行"),QStringLiteral("yunhang")));
+        QVERIFY(!ap::matchPinyin(QStringLiteral("重量"),QStringLiteral("chongliang")));
+        QVERIFY(!ap::matchPinyin(words,QStringLiteral("yin"),-1));
+        QVERIFY(!ap::matchPinyin(words,QStringLiteral("yin"),words.size()));
+    }
+
     void mixedPinyinBoundariesAndRanking()
     {
         const auto label=QStringLiteral("目录：搜-索功能 A2绿色");

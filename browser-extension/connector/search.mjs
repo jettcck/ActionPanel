@@ -1,4 +1,8 @@
 import groups from "./pinyindata.mjs";
+import phrases from "./pinyinphrases.mjs";
+
+const paired = [new Map(), new Map()];
+for (const [word, index, key] of phrases) paired[index].set(word, key);
 
 const safe = url => {
     if (typeof url !== "string" || url.length > 4096) return false;
@@ -57,7 +61,8 @@ function mixedPinyin(value, term) {
     // either its initial or its full syllable, never both in one path.
     const active = new Uint8Array(term.length + 1);
     let last = 0;
-    for (const ch of value) {
+    for (let i = 0; i < value.length; ++i) {
+        const ch = value[i];
         const py = readings.get(ch) || (/[a-z0-9]/.test(ch) ? ch : "");
         if (!py) {
             if (/[\p{L}\p{N}]/u.test(ch)) {
@@ -66,19 +71,25 @@ function mixedPinyin(value, term) {
             }
             continue;
         }
-        if (!last && term[0] !== py[0]) continue;
+        const extra = ch.charCodeAt(0) < 0x3400 ? "" :
+            (i && paired[1].get(value.slice(i-1, i+1))) || paired[0].get(value.slice(i, i+2)) || "";
+        if (!last && term[0] !== py[0] && term[0] !== extra[0]) continue;
         active[0] = 1;
         const bound = last;
         last = 0;
         for (let j = bound; j >= 0; --j) {
             if (!active[j]) continue;
             active[j] = 0;
-            if (term[j] !== py[0]) continue;
+            if (term[j] !== py[0] && term[j] !== extra[0]) continue;
             active[j + 1] = 1;
             last = Math.max(last, j + 1);
             if (py.length > 1 && term.startsWith(py, j)) {
                 active[j + py.length] = 1;
                 last = Math.max(last, j + py.length);
+            }
+            if (extra.length > 1 && term.startsWith(extra, j)) {
+                active[j + extra.length] = 1;
+                last = Math.max(last, j + extra.length);
             }
         }
         if (last === term.length) return true;

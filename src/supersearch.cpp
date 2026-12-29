@@ -1004,11 +1004,11 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     // consume each term in order and cannot reuse an earlier character.
     const auto phonetic=[&](const QString& text,const QString& initials) {
         if (matches(initials)) return true;
-        auto rest=QStringView(text);
+        qsizetype next=0;
         for (const auto& term:terms) {
-            const auto span=matchPinyin(rest,term);
+            const auto span=matchPinyin(text,term,next);
             if (!span) return false;
-            rest=rest.sliced(span.end);
+            next=span.end;
         }
         return true;
     };

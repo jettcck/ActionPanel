@@ -10146,6 +10146,23 @@ private slots:
         QVERIFY(!list->item(11)->isHidden());
     }
 
+    void superSearchPhrasePinyin()
+    {
+        auto doc=ap::starterDocument();
+        ap::SuperSearchEngine engine;
+        const auto name=QStringLiteral("重庆银行音乐会.doc");
+        engine.setIndexedFiles({{name,"C:/files/"+name,false,ap::pinyinInitials(name),{}}});
+        QCOMPARE(engine.search(doc,"ff chongq").size(),1);
+        QCOMPARE(engine.search(doc,"ffw chongqing yin hang yin yue").size(),1);
+        QVERIFY(engine.search(doc,"ff yinyue yinhang").isEmpty());
+        engine.setBookmarks({{QStringLiteral("音乐"),"https://example.org/events","Local",QStringLiteral("重庆银行")}});
+        QCOMPARE(engine.search(doc,"##chongq yinhang yy").size(),1);
+        QCOMPARE(engine.search(doc,"##yinyue").size(),1);
+        QCOMPARE(engine.search(doc,"##yinle").size(),1);
+        doc.actions.first().title=QStringLiteral("长按重新加载");
+        QCOMPARE(ap::scoreActionSearch(doc.actions.first(),"changanchongxinjiazai"),650);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

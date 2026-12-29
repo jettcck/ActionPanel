@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <QVarLengthArray>
+#include <QHash>
 #include <windows.h>
 
 namespace ap {
@@ -57,11 +58,35 @@ QStringView reading(QChar ch)
     return id ? index.second[id-1].key : QStringView{};
 }
 
+// Key by adjacent code units. The two positions have separate maps so
+// a second query word can still see the character immediately before it.
+QStringView phraseReading(QStringView text,qsizetype i)
+{
+    const auto key=[](QChar left,QChar right) {
+        return (quint32(left.unicode())<<16) | right.unicode();
+    };
+    static const auto pairs=[&] {
+        static constexpr struct { QStringView word; int position; QStringView py; } rules[] = {
+#include "pinyinphrases.inc"
+        };
+        std::array<QHash<quint32,QStringView>,2> index;
+        for (const auto& rule:rules)
+            index[rule.position].insert(key(rule.word[0],rule.word[1]),rule.py);
+        return index;
+    }();
+    const auto ch=text[i];
+    if (i>0) {
+        const auto prev=pairs[1].value(key(text[i-1],ch));
+        if (!prev.isEmpty()) return prev;
+    }
+    return i+1<text.size() ? pairs[0].value(key(ch,text[i+1])) : QStringView{};
+}
+
 } // namespace
 
-PinyinSpan matchPinyin(QStringView text,QStringView term)
+PinyinSpan matchPinyin(QStringView text,QStringView term,qsizetype from)
 {
-    if (term.isEmpty() || term.size()>text.size()*6) return {};
+    if (from<0 || from>=text.size() || term.isEmpty() || term.size()>(text.size()-from)*6) return {};
     for (const auto c:term)
         if (c.unicode()>=128 || !c.isLetterOrNumber()) return {};
 
@@ -70,7 +95,7 @@ PinyinSpan matchPinyin(QStringView text,QStringView term)
     QVarLengthArray<qsizetype,64> starts(term.size()+1);
     std::fill(starts.begin(),starts.end(),-1);
     qsizetype last=0;
-    for (qsizetype i=0;i<text.size();++i) {
+    for (qsizetype i=from;i<text.size();++i) {
         const auto c=text[i];
         const auto py=reading(c);
         if (py.isEmpty() && !(c.unicode()<128 && c.isLetterOrNumber())) {
@@ -81,14 +106,18 @@ PinyinSpan matchPinyin(QStringView text,QStringView term)
             continue;
         }
         const auto first=py.isEmpty() ? c.toLower() : py[0];
-        if (!last && term[0].toLower()!=first) continue;
+        const auto extra=py.isEmpty() ? QStringView{} : phraseReading(text,i);
+        const auto accepts=[&](QChar ch) {
+            return ch==first || (!extra.isEmpty() && ch==extra[0]);
+        };
+        if (!last && !accepts(term[0].toLower())) continue;
         starts[0]=i;
         const auto bound=last;
         last=0;
         for (qsizetype j=bound;j>=0;--j) {
             const auto start=starts[j];
             starts[j]=-1;
-            if (start<0 || term[j].toLower()!=first) continue;
+            if (start<0 || !accepts(term[j].toLower())) continue;
             const auto advance=[&](qsizetype end) {
                 auto& slot=starts[end];
                 if (slot<0 || start<slot) slot=start;
@@ -97,6 +126,8 @@ PinyinSpan matchPinyin(QStringView text,QStringView term)
             advance(j+1);
             if (py.size()>1 && term.sliced(j).startsWith(py,Qt::CaseInsensitive))
                 advance(j+py.size());
+            if (extra.size()>1 && term.sliced(j).startsWith(extra,Qt::CaseInsensitive))
+                advance(j+extra.size());
         }
         if (last==term.size()) return {starts[last],i+1};
     }

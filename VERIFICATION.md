@@ -2475,3 +2475,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 b23f50f，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.110.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.110.0-remote-verification.json。
+
+## v1.111.0 常用多音词支持全拼、首字母和混输
+
+- 完整 CTest 7/7 通过，耗时 130.88 秒。Windows 和离屏搜索专项各 96 项通过，含初始化与清理。日志见 artifacts/v1.111.0-package.log、artifacts/v1.111.0-search-windows.txt 和 artifacts/v1.111.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.111.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。重新生成并核对两端字表与 132 条相邻字规则。核心测试见 artifacts/v1.111.0-pinyin-unit.txt。多音词、分词边界、反例、旧读音、文件、动作和目录检索通过。Chrome 临时目录中的程序缺失，改用 Google 官方下载的 Chrome for Testing 159.0.8154.112，程序无 Authenticode 签名，已比对 Google 存储摘要和 305 个解压文件。新建的测试浏览器程序目录授予 Windows 应用容器读取与执行权限，保留沙箱。Chrome 临时目录中的程序缺失，改用 Google 官方下载的 Chrome for Testing 159.0.8154.112，程序无 Authenticode 签名，已比对压缩包及解压文件。Chrome 和 Edge 测试页面标题含音乐。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.111.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.111.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @yinyue 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.111.0-icons-chrome.png 和 artifacts/v1.111.0-icons-edge.png。见 artifacts/v1.111.0-live-chrome.json、artifacts/v1.111.0-live-edge.json、artifacts/v1.111.0-browser-host.txt、artifacts/v1.111.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.111.0-win-x64.zip 共 32,480,297 字节，SHA-256 为 5a046bfc8c10829a02c5e9e8c43ee499f210a037b37706a8205a285bae1a0dbf。EXE SHA-256 为 1b955cb314929b7de189f73423153131548379466fc062b244a937fc3ccd15d6。

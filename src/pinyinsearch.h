@@ -18,7 +18,8 @@ struct PinyinSpan {
 };
 
 // One ASCII query term. Each Han character consumes one initial or a whole syllable.
-PinyinSpan matchPinyin(QStringView text,QStringView term);
+// Keep the preceding character available for phrase readings after a term boundary.
+PinyinSpan matchPinyin(QStringView text,QStringView term,qsizetype from=0);
 
 // Computes relevance score (>0 if matched, 0 if not matched) for an action against query.
 // Matches title, title and description Pinyin, description text,

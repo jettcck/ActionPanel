@@ -142,6 +142,33 @@ assert.ok(manifest.permissions.includes("favicon"));
     console.log("PASS browser initials, multi-field terms, native history, exclusions and ranked limits");
 }
 
+// Do not add every pronunciation of a character in unrelated contexts.
+{
+    const titles = ["音乐", "银行", "重庆", "重新加载", "长按", "运行", "重量", "快乐", "音-乐", "換行"];
+    const rows = titles.map((title, id) => ({title, id, url: "https://example.org/"+id}));
+    const fixture = {
+        permissions: api.permissions, tabs: {query: async () => rows},
+        bookmarks: {getTree: async () => [{title: "银行", children: rows}]},
+        history: {search: async () => rows}
+    };
+    const find = async (text, sources=["browserTabs"]) =>
+        (await query(fixture, {request:"phrase", text, sources})).items;
+    for (const [i, term] of ["yinyue", "yinhang", "chongqing", "chongxinjiazai", "changan",
+                             "yunxing", "zhongliang", "kuaile", "", "huanhang"].entries()) {
+        if (term) assert.deepEqual((await find(term)).map(row => row.tab), [i], term);
+    }
+    for (const term of ["kuaiyue", "yunhang", "chongliang"]) assert.equal((await find(term)).length, 0);
+    assert.deepEqual((await find("CHONGq")).map(row => row.tab), [2]);
+    assert.deepEqual((await find("yy")).map(row => row.tab), [0]);
+    assert.deepEqual((await find("yinle")).map(row => row.tab), [0,8]);
+    granted.add("bookmarks");
+    granted.add("history");
+    assert.equal((await find("yinyue yinhang", ["bookmarks"])).length, 1);
+    assert.equal((await find("chongqing", ["browserHistory"])).length, 1);
+    granted.clear();
+    console.log("PASS phrase pinyin, adjacent characters, legacy spelling, tabs, folders and history");
+}
+
 // Late title hits must survive the 24-row cutoff even with mixed spelling.
 {
     const title = "搜索功能 · A2绿色";

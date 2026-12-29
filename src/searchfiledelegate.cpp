@@ -66,10 +66,10 @@ QList<QTextLayout::FormatRange> highlights(const QString& name,const QString& qu
     QList<QTextLayout::FormatRange> ranges;
     qsizetype next=0;
     for (const auto& word:words) {
-        const auto span=matchPinyin(QStringView(name).sliced(next),word);
+        const auto span=matchPinyin(name,word,next);
         if (!span) return {};
-        ranges.append({int(next+span.start),int(span.end-span.start),bold});
-        next+=span.end;
+        ranges.append({int(span.start),int(span.end-span.start),bold});
+        next=span.end;
     }
     return ranges;
 }
