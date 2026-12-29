@@ -148,7 +148,7 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
         const int width=QFontMetrics(font).horizontalAdvance(text)+2;
         if (line.width()<width+reserve+12) return false;
         painter->setFont(font);
-        painter->setPen(QColor("#787878"));
+        painter->setPen(font==keyFont ? QColor("#ababab") : QColor("#949494"));
         painter->drawText(line,Qt::AlignRight|Qt::AlignVCenter|Qt::TextSingleLine,text);
         line.adjust(0,0,-width-12,0);
         return true;
@@ -163,7 +163,7 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
     right(detail,index.data(Shortcut).toString(),keyFont,50);
     painter->setFont(detailFont);
-    painter->setPen(QColor("#737373"));
+    painter->setPen(QColor("#909090"));
     painter->drawText(detail,Qt::AlignLeft|Qt::AlignVCenter|Qt::TextSingleLine,
                       detailMetrics.elidedText(path,Qt::ElideMiddle,detail.width()));
     const auto name=index.data(Name).toString();

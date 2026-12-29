@@ -9122,6 +9122,70 @@ private slots:
         QVERIFY(tabs->isHidden());
     }
 
+    void superSearchCompactLayout()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        doc.panel.searchVisibleRows=16;
+        doc.panel.searchExtensions["actions"].triggers={{"only "}};
+        doc.actions.clear();
+        for (int i=0;i<24;++i) {
+            ap::Action row;
+            row.id="compact-"+QString::number(i);
+            row.title=QStringLiteral("Compact %1").arg(i);
+            doc.actions.append(row);
+        }
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tabs=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(list && input && tabs && pin && footer);
+        pin->setChecked(true);
+        search.setDocument(doc);
+        search.setFixedWidth(360);
+        search.show();
+        input->setText("only Compact 23");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),1);
+        QVERIFY(input->height()>=46);
+        QVERIFY(tabs->geometry().bottom()<input->geometry().top());
+        QVERIFY(footer->isHidden());
+        QCOMPARE(list->viewport()->height(),list->sizeHintForRow(0));
+        const auto height=search.height();
+        const auto save=[&](const QString& name) {
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-compact-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(save("single"));
+        const auto area=search.screen()->availableGeometry();
+        search.move(area.left()+5,area.bottom()-height+1);
+        input->setText("only Compact");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),24);
+        QVERIFY(search.height()>height);
+        QVERIFY(area.contains(search.geometry()));
+        QVERIFY(list->verticalScrollBar()->maximum()>0);
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),23);
+        input->setText("only missing");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),0);
+        QVERIFY(tabs->isHidden());
+        QVERIFY(footer->isVisible());
+        QVERIFY(search.height()<height);
+        QVERIFY(save("empty"));
+        QTest::keyPress(input,Qt::Key_F1);
+        QVERIFY(search.findChild<QLabel*>("searchHintPanel")->isVisible());
+        QTest::keyRelease(input,Qt::Key_F1);
+        input->setText("only Compact 23");
+        QCoreApplication::processEvents();
+        QCOMPARE(search.height(),height);
+        QVERIFY(area.contains(search.geometry()));
+        QVERIFY(footer->isHidden());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
