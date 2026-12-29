@@ -90,6 +90,7 @@
 #include <QStackedWidget>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QCompleter>
 #include <QSysInfo>
 #include <QTemporaryDir>
 #include <QStatusBar>
@@ -8051,6 +8052,91 @@ private slots:
         QCOMPARE(list->count(),0);
         QVERIFY(settings.apply());
         QVERIFY(doc.panel.searchActionWords.isEmpty());
+    }
+
+    void superSearchSymbolBinding()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title=doc.actions[1].title="Duplicate";
+        doc.actions[2].title=QStringLiteral("每日天气快报");
+        doc.actions[2].icon="A";
+        doc.actions[2].iconFile.clear();
+        const auto id=doc.actions[2].id;
+        QVERIFY(ap::validSearchActionWord(">"));
+        for (const auto& invalid:QStringList{">>",">x","> ","w","?"})
+            QVERIFY(!ap::validSearchActionWord(invalid));
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* list=settings.findChild<QListWidget*>("settingsSearchWords");
+        auto* word=settings.findChild<QLineEdit*>("settingsSearchWord");
+        auto* action=settings.findChild<QComboBox*>("settingsSearchAction");
+        auto* save=settings.findChild<QPushButton*>("settingsAddSearchWord");
+        auto* scroll=settings.findChild<QScrollArea*>("searchSettingsPage");
+        QVERIFY(list && word && action && save && scroll);
+        QVERIFY(action->isEditable() && action->completer());
+        action->completer()->setCompletionPrefix(QStringLiteral("天气"));
+        QCOMPARE(action->completer()->completionCount(),1);
+        QVERIFY(action->completer()->currentCompletion().contains(doc.actions[2].title));
+        word->setText(">");
+        for (const auto& invalid:QStringList{"Duplicate","unknown-action",QStringLiteral("天气")}) {
+            action->setEditText(invalid);
+            save->click();
+            QCOMPARE(list->count(),0);
+        }
+        action->setEditText(doc.actions[2].title);
+        save->click();
+        QCOMPARE(list->count(),1);
+        QCOMPARE(action->currentData().toString(),id);
+        QVERIFY(!action->itemIcon(action->currentIndex()).isNull());
+        auto* cell=list->itemWidget(list->item(0));
+        QVERIFY(cell);
+        auto* icon=cell->findChild<QLabel*>("searchWordIcon");
+        QVERIFY(icon && !icon->pixmap().isNull());
+        word->setText("daily");
+        action->setEditText(doc.actions[1].id);
+        save->click();
+        QCOMPARE(list->count(),2);
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchActionWords.value(">"),id);
+        QCOMPARE(doc.panel.searchActionWords.value("daily"),doc.actions[1].id);
+        doc.actions[2].title=QStringLiteral("天气预报");
+        settings.setActions(doc.actions);
+        QCOMPARE(cell->findChild<QLabel*>("searchWordTarget")->text(),doc.actions[2].title);
+        QCoreApplication::processEvents();
+        scroll->ensureWidgetVisible(list,10,140);
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-symbol-"+QGuiApplication::platformName()+".png")));
+        settings.hide();
+        ap::Document loaded;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),loaded,error),qPrintable(error));
+        QCOMPARE(loaded.panel.searchActionWords,doc.panel.searchActionWords);
+        auto conflict=loaded.panel.searchExtensions;
+        conflict["actions"].triggers.append({"> "});
+        QVERIFY(ap::searchWordConflict(conflict,loaded.panel.searchActionWords,error));
+        ap::SuperSearchWindow search;
+        search.setDocument(loaded);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        QVERIFY(input);
+        QSignalSpy submit(&search,&ap::SuperSearchWindow::actionParametersRequested);
+        search.show();
+        input->setText("> ");
+        QVERIFY(input->text().isEmpty());
+        QTest::keyClick(input,Qt::Key_Escape);
+        QCOMPARE(input->text(),QString(">"));
+        input->setText(QStringLiteral(">  杭州 明天 "));
+        QCOMPARE(input->text(),QStringLiteral(" 杭州 明天 "));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(submit.count(),1);
+        QCOMPARE(submit.first().at(0).toString(),id);
+        QCOMPARE(submit.first().at(1).toString(),QStringLiteral(" 杭州 明天 "));
     }
 
     void superSearchRecentActions()

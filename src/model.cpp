@@ -617,6 +617,7 @@ bool validateSearchDefault(PanelSettings& panel, const Document& doc, QString& e
 
 bool validSearchActionWord(const QString& word)
 {
+    if (word==">") return true;
     static const QRegularExpression syntax(QStringLiteral(R"(^[\p{L}\p{N}_-]{1,32}$)"));
     static const QSet<QString> reserved{"f","fd","fi","fw","fx","fpdf","ff","ffw","sz","w"};
     return syntax.match(word).hasMatch() && !word.contains('\n') && !reserved.contains(word.toCaseFolded());

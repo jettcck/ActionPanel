@@ -1,4 +1,5 @@
 #include "settingswindow.h"
+#include "actionicon.h"
 #include "searchextensioneditor.h"
 #include "websocketidentity.h"
 #include "websocketservice.h"
@@ -58,6 +59,13 @@
 #include <iterator>
 namespace ap {
 namespace {
+QString selectedSearchActionId(const QComboBox* box)
+{
+    const int row=box->currentIndex();
+    if (row>=0 && box->currentText()==box->itemText(row)) return box->itemData(row).toString();
+    return box->currentText().trimmed();
+}
+
 QString quickActionToSettingsText(const QuickAction& action)
 {
     if (action.type == QuickActionType::None) return QStringLiteral("none");
@@ -1052,15 +1060,21 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* wordRow=new QHBoxLayout;
     searchWord_=new QLineEdit;
     searchWord_->setObjectName("settingsSearchWord");
-    searchWord_->setPlaceholderText(QStringLiteral("直达词，如 fy"));
+    searchWord_->setPlaceholderText(QStringLiteral("直达词，如 fy 或 >"));
     searchWord_->setMaxLength(32);
     searchWord_->setMinimumWidth(90);
     searchWord_->setAccessibleName(QStringLiteral("命令字符串"));
     searchAction_=new QComboBox;
     searchAction_->setObjectName("settingsSearchAction");
     searchAction_->setAccessibleName(QStringLiteral("绑定动作"));
-    connect(searchAction_,&QComboBox::currentIndexChanged,this,[this] {
-        searchAction_->setToolTip(searchAction_->currentData().toString());
+    searchAction_->setEditable(true);
+    searchAction_->setInsertPolicy(QComboBox::NoInsert);
+    searchAction_->lineEdit()->setPlaceholderText(QStringLiteral("搜索动作名称或填写动作 ID"));
+    searchAction_->completer()->setCaseSensitivity(Qt::CaseInsensitive);
+    searchAction_->completer()->setCompletionMode(QCompleter::PopupCompletion);
+    searchAction_->completer()->setFilterMode(Qt::MatchContains);
+    connect(searchAction_,&QComboBox::currentTextChanged,this,[this] {
+        searchAction_->setToolTip(selectedSearchActionId(searchAction_));
     });
     searchAction_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     wordRow->addWidget(searchWord_,1);
@@ -1101,12 +1115,19 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     shortcut(Qt::Key_Delete,&SettingsWindow::removeSearchWord);
     connect(saveSearchWord_,&QPushButton::clicked,this,[this] {
         const auto word=searchWord_->text().trimmed().toCaseFolded();
-        const auto id=searchAction_->currentData().toString();
         if (!validSearchActionWord(word)) {
-            status_->setText(QStringLiteral("请使用字母、汉字、数字、下划线或短横线，避开内置触发词。"));
+            status_->setText(QStringLiteral("可用单个 > 或字母、汉字、数字、下划线和短横线，请避开内置触发词。"));
             return;
         }
-        if (!actionTitles_.contains(id)) { status_->setText(QStringLiteral("请选择有效动作。")); return; }
+        Document choices;
+        choices.actions=leftButtonAssistActions_;
+        QString error;
+        const auto id=resolveActionSelector(choices,selectedSearchActionId(searchAction_),error);
+        if (id.isEmpty()) {
+            status_->setText(error);
+            searchAction_->setFocus();
+            return;
+        }
         const int row=editingSearchWord_.row();
         if (row<0 && searchWords_->count()>=256) { status_->setText(QStringLiteral("直达词最多 256 个。")); return; }
         for (int i=0;i<searchWords_->count();++i) {
@@ -1115,11 +1136,13 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
                 return;
             }
         }
-        QString error;
         if (searchWordConflict(extensions_->settings(),{{word,id}},error)) {
             status_->setText(error);
             return;
         }
+        const int selected=searchAction_->findData(id);
+        searchAction_->setCurrentIndex(selected);
+        searchAction_->setEditText(searchAction_->itemText(selected));
         auto* entry=row<0 ? new QListWidgetItem(searchWords_) : searchWords_->item(row);
         entry->setData(Qt::UserRole,word);
         entry->setData(Qt::UserRole+1,id);
@@ -1425,10 +1448,7 @@ void SettingsWindow::refreshGestureSettings(const GestureSettings& settings)
 }
 QString SettingsWindow::defaultActionSelector() const
 {
-    const auto row=searchDefaultAction_->currentIndex();
-    if (row>=0 && searchDefaultAction_->currentText()==searchDefaultAction_->itemText(row))
-        return searchDefaultAction_->itemData(row).toString();
-    return searchDefaultAction_->currentText().trimmed();
+    return selectedSearchActionId(searchDefaultAction_);
 }
 
 void SettingsWindow::setDefaultActionSelector(const QString& selector)
@@ -1521,7 +1541,9 @@ void SettingsWindow::editSearchWord(int row)
     }
     searchWords_->setCurrentItem(item);
     searchWord_->setText(item->data(Qt::UserRole).toString());
-    searchAction_->setCurrentIndex(searchAction_->findData(item->data(Qt::UserRole+1)));
+    const int target=searchAction_->findData(item->data(Qt::UserRole+1));
+    searchAction_->setCurrentIndex(target);
+    searchAction_->setEditText(searchAction_->itemText(target));
     searchWord_->setFocus();
     searchWord_->selectAll();
 }
@@ -1555,7 +1577,10 @@ void SettingsWindow::refreshSearchWords()
             auto* target=new QLabel;
             target->setObjectName("searchWordTarget");
             target->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-            for (auto* label:{command,target}) {
+            auto* icon=new QLabel;
+            icon->setObjectName("searchWordIcon");
+            icon->setFixedSize(16,16);
+            for (auto* label:{command,icon,target}) {
                 label->setTextFormat(Qt::PlainText);
                 label->setAttribute(Qt::WA_TransparentForMouseEvents);
                 line->addWidget(label);
@@ -1580,6 +1605,9 @@ void SettingsWindow::refreshSearchWords()
         }
         cell->findChild<QLabel*>("searchWordCommand")->setText(word);
         cell->findChild<QLabel*>("searchWordTarget")->setText(title);
+        const int choice=searchAction_->findData(id);
+        auto* icon=cell->findChild<QLabel*>("searchWordIcon");
+        icon->setPixmap(searchAction_->itemIcon(choice).pixmap(icon->size(),devicePixelRatioF()));
         for (auto* button:cell->findChildren<QToolButton*>()) {
             const auto text=(button->objectName()=="editWord" ? QStringLiteral("编辑 ") : QStringLiteral("删除 "))+word;
             button->setAccessibleName(text);
@@ -1613,17 +1641,25 @@ void SettingsWindow::setActions(const QVector<Action>& actions)
     for(const auto& action:actions){actionTitles_.insert(action.id,action.title);order.append(action.id);}
     const auto selectedDefault = defaultActionSelector();
     searchDefaultAction_->clear();
-    const auto selectedSearchAction = searchAction_->currentData();
+    const auto previousChoice=selectedSearchActionId(searchAction_);
     searchAction_->clear();
     for (const auto& action : actions) {
         const auto label=action.title+"  ·  "+action.id.left(8);
-        searchDefaultAction_->addItem(label,action.id);
+        const auto icon=actionIcon(action.iconFile,action.icon);
+        searchDefaultAction_->addItem(icon,label,action.id);
         searchDefaultAction_->setItemData(searchDefaultAction_->count()-1,action.id,Qt::ToolTipRole);
-        searchAction_->addItem(label,action.id);
+        searchAction_->addItem(icon,label,action.id);
         searchAction_->setItemData(searchAction_->count()-1,action.id,Qt::ToolTipRole);
     }
     setDefaultActionSelector(selectedDefault);
-    searchAction_->setCurrentIndex(qMax(0,searchAction_->findData(selectedSearchAction)));
+    const int choice=searchAction_->findData(previousChoice);
+    if (choice>=0 || (previousChoice.isEmpty() && !editingSearchWord_.isValid())) {
+        searchAction_->setCurrentIndex(qMax(0,choice));
+    } else {
+        searchAction_->setCurrentIndex(-1);
+        searchAction_->setEditText(previousChoice);
+    }
+    searchAction_->setToolTip(selectedSearchActionId(searchAction_));
     refreshSearchWords();
     for(const auto& action:actions)for(const auto& extra:action.additionalHotkeys)order.append(actionHotkeyKey(action.id,extra.id));
     for(const auto& key:order){
