@@ -8933,6 +8933,68 @@ private slots:
         QCOMPARE(contents(target+QStringLiteral("/目录.v2/child/sample.txt")),QByteArray("inside"));
         choose(moved,target,true);
         QVERIFY(footer->text().contains(QStringLiteral("不存在")));
+
+        // A second writable volume is optional on development machines.
+        // Use only temporary directories, never an existing file on either volume.
+        const auto otherRoot=qEnvironmentVariable("ACTIONPANEL_TEST_OTHER_VOLUME");
+        if (!otherRoot.isEmpty()) {
+            QTemporaryDir other(QDir(otherRoot).filePath("ActionPanel-move-XXXXXX"));
+            QVERIFY(other.isValid());
+            QVERIFY(QFileInfo(other.path()).isDir());
+            const auto filename=QStringLiteral("测试 & # 1.bin");
+            const auto first=temp.filePath(filename),second=other.filePath(filename);
+            const QByteArray data=QByteArray(2*1024*1024,'a')+QByteArray::fromHex("620063");
+            QVERIFY(create(first,data));
+            QVERIFY(create(second,"keep"));
+            choose(first,other.path());
+            QVERIFY(footer->text().contains(QStringLiteral("同名")));
+            QCOMPARE(contents(first),data);
+            QCOMPARE(contents(second),QByteArray("keep"));
+            QVERIFY(QFile::remove(second));
+
+            // Cancel on Show before the queued worker starts, independently of disk throughput.
+            class CancelOnShow final : public QObject {
+            public:
+                bool seen=false;
+                bool eventFilter(QObject* object,QEvent* event) override
+                {
+                    if (event->type()==QEvent::Show && object->objectName()=="searchFileMoveProgress") {
+                        auto* button=object->findChild<QPushButton*>("cancelFileMove");
+                        if (button) {seen=true;button->click();}
+                    }
+                    return false;
+                }
+            } cancelOnShow;
+            qApp->installEventFilter(&cancelOnShow);
+            choose(first,other.path());
+            qApp->removeEventFilter(&cancelOnShow);
+            QVERIFY(cancelOnShow.seen);
+            QVERIFY(footer->text().contains(QStringLiteral("已取消")));
+            QCOMPARE(contents(first),data);
+            QVERIFY(!QFileInfo::exists(second));
+
+            choose(first,other.path());
+            QVERIFY2(!QFileInfo::exists(first),qPrintable(footer->text()));
+            QCOMPARE(contents(second),data);
+            QCOMPARE(input->text(),QDir::toNativeSeparators(second));
+            choose(second,temp.path());
+            QVERIFY2(!QFileInfo::exists(second),qPrintable(footer->text()));
+            QCOMPARE(contents(first),data);
+            QCOMPARE(input->text(),QDir::toNativeSeparators(first));
+            const auto empty=temp.filePath("empty.bin");
+            QVERIFY(create(empty,{}));
+            choose(empty,other.path());
+            QVERIFY(!QFileInfo::exists(empty));
+            const QFileInfo copied(other.filePath("empty.bin"));
+            QVERIFY(copied.isFile() && copied.size()==0);
+            const auto localFolder=temp.filePath("stay-here");
+            QVERIFY(QDir().mkpath(localFolder));
+            QVERIFY(create(localFolder+"/child.txt","inside"));
+            choose(localFolder,other.path());
+            QCOMPARE(contents(localFolder+"/child.txt"),QByteArray("inside"));
+            QVERIFY(!QFileInfo::exists(other.filePath("stay-here")));
+            qInfo()<<"Cross-volume file round trip, conflict, cancellation and empty file verified";
+        }
         input->setText("https://example.org/");
         QTest::keyClick(input,Qt::Key_Right);
         QTRY_VERIFY(main->isVisible());
@@ -12037,10 +12099,19 @@ private slots:
         auto& palette=controller.palette();palette.present();palette.findChild<QPushButton*>("pinPanel")->click();palette.manageRequested();
         QVERIFY(palette.isVisible());
         ap::ProfileManager* manager=nullptr;for(auto* window:QApplication::topLevelWidgets())if(auto* candidate=qobject_cast<ap::ProfileManager*>(window))if(candidate->isVisible())manager=candidate;
-        QVERIFY(manager);manager->selectProfile("generic");palette.present();
+        QVERIFY(manager);
+        manager->selectProfile("generic");
+        // Keep both windows on the same page even when the foreground application changes.
+        palette.selectContext("generic",true);
+        if (!palette.contextLocked()) palette.toggleContextLock();
+        palette.present();
+        QCOMPARE(palette.contextProfile(),QString("generic"));
+        QVERIFY(palette.contextLocked());
         QScopedPointer<QMimeData> mime(ap::ActionSlotDrag::mimeData(doc,global,0));auto* destination=slotWidget(*manager,context,15,"slotAction");QVERIFY(destination);
         QVERIFY(dropSlot(destination,mime.data(),Qt::ControlModifier));const auto cloneId=ap::findPage(manager->document(),context)->actionIds[15];QVERIFY(cloneId!=doc.actions[0].id);
-        auto* tile=slotWidget(palette,context,15);QVERIFY(tile);QCOMPARE(tile->property("actionId").toString(),cloneId);
+        auto* tile=slotWidget(palette,context,15);
+        QCOMPARE(palette.contextProfile(),QString("generic"));
+        QVERIFY(tile);QCOMPARE(tile->property("actionId").toString(),cloneId);
         controller.shutdown();ap::Document loaded;QVERIFY(store.load(loaded,error));QCOMPARE(loaded.actions.size(),doc.actions.size()+1);QCOMPARE(ap::findPage(loaded,context)->actionIds[15],cloneId);
         QCOMPARE(ap::findPage(loaded,global)->actionIds[0],doc.actions[0].id);QVERIFY(loaded==manager->document());
     }

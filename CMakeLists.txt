@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.116.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.117.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -170,7 +170,7 @@ if(BUILD_TESTING)
         src/theme.cpp src/theme.h)
     add_dependencies(ActionPanelUiTests ActionPanelSearchData)
     target_link_libraries(ActionPanelUiTests PRIVATE actionpanel_core Qt6::Test)
-    add_test(NAME ui COMMAND ActionPanelUiTests -o -,txt)
+    add_test(NAME ui COMMAND ActionPanelUiTests -o -,txt -o ActionPanelUiTests.txt,txt)
     # Full Windows UI runs include preparation timers and asynchronous index reloads.
     set(ACTIONPANEL_UI_TEST_TIMEOUT 360 CACHE STRING "Timeout in seconds for the full Qt UI suite")
     set_tests_properties(ui PROPERTIES TIMEOUT "${ACTIONPANEL_UI_TEST_TIMEOUT}"

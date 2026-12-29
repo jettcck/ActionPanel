@@ -51,6 +51,7 @@
 #include <QSvgRenderer>
 #include <QFontDatabase>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStandardPaths>
@@ -3384,6 +3385,83 @@ void SuperSearchWindow::selectNextGroup(bool backwards)
 }
 
 namespace {
+struct FileMoveProgress {
+    std::atomic_bool cancelled{false};
+    std::atomic_int percent{0};
+};
+
+DWORD CALLBACK fileMoveProgress(LARGE_INTEGER total,LARGE_INTEGER copied,LARGE_INTEGER,LARGE_INTEGER,
+                                DWORD,DWORD,HANDLE,HANDLE,LPVOID context)
+{
+    auto& progress=*static_cast<FileMoveProgress*>(context);
+    if (progress.cancelled.load()) return PROGRESS_CANCEL;
+    if (total.QuadPart>0)
+        progress.percent.store(std::clamp(int(100.0*copied.QuadPart/total.QuadPart),0,100));
+    return PROGRESS_CONTINUE;
+}
+
+class FileMoveDialog final : public QDialog {
+public:
+    explicit FileMoveDialog(QWidget* parent) : QDialog(parent)
+    {
+        setObjectName("searchFileMoveProgress");
+        setWindowTitle(QStringLiteral("移动文件"));
+        auto* layout=new QVBoxLayout(this);
+        label_=new QLabel(this);
+        label_->setTextFormat(Qt::PlainText);
+        layout->addWidget(label_);
+        bar_=new QProgressBar(this);
+        bar_->setRange(0,100);
+        bar_->setValue(0);
+        layout->addWidget(bar_);
+        cancel_=new QPushButton(QStringLiteral("取消"),this);
+        cancel_->setObjectName("cancelFileMove");
+        connect(cancel_,&QPushButton::clicked,this,&FileMoveDialog::reject);
+        layout->addWidget(cancel_,0,Qt::AlignRight);
+        setFixedWidth(420);
+    }
+
+    DWORD moveFile(const QString& from,const QString& to)
+    {
+        label_->setText(fontMetrics().elidedText(QStringLiteral("正在移动 %1").arg(QFileInfo(from).fileName()),
+                                                 Qt::ElideMiddle,380));
+        label_->setToolTip(to);
+        QFutureWatcher<DWORD> job;
+        QTimer timer;
+        connect(&timer,&QTimer::timeout,this,[this] {bar_->setValue(progress_->percent.load());});
+        connect(&job,&QFutureWatcherBase::finished,this,&QDialog::accept);
+        timer.start(80);
+        QTimer::singleShot(0,&job,[this,&job,from,to] {
+            job.setFuture(QtConcurrent::run([state=progress_,from,to]() -> DWORD {
+                if (state->cancelled.load()) return ERROR_REQUEST_ABORTED;
+                const auto src=from.toStdWString(),dst=to.toStdWString();
+                // COPY_ALLOWED leaves the original intact if source removal fails.
+                // Never pass REPLACE_EXISTING, even after checking the target.
+                if (!MoveFileWithProgressW(src.c_str(),dst.c_str(),fileMoveProgress,state.get(),
+                                           MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
+                    return GetLastError();
+                return ERROR_SUCCESS;
+            }));
+        });
+        exec();
+        if (!job.isStarted()) return ERROR_REQUEST_ABORTED;
+        return job.result();
+    }
+
+    void reject() override
+    {
+        // Keep the dialog alive until Windows has acknowledged the request.
+        progress_->cancelled.store(true);
+        cancel_->setEnabled(false);
+        label_->setText(QStringLiteral("正在取消…"));
+    }
+private:
+    std::shared_ptr<FileMoveProgress> progress_=std::make_shared<FileMoveProgress>();
+    QLabel* label_=nullptr;
+    QProgressBar* bar_=nullptr;
+    QPushButton* cancel_=nullptr;
+};
+
 QString fileDigests(const QString& path, const std::shared_ptr<std::atomic_bool>& cancelled)
 {
     const QFileInfo before(path);
@@ -3547,20 +3625,39 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         const auto from=QDir::toNativeSeparators(path).toStdWString();
         const auto nativeTarget=QDir::toNativeSeparators(target);
         const auto to=nativeTarget.toStdWString();
-        // Neither overwrite a racing destination nor silently copy across volumes.
+        // Preserve the fast, atomic same-volume rename.
+        bool sourceRetained=false;
         if (!MoveFileExW(from.c_str(),to.c_str(),0)) {
-            const auto error=GetLastError();
+            DWORD error=GetLastError();
+            if (error==ERROR_NOT_SAME_DEVICE) {
+                const auto attributes=GetFileAttributesW(from.c_str());
+                if (attributes==INVALID_FILE_ATTRIBUTES)
+                    return report(QStringLiteral("无法读取源文件属性，未移动。"));
+                if (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+                    return report(QStringLiteral("跨卷移动仅支持普通文件，文件夹或链接未移动。"));
+                FileMoveDialog progress(this);
+                error=progress.moveFile(QDir::toNativeSeparators(path),nativeTarget);
+                if (error==ERROR_SUCCESS) {
+                    const auto remaining=GetFileAttributesW(from.c_str());
+                    sourceRetained=remaining!=INVALID_FILE_ATTRIBUTES || GetLastError()!=ERROR_FILE_NOT_FOUND;
+                }
+            }
             if (error==ERROR_ALREADY_EXISTS || error==ERROR_FILE_EXISTS)
                 return report(QStringLiteral("目标文件夹存在同名项目，未覆盖。"));
-            if (error==ERROR_NOT_SAME_DEVICE)
-                return report(QStringLiteral("暂不支持跨卷移动。"));
-            return report(QStringLiteral("移动失败，Windows 错误 %1。").arg(error));
+            if (error==ERROR_REQUEST_ABORTED || error==ERROR_CANCELLED || error==ERROR_OPERATION_ABORTED)
+                return report(QStringLiteral("已取消移动。"));
+            if (error!=ERROR_SUCCESS)
+                return report(QStringLiteral("移动失败，Windows 错误 %1。").arg(error));
         }
         cancelEverything();
         if (indexed_) {
             engine_.reloadLocalFiles();
             refreshFileIndex();
             refreshPrograms();
+        }
+        if (sourceRetained) {
+            updateResults();
+            return report(QStringLiteral("已复制到 %1，未确认源文件已删除。").arg(nativeTarget));
         }
         if (input_->text()==query && QDir::fromNativeSeparators(query).compare(path,Qt::CaseInsensitive)==0)
             input_->setText(nativeTarget);

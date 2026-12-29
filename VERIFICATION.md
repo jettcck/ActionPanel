@@ -2544,3 +2544,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 91fd235，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.116.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.116.0-remote-verification.json。
+
+## v1.117.0 搜索结果中的普通文件可跨盘移动
+
+- 完整 CTest 7/7 通过，耗时 177.75 秒。Windows 和离屏搜索专项各 101 项通过，含初始化与清理。日志见 artifacts/v1.117.0-package.log、artifacts/v1.117.0-search-windows.txt 和 artifacts/v1.117.0-search-offscreen.txt。
+- 首轮 CTest 为 6/7。独立 UI 复测的拖放用例未找到通用场景的面板槽位，单独运行三次通过，见 artifacts/v1.117.0-first-ctest.log、artifacts/v1.117.0-full-ui-diagnostic.txt 和 artifacts/v1.117.0-tile-*.txt。原测试只指定了管理窗口的场景，现将测试面板也固定到通用场景并检查场景与原槽位。跨卷数据样本补入实际 NUL 字节。CTest 增加 UI 独立日志，复测 351 项通过、3 项跳过，见 artifacts/v1.117.0-full-ui.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.117.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。启用 ACTIONPANEL_TEST_OTHER_VOLUME，用 C、E 两个 NTFS 卷内新建的临时目录核验普通文件往返、中文路径、二进制内容、空文件、目标重名、进度窗显示时取消、路径更新及跨卷目录保留。见 artifacts/v1.117.0-focus-windows.txt 和 artifacts/v1.117.0-focus-offscreen.txt。未验证大文件传输中途取消、源文件删除失败及断电恢复。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.117.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.117.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @音yue 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.117.0-icons-chrome.png 和 artifacts/v1.117.0-icons-edge.png。见 artifacts/v1.117.0-live-chrome.json、artifacts/v1.117.0-live-edge.json、artifacts/v1.117.0-browser-host.txt、artifacts/v1.117.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.117.0-win-x64.zip 共 32,488,653 字节，SHA-256 为 624adff974bb6f246baf66f736fd01217f2c7840504e4fecf91652b3a2224c56。EXE SHA-256 为 b4bf51e16a51a44b2c9ce2262310898a326201ca0654bf0ec2dbfee67b9fbf31。
