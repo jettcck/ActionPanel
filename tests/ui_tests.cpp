@@ -5,6 +5,7 @@
 #include "paneltools.h"
 #include "pinyinsearch.h"
 #include "searchfiledelegate.h"
+#include "searchicon.h"
 #include "websuggestions.h"
 #include "everythingsearch.h"
 #include "searchextensioneditor.h"
@@ -11382,6 +11383,107 @@ private slots:
             search.setRealtimeResults(generation,"obsolete|operation=callback&data=stale");
             QVERIFY(list->item(0) && list->item(0)->text().contains("zzSticky"));
         }
+    }
+
+    void superSearchRealtimeIcons()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.iconColor="#287651";
+        doc.actions[0].title="zzIconProvider";
+        doc.actions[0].supportsRealtimeSearch=true;
+        doc.actions[1].title="zzLocalImage";
+        QImage image(32,32,QImage::Format_ARGB32);
+        image.fill(QColor("#2596bc"));
+        doc.actions[1].iconFile=temp.filePath("ref.png");
+        QVERIFY(image.save(doc.actions[1].iconFile));
+        const auto tinted=[](const QIcon& icon,const QColor& color) {
+            const auto pix=icon.pixmap(64,64).toImage();
+            for (int y=0;y<pix.height();++y)
+                for (int x=0;x<pix.width();++x)
+                    if (pix.pixelColor(x,y)==color) return true;
+            return false;
+        };
+        const auto symbol=[&](const QString& key){return ap::searchSymbol(key,doc);};
+        QVERIFY(tinted(symbol("fa:Light_UserCircle"),QColor(doc.panel.iconColor)));
+        QVERIFY(tinted(symbol("fa:Solid_Pen:#ff1122"),QColor("#ff1122")));
+        QVERIFY(tinted(symbol("fa:regular_folder_open:#b77810"),QColor("#b77810")));
+        QVERIFY(tinted(symbol("text:&#xf013;:#1248ab:FontAwesome"),QColor("#1248ab")));
+        QCOMPARE(symbol("text:&#xF013;:#1248ab:FontAwesome").pixmap(48,48).toImage(),
+                 symbol("text:&#61459;:#1248ab:FontAwesome").pixmap(48,48).toImage());
+        QVERIFY(symbol("text:&#xD800;:#123456").isNull());
+        QVERIFY(symbol("fa:Light_Cog:bad").isNull());
+        QVERIFY(symbol("fa:NotAnIcon").isNull());
+        QVERIFY(tinted(symbol("action:zzLocalImage"),QColor("#2596bc")));
+        auto duplicate=doc.actions[1];
+        duplicate.id=ap::newId();
+        doc.actions.append(duplicate);
+        QVERIFY(symbol("action:zzLocalImage").isNull());
+        QVERIFY(tinted(symbol("action:"+doc.actions[1].id),QColor("#2596bc")));
+        doc.actions.removeLast();
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && menu && pin);
+        pin->setChecked(true);
+        QSignalSpy request(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy callback(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        search.show();
+        input->setText("zzIconProvider");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QTRY_COMPARE(request.size(),1);
+        const auto commands=QStringLiteral("//// note\n[+][fa:Light_Cog:#cc3200]设置(选项(高级))\n"
+            "[-][action:zzLocalImage]子项(显示 <标签>)|sub\n[-]----\n"
+            "[-][fa:Light_Wrench:#4455ff]A & B(第二项)|literal+%&:2\n[fa:Solid_Pen]编辑|edit");
+        search.setRealtimeResults(request.first()[2].toULongLong(),
+            "[fa:Solid_Flag:#1248ab]Menu(info (nested))|datatype=custom&data=foo%3Abar&menu="+
+            QString::fromLatin1(QUrl::toPercentEncoding(commands)));
+        QCOMPARE(list->count(),1);
+        QVERIFY(tinted(list->item(0)->icon(),QColor("#1248ab")));
+        QVERIFY(list->item(0)->toolTip().contains("info (nested)"));
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().size(),2);
+        QCOMPARE(menu->activeAction(),menu->actions().first());
+        QCOMPARE(menu->activeAction()->toolTip(),QStringLiteral("选项(高级)"));
+        QVERIFY(tinted(menu->activeAction()->icon(),QColor("#cc3200")));
+        auto* nested=menu->activeAction()->menu();
+        QVERIFY(nested && nested->toolTipsVisible());
+        QCOMPARE(nested->actions().size(),3);
+        QCOMPARE(nested->actions().first()->toolTip(),QStringLiteral("<qt>显示 &lt;标签&gt;</qt>"));
+        QVERIFY(tinted(nested->actions().first()->icon(),QColor("#2596bc")));
+        QVERIFY(nested->actions().at(1)->isSeparator());
+        QCOMPARE(nested->actions().last()->text(),QString("A && B"));
+        QTest::keyClick(menu,Qt::Key_Right);
+        QTRY_VERIFY(nested->isVisible());
+        QTRY_COMPARE(nested->activeAction(),nested->actions().first());
+        QTest::keyClick(nested,Qt::Key_Down);
+        QCOMPARE(nested->activeAction(),nested->actions().last());
+        QTest::keyClick(nested,Qt::Key_Return);
+        QTRY_COMPARE(callback.size(),1);
+        QCOMPARE(callback.first()[1].toString(),QString("menu:literal+%&:2:foo:bar"));
+        QVERIFY(search.isVisible());
+        input->setText("json");
+        QTRY_COMPARE(request.size(),2);
+        search.setRealtimeResults(request.last()[2].toULongLong(),
+            "{\"Items\":[{\"Title\":\"Icon\",\"Icon\":\"action:zzLocalImage\",\"SecondaryIcon\":\"fa:Solid_History:#ff1166\",\"DataType\":\"custom\","
+            "\"Children\":[{\"Title\":\"Entry\",\"Description\":\"tip\",\"Icon\":\"fa:Light_Cog\",\"Data\":\"key\"}]}]}");
+        QCOMPARE(list->count(),1);
+        QVERIFY(tinted(list->item(0)->icon(),QColor("#2596bc")));
+        QVERIFY(tinted(list->item(0)->icon(),QColor("#ff1166")));
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        QCOMPARE(menu->actions().size(),1);
+        QVERIFY(tinted(menu->actions().first()->icon(),QColor(doc.panel.iconColor)));
+        QCOMPARE(menu->actions().first()->toolTip(),QString("tip"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        QTRY_VERIFY(!menu->isVisible());
+        QVERIFY(search.isVisible());
+        QCOMPARE(callback.size(),1);
     }
 
     void superSearchRealtimeRows()

@@ -16,10 +16,17 @@ void parseCaption(QString text, QString& icon, QString& title, QString& descript
         icon = text.mid(1,close-1);
         text = text.mid(close+1).trimmed();
     }
-    const auto start = text.lastIndexOf('(');
-    if (start > 0 && text.endsWith(')')) {
-        description = text.mid(start+1,text.size()-start-2);
-        text.truncate(start);
+    // Match the final balanced group, retaining parentheses inside a tooltip.
+    if (text.endsWith(')')) {
+        int depth=0;
+        for (qsizetype i=text.size()-1;i>0;--i) {
+            if (text.at(i)==')') ++depth;
+            else if (text.at(i)=='(' && --depth==0) {
+                description=text.mid(i+1,text.size()-i-2);
+                text.truncate(i);
+                break;
+            }
+        }
     }
     title = text.trimmed();
 }

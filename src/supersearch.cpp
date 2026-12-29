@@ -8,6 +8,7 @@
 #include "snippeteditor.h"
 #include "actionclipboard.h"
 #include "actionicon.h"
+#include "searchicon.h"
 #include <QSignalBlocker>
 #include <QSaveFile>
 #include <QContextMenuEvent>
@@ -1456,24 +1457,9 @@ QIcon searchSettingsIcon()
     return searchMenuIcon("M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1Z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0");
 }
 
-QIcon searchSymbol(const QString& name)
+QIcon searchResultIcon(const SearchResultItem& item,const Document& doc)
 {
-    if (name.isEmpty()) return {};
-    // Use local glyphs for common symbolic names. Result strings are never image download URLs.
-    if (name.startsWith("fa:",Qt::CaseInsensitive)) {
-        static const QMap<QString,QString> symbols{
-            {"cog","⚙"},{"history","◷"},{"copy","⧉"},{"search","⌕"},{"star","★"},
-            {"flag","⚑"},{"check","✓"},{"folder","▣"},{"file","▤"},{"link","↗"}
-        };
-        return actionIcon({},symbols.value(name.section(':',1,1).section('_',-1).toLower(),"◆"));
-    }
-    if (name.size()<=4) return actionIcon({},name);
-    return {};
-}
-
-QIcon searchResultIcon(const SearchResultItem& item)
-{
-    auto icon = searchSymbol(item.icon);
+    auto icon = searchSymbol(item.icon,doc);
     if (icon.isNull()) {
         static const QIcon magnifier=[] {
             QPixmap image(96,96);
@@ -1489,7 +1475,7 @@ QIcon searchResultIcon(const SearchResultItem& item)
         }();
         icon=magnifier;
     }
-    const auto badge = searchSymbol(item.secondaryIcon);
+    const auto badge = searchSymbol(item.secondaryIcon,doc);
     if (badge.isNull()) return icon;
     QPixmap canvas(64,64);
     canvas.fill(Qt::transparent);
@@ -1648,10 +1634,10 @@ QIcon snippetIcon()
     return QIcon(pixmap);
 }
 
-QIcon operationIcon(const SearchResultItem& item)
+QIcon operationIcon(const SearchResultItem& item,const Document& doc)
 {
     if (item.icon!="play" && item.icon!="globe") {
-        const auto symbol=searchSymbol(item.icon);
+        const auto symbol=searchSymbol(item.icon,doc);
         if (!symbol.isNull()) return symbol;
     }
     QPixmap pixmap(64,64);
@@ -2999,7 +2985,7 @@ struct SearchRowSource {
         const QString prefix = number <= 9 ? QString::number(number) + "   " : QStringLiteral("     ");
         lw->setText(prefix + line);
         if (item.kind==SearchResultKind::Realtime) {
-            lw->setIcon(searchResultIcon(item));
+            lw->setIcon(searchResultIcon(item,doc));
             SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind == SearchResultKind::Action) {
             const auto* action=actions.value(item.payload);
@@ -3032,7 +3018,7 @@ struct SearchRowSource {
             lw->setToolTip("<qt>"+detail.toHtmlEscaped().replace("\n","<br>")+"</qt>");
             lw->setData(Qt::AccessibleDescriptionRole,detail);
         } else if (item.kind==SearchResultKind::WebSearch) {
-            lw->setIcon(searchSymbol(item.icon));
+            lw->setIcon(searchSymbol(item.icon,doc));
             SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind==SearchResultKind::Bookmark || item.kind==SearchResultKind::BrowserTab ||
                    item.kind==SearchResultKind::BrowserHistory) {
@@ -3042,7 +3028,7 @@ struct SearchRowSource {
             lw->setIcon(snippetIcon());
             SearchFileDelegate::populate(*lw,item,term,number);
         } else if (item.isDefaultOperation()) {
-            lw->setIcon(operationIcon(item));
+            lw->setIcon(operationIcon(item,doc));
             SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::OpenWindow) {
             SearchFileDelegate::populate(*lw,item,term,number);
@@ -3906,8 +3892,11 @@ void SuperSearchWindow::showRealtimeMenu(const SearchResultItem& item, const QPo
             } else {
                 action = add(menu,title,"searchCustomMenu","callback","menu:"+entry.data+":"+item.payload);
             }
-            action->setToolTip(entry.description);
-            action->setIcon(searchSymbol(entry.icon));
+            if (!entry.description.isEmpty()) {
+                const auto tip=entry.description.toHtmlEscaped().replace("\n","<br>");
+                action->setToolTip(tip==entry.description ? tip : "<qt>"+tip+"</qt>");
+            }
+            action->setIcon(searchSymbol(entry.icon,document_));
         }
         menu->setToolTipsVisible(true);
     };

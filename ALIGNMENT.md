@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.125.0 依据[图标格式](https://getquicker.net/KC/Help/Doc/use-icon-in-actions)和[自定义菜单](https://getquicker.net/KC/Help/Doc/action-custom-context-menu)，支持 fa、text、action，含数字字符引用、多级菜单、说明和键盘回调。复用内置 Font Awesome 4.7 字形，部分新版图标及字重使用近似映射。文件预览、网络图标及物理屏幕像素仍待核对。
+
 v1.124.0 按[动作实时搜索示例](https://getquicker.net/KC/Help/Doc/search-adv)调整结果列表。标题、说明、默认放大镜、角标与前九项快捷键均在离屏模式验证。自定义图标沿用本地符号映射，字体、颜色和物理屏幕下的像素差异仍待验证。
 
 v1.123.0 保留用户主动调用的“在资源管理器中定位文件”模块。测试通过模拟启动核对选中文件、打开目录、未找到文件及启动失败，无需操作用户桌面。
