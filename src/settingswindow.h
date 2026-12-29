@@ -6,6 +6,7 @@
 #include "floatingwindow.h"
 #include "maintenance.h"
 #include <QDialog>
+#include <QPersistentModelIndex>
 #include <functional>
 class QCheckBox;
 class QCloseEvent;
@@ -175,6 +176,10 @@ private:
     QLineEdit* searchWord_;
     QComboBox* searchAction_;
     QListWidget* searchWords_;
+    QPersistentModelIndex editingSearchWord_;
+    QPushButton *saveSearchWord_, *cancelSearchWord_, *removeSearchWord_;
+    void editSearchWord(int row);
+    void removeSearchWord(int row);
     void refreshSearchWords();
     QSpinBox *remoteDashboardPort_;
     QLabel* remoteStatus_;

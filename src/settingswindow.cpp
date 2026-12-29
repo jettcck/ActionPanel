@@ -32,6 +32,8 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShortcut>
+#include <QToolButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
@@ -97,6 +99,65 @@ enum TextCommandColumn { Keyword, ActionId, Replacement, Process, Enabled, Trigg
                          TextCommandColumnCount };
 
 constexpr auto captureKeyItem = "__capture_key__";
+
+// Use the viewport width so a previously wide page can always shrink again.
+class SearchSettingsPage final : public QScrollArea {
+public:
+    SearchSettingsPage()
+    {
+        setObjectName("searchSettingsPage");
+        setWidgetResizable(true);
+        auto* body=new QWidget(this);
+        columns_=new QBoxLayout(QBoxLayout::BottomToTop,body);
+        columns_->setContentsMargins(12,14,12,14);
+        columns_->setSpacing(20);
+        auto* primary=new QWidget;
+        primary->setObjectName("searchSettingsMain");
+        mainForm=new QFormLayout(primary);
+        mainForm->setContentsMargins(0,0,0,0);
+        mainForm->setVerticalSpacing(10);
+        mainForm->setHorizontalSpacing(10);
+        mainForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        auto* side=new QWidget;
+        side->setObjectName("searchSettingsBasics");
+        side->setMaximumWidth(166);
+        basics=new QVBoxLayout(side);
+        basics->setContentsMargins(0,0,0,0);
+        basics->setSpacing(7);
+        columns_->addWidget(primary);
+        columns_->addWidget(side,0,Qt::AlignTop);
+    }
+    void finishLayout()
+    {
+        // Install the scroll widget only once its children have their actual size hints.
+        auto* body=columns_->parentWidget();
+        body->ensurePolished();
+        body->layout()->activate();
+        setWidget(body);
+    }
+    QFormLayout* mainForm;
+    QVBoxLayout* basics;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QScrollArea::resizeEvent(event);
+        // Keep enough room for the extension toggles even with larger UI fonts.
+        const int needed=columns_->contentsMargins().left()+columns_->contentsMargins().right()+
+            columns_->spacing()+qMax(330,mainForm->minimumSize().width())+
+            qMax(166,basics->minimumSize().width());
+        const bool wide=viewport()->width()>=needed;
+        const auto direction=wide ? QBoxLayout::LeftToRight : QBoxLayout::BottomToTop;
+        if (columns_->direction()==direction) return;
+        columns_->setDirection(direction);
+        columns_->setStretch(0,wide ? 1 : 0);
+        columns_->invalidate();
+        columns_->activate();
+        columns_->parentWidget()->updateGeometry();
+    }
+private:
+    QBoxLayout* columns_;
+};
 
 class TextCommandKeyField final : public QLineEdit {
 public:
@@ -947,7 +1008,8 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     syncPage->addRow(historyTitle);
     syncPage->addRow(syncHistory_);
 
-    auto* searchPage = page();
+    auto* searchPane=new SearchSettingsPage;
+    auto* searchPage=searchPane->mainForm;
     auto* extensionTitle=new QLabel(QStringLiteral("插件"));
     extensionTitle->setFont(wsFont);
     searchPage->addRow(extensionTitle);
@@ -956,61 +1018,116 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* wordTitle = new QLabel(QStringLiteral("动作直达词"));
     wordTitle->setFont(wsFont);
     searchPage->addRow(wordTitle);
-    auto* wordRow = new QHBoxLayout;
-    searchWord_ = new QLineEdit;
+    auto* wordTip=new QLabel(QStringLiteral("输入直达词和空格，将后面的文字作为参数传给动作。"));
+    wordTip->setStyleSheet("color:#68788b;");
+    wordTip->setWordWrap(true);
+    searchPage->addRow(wordTip);
+    auto* table=new QWidget;
+    auto* tableLayout=new QVBoxLayout(table);
+    tableLayout->setContentsMargins(0,0,0,0);
+    tableLayout->setSpacing(0);
+    auto* header=new QWidget;
+    header->setObjectName("searchWordHeader");
+    header->setStyleSheet("QWidget#searchWordHeader{background:#f4f7fb;border:1px solid #cbd5e1;}");
+    auto* labels=new QHBoxLayout(header);
+    labels->setContentsMargins(9,4,8,4);
+    labels->setSpacing(6);
+    auto* commandTitle=new QLabel(QStringLiteral("命令字符串"));
+    commandTitle->setFixedWidth(96);
+    labels->addWidget(commandTitle);
+    labels->addWidget(new QLabel(QStringLiteral("动作")),1);
+    tableLayout->addWidget(header);
+    searchWords_=new QListWidget;
+    searchWords_->setObjectName("settingsSearchWords");
+    searchWords_->setAccessibleName(QStringLiteral("动作直达词"));
+    searchWords_->setFixedHeight(152);
+    searchWords_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    searchWords_->setStyleSheet(
+        "QListWidget{background:white;border:1px solid #cbd5e1;border-top:none;}"
+        "QListWidget::item{margin:0;padding:0;border:none;border-radius:0;background:white;}"
+        "QListWidget::item:hover{background:#f1f6fd;}"
+        "QListWidget::item:selected{background:#dceaff;color:#162c50;}");
+    tableLayout->addWidget(searchWords_);
+    searchPage->addRow(table);
+    auto* wordRow=new QHBoxLayout;
+    searchWord_=new QLineEdit;
     searchWord_->setObjectName("settingsSearchWord");
     searchWord_->setPlaceholderText(QStringLiteral("直达词，如 fy"));
     searchWord_->setMaxLength(32);
-    searchAction_ = new QComboBox;
+    searchWord_->setMinimumWidth(90);
+    searchWord_->setAccessibleName(QStringLiteral("命令字符串"));
+    searchAction_=new QComboBox;
     searchAction_->setObjectName("settingsSearchAction");
+    searchAction_->setAccessibleName(QStringLiteral("绑定动作"));
     connect(searchAction_,&QComboBox::currentIndexChanged,this,[this] {
         searchAction_->setToolTip(searchAction_->currentData().toString());
     });
     searchAction_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    auto* addWord = new QPushButton(QStringLiteral("添加"));
-    addWord->setObjectName("settingsAddSearchWord");
-    auto* removeWord = new QPushButton(QStringLiteral("删除"));
-    removeWord->setObjectName("settingsRemoveSearchWord");
     wordRow->addWidget(searchWord_,1);
     wordRow->addWidget(searchAction_,2);
-    wordRow->addWidget(addWord);
-    wordRow->addWidget(removeWord);
     searchPage->addRow(wordRow);
-    searchWords_ = new QListWidget;
-    searchWords_->setObjectName("settingsSearchWords");
-    searchWords_->setFixedHeight(100);
-    searchPage->addRow(searchWords_);
-    auto* wordTip = new QLabel(QStringLiteral("在搜索框输入直达词和一个空格，再输入参数。按回车提交，按 Esc 返回。"));
-    wordTip->setWordWrap(true);
-    searchPage->addRow(wordTip);
-    connect(addWord,&QPushButton::clicked,this,[this] {
-        const auto word = searchWord_->text().trimmed().toCaseFolded();
-        const auto id = searchAction_->currentData().toString();
+    auto* commands=new QHBoxLayout;
+    commands->setSpacing(8);
+    wordRow->setSpacing(8);
+    saveSearchWord_=new QPushButton(QStringLiteral("添加命令"));
+    saveSearchWord_->setObjectName("settingsAddSearchWord");
+    cancelSearchWord_=new QPushButton(QStringLiteral("取消编辑"));
+    cancelSearchWord_->setObjectName("settingsCancelSearchWord");
+    removeSearchWord_=new QPushButton(QStringLiteral("删除所选"));
+    removeSearchWord_->setObjectName("settingsRemoveSearchWord");
+    for (auto* button:{saveSearchWord_,cancelSearchWord_,removeSearchWord_}) {
+        button->setAutoDefault(false);
+        commands->addWidget(button);
+    }
+    commands->addStretch();
+    searchPage->addRow(commands);
+    connect(cancelSearchWord_,&QPushButton::clicked,this,[this] { editSearchWord(-1); });
+    connect(removeSearchWord_,&QPushButton::clicked,this,[this] { removeSearchWord(searchWords_->currentRow()); });
+    connect(searchWords_,&QListWidget::currentRowChanged,this,[this](int row) {
+        removeSearchWord_->setEnabled(row>=0);
+    });
+    connect(searchWords_,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem* item) {
+        editSearchWord(searchWords_->row(item));
+    });
+    const auto shortcut=[this](Qt::Key key,void (SettingsWindow::*handler)(int)) {
+        auto* keyBinding=new QShortcut(QKeySequence(key),searchWords_);
+        keyBinding->setContext(Qt::WidgetShortcut);
+        connect(keyBinding,&QShortcut::activated,this,[this,handler] {
+            const int row=searchWords_->currentRow();
+            if (row>=0) (this->*handler)(row);
+        });
+    };
+    shortcut(Qt::Key_F2,&SettingsWindow::editSearchWord);
+    shortcut(Qt::Key_Delete,&SettingsWindow::removeSearchWord);
+    connect(saveSearchWord_,&QPushButton::clicked,this,[this] {
+        const auto word=searchWord_->text().trimmed().toCaseFolded();
+        const auto id=searchAction_->currentData().toString();
         if (!validSearchActionWord(word)) {
             status_->setText(QStringLiteral("请使用字母、汉字、数字、下划线或短横线，避开内置触发词。"));
             return;
         }
         if (!actionTitles_.contains(id)) { status_->setText(QStringLiteral("请选择有效动作。")); return; }
-        if (searchWords_->count()>=256) { status_->setText(QStringLiteral("直达词最多 256 个。")); return; }
+        const int row=editingSearchWord_.row();
+        if (row<0 && searchWords_->count()>=256) { status_->setText(QStringLiteral("直达词最多 256 个。")); return; }
         for (int i=0;i<searchWords_->count();++i) {
-            if (searchWords_->item(i)->data(Qt::UserRole).toString()==word) {
-                searchWords_->setCurrentRow(i);
-                status_->setText(QStringLiteral("直达词已存在，请先删除旧绑定。"));
+            if (i!=row && searchWords_->item(i)->data(Qt::UserRole).toString()==word) {
+                status_->setText(QStringLiteral("直达词已存在，请更换命令字符串。"));
                 return;
             }
         }
-        auto* entry = new QListWidgetItem(searchWords_);
+        QString error;
+        if (searchWordConflict(extensions_->settings(),{{word,id}},error)) {
+            status_->setText(error);
+            return;
+        }
+        auto* entry=row<0 ? new QListWidgetItem(searchWords_) : searchWords_->item(row);
         entry->setData(Qt::UserRole,word);
         entry->setData(Qt::UserRole+1,id);
         refreshSearchWords();
         searchWords_->setCurrentItem(entry);
-        searchWord_->clear();
-        status_->setText(QStringLiteral("已添加直达词，应用设置后生效。"));
-    });
-    connect(removeWord,&QPushButton::clicked,this,[this] {
-        if (searchWords_->currentRow()<0) return;
-        delete searchWords_->takeItem(searchWords_->currentRow());
-        status_->setText(QStringLiteral("已移除直达词，应用设置后生效。"));
+        editSearchWord(-1);
+        status_->setText(row<0 ? QStringLiteral("已添加直达词，应用设置后生效。") :
+                                QStringLiteral("已修改直达词，应用设置后生效。"));
     });
     auto* defaultTitle = new QLabel(QStringLiteral("默认处理"));
     defaultTitle->setFont(wsFont);
@@ -1046,44 +1163,55 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     };
     connect(searchDefaultMode_,&QComboBox::currentIndexChanged,this,updateDefault);
     updateDefault();
-    auto* basics = new QLabel(QStringLiteral("基础设置"));
+    auto* side=searchPane->basics;
+    auto* basics=new QLabel(QStringLiteral("基础设置"));
     basics->setFont(wsFont);
-    searchPage->addRow(basics);
-    superSearchHotkey_=new QLineEdit;superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
-    superSearchHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+Space（留空禁用全局热键）"));
-    auto* searchRow = new QHBoxLayout;
-    searchRow->addWidget(superSearchHotkey_,1);
-    auto* resetSearch = new QPushButton(QStringLiteral("重置搜索框位置"));
-    resetSearch->setObjectName("settingsResetSuperSearch");
-    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
-    searchRow->addWidget(resetSearch);
-    searchPage->addRow(QStringLiteral("全局快捷键"),searchRow);
-    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
+    side->addWidget(basics);
+    side->addWidget(new QLabel(QStringLiteral("搜索框输入法状态")));
     searchImeMode_=new QComboBox;
     searchImeMode_->setObjectName("settingsSearchImeMode");
     searchImeMode_->addItem(QStringLiteral("保持当前状态"),"keep");
     searchImeMode_->addItem(QStringLiteral("关闭输入法"),"off");
     searchImeMode_->addItem(QStringLiteral("开启输入法"),"on");
     searchImeMode_->setToolTip(QStringLiteral("只在打开搜索框时设置一次。习惯按拼音首字母搜索时，可选择关闭输入法。"));
-    searchPage->addRow(QStringLiteral("搜索框输入法状态"),searchImeMode_);
-    searchHintKey_ = new QComboBox;
-    searchHintKey_->setObjectName("settingsSearchHintKey");
-    searchHintKey_->addItem(QStringLiteral("禁用"),0);
-    for (int key=1;key<=12;++key) searchHintKey_->addItem(QString("F%1").arg(key),key);
-    searchPage->addRow(QStringLiteral("提示触发键"),searchHintKey_);
-    searchVisibleRows_ = new QSpinBox;
+    side->addWidget(searchImeMode_,0,Qt::AlignLeft);
+    side->addSpacing(5);
+    side->addWidget(new QLabel(QStringLiteral("最大结果显示行数")));
+    searchVisibleRows_=new QSpinBox;
     searchVisibleRows_->setObjectName("settingsSearchVisibleRows");
     searchVisibleRows_->setRange(1,16);
     searchVisibleRows_->setSuffix(QStringLiteral(" 行"));
-    searchPage->addRow(QStringLiteral("最大结果显示行数"),searchVisibleRows_);
-    auto* sample = new QPushButton(QStringLiteral("打开搜索框"));
+    side->addWidget(searchVisibleRows_,0,Qt::AlignLeft);
+    side->addSpacing(5);
+    side->addWidget(new QLabel(QStringLiteral("提示触发键")));
+    searchHintKey_=new QComboBox;
+    searchHintKey_->setObjectName("settingsSearchHintKey");
+    searchHintKey_->addItem(QStringLiteral("禁用"),0);
+    for (int key=1;key<=12;++key) searchHintKey_->addItem(QString("F%1").arg(key),key);
+    side->addWidget(searchHintKey_,0,Qt::AlignLeft);
+    auto* tip=new QLabel(QStringLiteral("按住此键显示提示。"));
+    tip->setToolTip(QStringLiteral("⎵ 表示空格。松开提示触发键后返回结果。"));
+    tip->setStyleSheet("color:#68788b;font-size:12px;");
+    side->addWidget(tip);
+    side->addSpacing(12);
+    auto* resetSearch=new QPushButton(QStringLiteral("重置搜索框位置"));
+    resetSearch->setObjectName("settingsResetSuperSearch");
+    resetSearch->setToolTip(QStringLiteral("恢复自动位置和默认宽度"));
+    side->addWidget(resetSearch,0,Qt::AlignLeft);
+    connect(resetSearch,&QPushButton::clicked,this,&SettingsWindow::resetSuperSearchRequested);
+    side->addSpacing(12);
+    side->addWidget(new QLabel(QStringLiteral("全局快捷键")));
+    superSearchHotkey_=new QLineEdit;
+    superSearchHotkey_->setObjectName("settingsSuperSearchHotkey");
+    superSearchHotkey_->setPlaceholderText(QStringLiteral("留空禁用全局热键"));
+    side->addWidget(superSearchHotkey_);
+    auto* sample=new QPushButton(QStringLiteral("打开搜索框"));
     sample->setObjectName("settingsSearchPreview");
     sample->setProperty("accentRole","primary");
     connect(sample,&QPushButton::clicked,this,[this]{if (apply()) emit openSuperSearchRequested();});
-    searchPage->addRow(sample);
-    auto* tip=new QLabel(QStringLiteral("⎵ 表示空格。按住提示触发键查看当前启用的触发词，松开后返回结果。"));
-    tip->setWordWrap(true);
-    searchPage->addRow(tip);
+    side->addWidget(sample,0,Qt::AlignLeft);
+    searchPane->finishLayout();
+    content_->addWidget(searchPane);
 
     auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
     auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
@@ -1141,8 +1269,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     searchDefaultMode_->setCurrentIndex(searchDefaultMode_->findData(displayPanel.searchDefaultMode));
     searchDefaultTemplate_->setText(displayPanel.searchDefaultTemplate);
     setDefaultActionSelector(displayPanel.searchDefaultAction);
-    searchWord_->clear();
     searchWords_->clear();
+    editSearchWord(-1);
     for (auto it=displayPanel.searchActionWords.cbegin();it!=displayPanel.searchActionWords.cend();++it) {
         auto* entry = new QListWidgetItem(searchWords_);
         entry->setData(Qt::UserRole,it.key());
@@ -1379,14 +1507,84 @@ void SettingsWindow::appendHotkeyRow(const QString& key,const ActionHotkeyTarget
     auto* parameters=new QTableWidgetItem(draft.parameters);parameters->setToolTip(QStringLiteral("原始文本通过 quicker_in_param 读取；write_to_vars=true 可将查询字符串或 URL 编码 JSON 写入已定义变量。"));actionHotkeys_->setItem(row,6,parameters);
     actionHotkeys_->item(row,0)->setData(Qt::UserRole,key);actionHotkeys_->item(row,0)->setToolTip(target.actionId+(target.additionalId.isEmpty()?QStringLiteral("\n主快捷键"):QStringLiteral("\n附加组 ")+target.additionalId));
 }
+void SettingsWindow::editSearchWord(int row)
+{
+    auto* item=searchWords_->item(row);
+    editingSearchWord_=searchWords_->model()->index(row,0);
+    saveSearchWord_->setText(item ? QStringLiteral("保存修改") : QStringLiteral("添加命令"));
+    cancelSearchWord_->setVisible(item!=nullptr);
+    removeSearchWord_->setVisible(!item);
+    removeSearchWord_->setEnabled(searchWords_->currentRow()>=0);
+    if (!item) {
+        searchWord_->clear();
+        return;
+    }
+    searchWords_->setCurrentItem(item);
+    searchWord_->setText(item->data(Qt::UserRole).toString());
+    searchAction_->setCurrentIndex(searchAction_->findData(item->data(Qt::UserRole+1)));
+    searchWord_->setFocus();
+    searchWord_->selectAll();
+}
+
+void SettingsWindow::removeSearchWord(int row)
+{
+    if (row<0) return;
+    if (editingSearchWord_.row()==row) editSearchWord(-1);
+    delete searchWords_->takeItem(row);
+    status_->setText(QStringLiteral("已移除直达词，应用设置后生效。"));
+}
+
 void SettingsWindow::refreshSearchWords()
 {
     for (int i=0;i<searchWords_->count();++i) {
         auto* entry=searchWords_->item(i);
+        const auto word=entry->data(Qt::UserRole).toString();
         const auto id=entry->data(Qt::UserRole+1).toString();
-        entry->setText(entry->data(Qt::UserRole).toString()+QStringLiteral("  →  ")+
-                       actionTitles_.value(id,QStringLiteral("动作已失效"))+"  ·  "+id);
-        entry->setToolTip(entry->text());
+        const auto title=actionTitles_.value(id,QStringLiteral("动作已失效"));
+        entry->setData(Qt::AccessibleTextRole,word+QStringLiteral("，")+title);
+        entry->setToolTip(word+QStringLiteral("  →  ")+title+"  ·  "+id);
+        auto* cell=searchWords_->itemWidget(entry);
+        if (!cell) {
+            cell=new QWidget;
+            auto* line=new QHBoxLayout(cell);
+            line->setContentsMargins(8,0,6,0);
+            line->setSpacing(6);
+            auto* command=new QLabel;
+            command->setObjectName("searchWordCommand");
+            command->setFixedWidth(96);
+            auto* target=new QLabel;
+            target->setObjectName("searchWordTarget");
+            target->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+            for (auto* label:{command,target}) {
+                label->setTextFormat(Qt::PlainText);
+                label->setAttribute(Qt::WA_TransparentForMouseEvents);
+                line->addWidget(label);
+            }
+            const QPersistentModelIndex index(searchWords_->model()->index(i,0));
+            for (bool edit:{true,false}) {
+                auto* button=new QToolButton;
+                button->setObjectName(edit ? "editWord" : "removeWord");
+                button->setText(edit ? QStringLiteral("✎") : QStringLiteral("×"));
+                button->setFixedSize(24,24);
+                button->setStyleSheet(QString("QToolButton{color:%1;font-size:18px;border:none;background:transparent;}"
+                    "QToolButton:hover,QToolButton:focus{background:#e1edff;}").arg(edit ? "#286cce" : "#cf3737"));
+                line->addWidget(button);
+                connect(button,&QToolButton::clicked,this,[this,index,edit] {
+                    if (!index.isValid()) return;
+                    if (edit) editSearchWord(index.row());
+                    else removeSearchWord(index.row());
+                });
+            }
+            entry->setSizeHint(QSize(0,qMax(30,cell->sizeHint().height())));
+            searchWords_->setItemWidget(entry,cell);
+        }
+        cell->findChild<QLabel*>("searchWordCommand")->setText(word);
+        cell->findChild<QLabel*>("searchWordTarget")->setText(title);
+        for (auto* button:cell->findChildren<QToolButton*>()) {
+            const auto text=(button->objectName()=="editWord" ? QStringLiteral("编辑 ") : QStringLiteral("删除 "))+word;
+            button->setAccessibleName(text);
+            button->setToolTip(text);
+        }
     }
 }
 

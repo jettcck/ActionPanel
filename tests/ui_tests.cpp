@@ -89,6 +89,7 @@
 #include <QDoubleSpinBox>
 #include <QStackedWidget>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSysInfo>
 #include <QTemporaryDir>
 #include <QStatusBar>
@@ -4248,6 +4249,7 @@ private slots:
         QCOMPARE(open.size(),1);
         QCOMPARE(doc.panel.searchHintKey,4);
         QCOMPARE(doc.panel.searchVisibleRows,3);
+        QCoreApplication::processEvents();
         QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/ws-search-settings-"+QGuiApplication::platformName()+".png")));
         settings.hide();
@@ -7913,6 +7915,142 @@ private slots:
         QVERIFY(std::any_of(global.cbegin(),global.cend(),[](const auto& r) {
             return r.kind==ap::SearchResultKind::DictionaryEntry && r.title=="computer";
         }));
+    }
+
+    void superSearchSettingsLayout()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.resize(1160,715);
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* scroll=settings.findChild<QScrollArea*>("searchSettingsPage");
+        auto* left=settings.findChild<QWidget*>("searchSettingsMain");
+        auto* right=settings.findChild<QWidget*>("searchSettingsBasics");
+        auto* ime=settings.findChild<QComboBox*>("settingsSearchImeMode");
+        auto* rows=settings.findChild<QSpinBox*>("settingsSearchVisibleRows");
+        auto* hint=settings.findChild<QComboBox*>("settingsSearchHintKey");
+        auto* reset=settings.findChild<QPushButton*>("settingsResetSuperSearch");
+        QVERIFY(scroll && left && right && ime && rows && hint && reset);
+        QCoreApplication::processEvents();
+        const auto plugins=left->findChildren<QWidget*>("extensionRow");
+        QVERIFY(!plugins.isEmpty());
+        for (auto* row:plugins) QTRY_VERIFY(row->height()>=row->minimumSizeHint().height());
+        QTRY_VERIFY(left->geometry().right()<right->x());
+        QCOMPARE(left->y(),right->y());
+        QTRY_VERIFY(ime->y()<rows->y() && rows->y()<hint->y() && hint->y()<reset->y());
+        QVERIFY(scroll->viewport()->rect().contains(reset->mapTo(scroll->viewport(),reset->rect().center())));
+        QSignalSpy resetRequested(&settings,&ap::SettingsWindow::resetSuperSearchRequested);
+        reset->click();
+        QCOMPARE(resetRequested.size(),1);
+        const auto capture=[&](const QString& name) {
+            return settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-layout-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(capture("wide"));
+        rows->setValue(12);
+        for (int width:{860,1020,860,1160}) {
+            settings.resize(width,660);
+            QCoreApplication::processEvents();
+            qInfo()<<"search layout"<<width<<"viewport"<<scroll->viewport()->size()
+                   <<"main"<<left->geometry()<<"min"<<left->minimumSizeHint()<<"side"<<right->geometry();
+            if (width==860) {
+                QTRY_VERIFY(right->geometry().bottom()<left->y());
+                QVERIFY(capture("narrow"));
+            } else {
+                QTRY_VERIFY(left->geometry().right()<right->x());
+                QCOMPARE(left->y(),right->y());
+            }
+            QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(),0);
+            QCOMPARE(rows->value(),12);
+        }
+        settings.hide();
+    }
+
+    void superSearchWordEditing()
+    {
+        auto doc=ap::starterDocument();
+        const auto first=doc.actions.at(0).id;
+        const auto second=doc.actions.at(1).id;
+        doc.panel.searchActionWords={{"aa",first},{"fy",second}};
+        doc.panel.searchExtensions["actions"].triggers.append({"occupied "});
+        ap::SettingsWindow settings;
+        settings.setActions(doc.actions);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){
+            doc.panel=panel;
+            return true;
+        });
+        settings.resize(1160,720);
+        settings.show();
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        auto* scroll=settings.findChild<QScrollArea*>("searchSettingsPage");
+        auto* list=settings.findChild<QListWidget*>("settingsSearchWords");
+        auto* key=settings.findChild<QLineEdit*>("settingsSearchWord");
+        auto* target=settings.findChild<QComboBox*>("settingsSearchAction");
+        auto* save=settings.findChild<QPushButton*>("settingsAddSearchWord");
+        auto* cancel=settings.findChild<QPushButton*>("settingsCancelSearchWord");
+        QVERIFY(scroll && list && key && target && save && cancel);
+        QCoreApplication::processEvents();
+        scroll->ensureWidgetVisible(list,10,150);
+        QCOMPARE(list->count(),2);
+        auto* cell=list->itemWidget(list->item(1));
+        QVERIFY(cell);
+        auto* edit=cell->findChild<QToolButton*>("editWord");
+        auto* remove=list->itemWidget(list->item(0))->findChild<QToolButton*>("removeWord");
+        QVERIFY(edit && remove);
+        QTest::mouseClick(edit,Qt::LeftButton);
+        QCOMPARE(key->text(),QString("fy"));
+        QCOMPARE(target->currentData().toString(),second);
+        QVERIFY(cancel->isVisible());
+        key->setText("newname");
+        cancel->click();
+        QVERIFY(key->text().isEmpty() && !cancel->isVisible());
+        QCOMPARE(list->item(1)->data(Qt::UserRole).toString(),QString("fy"));
+        list->setFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(list,Qt::Key_F2);
+        QTRY_COMPARE(key->text(),QString("fy"));
+        target->setCurrentIndex(target->findData(first));
+        for (const auto& invalid:QStringList{"AA","w","occupied","two words"}) {
+            key->setText(invalid);
+            save->click();
+            QVERIFY(cancel->isVisible());
+            QCOMPARE(list->count(),2);
+            QCOMPARE(list->item(1)->data(Qt::UserRole+1).toString(),second);
+        }
+        key->setText("MYCMD");
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-binding-"+QGuiApplication::platformName()+".png")));
+        remove->click();
+        QCOMPARE(list->count(),1);
+        save->click();
+        QCOMPARE(list->count(),1);
+        QVERIFY(!cancel->isVisible());
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchActionWords.size(),1);
+        QCOMPARE(doc.panel.searchActionWords.value("mycmd"),first);
+        settings.setSettings(doc.panel,doc.hotkey);
+        QVERIFY(settings.openSection(ap::SettingsWindow::Section::SuperSearch));
+        QCoreApplication::processEvents();
+        scroll->ensureWidgetVisible(list,10,130);
+        const auto point=list->visualItemRect(list->item(0)).center();
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,point);
+        QTest::mouseDClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,point);
+        QTRY_COMPARE(key->text(),QString("mycmd"));
+        target->setCurrentIndex(target->findData(second));
+        save->click();
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.searchActionWords.value("mycmd"),second);
+        list->setFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(list,Qt::Key_Delete);
+        QCOMPARE(list->count(),0);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.searchActionWords.isEmpty());
     }
 
     void superSearchRecentActions()

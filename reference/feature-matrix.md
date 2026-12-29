@@ -99,6 +99,7 @@
 | 搜索插件列表 | 设置中的现有搜索插件 | 开关、编辑、还原默认设置 | 来源图标、触发词与权重分色 | 取消还原保留自定义内容 | panel.searchExtensions | src/searchextensioneditor.cpp | superSearchPluginList、superSearchExtensionEditor | 整体布局待核 |
 | 网络搜索引擎仓库 | 类别、关键词、配置的引擎 | 从仓库添加、上下移动、Alt+方向键 | 重排与分类筛选、保存后按序列出 | 已有触发词不覆盖，取消不写入 | panel.searchExtensions.web.engines | src/searchextensioneditor.cpp | superSearchWebCatalog、superSearchWebEditor、superSearchWebEngines | 内置仓库，在线统计待核 |
 | 文档搜索与简易词典 | 手册目录、离线英汉词库 | ?、？、w 加空格、后置触发或自定义 | 打开手册、复制链接、单词和释义 | 数据异常提示，升级保留已有触发词 | panel.searchExtensions.documents / dictionary | src/searchlookup.cpp、src/supersearch.cpp、scripts/build_lookup.py | superSearchLookupSources、superSearchLookupWindow、superSearchLookupSettings | 在线全文及原版词库待核 |
+| 搜索框设置分栏与直达词编辑 | 插件、基础设置、命令和动作 | 设置 → 搜索框、F2、双击、Delete | 改名、换绑、取消和删除 | 重复与冲突保留原值，窄窗口单列 | panel.searchActionWords、searchImeMode、searchVisibleRows | src/settingswindow.cpp | superSearchSettingsLayout、superSearchWordEditing | 页头、导航和图标仍有差异 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
