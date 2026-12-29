@@ -9939,6 +9939,71 @@ private slots:
         }
     }
 
+    void superSearchBrowserIcons()
+    {
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.SiteIcons."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        doc.panel.searchVisibleRows=6;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && groups && pin);
+        pin->setChecked(true);
+        search.show();
+        QLocalSocket peer;
+        peer.connectToServer(name);
+        QTRY_COMPARE(peer.state(),QLocalSocket::ConnectedState);
+        const auto send=[&](const QJsonObject& obj) {
+            peer.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            peer.flush();
+        };
+        send({{"type","hello"},{"browser","chrome"},{"history",true},{"bookmarks",true}});
+        QTRY_VERIFY(peer.canReadLine());
+        peer.readLine();
+        input->setText("@site");
+        QTRY_VERIFY(peer.canReadLine());
+        const auto request=QJsonDocument::fromJson(peer.readLine()).object();
+        QVERIFY(request["siteIcons"].toBool());
+        const auto icon=[](const QByteArray& rgba) {
+            return QString::fromLatin1(rgba.repeated(1024).toBase64());
+        };
+        const auto jade=icon(QByteArray::fromHex("16bf8bff"));
+        const auto pink=icon(QByteArray::fromHex("da3088ff"));
+        const auto blank=icon(QByteArray(4,0));
+        const QStringList images{jade,pink,blank,"https://example.org/no.png",QString(5464,'!'),{}};
+        QJsonArray rows;
+        for (int i=0;i<images.size();++i) {
+            QJsonObject row{{"source","browserTabs"},{"title","Site "+QString::number(i)},
+                            {"url","https://example.org/"+QString::number(i)},{"tab",7+i}};
+            if (i!=5) row["iconPixels"]=images.at(i);
+            rows.append(row);
+        }
+        send({{"type","results"},{"request",request["request"]},{"items",rows}});
+        QTRY_COMPARE(list->count(),6);
+        const auto pixel=[&](int row) { return list->item(row)->icon().pixmap(32,32).toImage(); };
+        QCOMPARE(pixel(0).pixelColor(9,9),QColor("#16bf8b"));
+        QCOMPARE(pixel(1).pixelColor(9,9),QColor("#da3088"));
+        QVERIFY(pixel(0)!=pixel(5));
+        for (int i=2;i<5;++i) QVERIFY(pixel(i)==pixel(5));
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-sites-"+QGuiApplication::platformName()+".png")));
+        const auto fallback=pixel(5);
+        input->setText("@updated");
+        QTRY_VERIFY(peer.canReadLine());
+        const auto next=QJsonDocument::fromJson(peer.readLine()).object();
+        auto first=rows.at(0).toObject();
+        first.remove("iconPixels");
+        send({{"type","results"},{"request",next["request"]},{"items",QJsonArray{first}}});
+        QTRY_COMPARE(list->count(),1);
+        QVERIFY(pixel(0)==fallback);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

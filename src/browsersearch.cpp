@@ -14,6 +14,20 @@ namespace {
 constexpr int MaxPacket=512*1024;
 constexpr int MaxHistory=100;
 constexpr int MaxPerSource=24;
+QImage siteIcon(const QJsonValue& value)
+{
+    // Accept only a fixed-size RGBA buffer, never an external reference
+    // or image file. The copy must outlive the incoming message.
+    const auto encoded=value.toString();
+    if (encoded.size()!=5464) return {};
+    const auto raw=QByteArray::fromBase64(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    if (raw.size()!=32*32*4) return {};
+    for (int i=3;i<raw.size();i+=4) {
+        if (raw.at(i)) return QImage(reinterpret_cast<const uchar*>(raw.constData()),
+                                    32,32,128,QImage::Format_RGBA8888).copy();
+    }
+    return {};
+}
 bool sendPacket(QLocalSocket* socket,const QJsonObject& msg)
 {
     if (!socket || socket->state()!=QLocalSocket::ConnectedState || socket->bytesToWrite()>MaxPacket) return false;
@@ -165,7 +179,7 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
             auto title=row["title"].toString().left(512).simplified();
             hits_.append({source,it->browser,title.isEmpty() ? url : title,url,
                           row["folder"].toString().left(512).simplified(),id,tab,
-                          visited>0 && visited<253402300800000LL ? visited : 0});
+                          visited>0 && visited<253402300800000LL ? visited : 0,siteIcon(row["iconPixels"])});
         }
         if (it->requested.contains("bookmarks") && message["bookmarkSearch"].toBool())
             liveBookmarks_.append(it->browser=="chrome" ? "Chrome" : "Edge");
@@ -239,7 +253,7 @@ void BrowserSearch::dispatch()
     for (int id:ids) {
         const auto client=clients_.value(id);
         QJsonObject packet{{"type","search"},{"request",QString::number(generation_)},
-                           {"text",text_},{"sources",QJsonArray::fromStringList(client.requested)}};
+                           {"text",text_},{"siteIcons",true},{"sources",QJsonArray::fromStringList(client.requested)}};
         if (client.requested.contains("browserHistory")) {
             packet.insert("historyDays",historyDays_);
             packet.insert("historyLimit",MaxHistory);

@@ -1545,15 +1545,18 @@ QIcon browserRowIcon(const SearchResultItem& item)
     static const auto history=browserResultIcon(false);
     const auto badge=item.kind==SearchResultKind::BrowserTab ? tab :
                      item.kind==SearchResultKind::Bookmark ? bookmarkIcon() : history;
-    // Only fixed local installation paths, never a page-provided URL or file.
+    // Browser-provided pixels belong to this result. Only cache the static fallback.
     if (item.badge!="Chrome" && item.badge!="Edge") return badge;
     static const QImage chrome=installedBrowserImage("Google/Chrome/Application/chrome.exe");
     static const QImage edge=installedBrowserImage("Microsoft/Edge/Application/msedge.exe");
-    const auto& app=item.badge=="Chrome" ? chrome : edge;
+    const bool site=!item.browserHit.siteIcon.isNull();
+    const auto& app=site ? item.browserHit.siteIcon : (item.badge=="Chrome" ? chrome : edge);
     if (app.isNull()) return badge;
     static QHash<QPair<QString,int>,QIcon> icons;
     const auto key=qMakePair(item.badge,int(item.kind));
-    if (const auto it=icons.constFind(key);it!=icons.cend()) return it.value();
+    if (!site) {
+        if (const auto it=icons.constFind(key);it!=icons.cend()) return it.value();
+    }
     QPixmap canvas(96,96);
     canvas.fill(Qt::transparent);
     QPainter p(&canvas);
@@ -1565,6 +1568,7 @@ QIcon browserRowIcon(const SearchResultItem& item)
     p.drawRoundedRect(QRectF(49,49,47,47),10,10);
     badge.paint(&p,QRect(50,50,45,45));
     p.end();
+    if (site) return QIcon(canvas);
     return icons.insert(key,QIcon(canvas)).value();
 }
 

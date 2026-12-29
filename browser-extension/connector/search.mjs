@@ -79,6 +79,59 @@ function* bookmarks(nodes, folder = "") {
     }
 }
 
+// Only ask Chromium's extension-local endpoint. Do not dereference a
+// tab's favIconUrl or pass encoded page content to the desktop decoder.
+async function sitePixels(api, page, signal) {
+    const local = new URL(api.runtime.getURL("/_favicon/"));
+    if (local.protocol !== "chrome-extension:" || local.hostname !== api.runtime.id) return "";
+    local.searchParams.set("pageUrl", page);
+    local.searchParams.set("size", "32");
+    const response = await fetch(local.href, {signal, redirect: "error"});
+    if (!response.ok) return "";
+    const blob = await response.blob();
+    if (blob.size > 65536 || signal.aborted) return "";
+    const image = await createImageBitmap(blob, {resizeWidth:32, resizeHeight:32});
+    try {
+        if (signal.aborted) return "";
+        const ctx = new OffscreenCanvas(32, 32).getContext("2d");
+        ctx.drawImage(image, 0, 0, 32, 32);
+        const rgba = ctx.getImageData(0, 0, 32, 32).data;
+        if (!rgba.some((value, i) => (i & 3) === 3 && value > 0)) return "";
+        return btoa(String.fromCharCode(...rgba));
+    } finally {
+        image.close();
+    }
+}
+
+async function addSiteIcons(api, answer, remaining) {
+    const cost = 5464 + ',"iconPixels":""'.length;
+    if (remaining < cost || !answer.items.length || !api.runtime?.getURL) return;
+    const pages = [...new Set(answer.items.map(row => row.url))].slice(0, Math.min(24, Math.floor(remaining / cost)));
+    const images = new Map();
+    const stop = new AbortController();
+    let timer;
+    const expired = new Promise(resolve => {
+        timer = setTimeout(() => { stop.abort(); resolve(); }, 180);
+    });
+    try {
+        const jobs = pages.map(async page => {
+            try {
+                const value = await sitePixels(api, page, stop.signal);
+                if (value && !stop.signal.aborted) images.set(page, value);
+            } catch { /* A missing icon must not suppress text results. */ }
+        });
+        await Promise.race([Promise.all(jobs), expired]);
+    } finally {
+        clearTimeout(timer);
+    }
+    for (const row of answer.items) {
+        if (remaining < cost) break;
+        if (!images.has(row.url)) continue;
+        row.iconPixels = images.get(row.url);
+        remaining -= cost;
+    }
+}
+
 export async function query(api, message) {
     const answer = {type: "results", request: message.request, items: [], bookmarkSearch: false};
     const text = message.text.trim();
@@ -161,6 +214,7 @@ export async function query(api, message) {
         }
     }
     answer.items = answer.items.filter((_, i) => keep.has(i));
+    if (message.siteIcons === true) await addSiteIcons(api, answer, remaining);
     return answer;
 }
 

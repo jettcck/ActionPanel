@@ -54,6 +54,63 @@ granted.clear();
 assert.equal((await search("示例")).items.length,1);
 assert.equal((await search("资料")).bookmarkSearch,false);
 
+assert.ok(manifest.permissions.includes("favicon"));
+{
+    const saved = [globalThis.fetch, globalThis.createImageBitmap, globalThis.OffscreenCanvas];
+    const calls = [];
+    const icons = {...api,runtime:{id,getURL:path=>"chrome-extension://"+id+path}};
+    const find = options=>query(icons,{request:"icons",text:"示例",sources,siteIcons:true,...options});
+    let closed = 0;
+    try {
+        globalThis.fetch = async (href,options)=>{
+            const target=new URL(href);
+            assert.equal(options.redirect,"error");
+            calls.push(target);
+            return {ok:true,blob:async()=>new Blob(["sample"])};
+        };
+        globalThis.createImageBitmap=async()=>({close(){++closed;}});
+        globalThis.OffscreenCanvas=class {
+            getContext(){return {drawImage(){},getImageData(){return {data:new Uint8ClampedArray(4096).fill(255)};}};}
+        };
+        const pages=await find({});
+        assert.equal(calls.length,1);
+        assert.equal(calls[0].protocol,"chrome-extension:");
+        assert.equal(calls[0].hostname,id);
+        assert.equal(calls[0].pathname,"/_favicon/");
+        assert.equal(calls[0].searchParams.get("pageUrl"),tab.url);
+        assert.equal(pages.items[0].iconPixels.length,5464);
+        assert.equal(closed,1);
+        const previous=await find({siteIcons:false});
+        assert.equal(calls.length,1);
+        assert.equal(previous.items[0].iconPixels,undefined);
+        granted.add("history");
+        granted.add("bookmarks");
+        const all=await find({});
+        assert.equal(calls.length,2);
+        assert.equal(all.items.length,3);
+        assert.ok(all.items.every(item=>item.iconPixels===pages.items[0].iconPixels));
+        icons.history={search:async()=>Array.from({length:100},(_,i)=>({
+            title:"示例",url:"https://example.org/"+i+"/"+"x".repeat(3980)}))};
+        calls.length=0;
+        const large=await find({historyLimit:100});
+        assert.equal(large.items.length,102);
+        assert.ok(calls.length>0 && calls.length<=24);
+        assert.ok(new TextEncoder().encode(JSON.stringify(large)).length<=480*1024);
+        granted.clear();
+        globalThis.fetch=async()=>{throw new Error("no icon");};
+        assert.deepEqual(await find({}),previous);
+        let aborted=false;
+        globalThis.fetch=(_,options)=>new Promise(resolve=>{
+            options.signal.addEventListener("abort",()=>{aborted=true;resolve({ok:false});});
+        });
+        assert.deepEqual(await find({}),previous);
+        assert.equal(aborted,true);
+        console.log("PASS site icons, filtering, reuse, legacy mode, byte budget, missing icons and deadline");
+    } finally {
+        [globalThis.fetch,globalThis.createImageBitmap,globalThis.OffscreenCanvas]=saved;
+    }
+}
+
 // Verify ranking before truncation, including a literal hit after 30 weaker ones.
 {
     const page = {title:"搜索功能 · 中文手册", id:101, url:"https://example.org/manual"};
