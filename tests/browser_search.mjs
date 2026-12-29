@@ -86,6 +86,23 @@ assert.equal((await historyQuery({})).items.length,0);
 assert.equal(granted.size,0);
 console.log("PASS history range, fuzzy search, exclusions before limit, permission revocation");
 
+granted.add("bookmarks");
+const bookmarkQuery=getTree=>query({...api,bookmarks:{getTree}},
+    {request:"book",text:"report",sources:["bookmarks"]});
+const empty=await bookmarkQuery(async()=>[]);
+assert.equal(empty.bookmarkSearch,true);
+assert.deepEqual(empty.items,[]);
+const failed=await bookmarkQuery(async()=>{throw new Error("unavailable");});
+assert.equal(failed.bookmarkSearch,false);
+const revoked=await bookmarkQuery(async()=>{
+    granted.delete("bookmarks");
+    return [{title:"report",url:"https://example.org/report"}];
+});
+assert.deepEqual(revoked.items,[]);
+assert.equal(revoked.bookmarkSearch,false);
+assert.equal(granted.size,0);
+console.log("PASS bookmark fallback, empty success, failure and permission revocation");
+
 const events = () => ({
     handlers:[],
     addListener(fn){this.handlers.push(fn);},
@@ -93,6 +110,7 @@ const events = () => ({
 });
 const runtime = {id, onMessage:events(), getManifest:()=>manifest};
 const permissions = {
+    contains:api.permissions.contains,
     getAll:async()=>({permissions:[...granted]}),
     onAdded:events(), onRemoved:events(),
     request:async spec=>{spec.permissions.forEach(p=>granted.add(p));return true;},
@@ -116,6 +134,19 @@ globalThis.setInterval=fn=>{runtime.refresh=fn;};
 try {
     await import("../browser-extension/connector/background.js");
     assert.equal(packets[0].confirmActivation,true);
+    let finishTree;
+    const entered=new Promise(resolve=>{
+        chrome.bookmarks={getTree:()=>new Promise(done=>{finishTree=done;resolve();})};
+    });
+    granted.add("bookmarks");
+    const inflight=port.onMessage.fire({type:"search",request:"discard",text:"report",sources:["bookmarks"]});
+    await entered;
+    granted.delete("bookmarks");
+    await permissions.onRemoved.fire();
+    finishTree([{title:"report",url:"https://example.org/report"}]);
+    await inflight;
+    assert.ok(!packets.some(item=>item.request==="discard"));
+    chrome.bookmarks=api.bookmarks;
     await port.onMessage.fire({type:"hostReady",version:"1.2.3"});
     assert.equal((await status()).hostVersion,"1.2.3");
     port.onDisconnect.fire();

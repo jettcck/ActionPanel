@@ -84,8 +84,10 @@ export async function query(api, message) {
                 }
             };
             for (const root of roots) visit(root, "");
-            append(rows, "bookmarks");
-            answer.bookmarkSearch = true;
+            if (await granted("bookmarks")) {
+                append(rows, "bookmarks");
+                answer.bookmarkSearch = true;
+            }
         } catch { /* Keep the desktop fallback available. */ }
     }
     const encoder = new TextEncoder();

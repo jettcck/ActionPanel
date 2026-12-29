@@ -27,6 +27,7 @@ public:
     bool activate(const BrowserHit& hit);
     const QVector<BrowserHit>& hits() const {return hits_;}
     QStringList liveBookmarks() const {return liveBookmarks_;}
+    QStringList bookmarksWithLiveQuery() const;
 signals:
     void changed();
     void activationFinished(bool success,const QString& message);

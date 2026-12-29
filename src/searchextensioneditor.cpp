@@ -908,9 +908,9 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         rows->addWidget(label);
         rows->addWidget(browsers);
         auto* hint=new QLabel(QStringLiteral(
-            "每行填写一个进程名，省略 .exe。# 开头的行不生效。留空不读取本机书签。\n"
+            "每行填写一个进程名，省略 .exe。# 开头的行不生效。留空不搜索书签。\n"
             "已内置 chrome、msedge、brave、vivaldi 和 360chromex 的默认路径。\n"
-            "指定文件可填写 进程名:完整路径，如 chrome:%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Bookmarks。当前仅支持本地文件。"));
+            "指定文件可填写 进程名:完整路径，如 chrome:%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Bookmarks。已授权的扩展优先，断开或查询失败时按开关使用本地文件。"));
         hint->setWordWrap(true);
         hint->setStyleSheet("font-size:12px;color:#68778c;");
         rows->addWidget(hint);

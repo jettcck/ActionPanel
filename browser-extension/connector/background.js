@@ -46,8 +46,9 @@ function connect() {
             version = message.version;
             attempt = 0;
         } else if (message.type === "search") {
+            const revision = permissionRevision;
             const reply = await query(chrome, message);
-            if (client === port) client.postMessage(reply);
+            if (client === port && revision === permissionRevision) client.postMessage(reply);
         } else if (message.type === "activate") {
             const ok = await activate(chrome, message);
             if (client !== port) return;

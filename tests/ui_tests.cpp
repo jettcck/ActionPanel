@@ -7162,6 +7162,8 @@ private slots:
         QVERIFY(make(QStringLiteral("更新后的指南")));
         QTest::keyClick(input,Qt::Key_Menu);
         QTRY_VERIFY(menu->isVisible());
+        auto* origin=menu->findChild<QAction*>("searchMenuBookmarkSource");
+        QVERIFY(origin && !origin->isEnabled() && origin->text().contains(QStringLiteral("本地文件")));
         auto* reload=menu->findChild<QAction*>("searchMenuRefreshBookmarks");
         QVERIFY(reload);
         menu->setActiveAction(reload);
@@ -9486,6 +9488,124 @@ private slots:
         QTRY_VERIFY(chrome.canReadLine());
         QCOMPARE(read(chrome)["tab"].toInt(),9);
         search.hide();
+    }
+
+    void superSearchBookmarkFallback()
+    {
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.Fallback."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        auto doc=ap::starterDocument();
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file=dir.filePath("Bookmarks");
+        const auto make=[&](const QString& title) {
+            const QJsonObject entry{{"name",title},{"type","url"},{"url","https://example.org/local"}};
+            const QJsonObject bar{{"children",QJsonArray{entry}}};
+            const QJsonObject roots{{"bookmark_bar",bar}};
+            const auto bytes=QJsonDocument(QJsonObject{{"roots",roots}}).toJson();
+            QFile output(file);
+            return output.open(QIODevice::WriteOnly) && output.write(bytes)==bytes.size();
+        };
+        QVERIFY(make("demo disk"));
+        doc.panel.searchExtensions["bookmarks"].bookmarkBrowsers="chrome:"+file+"\n#msedge";
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* status=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && menu && pin && status);
+        pin->setChecked(true);
+        search.presentCentered("##demo");
+        QTRY_COMPARE(list->count(),1);
+        QVERIFY(list->item(0)->toolTip().contains(QStringLiteral("本地文件")));
+        QLocalSocket chrome,edge;
+        const auto send=[](QLocalSocket& peer,const QJsonObject& message) {
+            peer.write(QJsonDocument(message).toJson(QJsonDocument::Compact)+'\n');
+            peer.flush();
+        };
+        const auto read=[](QLocalSocket& peer){return QJsonDocument::fromJson(peer.readLine()).object();};
+        for (auto* peer:{&edge,&chrome}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"},{"bookmarks",true}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
+        }
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto first=read(chrome);
+        QCOMPARE(first["sources"].toArray(),QJsonArray{"bookmarks"});
+        QVERIFY(!edge.canReadLine());
+        QCOMPARE(list->count(),0);
+        const auto reply=[&](const QJsonObject& request,bool ok,const QJsonArray& rows) {
+            send(chrome,{{"type","results"},{"request",request["request"]},{"items",rows},{"bookmarkSearch",ok}});
+        };
+        reply(first,true,{});
+        QTRY_VERIFY(!status->text().contains(QStringLiteral("正在搜索浏览器")));
+        QCOMPARE(list->count(),0);
+        input->setText("demo @##");
+        input->setText("##dem");
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto second=read(chrome);
+        reply(second,false,{});
+        QTRY_COMPARE(list->count(),1);
+        QVERIFY(list->currentItem()->text().contains("demo disk"));
+        input->setText("##demo");
+        QTRY_VERIFY(chrome.canReadLine());
+        QCOMPARE(list->count(),0);
+        const auto third=read(chrome);
+        const QJsonObject live{{"source","bookmarks"},{"title","demo live"},{"url","https://example.org/live"},{"folder","Work"}};
+        reply(third,true,{live});
+        QTRY_VERIFY(list->count()==1 && list->currentItem()->text().contains("demo live"));
+        QVERIFY(list->currentItem()->toolTip().contains(QStringLiteral("浏览器扩展")));
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        auto* origin=menu->findChild<QAction*>("searchMenuBookmarkSource");
+        auto* refresh=menu->findChild<QAction*>("searchMenuRefreshBookmarks");
+        QVERIFY(origin && !origin->isEnabled() && origin->text().contains(QStringLiteral("浏览器扩展")));
+        QVERIFY(refresh);
+        QVERIFY(menu->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-bookmark-live-menu-"+QGuiApplication::platformName()+".png")));
+        QVERIFY(make("demo updated"));
+        menu->setActiveAction(refresh);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_VERIFY(chrome.canReadLine());
+        const auto delayed=read(chrome);
+        QVERIFY(delayed["request"]!=third["request"]);
+        QCOMPARE(input->text(),QString("##demo"));
+        QCOMPARE(list->count(),0);
+        QTRY_VERIFY_WITH_TIMEOUT(list->count()==1 && list->item(0)->text().contains("demo updated"),4500);
+        QVERIFY(status->text().contains(QStringLiteral("超时")));
+        reply(delayed,true,{live});
+        send(chrome,{{"type","hello"},{"browser","chrome"},{"bookmarks",false}});
+        QTRY_VERIFY(chrome.canReadLine());
+        QCOMPARE(read(chrome)["type"].toString(),QString("connected"));
+        QCOMPARE(list->count(),1);
+        QVERIFY(list->item(0)->text().contains("demo updated"));
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        search.setDocument(doc);
+        QCOMPARE(list->count(),0);
+        search.hide();
+
+        ap::BrowserSearch bridge;
+        QVERIFY(bridge.listen(name+".isolated",QCoreApplication::applicationFilePath()));
+        QLocalSocket profile;
+        profile.connectToServer(name+".isolated");
+        QTRY_COMPARE(profile.state(),QLocalSocket::ConnectedState);
+        send(profile,{{"type","hello"},{"browser","chrome"},{"bookmarks",true}});
+        QTRY_VERIFY(profile.canReadLine());
+        QCOMPARE(read(profile)["type"].toString(),QString("connected"));
+        bridge.search("demo",{"bookmarks"},{"chrome","msedge"});
+        ap::SuperSearchEngine engine;
+        engine.setBookmarks({{"demo one","https://example.org/one","Chrome",{}},
+                             {"demo two","https://example.org/two","Edge",{}}});
+        engine.setBrowserHits(bridge.hits(),bridge.bookmarksWithLiveQuery());
+        const auto hits=engine.search(ap::starterDocument(),"##demo");
+        QCOMPARE(hits.size(),1);
+        QCOMPARE(hits.first().badge,QString("Edge"));
+        profile.abort();
+        QTRY_VERIFY(bridge.bookmarksWithLiveQuery().isEmpty());
     }
 
     void superSearchRecentActions()

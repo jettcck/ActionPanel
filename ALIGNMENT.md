@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.102.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[浏览器书签设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)区分已授权的实时查询和未连接时的本地书签。按 Chrome 和 Edge 分别控制等待时的显示，其他来源互不影响。本机索引仍可预先加载，查询失败、断开或权限不足时按设置回退。未核实原版的超时策略和右键菜单像素。
+
 v1.101.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按窗口和浏览器组合触发词增加分类标记、网址与目录命中加粗、完整悬停说明、快捷键读屏信息和逐行操作提示。图标只取自本机常用安装目录或内置绘图，不访问网页。核对在浏览器异步补充结果、切组和恢复全部结果时的同名目标。应用图标和角标为独立实现，原版网站图标和精确间距仍待对照。
 
 v1.100.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[搜索框设置手册](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的浏览器历史部分，增加逐行域名片段排除、最近 4 天最多 1000 条候选、触发词条件和全局条件。默认按标题与网址分词匹配并支持按序字符，full maxdays:N 使用浏览器的文本查询。保留现有每来源每浏览器 24 条返回上限。原版模糊排序和特殊域名规则仍待核。

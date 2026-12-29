@@ -204,6 +204,20 @@ void BrowserSearch::search(const QString& text,const QStringList& sources,const 
     if (!waiting_.isEmpty()) delay_.start(100);
 }
 
+QStringList BrowserSearch::bookmarksWithLiveQuery() const
+{
+    // A completed empty result is authoritative. A failed or timed-out
+    // request releases only its own browser's local fallback.
+    auto sources=liveBookmarks_;
+    for (int id:waiting_) {
+        const auto client=clients_.constFind(id);
+        if (client==clients_.cend() || !client->requested.contains("bookmarks")) continue;
+        const auto browser=client->browser=="chrome" ? QStringLiteral("Chrome") : QStringLiteral("Edge");
+        if (!sources.contains(browser)) sources.append(browser);
+    }
+    return sources;
+}
+
 void BrowserSearch::dispatch()
 {
     const auto ids=waiting_;
@@ -217,8 +231,8 @@ void BrowserSearch::dispatch()
         }
         if (!sendPacket(client.socket,packet)) waiting_.remove(id);
     }
-    if (waiting_.isEmpty()) emit changed();
-    else timeout_.start(1800);
+    if (!waiting_.isEmpty()) timeout_.start(1800);
+    if (waiting_.size()!=ids.size()) emit changed();
 }
 
 bool BrowserSearch::activate(const BrowserHit& hit)

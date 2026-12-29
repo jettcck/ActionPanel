@@ -2547,7 +2547,7 @@ void SuperSearchWindow::updateResults()
         excludedDomains=historyDomainFilters(config.historyExclusions);
     }
     browsers_.search(query.term,browserSources,allowedBookmarks,historyDays,excludedDomains);
-    engine_.setBrowserHits(browsers_.hits(),browsers_.liveBookmarks());
+    engine_.setBrowserHits(browsers_.hits(),browsers_.bookmarksWithLiveQuery());
     QString lookupError;
     currentResults_ = engine_.search(document_,input_->text(),SuperSearchEngine::DefaultLimit,everythingFiles_,&lookupError);
     if (isVisible()) updateSuggestions();
@@ -3511,6 +3511,10 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     }
     if (item.kind==SearchResultKind::Bookmark) {
         resultMenu_->addSeparator();
+        const auto source=item.browserHit.peer>0 ? QStringLiteral("浏览器扩展") : QStringLiteral("本地文件");
+        auto* origin=resultMenu_->addAction(QStringLiteral("书签来源  ·  %1  ·  %2").arg(item.badge,source));
+        origin->setObjectName("searchMenuBookmarkSource");
+        origin->setEnabled(false);
         resultMenu_->addAction(QStringLiteral("刷新书签"),this,[this] {
             cancelBrowserSearch();
             refreshBookmarks();

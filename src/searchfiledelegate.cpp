@@ -146,7 +146,9 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
         if (!item.bookmarkFolder.isEmpty()) detail+=QStringLiteral("  ·  ")+item.bookmarkFolder;
         detail+=QStringLiteral("  ·  ")+item.payload;
         row.setData(Path,detail);
-        const auto info=label+"  "+detail;
+        const auto source=item.kind!=SearchResultKind::Bookmark ? label :
+            item.browserHit.peer>0 ? QStringLiteral("书签 · 浏览器扩展") : QStringLiteral("书签 · 本地文件");
+        const auto info=source+"  "+detail;
         row.setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+info.toHtmlEscaped()+"</qt>");
         row.setData(Qt::AccessibleDescriptionRole,(info+"  "+shortcut).trimmed());
         return;
