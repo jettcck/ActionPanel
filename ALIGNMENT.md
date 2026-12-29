@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.96.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，参照[搜索结果截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655780809901-4ba2462b-3f8b-4540-88a4-bec4b7b87d5c.png)和[分组演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/webp/272392/1655734490669-54626a00-77d9-4b44-b4e1-c5f4dfe382e6.webp)绘制动作图标、标题与说明、面板名和页码、设置行及快捷键。多位置按配置顺序显示第一个，悬停列出全部，属于本地约定。原版图标细节和默认字号仍待核。
+
 v1.95.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[切换结果组演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/webp/272392/1655734490669-54626a00-77d9-4b44-b4e1-c5f4dfe382e6.webp)更新组边框、蓝色数量和按组筛选。初始保留混合排序，按 Ctrl+0 还原为本地约定。当前最多返回 16 条，完整命中计数及原版逐像素布局仍待核。
 
 v1.94.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[输入框右键菜单截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1647588213741-9c6e5dc2-bbaf-41c9-bb6e-1718625d0394.png)排列编辑命令、最近动作、四个搜索入口及设置、恢复、帮助。保留额外的“限定搜索范围”子菜单。使用首个触发词和本地文件优先为本地约定。

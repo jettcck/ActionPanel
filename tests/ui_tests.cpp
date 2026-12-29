@@ -8947,6 +8947,81 @@ private slots:
         QVERIFY(tabs->isHidden());
     }
 
+    void superSearchActionRows()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        auto& first=doc.actions[0];
+        first.title=QStringLiteral("ZzRow 搜索动作");
+        first.description=QStringLiteral("显示 <说明> & 快捷键");
+        first.hotkey="Ctrl+Shift+F8";
+        first.iconFile.clear();
+        first.icon.clear();
+        auto& second=doc.actions[1];
+        second.title=QStringLiteral("ZzRow 切换窗口");
+        second.description=QStringLiteral("切换到选定的窗口");
+        second.supportsRealtimeSearch=true;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage sample(32,32,QImage::Format_ARGB32);
+        sample.fill(QColor("#1691f1"));
+        second.iconFile=dir.filePath("row.png");
+        QVERIFY(sample.save(second.iconFile));
+        doc.pages={{"globalOne","A"},{"extra","B"},{"other","C"}};
+        doc.pages[0].actionIds[0]=first.id;
+        doc.pages[0].actionIds[1]=first.id;
+        doc.pages[1].actionIds[0]=first.id;
+        doc.profiles={{"global","Global",{},{"globalOne"}},{"browser",QStringLiteral("浏览器"),{},{"other","extra"}}};
+        doc.panel.searchExtensions["actions"].triggers={{"rows ",{},200}};
+        doc.panel.searchExtensions["settings"].triggers={{"rows ",{},100}};
+        search.engine().setSettingsPages({{"ZzRow Settings","rows",QStringLiteral("调整搜索设置")}});
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* tabs=search.findChild<QTabBar*>("superSearchGroups");
+        QVERIFY(input && list && tabs);
+        search.show();
+        input->setText("rows ZzRow");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),3);
+        const auto inspect=[&](QListWidgetItem* row,int n) {
+            QVERIFY(!row->icon().isNull());
+            QVERIFY(list->sizeHintForRow(n-1)>=54);
+            QVERIFY(row->data(Qt::AccessibleDescriptionRole).toString().contains(QString("Alt + %1").arg(n)));
+        };
+        for (int n=1;n<=3;++n) inspect(list->item(n-1),n);
+        const auto rows=list->findItems(first.title,Qt::MatchContains);
+        QCOMPARE(rows.size(),1);
+        const auto tip=rows.first()->toolTip();
+        QVERIFY(tip.contains("&lt;") && tip.contains("&amp;") && tip.contains("Ctrl+Shift+F8"));
+        QCOMPARE(tip.count(QStringLiteral("[全局面板 #1]")),1);
+        QVERIFY(tip.contains(QStringLiteral("[浏览器 #2]")));
+        QVERIFY(!rows.first()->flags().testFlag(Qt::ItemIsDragEnabled));
+        const auto other=list->findItems(second.title,Qt::MatchContains);
+        QCOMPARE(other.size(),1);
+        QVERIFY(other.first()->toolTip().contains(QStringLiteral("Tab 实时搜索")));
+        QVERIFY(!other.first()->toolTip().contains("#1]"));
+        const auto center=other.first()->icon().pixmap(16,16).toImage();
+        QCOMPARE(center.pixelColor(center.rect().center()),QColor("#1691f1"));
+        const auto save=[&](const QString& id){
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-rows-"+id+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(save("mixed"));
+        search.setFixedWidth(360);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),1);
+        inspect(list->item(0),1);
+        QVERIFY(list->item(0)->toolTip().contains(QStringLiteral("调整搜索设置")));
+        QVERIFY(save("settings"));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),2);
+        QVERIFY(save("actions"));
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),1);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
@@ -9154,6 +9229,7 @@ private slots:
             QCoreApplication::sendEvent(widget,&release);
         };
         QRect saved;
+        int openingHeight=0;
         {
             ap::Controller ctrl(profile);
             QVERIFY(ctrl.initialize(false,true));
@@ -9165,6 +9241,7 @@ private slots:
             pin->click();
             QCoreApplication::processEvents();
             const auto original = search.geometry();
+            openingHeight=original.height();
             QCOMPARE(search.width(),640);
             input->setText("=2+2");
             drag(&search,{search.width()-3,32},{-100,0});
@@ -9191,6 +9268,11 @@ private slots:
         QVERIFY(input && menu && pin);
         pin->click();
         QCoreApplication::processEvents();
+        // Only position and width persist. The result rows determine height.
+        QCOMPARE(search.geometry().topLeft(),saved.topLeft());
+        QCOMPARE(search.width(),saved.width());
+        QCOMPARE(search.height(),openingHeight);
+        input->setText("=2+2");
         QCOMPARE(search.geometry(),saved);
         input->setText("=1+3");
         const auto pt=input->rect().center();

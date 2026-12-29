@@ -2660,6 +2660,34 @@ void SuperSearchWindow::renderResults()
     displayGroup();
 }
 
+namespace {
+QHash<QString,QStringList> actionLocations(const Document& doc,const QVector<SearchResultItem>& rows)
+{
+    QHash<QString,QStringList> locations;
+    for (const auto& row:rows)
+        if (row.kind==SearchResultKind::Action) locations.insert(row.payload,QStringList{});
+    if (locations.isEmpty()) return locations;
+
+    QHash<QString,const Page*> pages;
+    for (const auto& page:doc.pages) pages.insert(page.id,&page);
+    for (const auto& profile:doc.profiles) {
+        const bool global=profile.id=="global";
+        const auto name=global ? QStringLiteral("全局面板") : profile.title.simplified();
+        for (int i=0;i<profile.pageIds.size();++i) {
+            const auto* page=pages.value(profile.pageIds.at(i));
+            if (!page) continue;
+            const auto label=QStringLiteral("[%1 #%2]").arg(name.isEmpty() ? page->title : name,QString::number(i+1));
+            const int limit=global ? GlobalSlots : PageSlots;
+            for (int slot=0;slot<limit && slot<page->actionIds.size();++slot) {
+                auto it=locations.find(page->actionIds.at(slot));
+                if (it!=locations.end() && !it->contains(label)) it->append(label);
+            }
+        }
+    }
+    return locations;
+}
+}
+
 void SuperSearchWindow::displayGroup()
 {
     currentResults_=allResults_;
@@ -2670,7 +2698,8 @@ void SuperSearchWindow::displayGroup()
     }
     results_->clear();
     const auto term=parseScope(input_->text(),document_.panel.searchExtensions).term;
-    for (const auto& item : currentResults_) {
+    const auto locations=actionLocations(document_,currentResults_);
+    for (const auto& item : std::as_const(currentResults_)) {
         const QString line = item.subtitle.isEmpty()
             ? QStringLiteral("[%1]  %2").arg(item.badge, item.title)
             : QStringLiteral("[%1]  %2   —   %3").arg(item.badge, item.title, item.subtitle);
@@ -2680,7 +2709,28 @@ void SuperSearchWindow::displayGroup()
         if (item.kind==SearchResultKind::Realtime) lw->setIcon(searchResultIcon(item));
         if (item.kind == SearchResultKind::Action) {
             lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
-            lw->setToolTip(item.subtitle + (item.subtitle.isEmpty() ? "" : "\n") + QStringLiteral("拖出搜索框可悬浮到桌面"));
+            const auto* action=findAction(document_,item.payload);
+            auto icon=action ? actionIcon(action->iconFile,action->icon) : QIcon();
+            if (icon.isNull()) icon=actionIcon({},QStringLiteral("✦"));
+            lw->setIcon(icon);
+            const auto labels=locations.value(item.payload);
+            auto display=item;
+            if (action && action->supportsRealtimeSearch)
+                display.subtitle=display.subtitle.isEmpty() ? QStringLiteral("Tab 实时搜索")
+                    : QStringLiteral("Tab 实时搜索 · ")+display.subtitle;
+            SearchFileDelegate::populate(*lw,display,term,number,labels.value(0));
+            QStringList lines{display.title};
+            if (!display.subtitle.isEmpty()) lines.append(display.subtitle);
+            lines.append(labels);
+            lines.append(QStringLiteral("拖出搜索框可悬浮到桌面"));
+            lw->setToolTip("<qt>"+lines.join('\n').toHtmlEscaped().replace("\n","<br>")+"</qt>");
+            lines.append(lw->data(Qt::AccessibleDescriptionRole).toString());
+            lw->setData(Qt::AccessibleDescriptionRole,lines.join("  ").trimmed());
+        } else if (item.kind==SearchResultKind::SystemCommand && item.payload.startsWith("settings/")) {
+            lw->setIcon(searchSettingsIcon());
+            SearchFileDelegate::populate(*lw,item,term,number);
+            lw->setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+item.subtitle.toHtmlEscaped()+"</qt>");
+            lw->setData(Qt::AccessibleDescriptionRole,(item.subtitle+"  "+lw->data(Qt::AccessibleDescriptionRole).toString()).trimmed());
         } else if (item.kind==SearchResultKind::ManualTopic || item.kind==SearchResultKind::DictionaryEntry) {
             const bool doc=item.kind==SearchResultKind::ManualTopic;
             lw->setIcon(lookupIcon(doc));

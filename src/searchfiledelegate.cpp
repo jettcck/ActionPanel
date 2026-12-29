@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = Qt::UserRole+1, Path, Folder, FileSize, Modified, Shortcut, Term
+    Name = Qt::UserRole+1, Path, Folder, FileSize, Modified, Shortcut, Term, Location
 };
 
 QString fileSize(qint64 bytes)
@@ -73,7 +73,8 @@ QFont rowFont(QFont font,int pixels)
 }
 }
 
-void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& item,const QString& term,int number)
+void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& item,const QString& term,int number,
+                                  const QString& location)
 {
     const auto path=item.kind==SearchResultKind::LocalFile ? QDir::toNativeSeparators(item.payload) : item.subtitle;
     const auto size=fileSize(item.file.bytes);
@@ -86,6 +87,7 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Modified,modified);
     row.setData(Shortcut,shortcut);
     row.setData(Term,term);
+    if (!location.isEmpty()) row.setData(Location,location);
     const auto details=(size+"  "+modified).trimmed();
     row.setToolTip(item.kind!=SearchResultKind::LocalFile ? item.payload : path+(details.isEmpty() ? QString() : "\n"+details));
     row.setData(Qt::AccessibleDescriptionRole,(details+"  "+shortcut).trimmed());
@@ -154,7 +156,11 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     const auto size=index.data(FileSize).toString();
     const auto date=index.data(Modified).toString();
     const auto meta=(size+"  "+date).trimmed();
-    if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
+    const auto location=index.data(Location).toString();
+    if (!location.isEmpty()) {
+        const auto label=detailMetrics.elidedText(location,Qt::ElideMiddle,title.width()*2/5);
+        right(title,label,detailFont,90);
+    } else if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
     right(detail,index.data(Shortcut).toString(),keyFont,50);
     painter->setFont(detailFont);
     painter->setPen(QColor("#737373"));

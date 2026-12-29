@@ -12,7 +12,8 @@ struct SearchResultItem;
 class SearchFileDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
-    static void populate(QListWidgetItem& row,const SearchResultItem& result,const QString& term,int number);
+    static void populate(QListWidgetItem& row,const SearchResultItem& result,const QString& term,int number,
+                         const QString& location = {});
     QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex& index) const override;
     void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override;
 
