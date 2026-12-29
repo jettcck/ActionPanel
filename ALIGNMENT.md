@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.89.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)组合文字匹配、插件优先级与最后使用时间。权重保留到百分位，执行请求按时间衰减，旧版摘要没有时间信息，仅用于同分排序。手册未公开时间公式，本地取最多 8% 和七天半衰期。
+
 v1.88.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，将[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)中的动作名称、ID 与命令模板合并到一栏，按占位符识别模板，预览复用实际搜索路径。手册未指明空白值的保存规则，本地约定留空使用 %s，沿用原有停用状态和显式停用入口。
 
 v1.87.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置截图](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)支持单个大于号和动作图标。补充选择器的片段匹配、唯一名称与完整 ID 输入。其他标点未放开，默认处理仍为独立模式。

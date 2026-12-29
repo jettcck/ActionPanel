@@ -8232,6 +8232,97 @@ private slots:
         settings.hide();
     }
 
+    void superSearchTimeRanking()
+    {
+        using Kind=ap::SearchResultKind;
+        auto doc=ap::starterDocument();
+        const auto id=doc.actions.first().id;
+        doc.actions[0].title="zzTime editor";
+        auto& sources=doc.panel.searchExtensions;
+        for (auto it=sources.begin();it!=sources.end();++it)
+            it->enabled=it.key()=="actions" || it.key()=="settings";
+        sources["actions"].triggers={{"tim ",{},1}};
+        sources["settings"].triggers={{"tim ",{},1}};
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QFile file(temp.filePath("ranking.json"));
+        ap::SuperSearchEngine engine;
+        engine.setSettingsPages({{"zzTime settings","test-page",""}});
+        engine.setUsageFile(file.fileName());
+        const auto first=[&](const QString& term) { return engine.search(doc,term,1).value(0); };
+        // 8.50 and 9.00 both used to round to 9. Source order must not decide.
+        auto rows=engine.search(doc,"tim zzTime");
+        QCOMPARE(rows.size(),2);
+        QCOMPARE(rows[0].kind,Kind::SystemCommand);
+        QCOMPARE(rows[0].baseHundredths(),900);
+        QCOMPARE(rows[1].baseHundredths(),850);
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        QVERIFY(engine.recordUse(Kind::Action,id));
+        QCOMPARE(first("zzTime").payload,id);
+        QCOMPARE(first("tim zzTime").payload,id);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data=file.readAll();
+        file.close();
+        QVERIFY(!data.contains(id.toUtf8()) && !data.contains("zzTime"));
+        const auto records=QJsonDocument::fromJson(data).array();
+        QCOMPARE(records.size(),1);
+        auto record=records.first().toObject();
+        const auto key=record.value("key").toString();
+        QCOMPARE(key.size(),64);
+        const auto now=QDateTime::currentSecsSinceEpoch();
+        QVERIFY(record.value("lastUsed").toInteger()>now-60);
+        const auto restore=[&](const QJsonArray& values) {
+            const auto bytes=QJsonDocument(values).toJson(QJsonDocument::Compact);
+            if (!file.open(QIODevice::WriteOnly)) return false;
+            const auto written=file.write(bytes);
+            file.close();
+            engine.setUsageFile(file.fileName());
+            return written==bytes.size();
+        };
+        // A week later the bonus falls below the gap between 850 and 900.
+        record["lastUsed"]=now-7*86400;
+        QVERIFY(restore({record}));
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        QCOMPARE(first("tim zzTime").kind,Kind::SystemCommand);
+        for (const auto& invalid:QList<QJsonValue>{now+86400,-1,"yesterday",false}) {
+            record["lastUsed"]=invalid;
+            QVERIFY(restore({record}));
+            QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        }
+        QVERIFY(restore({key,key}));
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        sources["actions"].priority=18;
+        sources["settings"].priority=17;
+        QCOMPARE(first("zzTime").payload,id);
+        QVERIFY(engine.recordUse(Kind::SystemCommand,"settings/test-page"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto migrated=QJsonDocument::fromJson(file.readAll()).array();
+        file.close();
+        QCOMPARE(migrated.size(),2);
+        QCOMPARE(migrated.last().toString(),key);
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        QVERIFY(engine.recordUse(Kind::Action,id));
+        sources["settings"].priority=10000;
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        sources["actions"].priority=10000;
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+        QVERIFY(engine.clearUsage());
+        QVERIFY(engine.recordUse(Kind::Action,id));
+        QCOMPARE(first("zzTime").payload,id);
+        QVERIFY(first("zzTime").rankingValue>qint64(850)*10000*10000);
+        // High priorities and recent requests cannot outrank an equally weighted exact hit.
+        doc.actions[1].title="zzTime";
+        QCOMPARE(first("zzTime").payload,doc.actions[1].id);
+        for (int i=0;i<256;++i) QVERIFY(engine.recordUse(Kind::Action,QString::number(i)));
+        QVERIFY(file.size()<32768);
+        engine.setUsageFile(file.fileName());
+        doc.actions[0].id="255";
+        doc.actions[1].title="zzTime other";
+        QCOMPARE(first("zzTime").payload,QString("255"));
+        QVERIFY(engine.clearUsage());
+        QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

@@ -767,9 +767,19 @@ struct FileFilter {
 
 namespace {
 constexpr int UsageLimit=256;
+constexpr int RankScale=10000;
+
+// The manual specifies recency as a factor but does not prescribe a curve.
+// Compute it per history entry, independent of the amount of matching data.
+int recencyBonus(qint64 lastUsed,qint64 now)
+{
+    if (lastUsed<=0 || lastUsed>now) return 0;
+    constexpr double halfLife=7.0*24*60*60;
+    return qRound(800.0*std::exp2(-double(now-lastUsed)/halfLife));
+}
 
 // Stable keys survive changes to the enum order and to the displayed label.
-// Keep only fingerprints in the local profile, never the query or arguments.
+// Save a fingerprint and the last activation time, never the query or arguments.
 QByteArray usageKey(SearchResultKind kind,const QString& payload)
 {
     if (payload.isEmpty()) return {};
@@ -810,11 +820,17 @@ void SuperSearchEngine::setUsageFile(const QString& path)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size()>32768) return;
     const auto keys=QJsonDocument::fromJson(file.readAll()).array();
+    QSet<QByteArray> seen;
+    const auto now=QDateTime::currentSecsSinceEpoch();
     for (const auto& entry:keys) {
-        const auto hex=entry.toString().toLatin1();
+        const auto object=entry.toObject();
+        const auto hex=(entry.isString() ? entry.toString() : object["key"].toString()).toLatin1();
         if (hex.size()!=64) continue;
         const auto key=QByteArray::fromHex(hex);
-        if (key.size()==32 && key.toHex()==hex && !usage_.contains(key)) usage_.append(key);
+        if (key.size()!=32 || key.toHex()!=hex || seen.contains(key)) continue;
+        const auto timestamp=object["lastUsed"].toInteger();
+        seen.insert(key);
+        usage_.append(UsageEntry{key,timestamp>0 && timestamp<=now ? timestamp : 0});
         if (usage_.size()==UsageLimit) break;
     }
 }
@@ -823,7 +839,11 @@ bool SuperSearchEngine::saveUsage() const
 {
     if (usageFile_.isEmpty()) return true;
     QJsonArray entries;
-    for (const auto& key:usage_) entries.append(QString::fromLatin1(key.toHex()));
+    for (const auto& record:usage_) {
+        const auto key=QString::fromLatin1(record.key.toHex());
+        if (record.lastUsed>0) entries.append(QJsonObject{{"key",key},{"lastUsed",record.lastUsed}});
+        else entries.append(key);
+    }
     const auto bytes=QJsonDocument(entries).toJson(QJsonDocument::Compact);
     QSaveFile file(usageFile_);
     return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size() && file.commit();
@@ -833,8 +853,8 @@ bool SuperSearchEngine::recordUse(SearchResultKind kind,const QString& payload)
 {
     const auto key=usageKey(kind,payload);
     if (key.isEmpty()) return true;
-    usage_.removeAll(key);
-    usage_.prepend(key);
+    usage_.removeIf([&](const UsageEntry& record) { return record.key==key; });
+    usage_.prepend(UsageEntry{key,QDateTime::currentSecsSinceEpoch()});
     if (usage_.size()>UsageLimit) usage_.removeLast();
     return saveUsage();
 }
@@ -872,17 +892,25 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
     const auto query=parseScope(rawQuery,settings);
     const auto& q = query.term;
     const auto limitResults = [&] {
-        // Evaluate the secondary key once per match, before cutting the list.
+        struct HistoryRank { int position=0, bonus=0; };
+        QHash<QByteArray,HistoryRank> ranks;
         if (!q.isEmpty() && !usage_.isEmpty()) {
-            QHash<QByteArray,int> ranks;
-            for (int i=0;i<usage_.size();++i) ranks.insert(usage_.at(i),UsageLimit-i);
-            for (auto& item:results) {
-                // Keep the ordering requested from Everything, including for recent files.
-                if (!item.everything) item.recentRank=ranks.value(usageKey(item.kind,item.payload));
+            const auto now=QDateTime::currentSecsSinceEpoch();
+            ranks.reserve(usage_.size());
+            for (int i=0;i<usage_.size();++i) {
+                const auto& entry=usage_.at(i);
+                ranks.insert(entry.key,{UsageLimit-i,recencyBonus(entry.lastUsed,now)});
             }
         }
+        // Rank before truncating, keeping Everything's own ordering intact.
+        for (auto& item:results) {
+            const auto rank=ranks.isEmpty() || item.everything ? HistoryRank{} :
+                ranks.value(usageKey(item.kind,item.payload));
+            item.recentRank=rank.position;
+            item.rankingValue=qint64(item.baseHundredths())*(RankScale+rank.bonus);
+        }
         std::stable_sort(results.begin(),results.end(),[](const auto& a,const auto& b) {
-            if (a.score!=b.score) return a.score>b.score;
+            if (a.rankingValue!=b.rankingValue) return a.rankingValue>b.rankingValue;
             return a.recentRank>b.recentRank;
         });
         if (results.size()>maxResults) results.resize(maxResults);
@@ -1108,8 +1136,11 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
             for (const auto& file:files) appendFile(file);
             if (programs) for (const auto& file:programs_) appendFile(file);
         }
-        for (auto i=start;i<results.size();++i)
-            results[i].score=std::max(1,(results[i].score*weight+50)/100);
+        for (auto i=start;i<results.size();++i) {
+            auto& item=results[i];
+            item.weightedHundredths=item.score*weight;
+            item.score=std::max(1,(item.weightedHundredths+50)/100);
+        }
     }
     // Keep the highest weighted hit across programs and the two file sources.
     if (!everythingFiles.isEmpty() || (global && settings.value("programs").global) || query.sources.contains("programs")) {
@@ -1118,11 +1149,11 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         };
         QMap<QString,int> best;
         for (const auto& item:std::as_const(results)) if (item.kind==SearchResultKind::LocalFile)
-            best[pathKey(item.payload)]=std::max(best.value(pathKey(item.payload)),item.score);
+            best[pathKey(item.payload)]=std::max(best.value(pathKey(item.payload)),item.baseHundredths());
         results.removeIf([&](const SearchResultItem& item) {
             if (item.kind!=SearchResultKind::LocalFile) return false;
             const auto key=pathKey(item.payload);
-            if (best.value(key)!=item.score) return true;
+            if (best.value(key)!=item.baseHundredths()) return true;
             best.remove(key);
             return false;
         });

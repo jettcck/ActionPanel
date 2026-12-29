@@ -84,6 +84,10 @@ struct SearchResultItem {
     QString bookmarkFolder;
     bool everything=false;
     BrowserHit browserHit;
+    // Score before integer rounding. Non-plugin rows use their original score.
+    int weightedHundredths = -1;
+    int baseHundredths() const { return weightedHundredths<0 ? score*100 : weightedHundredths; }
+    qint64 rankingValue = 0;
     bool isDefaultOperation() const { return kind==SearchResultKind::DefaultOperation ||
         (kind==SearchResultKind::DefaultCommand && operation=="run"); }
     bool isPath() const { return kind == SearchResultKind::LocalFile ||
@@ -158,7 +162,11 @@ private:
     QString textProcess_;
     bool saveUsage() const;
     QString usageFile_;
-    QList<QByteArray> usage_;
+    struct UsageEntry {
+        QByteArray key;
+        qint64 lastUsed = 0; // Unix seconds. Unknown for legacy records.
+    };
+    QList<UsageEntry> usage_;
     QStringList editedIds_;
     QStringList addedIds_;
     QVector<SearchSettingsEntry> settingsPages_;
