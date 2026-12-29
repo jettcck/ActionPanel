@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.84.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)实现仓库分类、网址、补全标志和选择操作。内置仓库支持筛选，另有手动排序与键盘操作。默认引擎不变，保留原来的配置格式。下载次数无对应数据，在线仓库及原版动态排序仍待核。
+
 v1.83.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)补齐现有插件的灰色线条图标、全局权重、触发词分色和列表底部的还原入口。长内容按可用宽度省略，完整内容保留在提示和辅助功能文本中。基础设置仍在下方，词典、在线文档和原版整体布局待核。
 
 v1.82.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)的扩展弹窗分列消息程序和应用状态、版本、权限及文档入口。仅管理搜索用的书签和历史权限，保留本地书签回退。桌面端区分未连接、权限不足和请求超时。切换回复按连接与请求号匹配。未实现网址同步、跨设备功能和其他浏览器权限，前台焦点及像素待核。

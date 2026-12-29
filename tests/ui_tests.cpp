@@ -7653,6 +7653,105 @@ private slots:
         QVERIFY(capture("default"));
     }
 
+    void superSearchWebCatalog()
+    {
+        ap::SearchExtensionEditor editor;
+        auto custom=editor.settings();
+        custom["web"].engines[0].pattern="https://example.org/custom?q=%[s]";
+        editor.setSettings(custom);
+        editor.show();
+        auto* edit=editor.findChild<QPushButton*>("extensionEdit_web");
+        QVERIFY(edit);
+        for (bool apply:{false,true}) {
+            bool handled=false;
+            QTimer::singleShot(0,&editor,[&] {
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                const auto guard=qScopeGuard([&]{if(dialog->isVisible())dialog->reject();});
+                auto* grid=dialog->findChild<QTableWidget*>("webEngineGrid");
+                auto* presets=dialog->findChild<QPushButton*>("webEnginePresets");
+                auto* up=dialog->findChild<QPushButton*>("webEngineUp");
+                auto* down=dialog->findChild<QPushButton*>("webEngineDown");
+                auto* save=dialog->findChild<QPushButton*>("extensionSave");
+                QVERIFY(grid && presets && up && down && save);
+                QCOMPARE(grid->rowCount(),15);
+                QVERIFY(!up->isEnabled() && down->isEnabled());
+                down->click();
+                QCOMPARE(grid->currentRow(),1);
+                QCOMPARE(grid->item(0,1)->text(),QString("so"));
+                up->click();
+                QCOMPARE(grid->item(0,1)->text(),QString("bd"));
+                grid->setFocus();
+                QTRY_VERIFY(grid->hasFocus());
+                QTest::keyClick(grid,Qt::Key_Down,Qt::AltModifier);
+                QCOMPARE(grid->item(0,1)->text(),QString("so"));
+                for (int pass=0;pass<3;++pass) {
+                    bool chosen=false;
+                    QTimer::singleShot(0,dialog,[&] {
+                        auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                        QVERIFY(picker);
+                        const auto end=qScopeGuard([&]{if(picker->isVisible())picker->reject();});
+                        auto* category=picker->findChild<QComboBox*>("webPresetCategory");
+                        auto* filter=picker->findChild<QLineEdit*>("webPresetFilter");
+                        auto* table=picker->findChild<QTableWidget*>("webPresetsTable");
+                        auto* confirm=picker->findChild<QPushButton*>("webPresetConfirm");
+                        auto* cancel=picker->findChild<QPushButton*>("webPresetCancel");
+                        QVERIFY(category && filter && table && confirm && cancel);
+                        QCOMPARE(table->rowCount(),21);
+                        for (int row=0;row<table->rowCount();++row) {
+                            ap::WebEngine engine{table->item(row,0)->text(),table->item(row,3)->text(),table->item(row,1)->text()};
+                            QString error;
+                            QVERIFY2(ap::validWebEngine(engine,error),qPrintable(error));
+                        }
+                        if (pass==0) {
+                            filter->setText("BAIDU.COM");
+                            QCOMPARE(table->rowCount(),2);
+                            QCOMPARE(table->item(0,3)->text(),QString("bd"));
+                            confirm->click();
+                        } else {
+                            category->setCurrentText(QStringLiteral("开发"));
+                            QCOMPARE(table->rowCount(),3);
+                            filter->setText("zz-no-matches");
+                            QCOMPARE(table->rowCount(),0);
+                            QVERIFY(!confirm->isEnabled());
+                            filter->setText("GITHUB");
+                            QCOMPARE(table->rowCount(),1);
+                            QCOMPARE(table->item(0,3)->text(),QString("gh"));
+                            QVERIFY(confirm->isEnabled());
+                            filter->clear();
+                            QVERIFY(picker->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                                "../artifacts/ws-search-web-catalog-"+QGuiApplication::platformName()+".png")));
+                            if (pass==1) cancel->click();
+                            else confirm->click();
+                        }
+                        chosen=!picker->isVisible();
+                    });
+                    presets->click();
+                    QVERIFY(chosen);
+                    QCOMPARE(grid->rowCount(),pass==2 ? 16 : 15);
+                    if (!pass) QCOMPARE(grid->currentRow(),1);
+                }
+                QCOMPARE(grid->item(1,2)->text(),QString("https://example.org/custom?q=%[s]"));
+                QCOMPARE(grid->item(15,1)->text(),QString("gh"));
+                QVERIFY(up->isEnabled() && !down->isEnabled());
+                if (apply) save->click();
+                else dialog->reject();
+                handled=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(handled);
+            if (!apply) QVERIFY(editor.settings()==custom);
+        }
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions=editor.settings();
+        ap::Document restored;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        ap::SuperSearchEngine engine;
+        QCOMPARE(engine.search(restored,"web ").first().subtitle,QString("so"));
+        QCOMPARE(engine.search(restored,"gh example").first().payload,QString("https://github.com/search?q=example"));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

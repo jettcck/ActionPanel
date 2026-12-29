@@ -97,6 +97,7 @@
 | 浏览器标签页、历史和书签 | 本机连接、搜索词、可选权限 | <、!、@、## 或自定义 | 切换原标签、打开网址、复制、拖放 | 请求过期丢弃，断开时保留本地来源 | searchExtensions.browserTabs / browserHistory / bookmarks | src/browsersearch.cpp、src/browserhost.cpp、browser-extension | superSearchBrowserBridge、superSearchBrowserSettings、tests/browser_search.mjs | 浏览器实机待核 |
 | 浏览器连接和切换反馈 | 消息程序、桌面端、标签 | 扩展弹窗和 Enter | 独立版本、可选权限、切换确认 | 忽略过期回执、超时提示 | 浏览器自身权限 | browser-extension/connector、src/browserhost.cpp、src/browsersearch.cpp | superSearchBrowserFeedback、tests/browser_search.mjs | 前台焦点待核 |
 | 搜索插件列表 | 设置中的现有搜索插件 | 开关、编辑、还原默认设置 | 来源图标、触发词与权重分色 | 取消还原保留自定义内容 | panel.searchExtensions | src/searchextensioneditor.cpp | superSearchPluginList、superSearchExtensionEditor | 整体布局待核 |
+| 网络搜索引擎仓库 | 类别、关键词、配置的引擎 | 从仓库添加、上下移动、Alt+方向键 | 重排与分类筛选、保存后按序列出 | 已有触发词不覆盖，取消不写入 | panel.searchExtensions.web.engines | src/searchextensioneditor.cpp | superSearchWebCatalog、superSearchWebEditor、superSearchWebEngines | 内置仓库，在线统计待核 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
