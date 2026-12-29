@@ -1329,6 +1329,30 @@ private:
     const QVector<SearchResultItem>& rows_;
 };
 
+QIcon searchMenuIcon(const QByteArray& path)
+{
+    const auto svg=QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>"
+        "<path stroke='#555' fill='none' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' d='")
+        +path+"'/></svg>";
+    QSvgRenderer renderer(svg);
+    QIcon icon;
+    for (const auto size:{16,20,24,32,48}) {
+        QPixmap pixmap(size,size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        renderer.render(&painter);
+        painter.end();
+        icon.addPixmap(pixmap);
+        icon.addPixmap(pixmap,QIcon::Active);
+    }
+    return icon;
+}
+
+QIcon searchSettingsIcon()
+{
+    return searchMenuIcon("M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1Z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0");
+}
+
 QIcon searchSymbol(const QString& name)
 {
     if (name.isEmpty()) return {};
@@ -1588,10 +1612,11 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     resultMenu_=new QMenu(this);
     resultMenu_->setObjectName("superSearchResultMenu");
     resultMenu_->setStyleSheet(QStringLiteral(
-        "QMenu { background:white; border:1px solid #c5cfdd; padding:4px; }"
-        "QMenu::item { color:#202938; padding:6px 24px 6px 16px; }"
-        "QMenu::item:selected { background:#e3efff; color:#1d4ed8; }"
-        "QMenu::separator { height:1px; background:#dce2ea; margin:3px; }"));
+        "QMenu { background:white; border:1px solid #ebebeb; padding:2px 7px; border-radius:4px; }"
+        "QMenu::item { color:#222; padding:5px 26px 5px 11px; }"
+        "QMenu::item:selected { background:#eee; color:#222; }"
+        "QMenu::item:disabled { color:#999; }"
+        "QMenu::separator { height:1px; background:#eee; margin:3px 0; }"));
     footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Tab 传参 · Alt+序号 定位 · Ctrl+Tab 切组 · → 菜单 · 中键保留 · Esc 关闭"));
     footer_->setObjectName(QStringLiteral("superSearchFooter"));
     defaultFooter_ = footer_->text();
@@ -1650,6 +1675,27 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     windowMenu_ = new QMenu(this);
     windowMenu_->setObjectName("superSearchWindowMenu");
     windowMenu_->setStyleSheet(resultMenu_->styleSheet());
+    windowMenu_->setMinimumWidth(250);
+    auto* copy=windowMenu_->addAction(QStringLiteral("复制\tCtrl+C"),this,[this] {
+        if (input_->hasSelectedText()) copySnippet(input_->selectedText());
+    });
+    copy->setObjectName("searchInputCopy");
+    auto* cut=windowMenu_->addAction(QStringLiteral("剪切\tCtrl+X"),this,[this] {
+        const auto text=input_->selectedText();
+        if (!input_->isReadOnly() && !text.isEmpty() && copySnippet(text) && input_->selectedText()==text)
+            input_->del();
+    });
+    cut->setObjectName("searchInputCut");
+    auto* paste=windowMenu_->addAction(QStringLiteral("粘贴\tCtrl+V"),input_,&QLineEdit::paste);
+    paste->setObjectName("searchInputPaste");
+    connect(windowMenu_,&QMenu::aboutToShow,this,[this,copy,cut,paste] {
+        const bool selected=input_->hasSelectedText();
+        copy->setEnabled(selected);
+        cut->setEnabled(selected && !input_->isReadOnly());
+        const auto* data=QApplication::clipboard()->mimeData();
+        paste->setEnabled(!input_->isReadOnly() && data && data->hasText() && !data->text().isEmpty());
+    });
+    windowMenu_->addSeparator();
     const auto recent = [this](const QString& prefix) {
         leaveParameters();
         input_->setText(prefix);
@@ -1660,28 +1706,51 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         ->setObjectName("searchLastEdited");
     windowMenu_->addAction(QStringLiteral("最后安装的动作"),this,[recent] { recent("li:"); })
         ->setObjectName("searchLastInstalled");
-    windowMenu_->addSeparator();
-    auto* scopes = windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
+    const auto addShortcut=[this](const QString& key,const QString& label) {
+        auto* entry=windowMenu_->addAction(label);
+        entry->setObjectName("searchInput_"+key);
+        connect(entry,&QAction::triggered,this,[this,entry] {
+            const auto prefix=entry->data().toString();
+            if (prefix.isEmpty()) return;
+            const auto term=parameterAction_.isEmpty()
+                ? parseScope(input_->text(),document_.panel.searchExtensions).term : input_->text();
+            if (!parameterAction_.isEmpty()) leaveParameters();
+            input_->setText(prefix+term);
+            input_->setCursorPosition(input_->text().size());
+            input_->setFocus();
+        });
+    };
+    addShortcut("documents",QStringLiteral("搜索Quicker文档"));
+    addShortcut("textCommands",QStringLiteral("搜索文本指令"));
+    addShortcut("calculator",QStringLiteral("计算公式并返回结果"));
+    addShortcut("files",QStringLiteral("搜索文件或文件夹"));
+    auto* scopes=windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
     scopes->setObjectName("searchWindowScopes");
-    refreshSearchScopes();
-    windowMenu_->addAction(QStringLiteral("刷新本地索引"),this,[this] {
+    // Keep the commands alive when trigger edits rebuild the list of scopes.
+    auto* refreshIndex=new QAction(QStringLiteral("刷新本地索引"),windowMenu_);
+    refreshIndex->setObjectName("searchRefreshIndexes");
+    connect(refreshIndex,&QAction::triggered,this,[this] {
         refreshIndexes();
         if (parameterAction_.isEmpty()) updateResults();
-    })->setObjectName("searchRefreshIndexes");
-    windowMenu_->addAction(QStringLiteral("清除搜索排序记录"),this,[this] {
+    });
+    auto* clearRanking=new QAction(QStringLiteral("清除搜索排序记录"),windowMenu_);
+    clearRanking->setObjectName("searchClearUsage");
+    connect(clearRanking,&QAction::triggered,this,[this] {
         const bool saved=engine_.clearUsage();
         if (parameterAction_.isEmpty()) updateResults();
         if (!saved) setSearchStatus(QStringLiteral("已清除本次排序记录，未能写入本地文件"));
-    })->setObjectName("searchClearUsage");
+    });
+    refreshSearchScopes();
     windowMenu_->addSeparator();
-    windowMenu_->addAction(QStringLiteral("搜索设置"),this,[this] {
+    windowMenu_->addAction(searchSettingsIcon(),QStringLiteral("设置"),this,[this] {
         if (!pin_->isChecked()) hide();
         emit searchSettingsRequested();
     })->setObjectName("searchWindowSettings");
-    windowMenu_->addAction(QStringLiteral("恢复默认位置和宽度"),this,&SuperSearchWindow::resetPlacement)
+    windowMenu_->addAction(searchMenuIcon("M3 4v6h6 M3 10a9 9 0 1 1 2 8"),
+                           QStringLiteral("恢复默认位置和宽度"),this,&SuperSearchWindow::resetPlacement)
         ->setObjectName("searchWindowReset");
-    windowMenu_->addSeparator();
-    windowMenu_->addAction(QStringLiteral("搜索帮助"),this,[this] {
+    windowMenu_->addAction(searchMenuIcon("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 5 2l-2 2v1 M12 17v.5"),
+                           QStringLiteral("帮助"),this,[this] {
         emit openTargetRequested(QStringLiteral("https://getquicker.net/KC/Manual/Doc/searching"));
     })->setObjectName("searchWindowHelp");
     installEventFilter(this);
@@ -1711,6 +1780,21 @@ void SuperSearchWindow::refreshSearchScopes()
     const bool actions=settings.value("actions").enabled;
     windowMenu_->findChild<QAction*>("searchLastEdited")->setEnabled(actions);
     windowMenu_->findChild<QAction*>("searchLastInstalled")->setEnabled(actions);
+    const auto firstPrefix=[&settings](const QString& key) {
+        const auto config=settings.value(key);
+        if (config.enabled) {
+            for (const auto& rule:config.triggers)
+                if (!rule.prefix.isEmpty()) return rule.prefix;
+        }
+        return QString();
+    };
+    for (const auto& key:QStringList{"documents","textCommands","calculator","files"}) {
+        auto* entry=windowMenu_->findChild<QAction*>("searchInput_"+key);
+        auto prefix=firstPrefix(key);
+        if (key=="files" && prefix.isEmpty()) prefix=firstPrefix("everything");
+        entry->setData(prefix);
+        entry->setEnabled(!prefix.isEmpty());
+    }
     if (actions) hints.append(QStringLiteral("le: 最近编辑    li: 最近安装"));
     QString line;
     for (const auto& source:searchSources()) {
@@ -1741,7 +1825,9 @@ void SuperSearchWindow::refreshSearchScopes()
             input_->setFocus();
         });
     }
-    menu->setEnabled(!names.isEmpty());
+    if (!names.isEmpty()) menu->addSeparator();
+    menu->addAction(windowMenu_->findChild<QAction*>("searchRefreshIndexes"));
+    menu->addAction(windowMenu_->findChild<QAction*>("searchClearUsage"));
 }
 
 void SuperSearchWindow::setDocument(const Document& doc)
@@ -2883,25 +2969,6 @@ void SuperSearchWindow::selectNextGroup(bool backwards)
 }
 
 namespace {
-QIcon fileMenuIcon(const QByteArray& path)
-{
-    const auto svg=QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>"
-        "<path stroke='#555' fill='none' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' d='")
-        +path+"'/></svg>";
-    QSvgRenderer renderer(svg);
-    QIcon icon;
-    for (const auto size:{16,20,24,32,48}) {
-        QPixmap pixmap(size,size);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        renderer.render(&painter);
-        painter.end();
-        icon.addPixmap(pixmap);
-        icon.addPixmap(pixmap,QIcon::Active);
-    }
-    return icon;
-}
-
 QString fileDigests(const QString& path, const std::shared_ptr<std::atomic_bool>& cancelled)
 {
     const QFileInfo before(path);
@@ -2974,7 +3041,7 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     const auto name=info.fileName().isEmpty() ? native : info.fileName();
     const auto stem=info.isDir() || info.completeBaseName().isEmpty() ? name : info.completeBaseName();
     const auto parent=QDir::toNativeSeparators(info.absolutePath());
-    const auto folder=fileMenuIcon("M2 17V5h7l2 2h8v3 M2 19l4-9h16l-4 9Z");
+    const auto folder=searchMenuIcon("M2 17V5h7l2 2h8v3 M2 19l4-9h16l-4 9Z");
     resultMenu_->actions().first()->setIcon(folder);
     resultMenu_->addAction(folder,
         QStringLiteral("打开所在位置"),this,[this,path] {
@@ -2989,13 +3056,13 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         if (isVisible()) setSearchStatus(error);
         else QToolTip::showText(QCursor::pos(),error);
     },[this,path] { copyFileToClipboard(path); });
-    resultMenu_->actions().last()->setIcon(fileMenuIcon("M3 4h8v7H3z M13 4h8v7h-8z M3 13h8v7H3z M13 13h8v7h-8z"));
-    const auto pages=fileMenuIcon("M8 2h9l4 4v12H8z M16 2v5h5 M5 6H3v16h13v-1");
+    resultMenu_->actions().last()->setIcon(searchMenuIcon("M3 4h8v7H3z M13 4h8v7h-8z M3 13h8v7H3z M13 13h8v7h-8z"));
+    const auto pages=searchMenuIcon("M8 2h9l4 4v12H8z M16 2v5h5 M5 6H3v16h13v-1");
     auto* copy=resultMenu_->addMenu(pages,
                                     QStringLiteral("复制"));
     copy->setObjectName("searchFileCopyMenu");
     copy->menuAction()->setObjectName("searchMenuCopy");
-    copy->addAction(fileMenuIcon("M4 2h11l5 5v15H4z M14 2v6h6 M8 14l3 3 5-6"),QStringLiteral("复制文件"),this,
+    copy->addAction(searchMenuIcon("M4 2h11l5 5v15H4z M14 2v6h6 M8 14l3 3 5-6"),QStringLiteral("复制文件"),this,
         [this,path] { copyFileToClipboard(path); })->setObjectName("searchMenuCopyFile");
     const auto addText=[this,copy,path](const QString& label,const QString& key,const QString& value) {
         auto* action=copy->addAction(label,this,[this,path,value] {
@@ -3026,7 +3093,7 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
     })->setObjectName("searchMenuCopyAction");
 
-    auto* move=resultMenu_->addMenu(fileMenuIcon("M14 18v3H3V3h8l4 4v2 M10 3v5h5 M8 14h14 M18 10l4 4-4 4"),
+    auto* move=resultMenu_->addMenu(searchMenuIcon("M14 18v3H3V3h8l4 4v2 M10 3v5h5 M8 14h14 M18 10l4 4-4 4"),
                                     QStringLiteral("移动到..."));
     move->setObjectName("searchFileMoveMenu");
     move->menuAction()->setObjectName("searchMenuMove");
@@ -3085,7 +3152,7 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         else updateResults();
         report(QStringLiteral("已移动到 %1").arg(nativeTarget));
     })->setObjectName("searchMenuMoveChoose");
-    auto* tools=resultMenu_->addMenu(fileMenuIcon("M3 3l4 1 1 3 13 13-2 2L6 9 3 8z M3 20l6-6 2 2-6 6z M14 10l2-2a5 5 0 0 1 5-6l-3 4 1 2 3-1a5 5 0 0 1-6 4"),
+    auto* tools=resultMenu_->addMenu(searchMenuIcon("M3 3l4 1 1 3 13 13-2 2L6 9 3 8z M3 20l6-6 2 2-6 6z M14 10l2-2a5 5 0 0 1 5-6l-3 4 1 2 3-1a5 5 0 0 1-6 4"),
                                      QStringLiteral("工具"));
     tools->setObjectName("searchFileToolsMenu");
     tools->menuAction()->setObjectName("searchMenuTools");
@@ -3109,8 +3176,6 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     resultMenu_->clear();
     // QMenu::clear removes the menu action but the nested QMenu owns that action.
     qDeleteAll(resultMenu_->findChildren<QMenu*>(QString(),Qt::FindDirectChildrenOnly));
-    if (item.kind!=SearchResultKind::LocalFile && resultMenu_->styleSheet()!=windowMenu_->styleSheet())
-        resultMenu_->setStyleSheet(windowMenu_->styleSheet());
     if (item.kind==SearchResultKind::Realtime) {
         showRealtimeMenu(item,globalPoint);
         return;
@@ -3139,13 +3204,6 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     });
     primary->setObjectName("searchMenuRun");
     if (item.kind==SearchResultKind::LocalFile) {
-        static const auto fileStyle=QStringLiteral(
-            "QMenu { background:white; border:1px solid #ebebeb; padding:2px 7px; border-radius:4px; }"
-            "QMenu::item { color:#222; padding:5px 26px 5px 11px; }"
-            "QMenu::item:selected { background:#eee; color:#222; }"
-            "QMenu::item:disabled { color:#999; }"
-            "QMenu::separator { height:1px; background:#eee; margin:3px 0; }");
-        if (resultMenu_->styleSheet()!=fileStyle) resultMenu_->setStyleSheet(fileStyle);
         addFileMenu(item);
         resultMenu_->addSeparator();
     }
@@ -3155,7 +3213,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         activateCurrent(true);
     })->setObjectName("searchMenuKeep");
     if (item.kind==SearchResultKind::LocalFile) {
-        const auto gear=fileMenuIcon("M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1Z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0");
+        const auto gear=searchSettingsIcon();
         resultMenu_->addAction(gear,QStringLiteral("设置..."),this,[this] {
             if (!pin_->isChecked()) hide();
             emit searchSettingsRequested();

@@ -8743,6 +8743,109 @@ private slots:
         }
     }
 
+    void superSearchInputMenu()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* menu=search.findChild<QMenu*>("superSearchWindowMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && menu && pin);
+        pin->setChecked(true);
+        search.show();
+        const auto entry=[menu](const QString& name) { return menu->findChild<QAction*>(name); };
+        auto* copy=entry("searchInputCopy");
+        auto* cut=entry("searchInputCut");
+        auto* paste=entry("searchInputPaste");
+        QPointer<QAction> refresh=entry("searchRefreshIndexes");
+        QPointer<QAction> clear=entry("searchClearUsage");
+        auto* scopes=menu->findChild<QMenu*>("searchWindowScopes");
+        QVERIFY(refresh && clear && scopes);
+        auto* documents=entry("searchInput_documents");
+        auto* commands=entry("searchInput_textCommands");
+        auto* calculate=entry("searchInput_calculator");
+        auto* files=entry("searchInput_files");
+        auto* settings=entry("searchWindowSettings");
+        auto* help=entry("searchWindowHelp");
+        QVERIFY(copy && cut && paste && documents && commands && calculate && files && settings && help);
+        QCOMPARE(menu->actions().at(0),copy);
+        QCOMPARE(menu->actions().at(1),cut);
+        QCOMPARE(menu->actions().at(2),paste);
+        QCOMPARE(menu->actions().at(4),entry("searchLastEdited"));
+        QCOMPARE(menu->actions().at(5),entry("searchLastInstalled"));
+        QCOMPARE(menu->actions().at(6),documents);
+        QCOMPARE(menu->actions().at(9),files);
+        QCOMPARE(menu->actions().last(),help);
+        const auto popup=[&] {
+            const auto pos=input->rect().center();
+            QContextMenuEvent event(QContextMenuEvent::Mouse,pos,input->mapToGlobal(pos));
+            QCoreApplication::sendEvent(input,&event);
+            QTRY_VERIFY(menu->isVisible());
+        };
+        input->setText("ab中文cd");
+        input->setSelection(2,2);
+        popup();
+        QVERIFY(copy->isEnabled() && cut->isEnabled());
+        menu->hide();
+        copy->trigger();
+        QCOMPARE(input->text(),QStringLiteral("ab中文cd"));
+        QCOMPARE(QApplication::clipboard()->text(),QStringLiteral("中文"));
+        cut->trigger();
+        QCOMPARE(input->text(),QString("abcd"));
+        popup();
+        QVERIFY(!copy->isEnabled() && !cut->isEnabled() && paste->isEnabled());
+        const auto dir=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+        QVERIFY(menu->grab().save(dir.absoluteFilePath(
+            "../artifacts/ws-search-input-menu-"+QGuiApplication::platformName()+".png")));
+        menu->hide();
+        paste->trigger();
+        QCOMPARE(input->text(),QStringLiteral("ab中文cd"));
+        input->setReadOnly(true);
+        input->selectAll();
+        popup();
+        QVERIFY(copy->isEnabled() && !cut->isEnabled() && !paste->isEnabled());
+        menu->hide();
+        input->setReadOnly(false);
+        input->setText("alpha @sz");
+        documents->trigger();
+        QCOMPARE(input->text(),QString("?alpha"));
+        commands->trigger();
+        QCOMPARE(input->text(),QString(QChar(0x60))+"alpha");
+        files->trigger();
+        QCOMPARE(input->text(),QString("f alpha"));
+        input->setText("2+3");
+        calculate->trigger();
+        QCOMPARE(input->text(),QString("=2+3"));
+        calculate->trigger();
+        QCOMPARE(input->text(),QString("=2+3"));
+        doc.panel.searchExtensions["documents"].triggers={{"docs "}};
+        doc.panel.searchExtensions["files"].enabled=false;
+        doc.panel.searchExtensions["everything"].triggers={{"ev "}};
+        doc.panel.searchExtensions["textCommands"].triggers.clear();
+        search.setDocument(doc);
+        QVERIFY(!commands->isEnabled());
+        documents->trigger();
+        QCOMPARE(input->text(),QString("docs 2+3"));
+        files->trigger();
+        QCOMPARE(input->text(),QString("ev 2+3"));
+        doc.panel.searchExtensions["everything"].enabled=false;
+        search.setDocument(doc);
+        QVERIFY(!files->isEnabled());
+        QVERIFY(refresh && clear);
+        QCOMPARE(scopes->actions().count(refresh.data()),1);
+        QCOMPARE(scopes->actions().count(clear.data()),1);
+        QCOMPARE(scopes->actions().last(),clear.data());
+        QSignalSpy jump(&search,&ap::SuperSearchWindow::searchSettingsRequested);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        settings->trigger();
+        QCOMPARE(jump.size(),1);
+        QVERIFY(search.isVisible());
+        help->trigger();
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.at(0).at(0).toString(),QString("https://getquicker.net/KC/Manual/Doc/searching"));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
