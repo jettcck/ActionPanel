@@ -1493,17 +1493,16 @@ QIcon browserResultIcon(bool tab)
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(2,2);
-    p.setPen(QPen(QColor("#41658f"),2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    p.setPen(QPen(QColor("#1287ef"),2.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
     if (tab) {
-        p.setBrush(QColor("#e9f2ff"));
-        p.drawRoundedRect(QRectF(3,5,26,22),2,2);
-        p.drawLine(3,12,29,12);
-        p.drawLine(14,5,14,12);
-        p.drawLine(7,9,10,9);
+        p.drawEllipse(QRectF(3,3,26,26));
+        p.drawEllipse(QRectF(10,3,12,26));
+        p.drawLine(4,12,28,12);
+        p.drawLine(4,20,28,20);
     } else {
-        p.drawArc(QRectF(4,4,24,24),-130*16,286*16);
-        p.drawPolyline(QPolygonF{{4,5},{4,12},{11,12}});
-        p.drawPolyline(QPolygonF{{16,9},{16,16},{21,20}});
+        p.drawArc(QRectF(5,4,23,24),175*16,-300*16);
+        p.drawPolyline(QPolygonF{{1.5,11},{5,16},{10,12}});
+        p.drawPolyline(QPolygonF{{16,9},{16,16},{21,19}});
     }
     p.end();
     return QIcon(image);
@@ -1517,7 +1516,7 @@ QIcon bookmarkIcon()
         QPainter p(&image);
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(2,2);
-        p.setPen(QPen(QColor("#41658f"),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.setPen(QPen(QColor("#1287ef"),2.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         p.setBrush(QColor("#e9f2ff"));
         p.drawPolygon(QPolygonF{{7,3},{25,3},{25,29},{16,22},{7,29}});
         p.drawLine(QPointF(12,10),QPointF(20,10));

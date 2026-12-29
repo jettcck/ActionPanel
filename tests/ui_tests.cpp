@@ -10004,6 +10004,71 @@ private slots:
         QVERIFY(pixel(0)==fallback);
     }
 
+    void superSearchBrowserIconLayout()
+    {
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.IconLayout."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        doc.panel.searchVisibleRows=3;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && groups && pin);
+        pin->setChecked(true);
+        search.show();
+        QLocalSocket peer;
+        peer.connectToServer(name);
+        QTRY_COMPARE(peer.state(),QLocalSocket::ConnectedState);
+        const auto send=[&](const QJsonObject& obj) {
+            peer.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            peer.flush();
+        };
+        send({{"type","hello"},{"browser","chrome"},{"history",true},{"bookmarks",true}});
+        QTRY_VERIFY(peer.canReadLine());
+        peer.readLine();
+        input->setText("@example");
+        QTRY_VERIFY(peer.canReadLine());
+        const auto request=QJsonDocument::fromJson(peer.readLine()).object();
+        const auto url=QString("https://example.org/manual/topic/")+QString(90,'w')+"/reference?lang=zh";
+        const auto folder=QStringLiteral("浏览器 / 收藏夹 / ")+QStringLiteral("参考文档 / ").repeated(14)+QStringLiteral("资料");
+        const auto pixels=QString::fromLatin1(QByteArray::fromHex("16bf8bff").repeated(1024).toBase64());
+        QJsonArray rows;
+        for (const auto* kind:{"browserTabs","browserHistory","bookmarks"}) {
+            QJsonObject row{{"source",kind},{"title",QStringLiteral("Example 搜索功能")},{"url",url},
+                            {"iconPixels",pixels}};
+            if (row["source"].toString()=="browserTabs") row["tab"]=7;
+            if (row["source"].toString()=="bookmarks") row["folder"]=folder;
+            if (row["source"].toString()=="browserHistory") row["lastVisitTime"]=1700000000000LL;
+            rows.append(row);
+        }
+        send({{"type","results"},{"request",request["request"]},{"items",rows},{"bookmarkSearch",true}});
+        QTRY_COMPARE(list->count(),3);
+        const auto picture=[&](int row){return list->item(row)->icon().pixmap(32,32).toImage();};
+        QVERIFY(picture(0)!=picture(1));
+        QVERIFY(picture(1)!=picture(2));
+        QVERIFY(picture(2)!=picture(0));
+        for (int i=0;i<3;++i) {
+            QCOMPARE(picture(i).pixelColor(8,8),QColor("#16bf8b"));
+            const auto text=list->item(i)->data(Qt::AccessibleDescriptionRole).toString();
+            QVERIFY(text.contains(url));
+            if (text.contains(folder)) list->setCurrentRow(i);
+        }
+        QVERIFY(list->currentItem()->toolTip().contains(folder));
+        for (int width:{640,360}) {
+            search.setFixedWidth(width);
+            QCoreApplication::processEvents();
+            QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-badges-"+QString::number(width)+"-"+QGuiApplication::platformName()+".png")));
+            QVERIFY(list->currentItem()->toolTip().contains(url));
+            QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+            QCOMPARE(QApplication::clipboard()->text(),url);
+        }
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

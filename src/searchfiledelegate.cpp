@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel, BrowserRow
+    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel, BrowserRow, BrowserFolder, BrowserUrl
 };
 
 QString fileSize(qint64 bytes)
@@ -165,6 +165,8 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
         auto detail=item.payload;
         if (!item.bookmarkFolder.isEmpty()) detail=item.bookmarkFolder+QStringLiteral("  ·  ")+detail;
         row.setData(Path,detail);
+        row.setData(BrowserUrl,item.payload);
+        if (!item.bookmarkFolder.isEmpty()) row.setData(BrowserFolder,item.bookmarkFolder);
         auto info=item.browserGroup()+"  "+item.badge;
         if (item.kind==SearchResultKind::Bookmark)
             info+=item.browserHit.peer>0 ? QStringLiteral(" · 浏览器扩展") : QStringLiteral(" · 本地文件");
@@ -264,10 +266,11 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
     right(detail,index.data(Shortcut).toString(),keyFont,50);
     painter->setFont(detailFont);
-    const auto label=QFontMetrics(rowFont(option.font,12)).elidedText(
+    const int labelSize=browser ? 13 : 12;
+    const auto label=QFontMetrics(rowFont(option.font,labelSize)).elidedText(
         index.data(SourceLabel).toString(),Qt::ElideRight,qMax(0,detail.width()/3));
-    if (!label.isEmpty() && detail.width()>QFontMetrics(rowFont(option.font,12)).horizontalAdvance(label)+56) {
-        const auto font=rowFont(option.font,12);
+    if (!label.isEmpty() && detail.width()>QFontMetrics(rowFont(option.font,labelSize)).horizontalAdvance(label)+56) {
+        const auto font=rowFont(option.font,labelSize);
         const int width=QFontMetrics(font).horizontalAdvance(label)+8;
         const QRect chip(detail.left(),detail.top(),width,detail.height());
         painter->save();
@@ -288,7 +291,22 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else {
         auto strong=detailFont;
         strong.setBold(true);
-        const auto visibleDetail=QFontMetrics(strong).elidedText(path,Qt::ElideMiddle,detail.width());
+        const QFontMetrics metrics(strong);
+        QString visibleDetail;
+        const auto folder=index.data(BrowserFolder).toString();
+        if (browser && !folder.isEmpty() && metrics.horizontalAdvance(path)>detail.width()) {
+            // Give the URL its own width budget so an elided folder never
+            // consumes the hostname. The unabridged value stays in the model.
+            const auto separator=QStringLiteral("  ·  ");
+            const int room=detail.width();
+            const int folderWidth=qMin(room/3,room-metrics.horizontalAdvance(separator)-170);
+            if (folderWidth>=50)
+                visibleDetail=metrics.elidedText(folder,Qt::ElideMiddle,folderWidth)+separator;
+            const int urlWidth=qMax(0,room-metrics.horizontalAdvance(visibleDetail));
+            visibleDetail+=metrics.elidedText(index.data(BrowserUrl).toString(),Qt::ElideRight,urlWidth);
+        } else {
+            visibleDetail=metrics.elidedText(path,browser ? Qt::ElideRight : Qt::ElideMiddle,detail.width());
+        }
         QTextLayout detailText(visibleDetail,detailFont);
         detailText.setFormats(browser ? browserHighlights(visibleDetail,term,true) : highlights(visibleDetail,term));
         detailText.beginLayout();
