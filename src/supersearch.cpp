@@ -2831,7 +2831,7 @@ void SuperSearchWindow::setSearchStatus(const QString& text)
         }
         footer_->setText(visible);
         footer_->setToolTip(visible==message ? QString() : message);
-        footer_->setVisible(text!=defaultFooter_);
+        footer_->setVisible(activeGroup_.has_value() || text!=defaultFooter_);
     }
 }
 
@@ -3346,20 +3346,32 @@ SuperSearchWindow::ResultGroup SuperSearchWindow::groupOf(const SearchResultItem
 void SuperSearchWindow::selectGroup(int index)
 {
     if (groupKeys_.size()<2 || index < -1 || index>=groupKeys_.size()) return;
-    const auto selected=currentResults_.value(results_->currentRow());
+    // Filtering only removes rows, it never changes their order. Map by
+    // position so that two snippets with identical bodies stay distinct.
+    const int current=results_->currentRow();
+    int restore=-1;
+    if (current>=0 && current<currentResults_.size()) {
+        if (index<0 && activeGroup_) {
+            int ordinal=0;
+            for (int i=0;i<allResults_.size();++i) {
+                if (groupOf(allResults_.at(i))!=*activeGroup_) continue;
+                if (ordinal++==current) {restore=i;break;}
+            }
+        } else if (index>=0 && groupOf(currentResults_.at(current))==groupKeys_.at(index)) {
+            const auto key=groupKeys_.at(index);
+            restore=int(std::count_if(currentResults_.cbegin(),currentResults_.cbegin()+current,
+                                  [key](const auto& item){return groupOf(item)==key;}));
+        }
+    }
     resultChosen_=true;
     if (index<0) activeGroup_.reset();
     else activeGroup_=groupKeys_.at(index);
     cancelResultPress();
     resultMenu_->hide();
     displayGroup();
-    if (index<0 && !targetHint(selected.kind).isEmpty()) {
-        for (int i=0;i<currentResults_.size();++i) {
-            if (!sameSearchTarget(currentResults_.at(i),selected)) continue;
-            results_->setCurrentRow(i);
-            results_->scrollToItem(results_->currentItem());
-            break;
-        }
+    if (restore>0 && restore<results_->count()) {
+        results_->setCurrentRow(restore);
+        results_->scrollToItem(results_->currentItem());
     }
     input_->setFocus();
 }

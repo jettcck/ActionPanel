@@ -141,6 +141,26 @@ public slots:
     void open(const QUrl& url){urls.append(url);}
 };
 
+// QTest sends synthetic presses to the widget without holding a physical
+// button. During an asynchronous wait, Windows can also deliver unrelated
+// pointer motion to the popup, replacing the simulated keyboard selection.
+class SearchPointerIsolation final : public QObject {
+public:
+    SearchPointerIsolation(QWidget* menu,QWidget* viewport)
+    {
+        if (QGuiApplication::platformName()=="windows") {
+            menu->installEventFilter(this);
+            viewport->installEventFilter(this);
+        }
+    }
+
+    bool eventFilter(QObject*,QEvent* event) override
+    {
+        return event->type()==QEvent::MouseMove &&
+               static_cast<QMouseEvent*>(event)->buttons()==Qt::NoButton;
+    }
+};
+
 class UiTests : public QObject {
     Q_OBJECT
     static int resultGroupCount(QTabBar* tabs,const QString& title)
@@ -6939,7 +6959,10 @@ private slots:
                 QTRY_VERIFY(menu->isVisible());
                 QTest::keyClick(menu,Qt::Key_Down);
             }
-            QTRY_COMPARE(ready.count(),int(trial)+1);
+            {
+                SearchPointerIsolation isolate(menu,list->viewport());
+                QTRY_COMPARE(ready.count(),int(trial)+1);
+            }
             QCOMPARE(list->count(),1);
             QCOMPARE(resultGroupCount(tabs,QStringLiteral("网络")),1);
             if (mouse) QTest::mouseRelease(list->viewport(),button,{},pos);
@@ -9144,7 +9167,7 @@ private slots:
         QCOMPARE(tabs->currentIndex(),1);
         QCOMPARE(list->count(),1);
         QVERIFY(list->currentItem()->text().contains("Preferences"));
-        QVERIFY(footer->text().contains("Ctrl+0"));
+        QVERIFY(footer->isVisible() && footer->text().contains("Ctrl+0"));
         QVERIFY(list->height()<fullHeight);
         QCOMPARE(tabs->accessibleTabName(1),QStringLiteral("设置 1"));
         QVERIFY(save("single"));
@@ -9170,6 +9193,8 @@ private slots:
         QCOMPARE(activated.takeFirst().first().toString(),chosen);
         QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
         QCOMPARE(list->count(),3);
+        QCOMPARE(list->currentRow(),1);
+        QVERIFY(footer->isHidden());
         QTest::mouseClick(tabs,Qt::LeftButton,{},tabs->tabRect(0).center());
         QCOMPARE(list->count(),2);
         input->setText("batch zzFilt");
@@ -9186,6 +9211,71 @@ private slots:
         input->setText("batch zzzAbsent");
         QCOMPARE(list->count(),0);
         QVERIFY(tabs->isHidden());
+    }
+
+    void superSearchGroupPosition()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        doc.panel.searchVisibleRows=3;
+        auto& ext=doc.panel.searchExtensions;
+        ext["actions"].triggers={{"rows ",{},200}};
+        ext["snippets"].triggers={{"rows ",{},100}};
+        ext["snippets"].snippetFile="rows.txt";
+        ext["settings"].triggers={{"rows ",{},50}};
+        doc.actions[0].title="zzRows action";
+        search.setDocument(doc);
+        QVector<ap::SearchSnippet> snippets;
+        for (int i=1;i<=18;++i)
+            snippets.append({QString("zzRows item %1").arg(i,2,10,QChar('0')),"identical body"});
+        search.engine().setSnippets(snippets);
+        search.engine().setSettingsPages({{"zzRows Preferences","rows","Options"}});
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tabs=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && tabs && pin && footer);
+        pin->setChecked(true);
+        QSignalSpy page(&search,&ap::SuperSearchWindow::settingsPageRequested);
+        search.setFixedWidth(360);
+        search.show();
+        input->setText("rows zzRows");
+        QCoreApplication::processEvents();
+        QCOMPARE(tabs->count(),3);
+        QCOMPARE(list->count(),20);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("文本")),18);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),18);
+        QTest::keyClick(input,Qt::Key_End);
+        const auto last=list->currentItem()->text();
+        QVERIFY(last.contains("zzRows item"));
+        QVERIFY(footer->isVisible() && footer->text().contains("Ctrl+0"));
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->count(),20);
+        QCOMPARE(list->currentRow(),18);
+        QCOMPARE(list->currentItem()->text(),last);
+        QTRY_VERIFY(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem())));
+        QCOMPARE(tabs->currentIndex(),1);
+        QVERIFY(!footer->text().contains("Ctrl+0"));
+        QTest::mouseClick(tabs,Qt::LeftButton,{},tabs->tabRect(1).center());
+        QCOMPARE(list->count(),18);
+        QCOMPARE(list->currentRow(),17);
+        QCOMPARE(list->currentItem()->text(),last);
+        QTRY_VERIFY(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem())));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),1);
+        QVERIFY(list->currentItem()->text().contains("Preferences"));
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),19);
+        QTRY_VERIFY(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem())));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(page.count(),1);
+        QCOMPARE(page.first().first().toString(),QString("rows"));
+        input->setText("rows zzRows action");
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->currentRow(),0);
+        QVERIFY(!footer->text().contains("Ctrl+0"));
     }
 
     void superSearchActionRows()
@@ -10104,7 +10194,10 @@ private slots:
             QVERIFY(menu->activeAction());
             QCOMPARE(menu->activeAction()->objectName(),QString("searchMenuKeep"));
             sendSearchPacket(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{later}}});
-            QTest::qWait(100);
+            {
+                SearchPointerIsolation isolate(menu,list->viewport());
+                QTest::qWait(100);
+            }
             QVERIFY(menu->isVisible());
             QCOMPARE(list->count(),1);
             QVERIFY(menu->activeAction());
@@ -10158,8 +10251,8 @@ private slots:
         search.show();
         auto* view=list->viewport();
         QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
-        enum Trial { Left, Middle, Right, Closed, Changed, LostGrab, Deactivated, Escape, Outside, Unpinned };
-        for (auto trial:{Left,Middle,Right,Closed,Changed,LostGrab,Deactivated,Escape,Outside,Unpinned}) {
+        enum Trial { Left, Middle, Right, Closed, Changed, LostGrab, LostButton, Deactivated, Escape, Outside, Unpinned };
+        for (auto trial:{Left,Middle,Right,Closed,Changed,LostGrab,LostButton,Deactivated,Escape,Outside,Unpinned}) {
             const auto term=QString("hold%1").arg(int(trial));
             const auto url="https://example.org/"+term;
             pin->setChecked(trial!=Middle && trial!=Unpinned);
@@ -10175,7 +10268,10 @@ private slots:
             const auto pos=list->visualItemRect(list->item(0)).center();
             QTest::mousePress(view,button,{},pos);
             sendSearchPacket(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{strong}}});
-            QTest::qWait(100);
+            {
+                SearchPointerIsolation isolate(menu,list->viewport());
+                QTest::qWait(100);
+            }
             QCOMPARE(list->count(),1);
             QVERIFY(list->item(0)->toolTip().contains("Edge"));
             if (trial==Closed) {
@@ -10183,6 +10279,11 @@ private slots:
                 QTRY_VERIFY(list->item(0) && list->item(0)->toolTip().contains("Chrome"));
             } else if (trial==Changed) {
                 input->setText("=4+5");
+            } else if (trial==LostButton) {
+                QMouseEvent move(QEvent::MouseMove,QPointF(pos),QPointF(view->mapToGlobal(pos)),
+                                 Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(view,&move);
+                QTRY_COMPARE(list->count(),2);
             } else if (trial==LostGrab || trial==Deactivated) {
                 QEvent lost(trial==LostGrab ? QEvent::UngrabMouse : QEvent::WindowDeactivate);
                 QCoreApplication::sendEvent(trial==LostGrab ? view : &search,&lost);
