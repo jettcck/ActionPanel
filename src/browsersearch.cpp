@@ -12,6 +12,8 @@
 namespace ap {
 namespace {
 constexpr int MaxPacket=512*1024;
+constexpr int MaxHistory=100;
+constexpr int MaxPerSource=24;
 bool sendPacket(QLocalSocket* socket,const QJsonObject& msg)
 {
     if (!socket || socket->state()!=QLocalSocket::ConnectedState || socket->bytesToWrite()>MaxPacket) return false;
@@ -139,7 +141,8 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
     if (type!="results" || message["request"].toString()!=QString::number(generation_) ||
         !waiting_.remove(id)) return;
     const auto rows=message["items"].toArray();
-    if (rows.size()<=96) {
+    if (rows.size()<=MaxHistory+2*MaxPerSource) {
+        QMap<QString,int> accepted;
         for (const auto& value:rows) {
             const auto row=value.toObject();
             const auto source=row["source"].toString();
@@ -156,9 +159,13 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
             }
             const auto tab=row["tab"].toInt(-1);
             if (source=="browserTabs" && tab<0) continue;
+            const bool history=source=="browserHistory";
+            if (++accepted[source]>(history ? MaxHistory : MaxPerSource)) continue;
+            const auto visited=history ? row["lastVisitTime"].toInteger() : 0;
             auto title=row["title"].toString().left(512).simplified();
             hits_.append({source,it->browser,title.isEmpty() ? url : title,url,
-                          row["folder"].toString().left(512).simplified(),id,tab});
+                          row["folder"].toString().left(512).simplified(),id,tab,
+                          visited>0 && visited<253402300800000LL ? visited : 0});
         }
         if (it->requested.contains("bookmarks") && message["bookmarkSearch"].toBool())
             liveBookmarks_.append(it->browser=="chrome" ? "Chrome" : "Edge");
@@ -235,6 +242,7 @@ void BrowserSearch::dispatch()
                            {"text",text_},{"sources",QJsonArray::fromStringList(client.requested)}};
         if (client.requested.contains("browserHistory")) {
             packet.insert("historyDays",historyDays_);
+            packet.insert("historyLimit",MaxHistory);
             packet.insert("excludedDomains",QJsonArray::fromStringList(excludedDomains_));
         }
         if (!sendPacket(client.socket,packet)) waiting_.remove(id);

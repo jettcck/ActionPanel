@@ -19,14 +19,19 @@ export async function query(api, message) {
     };
     const granted = name => api.permissions.contains({permissions: [name]});
     const append = (rows, source, accept = matches) => {
+        // Old desktop releases reject packets with more than 96 rows in total.
+        const limit = source === "browserHistory" && message.historyLimit === 100 ? 100 : 24;
         let count = 0;
         for (const row of rows) {
             if (!accept(row)) continue;
             const hit = {source, url: row.url, title: (row.title || row.url).slice(0, 512)};
             if (source === "browserTabs") hit.tab = row.id;
+            if (source === "browserHistory" && Number.isFinite(row.lastVisitTime) &&
+                row.lastVisitTime >= 1 && row.lastVisitTime < 253402300800000)
+                hit.lastVisitTime = Math.trunc(row.lastVisitTime);
             if (row.folder) hit.folder = row.folder.slice(0, 512);
             answer.items.push(hit);
-            if (++count === 24) break;
+            if (++count === limit) break;
         }
     };
     if (sources.has("browserTabs")) {
@@ -91,8 +96,19 @@ export async function query(api, message) {
         } catch { /* Keep the desktop fallback available. */ }
     }
     const encoder = new TextEncoder();
-    while (answer.items.length && encoder.encode(JSON.stringify(answer)).length > 480 * 1024)
-        answer.items.pop();
+    // Do not let a batch of very long history URLs crowd out the other sources.
+    const budget = 480 * 1024;
+    const sizes = answer.items.map(row => encoder.encode(JSON.stringify(row)).length + 1);
+    let remaining = budget - encoder.encode(JSON.stringify({...answer, items: []})).length;
+    const keep = new Set();
+    for (const history of [false, true]) {
+        for (const [i, row] of answer.items.entries()) {
+            if ((row.source === "browserHistory") !== history || sizes[i] > remaining) continue;
+            remaining -= sizes[i];
+            keep.add(i);
+        }
+    }
+    answer.items = answer.items.filter((_, i) => keep.has(i));
     return answer;
 }
 

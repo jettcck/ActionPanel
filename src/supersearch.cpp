@@ -2764,19 +2764,32 @@ void SuperSearchWindow::renderResults()
     while (groups_->count()) groups_->removeTab(groups_->count()-1);
     if (!realtime_) {
         QHash<ResultGroup,int> counts;
-        for (const auto& item:std::as_const(allResults_)) ++counts[groupOf(item)];
-        for (const auto& item:std::as_const(allResults_)) {
-            const auto key=groupOf(item);
-            const int count=counts.take(key);
-            if (!count) continue;
-            groupKeys_.append(key);
+        QMap<ResultGroup,int> firstRows;
+        for (int i=0;i<allResults_.size();++i) {
+            const auto key=groupOf(allResults_.at(i));
+            if (!counts[key]++) {
+                firstRows.insert(key,i);
+                groupKeys_.append(key);
+            }
+        }
+        // Use tab, history, bookmark order for the group strip only. Keep
+        // the actual mixed list and the positions of other plugins unchanged.
+        QVector<ResultGroup> browserGroups;
+        for (const auto kind:{SearchResultKind::BrowserTab,SearchResultKind::BrowserHistory,SearchResultKind::Bookmark}) {
+            const ResultGroup key{kind,false};
+            if (counts.contains(key)) browserGroups.append(key);
+        }
+        int browserIndex=0;
+        for (auto& key:groupKeys_)
+            if (browserLink(key.first)) key=browserGroups.at(browserIndex++);
+        for (const auto& key:std::as_const(groupKeys_)) {
+            const auto& item=allResults_.at(firstRows.value(key));
+            const auto count=counts.value(key);
             auto name=item.badge;
             if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
             if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
             if (item.kind==SearchResultKind::OpenWindow) name=QStringLiteral("窗口");
-            if (item.kind==SearchResultKind::Bookmark) name=QStringLiteral("书签");
-            if (item.kind==SearchResultKind::BrowserTab) name=QStringLiteral("标签页");
-            if (item.kind==SearchResultKind::BrowserHistory) name=QStringLiteral("历史");
+            if (browserLink(item.kind)) name=item.browserGroup();
             if (item.isDefaultOperation()) name=QStringLiteral("默认操作");
             const int tab=groups_->addTab(name);
             const auto quantity=QString::number(count);

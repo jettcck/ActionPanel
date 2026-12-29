@@ -81,6 +81,28 @@ assert.deepEqual((await historyQuery({historyDays:10})).items.map(row=>row.url),
     ["https://other.org/blocked","https://old.org/blocked"]);
 assert.equal((await historyQuery({text:"报告",excludedDomains:[]})).items.length,24);
 assert.equal((await historyQuery({text:"",excludedDomains:["other","blocked","example"]})).items.length,0);
+const recent=Array.from({length:121},(_,i)=>({...visit("report.org","工作报告 "+i),
+    lastVisitTime:now-i*1000+0.25,url:"https://report.org/"+i}));
+const batchApi={...api,history:{search:async()=>[...historyRows.slice(0,26),...recent]}};
+const fetchBatch=historyLimit=>query(batchApi,{text:"",request:"batch",sources,historyLimit,
+    excludedDomains:["blocked"]});
+const batch=await fetchBatch(100);
+assert.equal(batch.items.length,101);
+assert.equal(batch.items[0].source,"browserTabs");
+assert.ok(!("lastVisitTime" in batch.items[0]));
+assert.equal(batch.items[1].lastVisitTime,now);
+assert.equal(batch.items.at(-1).url,"https://report.org/99");
+assert.equal((await fetchBatch(undefined)).items.length,25);
+assert.equal((await fetchBatch(101)).items.length,25);
+granted.add("bookmarks");
+batchApi.history.search=async()=>recent.map(row=>({...row,title:"测".repeat(512),url:row.url+"/"+"a".repeat(3980)}));
+const big=await fetchBatch(100);
+assert.ok(new TextEncoder().encode(JSON.stringify(big)).length<=480*1024);
+assert.ok(big.items.length<102 && big.items.length>24);
+assert.equal(big.items.at(-1).source,"bookmarks");
+assert.equal(big.bookmarkSearch,true);
+granted.delete("bookmarks");
+console.log("PASS history timestamps, 100 results, legacy limit, mixed packet size");
 historyApi.history.search=async()=>{granted.delete("history");return historyRows;};
 assert.equal((await historyQuery({})).items.length,0);
 assert.equal(granted.size,0);

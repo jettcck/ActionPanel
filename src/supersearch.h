@@ -86,6 +86,14 @@ struct SearchResultItem {
     QString bookmarkFolder;
     bool everything=false;
     BrowserHit browserHit;
+    QString browserGroup() const {
+        switch (kind) {
+        case SearchResultKind::BrowserTab: return QStringLiteral("浏览器标签");
+        case SearchResultKind::BrowserHistory: return QStringLiteral("浏览器历史");
+        case SearchResultKind::Bookmark: return QStringLiteral("浏览器书签");
+        default: return {};
+        }
+    }
     // Score before integer rounding. Non-plugin rows use their original score.
     int weightedHundredths = -1;
     int baseHundredths() const { return weightedHundredths<0 ? score*100 : weightedHundredths; }

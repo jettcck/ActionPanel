@@ -7125,7 +7125,7 @@ private slots:
         search.setDocument(doc);
         search.presentCentered(QStringLiteral("##指南"));
         QTRY_COMPARE(list->count(),3);
-        QVERIFY(groups->isVisible() && resultGroupCount(groups,QStringLiteral("书签"))>0);
+        QVERIFY(groups->isVisible() && resultGroupCount(groups,QStringLiteral("浏览器书签"))>0);
         const auto folder=QStringLiteral("书签栏 / 设计参考");
         const auto detail=list->item(0)->data(Qt::AccessibleDescriptionRole).toString();
         QVERIFY(detail.contains(folder) && detail.contains("Chrome") && detail.contains(url));
@@ -7577,7 +7577,8 @@ private slots:
         QCOMPARE(a["request"].toString(),b["request"].toString());
         QVERIFY(a["request"]!=stale["request"]);
         QVERIFY(!a["sources"].toArray().contains("browserHistory"));
-        QVERIFY(!a.contains("historyDays") && !a.contains("excludedDomains"));
+        QVERIFY(!a.contains("historyDays") && !a.contains("excludedDomains") && !a.contains("historyLimit"));
+        QCOMPARE(b["historyLimit"].toInt(),100);
         QCOMPARE(b["historyDays"].toInt(-1),0);
         QCOMPARE(b["excludedDomains"].toArray(),exclusions);
         QVERIFY(!b["sources"].toArray().contains("bookmarks"));
@@ -7600,16 +7601,17 @@ private slots:
         respond(chrome,a,{allowedTab,history,invalid,allowedBookmark});
         respond(edge,b,{blocked,kept,bookmark});
         QTRY_COMPARE(list->count(),3);
-        QTRY_VERIFY(resultGroupCount(groups,QStringLiteral("历史"))>0);
-        QVERIFY(resultGroupCount(groups,QStringLiteral("标签页"))>0);
-        QVERIFY(resultGroupCount(groups,QStringLiteral("书签"))>0);
+        QTRY_VERIFY(resultGroupCount(groups,QStringLiteral("浏览器历史"))>0);
+        QVERIFY(resultGroupCount(groups,QStringLiteral("浏览器标签"))>0);
+        QVERIFY(resultGroupCount(groups,QStringLiteral("浏览器书签"))>0);
         QVERIFY(list->item(0)->text().contains("Chrome"));
         QVERIFY(list->item(2)->text().contains("Edge"));
         for (int i=0;i<3;++i) {
             const auto* item=list->item(i);
             QVERIFY(!item->icon().isNull() && list->sizeHintForRow(i)>=54);
             const auto description=item->data(Qt::AccessibleDescriptionRole).toString();
-            QVERIFY(description.contains(groups->tabText(i)));
+            const QStringList names{QStringLiteral("浏览器标签"),QStringLiteral("浏览器书签"),QStringLiteral("浏览器历史")};
+            QVERIFY(description.contains(names.at(i)));
             QVERIFY(description.contains(QString("Alt + %1").arg(i+1)));
         }
         list->setCurrentRow(0);
@@ -9436,9 +9438,9 @@ private slots:
         send(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{second}}});
         QTRY_COMPARE(list->count(),6);
         QCOMPARE(list->currentRow(),1);
-        QCOMPARE(resultGroupCount(groups,QStringLiteral("标签页")),3);
-        QCOMPARE(resultGroupCount(groups,QStringLiteral("书签")),2);
-        QCOMPARE(resultGroupCount(groups,QStringLiteral("历史")),1);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("浏览器标签")),3);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("浏览器书签")),2);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("浏览器历史")),1);
         QVERIFY(status->text().contains(QStringLiteral("切换到标签页")));
         QVERIFY(list->currentItem()->toolTip().contains("Edge"));
         QVERIFY(list->item(2)->toolTip().contains("Chrome"));
@@ -9448,7 +9450,7 @@ private slots:
         QVERIFY(list->item(3)->data(Qt::AccessibleDescriptionRole).toString().contains(url));
         QVERIFY(list->item(0)->icon().pixmap(32,32).toImage()!=list->item(3)->icon().pixmap(32,32).toImage());
         QVERIFY(list->item(3)->icon().pixmap(32,32).toImage()!=list->item(5)->icon().pixmap(32,32).toImage());
-        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QTest::keyClick(input,Qt::Key_Backtab,Qt::ControlModifier|Qt::ShiftModifier);
         QCOMPARE(list->count(),2);
         QTest::keyClick(input,Qt::Key_Down);
         QVERIFY(list->currentItem()->toolTip().contains("Team"));
@@ -9456,7 +9458,7 @@ private slots:
         QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
         QCOMPARE(list->currentRow(),4);
         QVERIFY(list->currentItem()->toolTip().contains("Team"));
-        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QTest::keyClick(input,Qt::Key_Backtab,Qt::ControlModifier|Qt::ShiftModifier);
         QCOMPARE(list->count(),1);
         QVERIFY2(status->text().contains(QStringLiteral("打开历史网址")),qPrintable(status->text()));
         const auto message=status->toolTip().isEmpty() ? status->text() : status->toolTip();
@@ -9469,7 +9471,7 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/ws-search-browser-narrow-"+QGuiApplication::platformName()+".png")));
-        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QTest::keyClick(input,Qt::Key_Backtab,Qt::ControlModifier|Qt::ShiftModifier);
         QCOMPARE(list->count(),3);
         QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
         QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
@@ -9720,6 +9722,86 @@ private slots:
         QVERIFY(opened.isEmpty());
         QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/ws-search-browser-transfer-"+QGuiApplication::platformName()+".png")));
+    }
+
+    void superSearchBrowserHistoryRows()
+    {
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.HistoryRows."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        doc.panel.searchVisibleRows=4;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && groups && pin);
+        pin->setChecked(true);
+        search.show();
+        QLocalSocket peer;
+        peer.connectToServer(name);
+        QTRY_COMPARE(peer.state(),QLocalSocket::ConnectedState);
+        const auto send=[&](const QJsonObject& obj) {
+            peer.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            peer.flush();
+        };
+        send({{"type","hello"},{"browser","chrome"},{"history",true},{"bookmarks",true}});
+        QTRY_VERIFY(peer.canReadLine());
+        peer.readLine();
+        input->setText(QStringLiteral("@搜索功能"));
+        QTRY_VERIFY(peer.canReadLine());
+        const auto request=QJsonDocument::fromJson(peer.readLine()).object();
+        QCOMPARE(request["historyLimit"].toInt(),100);
+        const auto stamp=QDateTime(QDate(2022,6,29),QTime(9,24,27));
+        const auto title=QStringLiteral("搜索功能 · 示例");
+        const auto url=QString("https://example.org/manual/search/");
+        QJsonArray rows;
+        for (int i=0;i<2;++i)
+            rows.append(QJsonObject{{"source","browserTabs"},{"title",title},{"tab",7+i},{"url",url+QString::number(i)}});
+        for (int i=0;i<100;++i) {
+            QJsonObject row{{"source","browserHistory"},{"title",title},{"url",url+QString::number(i)}};
+            if (i!=1) row["lastVisitTime"]=stamp.addSecs(-i).toMSecsSinceEpoch();
+            if (i==2) row["lastVisitTime"]=-123;
+            if (i==3) row["lastVisitTime"]="bad";
+            rows.append(row);
+        }
+        for (int i=0;i<13;++i)
+            rows.append(QJsonObject{{"source","bookmarks"},{"title","Other"},{"folder",title},{"url",url+QString::number(i)}});
+        send({{"type","results"},{"request",request["request"]},{"items",rows},{"bookmarkSearch",true}});
+        QTRY_COMPARE(list->count(),115);
+        QCOMPARE(groups->count(),3);
+        QCOMPARE(groups->accessibleTabName(0),QStringLiteral("浏览器标签 2"));
+        QCOMPARE(groups->accessibleTabName(1),QStringLiteral("浏览器历史 100"));
+        QCOMPARE(groups->accessibleTabName(2),QStringLiteral("浏览器书签 13"));
+        const auto when=QString("2022-06-29 09:24:27");
+        QVERIFY(!list->item(0)->toolTip().contains(when));
+        QVERIFY(list->item(2)->toolTip().contains(when));
+        QVERIFY(list->item(2)->data(Qt::AccessibleDescriptionRole).toString().contains(when));
+        const auto save=[&](const QString& id) {
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-history-"+id+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(save("mixed"));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),100);
+        QCOMPARE(list->currentRow(),0);
+        QVERIFY(list->currentItem()->toolTip().contains(when));
+        for (int i=1;i<=3;++i) QVERIFY(!list->item(i)->toolTip().contains(QStringLiteral("最近访问")));
+        search.setFixedWidth(360);
+        QVERIFY(save("compact"));
+        QVERIFY(list->currentItem()->toolTip().contains(when));
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),99);
+        const auto last=stamp.addSecs(-99).toString("yyyy-MM-dd HH:mm:ss");
+        QVERIFY(list->currentItem()->toolTip().contains(last));
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),101);
+        QVERIFY(list->currentItem()->toolTip().contains(last));
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),url+"99");
     }
 
     void superSearchRecentActions()

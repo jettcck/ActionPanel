@@ -139,16 +139,21 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     if (!location.isEmpty()) row.setData(Location,location);
     if (item.kind==SearchResultKind::BrowserTab || item.kind==SearchResultKind::BrowserHistory ||
         item.kind==SearchResultKind::Bookmark) {
-        const auto label=item.kind==SearchResultKind::BrowserTab ? QStringLiteral("标签页") :
-                         item.kind==SearchResultKind::Bookmark ? QStringLiteral("书签") : QStringLiteral("历史");
-        row.setData(SourceLabel,label);
-        auto detail=item.badge;
-        if (!item.bookmarkFolder.isEmpty()) detail+=QStringLiteral("  ·  ")+item.bookmarkFolder;
-        detail+=QStringLiteral("  ·  ")+item.payload;
+        const auto browser=item.badge=="Edge" ? QStringLiteral("msedge") : item.badge.toLower();
+        row.setData(SourceLabel,browser);
+        auto detail=item.payload;
+        if (!item.bookmarkFolder.isEmpty()) detail=item.bookmarkFolder+QStringLiteral("  ·  ")+detail;
         row.setData(Path,detail);
-        const auto source=item.kind!=SearchResultKind::Bookmark ? label :
-            item.browserHit.peer>0 ? QStringLiteral("书签 · 浏览器扩展") : QStringLiteral("书签 · 本地文件");
-        const auto info=source+"  "+detail;
+        auto info=item.browserGroup()+"  "+item.badge;
+        if (item.kind==SearchResultKind::Bookmark)
+            info+=item.browserHit.peer>0 ? QStringLiteral(" · 浏览器扩展") : QStringLiteral(" · 本地文件");
+        if (item.kind==SearchResultKind::BrowserHistory && item.browserHit.lastVisitMs>0) {
+            const auto stamp=QDateTime::fromMSecsSinceEpoch(item.browserHit.lastVisitMs)
+                .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+            row.setData(Modified,stamp);
+            info+=QStringLiteral("  最近访问 ")+stamp;
+        }
+        info+="  "+detail;
         row.setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+info.toHtmlEscaped()+"</qt>");
         row.setData(Qt::AccessibleDescriptionRole,(info+"  "+shortcut).trimmed());
         return;
@@ -236,7 +241,8 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
     right(detail,index.data(Shortcut).toString(),keyFont,50);
     painter->setFont(detailFont);
-    const auto label=index.data(SourceLabel).toString();
+    const auto label=QFontMetrics(rowFont(option.font,12)).elidedText(
+        index.data(SourceLabel).toString(),Qt::ElideRight,qMax(0,detail.width()/3));
     if (!label.isEmpty() && detail.width()>QFontMetrics(rowFont(option.font,12)).horizontalAdvance(label)+56) {
         const auto font=rowFont(option.font,12);
         const int width=QFontMetrics(font).horizontalAdvance(label)+8;

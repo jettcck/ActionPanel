@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.104.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[网址拖动演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/gif/272392/1656466961896-14e4b564-b8e2-4126-8368-dcb378636bae.gif)中的分组名称与顺序、浏览器名称标记和本地访问时间调整。演示可见 100 条历史，项目据此设置单浏览器历史返回上限，原版固定上限未确认。标签、书签各保留 24 条。为兼容旧版，扩展仅对声明支持的桌面端增加容量。网站图标与拼音查询尚待对照。
+
 v1.103.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，依据[拖动文字、网址示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/gif/272392/1656466961896-14e4b564-b8e2-4126-8368-dcb378636bae.gif)保留完整网址和拖动期间的搜索窗口。扩展只通知当前结果中变动的标签编号和对应请求号。桌面端核对连接、查询与编号，移除失效行。旧扩展仍可在切换时核对网址。第三方应用拖放及原版失效提示待核。
 
 v1.102.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[浏览器书签设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)区分已授权的实时查询和未连接时的本地书签。按 Chrome 和 Edge 分别控制等待时的显示，其他来源互不影响。本机索引仍可预先加载，查询失败、断开或权限不足时按设置回退。未核实原版的超时策略和右键菜单像素。

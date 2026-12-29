@@ -10,6 +10,7 @@ namespace ap {
 struct BrowserHit {
     QString source, browser, title, url, folder;
     int peer=0, tab=-1;
+    qint64 lastVisitMs=0;
 };
 
 class BrowserSearch final : public QObject {
