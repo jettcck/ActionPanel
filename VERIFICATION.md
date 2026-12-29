@@ -2216,3 +2216,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 CTest 7/7 通过，耗时 109.28 秒。Windows 和离屏搜索专项各 72 项通过，含初始化与清理。日志见 artifacts/v1.87.0-package.log、artifacts/v1.87.0-search-windows.txt 和 artifacts/v1.87.0-search-offscreen.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.87.0-package-smoke.json。Windows 和离屏验证大于号绑定、Esc 返回、参数传递、触发词冲突、图标、动作改名、名称片段筛选、同名拒绝和按 ID 选择，见 artifacts/ws-search-symbol-windows.png。回归验证窗口反复缩放、水平滚动条、设置保留、重置位置、直达词改名和换绑、冲突与取消、编辑中删除前一行、双击、F2 和 Delete。离屏缩放因子 1、1.25、1.5 下布局和编辑回归测试均通过。见 artifacts/v1.87.0-scale-*.txt、artifacts/ws-search-layout-wide-windows.png、artifacts/ws-search-layout-narrow-windows.png 和 artifacts/ws-search-binding-windows.png。词库与目录重新校验，见 artifacts/v1.87.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 <tangerine 并回车后，两张本地页面分别上报可见性切换。见 artifacts/v1.87.0-live-chrome.json、artifacts/v1.87.0-live-edge.json、artifacts/v1.87.0-browser-host.txt、artifacts/v1.87.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示翻译文件不可用。
 - ActionPanel-1.87.0-win-x64.zip 共 32,274,630 字节，SHA-256 为 6e3f04578669f5fd7034d88b3aeb054442692a2709dc55ebd11f934b46c39402。EXE SHA-256 为 8139b51eb26e2f422c81426d1bc29ffa2dffb6595c34e8f82a6ebfee21b19f01。
+
+### v1.87.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 2ba8b93，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.87.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.87.0-remote-verification.json。
