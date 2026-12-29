@@ -201,6 +201,7 @@ public:
     void setDocument(const Document& doc);
     void refreshIndexes();
     void presentCentered(const QString& preset = {});
+    bool presentFromWorkflow(const QString& providerId,const QString& query,QString& error);
     void setPlacementFile(const QString& fileName);
     void resetPlacement();
     void setSnippetTargetAvailable(bool available) { snippetTargetAvailable_=available; }
@@ -240,6 +241,7 @@ private:
     enum class DragMode { None, Move, Resize };
     bool handleWindowDrag(QObject* watched, QEvent* event);
     void cancelWindowDrag();
+    void presentSearch(const QString& preset,const Action* provider,bool preservePinned);
     void applyPlacement();
     bool storePlacement(int width, std::optional<QPoint> position);
     platform::FileDialogTarget fileDialog_;

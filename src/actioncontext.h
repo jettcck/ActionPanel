@@ -2,8 +2,19 @@
 
 #include <QImage>
 #include <QRect>
+#include <QString>
+#include <functional>
 
 namespace ap {
+
+struct SearchControlRequest {
+    enum class Mode { Show, Close, Current, Specified };
+    Mode mode=Mode::Show;
+    QString selector;
+    QString query;
+    quintptr target=0;
+};
+using SearchControlHandler=std::function<bool(const SearchControlRequest&,QString&)>;
 
 enum class ActionTrigger {
     Unknown,

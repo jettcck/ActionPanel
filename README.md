@@ -7,17 +7,23 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.125.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.126.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
-[快速开始](#-快速开始) · [核心特性](#-核心特性) · [74-类工作流模块](#-74-类组合工作流模块) · [无数据库本地配置](#-无数据库本地配置与换机迁移) · [编译与打包](#️-从源码编译与打包) · [功能对齐表](./ALIGNMENT.md)
+[快速开始](#-快速开始) · [核心特性](#-核心特性) · [组合工作流模块](#-组合工作流模块) · [无数据库本地配置](#-无数据库本地配置与换机迁移) · [编译与打包](#️-从源码编译与打包) · [功能对齐表](./ALIGNMENT.md)
 
 </div>
 
 ---
 
 ## ✨ 项目简介
+
+### v1.126.0 工作流可直接打开、切换和关闭实时搜索
+
+在组合动作的「常用模块」中添加「ActionPanel 操作」，可显示或关闭搜索框，也可用当前动作或指定动作进行实时搜索。搜索词支持变量和表达式。指定动作可填写 ID 或唯一名称，目标需要开启「支持实时搜索」。
+
+让一个动作同时负责启动和返回结果时，先判断 `quicker_in_param` 是否以 `search:` 开头。查询分支返回结果，普通启动分支选择「使用当前动作进行实时搜索」。选择结果后的回调也可以更新搜索词。
 
 ### v1.125.0 实时搜索支持彩色矢量图标、文字和动作图标
 
@@ -723,7 +729,7 @@ python -B examples/push_relay.py
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.125.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.126.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；在“设置 → 搜索框”中指定快捷键（如 `Ctrl+Alt+Space`）呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -761,10 +767,11 @@ python -B examples/push_relay.py
 
 ---
 
-## ⚡ 76 类组合工作流模块
+## ⚡ 组合工作流模块
 
 三栏可视化组合动作设计器（模块工具箱 / 嵌套步骤树 / 类型变量与子程序），支持 `{变量}` 插值、`$=` 表达式、`$$` 原文、持久状态变量（2 秒延迟合并缓存）、单步调试与 HTML 调试过程报告：
 
+- **ActionPanel 操作** 支持显示和关闭搜索框，也可用当前动作或指定动作进行实时搜索。
 - **流程控制与子程序**：赋值、如果/否则、每个循环、重复循环、跳出/继续、步骤组（支持忽略错误与日志屏蔽）、动作内子程序调用与变量映射、返回/停止。
 - **文本、日期与实用工具**：正则替换/提取、文本/列表/词典处理、UTF/GB18030 文本文件、日期时间计算、**临时路径（支持程序退出自动清理）**、路径提取/组合、系统路径、GUID、随机值、数字比较、**数字转换（含进制与人民币中文大写）**、颜色计算与转换。
 - **文件、窗口与系统控制**：文件目录全生命周期 + 回收站 + `.lnk` 解析 + **Win32 目录变更监视（`watch`）**、窗口查找/激活/缩放/置顶/透明度/`SendMessage`/`PostMessage`/子窗口枚举、系统概览/显示器/电源/网络/环境变量/注册表读写删/Core Audio 主音量、剪贴板格式检测与等待变化。
@@ -815,7 +822,7 @@ python -B examples/push_relay.py
 .\scripts\build.ps1 -Package -PackageDirectory "$env:TEMP\ActionPanelBuild\app" -ArchiveDirectory "$env:TEMP\ActionPanelBuild\dist"
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.125.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.126.0-win-x64.zip`。
 
 ---
 
@@ -837,7 +844,7 @@ ActionPanel/
 │   ├── floatingwindow.*         # 桌面悬浮按钮 / 文本便签 / 触发浮标
 │   ├── automationtriggers.*     # 文本指令、扩展热键与自动触发调度引擎
 │   ├── maintenance.*            # 校验备份、动作回收站、.apkg.json 动作包与开机自启
-│   ├── *modules.*               # 76 类工作流模块（数据/工具/系统/网络/视觉/宿主脚本）
+│   ├── *modules.*               # 工作流模块（数据/工具/系统/网络/视觉/宿主脚本）
 │   └── pinyinsearch.* / ...     # 拼音检索、状态缓存、热键、低级钩子、外部命令
 ├── tests/                       # 7 套自动化单元测试与 UI 端到端测试
 ├── assets/ & examples/          # Font Awesome 图标资源与示例工作流

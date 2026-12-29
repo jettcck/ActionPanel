@@ -70,6 +70,8 @@ public:
     CommandReply executeExternalAsync(const ExternalCommand& command, LocalCommandServer::Completion completion);
 private:
     void showSearchWithPreset(const QString& preset);
+    void prepareSearch(platform::Window foreground);
+    bool controlSearch(const SearchControlRequest& request,QString& error);
     void showPalette();
     void showEditor();
     void showManager();

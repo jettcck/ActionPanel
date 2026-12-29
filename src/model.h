@@ -24,7 +24,7 @@ enum class StepType { OpenProgram, OpenFolder, OpenUrl, CopyText, PasteText, Wai
     HttpRequest, FileTransfer, WebSocketClient, SendEmail,
     QrCode, OcrRecognize, ScreenFind,
     ScriptExecute, BrowserControl, OfficeAutomation,
-    UiAutomation, ZipArchive, SelectFileInExplorer, SelectFile, SelectFolder, CustomForm };
+    UiAutomation, ZipArchive, SelectFileInExplorer, SelectFile, SelectFolder, CustomForm, SearchControl };
 const QVector<StepType>& stepTypes();
 QString stepTypeKey(StepType type);
 bool stepTypeFromKey(const QString& key, StepType& type);

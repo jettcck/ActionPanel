@@ -11144,6 +11144,168 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchWorkflowControl()
+    {
+        using Type=ap::StepType;
+        const auto control=[](const QString& mode,const QString& input=QString(),const QString& selector=QString()) {
+            ap::Step step{Type::SearchControl};
+            step.parameters={{"operation",mode},{"input",input},{"selector",selector}};
+            return step;
+        };
+        QVERIFY(!ap::validateStep(control("bad")).isEmpty());
+        QVERIFY(!ap::validateStep(control("specified","query"," ")).isEmpty());
+        QCOMPARE(ap::stepTypeCategory(Type::SearchControl),QStringLiteral("常用模块"));
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        auto& provider=doc.actions[0];
+        provider.title="zzSearchProvider";
+        provider.supportsRealtimeSearch=true;
+        ap::Step route{Type::If,"$= {quicker_in_param}.StartsWith('search:')"};
+        route.children={{Type::Return,"$= 'From ' + quicker_in_param.Substring(7) + '|operation=callback&data=again&nohide=1'"}};
+        ap::Step callback{Type::If,"$= {quicker_in_param} == 'again'"};
+        callback.children={control("current","updated")};
+        callback.otherwise={control("current","initial")};
+        route.otherwise={callback};
+        provider.steps={route};
+        doc.actions[1].title="zzOpenSearch";
+        doc.actions[1].steps={control("show","{quicker_in_param}")};
+        doc.actions[2].title="zzCloseSearch";
+        doc.actions[2].steps={control("close","{unused}")};
+        const auto providerId=provider.id;
+        const auto openId=doc.actions[1].id;
+        const auto closeId=doc.actions[2].id;
+        const auto add=[&](const QString& name,const ap::Step& step) {
+            ap::Action a;
+            a.id=ap::newId();
+            a.title=name;
+            a.steps={step};
+            doc.actions.append(a);
+            return a.id;
+        };
+        const auto specify=add("zzChoose",control("specified","jump keyword","{quicker_in_param}"));
+        const auto unsupported=add("zzNotSupported",control("current"));
+        const auto recursive=add("zzBadProvider",control("current"));
+        doc.actions.last().supportsRealtimeSearch=true;
+        add("zzAmbiguous",control("close"));
+        add("zzAmbiguous",control("close"));
+        doc.panel.searchActionWords.insert("jump",providerId);
+
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,openId);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && tree->topLevelItem(0) && edit);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool changed=false;
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            QTimer::singleShot(1500,dialog,&QDialog::reject);
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* term=dialog->findChild<QLineEdit*>("parameter_input");
+            auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
+            QVERIFY(op && term && target);
+            QCOMPARE(op->count(),4);
+            QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("close"));
+            QVERIFY(!term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("current"));
+            QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
+            op->setCurrentIndex(op->findData("specified"));
+            QVERIFY(term->isVisibleTo(dialog) && target->isVisibleTo(dialog));
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(buttons);
+            buttons->button(QDialogButtonBox::Ok)->click();
+            QVERIFY(dialog->isVisible());
+            target->setText(providerId);
+            buttons->button(QDialogButtonBox::Ok)->click();
+            changed=true;
+        });
+        edit->click();
+        QVERIFY(changed);
+        QCOMPARE(designer.document().actions[1].steps.first().parameters.value("selector"),providerId);
+        designer.hide();
+        QString error;
+        ap::Document restored;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        QCOMPARE(restored.actions[0].steps,doc.actions[0].steps);
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("profile.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto& search=ctrl.superSearchWindow();
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && tag && list && pin && footer);
+        QSignalSpy requests(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy callbacks(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        ctrl.palette().runRequested(providerId);
+        QTRY_VERIFY(search.isVisible() && tag->isVisible());
+        QTRY_COMPARE(list->count(),1);
+        QCOMPARE(requests.size(),1);
+        QCOMPARE(requests.last()[0].toString(),providerId);
+        QCOMPARE(input->text(),QString("initial"));
+        QVERIFY(list->item(0)->text().contains("From initial"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_COMPARE(callbacks.size(),1);
+        QTRY_COMPARE(input->text(),QString("updated"));
+        QTRY_COMPARE(list->count(),1);
+        QVERIFY(list->item(0)->text().contains("From updated"));
+        QCOMPARE(requests.size(),2);
+        pin->setChecked(true);
+        const auto run=[&](const QString& id,const QString& parameters,bool ok=true){
+            auto reply=std::make_shared<ap::CommandReply>();
+            const auto accepted=ctrl.executeExternalAsync({"run",id,parameters,0,2000},
+                [reply](const auto& result){*reply=result;});
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_VERIFY(reply->completed);
+            QVERIFY2(reply->success==ok,qPrintable(reply->error));
+            if (!ok) QVERIFY(!reply->error.isEmpty());
+        };
+        for (const auto& id:{QString("zzSearchProvider"),providerId}) {
+            const auto count=requests.size();
+            run(specify,id);
+            QTRY_COMPARE(requests.size(),count+1);
+            QCOMPARE(requests.last()[0].toString(),providerId);
+            QCOMPARE(requests.last()[1].toString(),QString("jump keyword"));
+            QTRY_COMPARE(list->count(),1);
+        }
+        run(specify,"zzAmbiguous",false);
+        run(specify,"zzMissing",false);
+        run(specify,openId,false);
+        run(unsupported,{},false);
+        QCOMPARE(input->text(),QString("jump keyword"));
+        QCOMPARE(requests.size(),4);
+        run(openId,"normal query");
+        QCOMPARE(input->text(),QString("normal query"));
+        QVERIFY(!tag->isVisible());
+        run(openId,{});
+        QVERIFY(input->text().isEmpty());
+        run(recursive,{});
+        QTRY_VERIFY(footer->text().contains(QStringLiteral("当前执行环境")));
+        QTest::qWait(200);
+        QCOMPARE(requests.size(),5);
+        run(closeId,{});
+        QVERIFY(!search.isVisible());
+        run(closeId,{});
+        run(specify,providerId);
+        QTRY_COMPARE(requests.size(),6);
+        QTRY_COMPARE(list->count(),1);
+        QTest::keyClick(input,Qt::Key_Escape);
+        QVERIFY(!tag->isVisible() && input->text().isEmpty());
+        ctrl.shutdown();
+    }
+
     void superSearchRealtimeConfiguration()
     {
         auto doc=ap::starterDocument();

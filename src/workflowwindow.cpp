@@ -130,6 +130,8 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
                 step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
                 step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
                 step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
+            if (step.type == StepType::SearchControl && step.parameters.value("operation")=="specified")
+                detail=(step.parameters.value("selector")+"  "+detail).trimmed();
             if (step.type == StepType::WebSocketClient) {
                 const auto mode = step.parameters.value("operation");
                 if (mode == "send" || mode == "status" || mode == "close")
@@ -746,6 +748,10 @@ public:
                     visible("overwrite",!create);visible("ignoreOverwriteFailure",!create);visible("showProgress",true);
                     visible("stopIfFail",true);visible("isSuccess",true);visible("result",true);
                 }
+                if(type==StepType::SearchControl){
+                    visible("selector",method=="specified");
+                    visible("input",method!="close");
+                }
                 if(type==StepType::SelectFileInExplorer){
                     visible("path",true);visible("selectFile",true);visible("isSuccess",true);
                 }
@@ -960,6 +966,10 @@ public:
             connect(buttons,&QDialogButtonBox::accepted,this,[=,this]{
                 auto next=result;next.parameters.clear();next.enabled=enabled->isChecked();next.postDelayMs=postDelay->value();
                 for(const auto& f:definitions)next.parameters.insert(f.key,moduleWidgetValue(fields.value(f.key)));
+                if(next.type==StepType::SearchControl){
+                    if(next.parameters.value("operation")!="specified")next.parameters.remove("selector");
+                    if(next.parameters.value("operation")=="close")next.parameters.remove("input");
+                }
                 if(next.type==StepType::HttpRequest){
                     if(next.parameters.value("resultType")!="text")next.parameters["useSse"]="false";
                     if(next.parameters.value("useSse")=="false")next.parameters.remove("sseHandler");

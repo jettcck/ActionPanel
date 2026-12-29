@@ -86,6 +86,8 @@ bool ActionRunner::startSearch(const Action& action, platform::Window target, co
     stateStore_ = owner.stateStore_;
     stateDirectory_ = owner.stateDirectory_;
     pageLoader_ = owner.pageLoader_;
+    // A search query may return results, but cannot re-enter the search that issued it.
+    controlSearch_ = {};
     webSocketService_ = owner.webSocketService_;
     return startPrepared(action,target,{},{},QStringLiteral("search:")+query,false,true,{});
 }
@@ -171,6 +173,7 @@ bool ActionRunner::runSseLine(const QString& name, const QString& line,
     child.stateStore_ = stateStore_;
     child.stateDirectory_ = stateDirectory_;
     child.pageLoader_ = pageLoader_;
+    child.controlSearch_ = controlSearch_;
     child.shellLauncher_ = shellLauncher_;
     child.streamDepth_ = streamDepth_ + 1;
     child.socketOwner_ = socketOwner_;
@@ -295,6 +298,7 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
         child->stateStore_ = owner->stateStore_;
         child->stateDirectory_ = owner->stateDirectory_;
         child->pageLoader_ = owner->pageLoader_;
+        child->controlSearch_ = owner->controlSearch_;
         child->shellLauncher_ = owner->shellLauncher_;
         connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
         connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);
@@ -358,6 +362,7 @@ void ActionRunner::executeNext()
         };
         if (step.type == StepType::WebSocketClient) configureWebSockets(services);
         services.targetWindow=target_;
+        services.controlSearch=controlSearch_;
         services.extraContext=&extraContext_;
         auto next=context_;const bool success=executeDataModule(step,next,error,services);
         if (!busy_ || runId_ != run) return;
@@ -508,10 +513,10 @@ void ActionRunner::executeNext()
             for (const auto& child : source_->children) {
                 if (!child.enabled) continue;
                 const int branch = static_cast<int>(futures.size()) + 1;
-                // Named sockets and their callbacks stay on the pool's Qt thread. A promise
-                // lets these branches participate in the same ordered merge and waitAny race.
-                if (child.type == StepType::WebSocketClient &&
-                    QStringList{"connect","send","status","close","broadcast","broadcastFile","broadcastBase64"}.contains(child.parameters.value("operation"))) {
+                // UI controls and named sockets stay on the runner's Qt thread.
+                // Their promises participate in the same ordered merge and waitAny race.
+                if (child.type == StepType::SearchControl || (child.type == StepType::WebSocketClient &&
+                    QStringList{"connect","send","status","close","broadcast","broadcastFile","broadcastBase64"}.contains(child.parameters.value("operation")))) {
                     auto result = std::make_shared<std::promise<BranchOutcome>>();
                     futures.push_back(result->get_future());
                     QMetaObject::invokeMethod(this, [this, run, child, baseCtx, actId, branch,
@@ -526,7 +531,9 @@ void ActionRunner::executeNext()
                         ModuleServices services;
                         services.actionId = actId;
                         services.cancelled = interrupted;
-                        configureWebSockets(services);
+                        services.targetWindow = target_;
+                        if (child.type == StepType::SearchControl) services.controlSearch = controlSearch_;
+                        else configureWebSockets(services);
                         BranchOutcome out;
                         out.ok = executeDataModule(child, ctx, out.error, services);
                         if (out.ok) for (const auto& name : ctx.assignedVariables())

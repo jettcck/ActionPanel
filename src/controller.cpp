@@ -738,6 +738,9 @@ Controller::Controller(QString configPath, QObject* parent)
         setBusy(busy());status(message);log((success?"QUICK_OK ":"QUICK_STOP ")+message);
     });
     connect(&circle_,&CircleWindow::actionMenuRequested,&palette_,&PaletteWindow::showActionMenu);
+    runner_.setSearchControlHandler([this](const SearchControlRequest& request,QString& error) {
+        return controlSearch(request,error);
+    });
     runner_.setPageLoader([this](const QString& id, QString& error) { return palette_.loadPage(id, error); });
     contextTimer_.setInterval(200);
     hotkeyContextTimer_.setInterval(50);
@@ -2345,7 +2348,38 @@ void Controller::showSuperSearch()
 
 void Controller::showSearchWithPreset(const QString& preset)
 {
-    const auto foreground = platform::foregroundWindow();
+    prepareSearch(platform::foregroundWindow());
+    superSearch_.presentCentered(preset);
+}
+
+bool Controller::controlSearch(const SearchControlRequest& request,QString& error)
+{
+    using Mode=SearchControlRequest::Mode;
+    if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::Close) {
+        superSearch_.hide();
+        return true;
+    }
+    QString provider;
+    if (request.mode==Mode::Current || request.mode==Mode::Specified) {
+        provider=request.mode==Mode::Current ? request.selector : resolveActionSelector(document_,request.selector,error);
+        if (provider.isEmpty()) {
+            if (error.isEmpty()) error=QStringLiteral("当前动作不可用。");
+            return false;
+        }
+        const auto* action=findAction(document_,provider);
+        if (!action) { error=QStringLiteral("实时搜索动作已不存在。");return false; }
+        if (!action->supportsRealtimeSearch) {
+            error=QStringLiteral("动作「%1」未开启“支持实时搜索”。").arg(action->title);
+            return false;
+        }
+    }
+    prepareSearch(platform::isExternalWindow(request.target) ? request.target : platform::foregroundWindow());
+    return superSearch_.presentFromWorkflow(provider,request.query,error);
+}
+
+void Controller::prepareSearch(platform::Window foreground)
+{
     if (platform::isExternalWindow(foreground) || !superSearch_.isVisible()) {
         searchTarget_ = platform::isExternalWindow(foreground) ? foreground : 0;
         searchFocus_=searchTarget_ ? platform::focusedControl(searchTarget_) : 0;
@@ -2359,7 +2393,6 @@ void Controller::showSearchWithPreset(const QString& preset)
                                                 platform::windowSurface(searchTarget_).isEmpty());
     }
     superSearch_.setDocument(document_);
-    superSearch_.presentCentered(preset);
 }
 
 void Controller::applyEnhancedSettings()

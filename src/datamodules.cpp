@@ -678,6 +678,7 @@ bool isDataModule(StepType type)
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
     case StepType::GetClipboardFiles: case StepType::GetSelectedFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
     case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:
+    case StepType::SearchControl:
     case StepType::ZipArchive: case StepType::SelectFileInExplorer: case StepType::SelectFile: case StepType::SelectFolder:return true;
     default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
     }
@@ -703,6 +704,14 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("showProgress",QStringLiteral("显示进度条"),Kind::Boolean,"false"),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),field("result",QStringLiteral("结果路径"),Kind::Output)};
+    if(type==StepType::SearchControl)return {
+        choices("operation",QStringLiteral("操作类型"),{
+            {QStringLiteral("显示搜索框"),"show"},
+            {QStringLiteral("关闭搜索框"),"close"},
+            {QStringLiteral("使用当前动作进行实时搜索"),"current"},
+            {QStringLiteral("使用指定动作进行实时搜索"),"specified"}}),
+        field("selector",QStringLiteral("动作 ID 或名称")),
+        field("input",QStringLiteral("搜索词"))};
     if(type==StepType::SelectFileInExplorer)return {
         field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
         field("selectFile",QStringLiteral("选中文件而非打开文件夹"),Kind::Boolean,"true"),
@@ -956,6 +965,9 @@ QString validateDataModule(const Step& step)
             if(step.parameters.value("targetPath").trimmed().isEmpty())return QStringLiteral("请填写解压目标路径。");
         }
     }
+    if(step.type==StepType::SearchControl && step.parameters.value("operation")=="specified" &&
+       step.parameters.value("selector").trimmed().isEmpty())
+        return QStringLiteral("请填写实时搜索动作 ID 或名称。");
     if(step.type==StepType::SelectFileInExplorer){
         if(!QStringList{"true","false"}.contains(step.parameters.value("selectFile","true")))return QStringLiteral("选中文件选项无效。");
         const auto path=step.parameters.value("path").trimmed();
@@ -1239,6 +1251,26 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         const auto resultTarget=op.raw("result");const auto outputPath=operation=="create"?zipPath:targetPath;
         if(!resultTarget.isEmpty()&&!next.assign(resultTarget,outputPath,error))return false;
         context=std::move(next);return true;
+    }
+    if(kind==StepType::SearchControl){
+        if(!services.controlSearch) return op.fail(QStringLiteral("当前执行环境不支持控制搜索框，请在普通动作或结果回调中使用。"));
+        const auto mode=op.raw("operation");
+        using Mode=SearchControlRequest::Mode;
+        SearchControlRequest request;
+        request.target=services.targetWindow;
+        if(mode=="close") request.mode=Mode::Close;
+        else if(mode=="current") {
+            request.mode=Mode::Current;
+            request.selector=services.actionId;
+        } else if(mode=="specified") {
+            request.mode=Mode::Specified;
+            request.selector=op.text("selector").trimmed();
+            if(!op.ok)return false;
+            if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写实时搜索动作 ID 或名称。"));
+        } else if(mode!="show")return op.fail(QStringLiteral("搜索操作无效。"));
+        if(request.mode!=Mode::Close)request.query=op.text("input");
+        if(!op.ok)return false;
+        return services.controlSearch(request,error);
     }
     if(kind==StepType::SelectFileInExplorer){
         const auto path=op.text("path");if(!op.ok)return false;

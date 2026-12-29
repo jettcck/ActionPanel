@@ -2378,6 +2378,23 @@ void SuperSearchWindow::restoreOpeningIme()
 
 void SuperSearchWindow::presentCentered(const QString& preset)
 {
+    presentSearch(preset,nullptr,true);
+}
+
+bool SuperSearchWindow::presentFromWorkflow(const QString& providerId,const QString& query,QString& error)
+{
+    error.clear();
+    const auto* provider=providerId.isEmpty() ? nullptr : findAction(document_,providerId);
+    if (!providerId.isEmpty() && (!provider || !provider->supportsRealtimeSearch)) {
+        error=QStringLiteral("指定的动作不可用于实时搜索。");
+        return false;
+    }
+    presentSearch(query,provider,false);
+    return true;
+}
+
+void SuperSearchWindow::presentSearch(const QString& preset,const Action* provider,bool preservePinned)
+{
     if (!isVisible()) {
         const auto& mode=document_.panel.searchImeMode;
         if (mode=="on" || mode=="off") pendingIme_=mode=="on";
@@ -2391,21 +2408,26 @@ void SuperSearchWindow::presentCentered(const QString& preset)
             activateWindow();
         }
         input_->setFocus();
-        if (preset.isEmpty()) {
+        if (preservePinned && preset.isEmpty()) {
             input_->selectAll();
             return;
         }
     }
-    leaveParameters();
     activeGroup_.reset();
     historyIndex_ = -1;
     keepAfterMiddleClick_ = false;
-    {
-        const QSignalBlocker block(input_);
-        input_->setText(preset);
-        input_->setCursorPosition(input_->text().size());
+    if (provider) {
+        // A provider query is literal input, even when it starts with a plugin trigger.
+        selectParameterAction(*provider,{},preset);
+    } else {
+        leaveParameters();
+        {
+            const QSignalBlocker block(input_);
+            input_->setText(preset);
+            input_->setCursorPosition(input_->text().size());
+        }
+        updateResults();
     }
-    updateResults();
     adjustSize();
     applyPlacement();
     show();
@@ -2417,7 +2439,7 @@ void SuperSearchWindow::presentCentered(const QString& preset)
         if (pendingIme_) QTimer::singleShot(0,this,&SuperSearchWindow::applyOpeningIme);
     }
     if (!preset.isEmpty()) {
-        selectActionWord(preset);
+        if (!provider) selectActionWord(preset);
         input_->deselect();
         input_->setCursorPosition(input_->text().size());
     }
@@ -3984,7 +4006,8 @@ void SuperSearchWindow::showEvent(QShowEvent* event)
 {
     activationInput_.reset();
     QDialog::showEvent(event);
-    if (parameterAction_.isEmpty()) updateResults();
+    if (realtime_) debounce_.start();
+    else if (parameterAction_.isEmpty()) updateResults();
 }
 
 void SuperSearchWindow::hideEvent(QHideEvent* event)
