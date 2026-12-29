@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.93.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索文件截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655789152160-f1c8561c-d4a2-47d5-82fd-e171819409d5.png)补充工具和设置，文件菜单单独使用浅灰选中背景和单色图标。工具命令沿用本项目剪贴板菜单的三种摘要。原版工具完整清单、第三方服务和精确尺寸待核。
+
 v1.92.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[文件结果截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655789152160-f1c8561c-d4a2-47d5-82fd-e171819409d5.png)在复制之后增加“移动到...”子菜单。沿用现有剪贴板菜单的选择路径入口。本地使用不覆盖的同卷移动，跨卷移动与原版最近目录规则待核。
 
 v1.91.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[文件菜单示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655789152160-f1c8561c-d4a2-47d5-82fd-e171819409d5.png)在定位与复制之间接入 Windows IContextMenu。完整扩展菜单在本机测试中出现卡顿，现使用 CMF_NOVERBS 查询标准文件操作并由 Qt 呈现，第三方扩展、原生图标与新式菜单外观仍待对齐。

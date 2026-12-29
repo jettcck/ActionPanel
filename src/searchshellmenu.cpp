@@ -31,6 +31,7 @@ struct ShellCommands {
     QPointer<QWidget> owner;
     QString path;
     Report report;
+    std::function<void()> copyFallback;
 
     ~ShellCommands()
     {
@@ -57,7 +58,7 @@ struct ShellCommands {
         return true;
     }
 
-    void invoke(UINT id) const
+    void invoke(UINT id, bool copy) const
     {
         if (!owner || id<firstId || id>=limit) return;
         if (!QFileInfo::exists(path)) {
@@ -68,12 +69,22 @@ struct ShellCommands {
         CMINVOKECOMMANDINFOEX command{};
         command.cbSize=sizeof(command);
         command.fMask=CMIC_MASK_UNICODE;
+        if (copy) command.fMask|=CMIC_MASK_NOASYNC;
         command.hwnd=reinterpret_cast<HWND>(owner->winId());
         command.lpVerb=MAKEINTRESOURCEA(id-firstId);
         command.lpVerbW=MAKEINTRESOURCEW(id-firstId);
         command.lpDirectoryW=directory.c_str();
         command.nShow=SW_SHOWNORMAL;
+        const auto previous=GetClipboardOwner();
+        const auto seq=GetClipboardSequenceNumber();
         const auto result=context->InvokeCommand(reinterpret_cast<LPCMINVOKECOMMANDINFO>(&command));
+        // A Shell copy can report success while a busy clipboard still holds
+        // its previous item. Only fall back for a confirmed, unchanged copy.
+        if (copy && owner && result==S_OK && seq==GetClipboardSequenceNumber() &&
+            previous==GetClipboardOwner()) {
+            copyFallback();
+            return;
+        }
         if (owner && FAILED(result) && result!=HRESULT_FROM_WIN32(ERROR_CANCELLED) && result!=E_ABORT)
             report(QStringLiteral("资源管理器命令执行失败。"));
     }
@@ -121,9 +132,10 @@ void populate(QMenu* target, HMENU source, const std::shared_ptr<ShellCommands>&
             if (SUCCEEDED(commands->context->GetCommandString(item.wID-firstId,GCS_VERBW,nullptr,
                             reinterpret_cast<char*>(verb),128)))
                 action->setData(QString::fromWCharArray(verb,static_cast<qsizetype>(wcsnlen(verb,128))).toLower());
-            QObject::connect(action,&QAction::triggered,target,[commands,id=item.wID] {
+            const bool copy=action->data().toString()==QStringLiteral("copy");
+            QObject::connect(action,&QAction::triggered,target,[commands,id=item.wID,copy] {
                 const auto current=commands;
-                current->invoke(id);
+                current->invoke(id,copy);
             });
         }
         action->setEnabled(!(item.fState&MFS_DISABLED));
@@ -134,13 +146,14 @@ void populate(QMenu* target, HMENU source, const std::shared_ptr<ShellCommands>&
 }
 }
 
-void addSearchShellMenu(QMenu* parent, QWidget* owner, const QString& path, const Report& report)
+void addSearchShellMenu(QMenu* parent, QWidget* owner, const QString& path, const Report& report,
+                        const std::function<void()>& copyFallback)
 {
     auto* menu=parent->addMenu(parent->style()->standardIcon(QStyle::SP_ComputerIcon),
                                QStringLiteral("资源管理器菜单"));
     menu->setObjectName("searchExplorerMenu");
     menu->menuAction()->setObjectName("searchMenuExplorer");
-    QObject::connect(menu,&QMenu::aboutToShow,owner,[menu,owner,path,report] {
+    QObject::connect(menu,&QMenu::aboutToShow,owner,[menu,owner,path,report,copyFallback] {
         resetMenu(menu);
         const auto unavailable=[menu](const QString& reason) {
             menu->addAction(reason)->setEnabled(false);
@@ -154,11 +167,12 @@ void addSearchShellMenu(QMenu* parent, QWidget* owner, const QString& path, cons
         // Shell providers can pump window messages. Let Qt finish opening the
         // popup before querying them and discard a reply to an old popup.
         QTimer::singleShot(0,waiting,[guard=QPointer<QMenu>(menu),token=QPointer<QAction>(waiting),
-                                       window=QPointer<QWidget>(owner),path,report] {
+                                       window=QPointer<QWidget>(owner),path,report,copyFallback] {
             if (!token || !guard || !guard->isVisible() || !window) return;
             auto commands=std::make_shared<ShellCommands>();
             commands->owner=window;
             commands->report=report;
+            commands->copyFallback=copyFallback;
             commands->path=path;
             const bool loaded=commands->load();
             if (!token || !guard || !guard->isVisible() || !window) return;

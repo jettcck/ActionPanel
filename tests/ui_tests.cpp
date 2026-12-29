@@ -43,6 +43,7 @@
 #include <QKeySequenceEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QCryptographicHash>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QScopeGuard>
@@ -8475,6 +8476,11 @@ private slots:
         pin->setChecked(true);
         search.show();
         const bool native=QGuiApplication::platformName()=="windows";
+        if (native) {
+            search.activateWindow();
+            QVERIFY(QTest::qWaitForWindowExposed(&search));
+            input->setFocus();
+        }
         QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
         for (const auto& target:{temp.path(),path}) {
             input->setText(target);
@@ -8489,9 +8495,11 @@ private slots:
             QTRY_VERIFY(explorer->isVisible());
             QTRY_VERIFY(!explorer->isEmpty() && explorer->actions().first()->objectName()!="shellPending");
             QVERIFY(explorer->isVisible());
-            QTest::keyClick(explorer,Qt::Key_Escape);
-            QTRY_VERIFY(!explorer->isVisible());
-            QVERIFY(main->isVisible());
+            if (target==path || !native) {
+                QTest::keyClick(explorer,Qt::Key_Escape);
+                QTRY_VERIFY(!explorer->isVisible());
+                QVERIFY(main->isVisible());
+            }
             if (native) {
                 QAction* copy=nullptr;
                 for (auto* action:explorer->actions()) {
@@ -8506,7 +8514,11 @@ private slots:
                     copy->trigger();
                     QVERIFY(footer->text().contains(QStringLiteral("不存在")));
                 } else {
-                    copy->trigger();
+                    explorer->setActiveAction(copy);
+                    const auto sequence=GetClipboardSequenceNumber();
+                    QTest::keyClick(explorer,Qt::Key_Return);
+                    QTRY_VERIFY(!explorer->isVisible() && !main->isVisible());
+                    QTRY_VERIFY(GetClipboardSequenceNumber()!=sequence);
                     const auto selected=[&] {
                         const auto start=GetTickCount64();
                         while (!OpenClipboard(nullptr)) {
@@ -8537,6 +8549,8 @@ private slots:
                 explorer->hide();
             }
             main->hide();
+            // Let Windows finish popup deactivation before issuing the next key.
+            QCoreApplication::processEvents();
         }
         QVERIFY(opened.isEmpty());
     }
@@ -8643,6 +8657,90 @@ private slots:
         QTRY_VERIFY(main->isVisible());
         QVERIFY(!main->findChild<QMenu*>("searchFileMoveMenu"));
         main->hide();
+    }
+
+    void superSearchFileTools()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath(QStringLiteral("验证 & 1.txt"));
+        ap::SuperSearchWindow search;
+        search.setDocument(ap::starterDocument());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* main=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && main && pin && footer);
+        QSignalSpy settings(&search,&ap::SuperSearchWindow::searchSettingsRequested);
+        pin->setChecked(true);
+        search.show();
+        input->setText(temp.path());
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(main->isVisible());
+        auto* disabled=main->findChild<QAction*>("searchMenuHash");
+        QVERIFY(disabled && !disabled->isEnabled());
+        main->hide();
+        for (const auto& bytes:{QByteArray(),QByteArray(1024*1024+137,'a')}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+            QCOMPARE(file.write(bytes),bytes.size());
+            file.close();
+            input->setText(path);
+            QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(main->isVisible());
+            auto* tools=main->findChild<QMenu*>("searchFileToolsMenu");
+            auto* hash=main->findChild<QAction*>("searchMenuHash");
+            auto* setup=main->findChild<QAction*>("searchMenuFileSettings");
+            QVERIFY(tools && hash && setup && hash->isEnabled());
+            QCOMPARE(main->actions().at(5),tools->menuAction());
+            QCOMPARE(main->actions().last(),setup);
+            main->setActiveAction(tools->menuAction());
+            QTest::keyClick(main,Qt::Key_Right);
+            QTRY_VERIFY(tools->isVisible());
+            const auto dir=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+            QVERIFY(tools->grab().save(dir.absoluteFilePath(
+                "../artifacts/ws-search-tools-"+QGuiApplication::platformName()+".png")));
+            tools->hide();
+            main->hide();
+            for (const bool cancel:{true,false}) {
+                bool seen=false;
+                QString result;
+                QTimer poll;
+                connect(&poll,&QTimer::timeout,&search,[&] {
+                    auto* dialog=search.findChild<QDialog*>("searchFileHashDialog");
+                    if (!dialog) return;
+                    seen=true;
+                    auto* output=dialog->findChild<QPlainTextEdit*>("searchFileHashes");
+                    if (cancel || !output) { dialog->reject(); return; }
+                    if (output->toPlainText().startsWith(QStringLiteral("正在"))) return;
+                    result=output->toPlainText();
+                    dialog->accept();
+                });
+                QTimer::singleShot(5000,&poll,[&] {
+                    if (auto* dialog=search.findChild<QDialog*>("searchFileHashDialog")) dialog->reject();
+                });
+                poll.start(cancel ? 0 : 20);
+                hash->trigger();
+                QVERIFY(seen);
+                if (!cancel) {
+                    for (const auto algorithm:{QCryptographicHash::Md5,QCryptographicHash::Sha1,QCryptographicHash::Sha256})
+                        QVERIFY2(result.contains(QString::fromLatin1(QCryptographicHash::hash(bytes,algorithm).toHex())),qPrintable(result));
+                }
+            }
+            QVERIFY(QFile::remove(path));
+            hash->trigger();
+            QVERIFY(footer->text().contains(QStringLiteral("不存在")));
+            setup->trigger();
+            QCOMPARE(settings.size(),1);
+            settings.clear();
+            QVERIFY(search.isVisible());
+            input->setText("https://example.org/");
+            QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(main->isVisible());
+            QVERIFY(!main->findChild<QMenu*>("searchFileToolsMenu"));
+            QVERIFY(!main->findChild<QAction*>("searchMenuFileSettings"));
+            main->hide();
+        }
     }
 
     void superSearchRecentActions()

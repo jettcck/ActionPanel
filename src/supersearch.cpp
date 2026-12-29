@@ -46,6 +46,9 @@
 #include <QThread>
 #include <QPainter>
 #include <QStyle>
+#include <QPlainTextEdit>
+#include <QSvgRenderer>
+#include <QFontDatabase>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
@@ -2879,6 +2882,90 @@ void SuperSearchWindow::selectNextGroup(bool backwards)
     results_->setCurrentRow(starts[next]);
 }
 
+namespace {
+QIcon fileMenuIcon(const QByteArray& path)
+{
+    const auto svg=QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>"
+        "<path stroke='#555' fill='none' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' d='")
+        +path+"'/></svg>";
+    QSvgRenderer renderer(svg);
+    QIcon icon;
+    for (const auto size:{16,20,24,32,48}) {
+        QPixmap pixmap(size,size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        renderer.render(&painter);
+        painter.end();
+        icon.addPixmap(pixmap);
+        icon.addPixmap(pixmap,QIcon::Active);
+    }
+    return icon;
+}
+
+QString fileDigests(const QString& path, const std::shared_ptr<std::atomic_bool>& cancelled)
+{
+    const QFileInfo before(path);
+    if (!before.isFile()) return QStringLiteral("文件已不存在或不是普通文件。");
+    const auto size=before.size();
+    const auto modified=before.lastModified();
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return QStringLiteral("打开失败，%1").arg(file.errorString());
+    QCryptographicHash md5(QCryptographicHash::Md5),sha1(QCryptographicHash::Sha1),sha256(QCryptographicHash::Sha256);
+    QByteArray buffer(1024*1024,Qt::Uninitialized);
+    qint64 total=0;
+    while (!cancelled->load() && total<size) {
+        const auto count=file.read(buffer.data(),qMin<qint64>(buffer.size(),size-total));
+        if (count<0) return QStringLiteral("读取失败，%1").arg(file.errorString());
+        if (!count) break;
+        const QByteArrayView chunk(buffer.constData(),count);
+        md5.addData(chunk);
+        sha1.addData(chunk);
+        sha256.addData(chunk);
+        total+=count;
+    }
+    if (cancelled->load()) return {};
+    const QFileInfo after(path);
+    if (total!=size || !after.isFile() || size!=after.size() || modified!=after.lastModified())
+        return QStringLiteral("文件已变化，请重新计算。");
+    return QStringLiteral("MD5      %1\nSHA-1    %2\nSHA-256  %3")
+        .arg(QString::fromLatin1(md5.result().toHex()),QString::fromLatin1(sha1.result().toHex()),
+             QString::fromLatin1(sha256.result().toHex()));
+}
+
+void showFileDigests(QWidget* owner,const QString& path)
+{
+    QDialog dialog(owner);
+    dialog.setObjectName("searchFileHashDialog");
+    dialog.setWindowTitle(QStringLiteral("文件哈希值"));
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* label=new QLabel(QDir::toNativeSeparators(path),&dialog);
+    label->setTextFormat(Qt::PlainText);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    label->setWordWrap(true);
+    auto* output=new QPlainTextEdit(&dialog);
+    output->setObjectName("searchFileHashes");
+    output->setReadOnly(true);
+    output->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    output->setLineWrapMode(QPlainTextEdit::NoWrap);
+    output->setPlainText(QStringLiteral("正在计算…"));
+    auto* close=new QPushButton(QStringLiteral("取消"),&dialog);
+    QObject::connect(close,&QPushButton::clicked,&dialog,&QDialog::reject);
+    layout->addWidget(label);
+    layout->addWidget(output,1);
+    layout->addWidget(close,0,Qt::AlignRight);
+    dialog.resize(650,210);
+    const auto cancelled=std::make_shared<std::atomic_bool>(false);
+    QFutureWatcher<QString> job;
+    QObject::connect(&job,&QFutureWatcherBase::finished,&dialog,[&] {
+        output->setPlainText(job.result());
+        close->setText(QStringLiteral("关闭"));
+    });
+    job.setFuture(QtConcurrent::run(fileDigests,path,cancelled));
+    dialog.exec();
+    cancelled->store(true);
+}
+}
+
 void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
 {
     const QFileInfo info(item.payload);
@@ -2887,7 +2974,9 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     const auto name=info.fileName().isEmpty() ? native : info.fileName();
     const auto stem=info.isDir() || info.completeBaseName().isEmpty() ? name : info.completeBaseName();
     const auto parent=QDir::toNativeSeparators(info.absolutePath());
-    resultMenu_->addAction(style()->standardIcon(QStyle::SP_DirOpenIcon),
+    const auto folder=fileMenuIcon("M2 17V5h7l2 2h8v3 M2 19l4-9h16l-4 9Z");
+    resultMenu_->actions().first()->setIcon(folder);
+    resultMenu_->addAction(folder,
         QStringLiteral("打开所在位置"),this,[this,path] {
             if (!QFileInfo::exists(path)) {
                 setSearchStatus(QStringLiteral("目标已不存在，无法定位。"));
@@ -2899,12 +2988,14 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     addSearchShellMenu(resultMenu_,this,path,[this](const QString& error) {
         if (isVisible()) setSearchStatus(error);
         else QToolTip::showText(QCursor::pos(),error);
-    });
-    auto* copy=resultMenu_->addMenu(style()->standardIcon(QStyle::SP_FileDialogDetailedView),
+    },[this,path] { copyFileToClipboard(path); });
+    resultMenu_->actions().last()->setIcon(fileMenuIcon("M3 4h8v7H3z M13 4h8v7h-8z M3 13h8v7H3z M13 13h8v7h-8z"));
+    const auto pages=fileMenuIcon("M8 2h9l4 4v12H8z M16 2v5h5 M5 6H3v16h13v-1");
+    auto* copy=resultMenu_->addMenu(pages,
                                     QStringLiteral("复制"));
     copy->setObjectName("searchFileCopyMenu");
     copy->menuAction()->setObjectName("searchMenuCopy");
-    copy->addAction(style()->standardIcon(QStyle::SP_FileIcon),QStringLiteral("复制文件"),this,
+    copy->addAction(fileMenuIcon("M4 2h11l5 5v15H4z M14 2v6h6 M8 14l3 3 5-6"),QStringLiteral("复制文件"),this,
         [this,path] { copyFileToClipboard(path); })->setObjectName("searchMenuCopyFile");
     const auto addText=[this,copy,path](const QString& label,const QString& key,const QString& value) {
         auto* action=copy->addAction(label,this,[this,path,value] {
@@ -2918,7 +3009,7 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     addText(QStringLiteral("去除扩展名的文件名"),"searchMenuStem",stem);
     addText(QStringLiteral("所在文件夹路径"),"searchMenuParent",parent);
     copy->addSeparator();
-    copy->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder),QStringLiteral("复制为动作"),this,[this,item] {
+    copy->addAction(pages,QStringLiteral("复制为动作"),this,[this,item] {
         const QFileInfo info(item.payload);
         const auto report = [this](const QString& message) {
             QToolTip::showText(input_->mapToGlobal(input_->rect().bottomLeft()),message,input_);
@@ -2935,7 +3026,8 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
     })->setObjectName("searchMenuCopyAction");
 
-    auto* move=resultMenu_->addMenu(style()->standardIcon(QStyle::SP_DirLinkIcon),QStringLiteral("移动到..."));
+    auto* move=resultMenu_->addMenu(fileMenuIcon("M14 18v3H3V3h8l4 4v2 M10 3v5h5 M8 14h14 M18 10l4 4-4 4"),
+                                    QStringLiteral("移动到..."));
     move->setObjectName("searchFileMoveMenu");
     move->menuAction()->setObjectName("searchMenuMove");
     move->addAction(QStringLiteral("选择路径..."),this,[this,path] {
@@ -2993,6 +3085,20 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         else updateResults();
         report(QStringLiteral("已移动到 %1").arg(nativeTarget));
     })->setObjectName("searchMenuMoveChoose");
+    auto* tools=resultMenu_->addMenu(fileMenuIcon("M3 3l4 1 1 3 13 13-2 2L6 9 3 8z M3 20l6-6 2 2-6 6z M14 10l2-2a5 5 0 0 1 5-6l-3 4 1 2 3-1a5 5 0 0 1-6 4"),
+                                     QStringLiteral("工具"));
+    tools->setObjectName("searchFileToolsMenu");
+    tools->menuAction()->setObjectName("searchMenuTools");
+    auto* hash=tools->addAction(QStringLiteral("计算文件哈希值"),this,[this,path] {
+        if (!QFileInfo(path).isFile()) {
+            setSearchStatus(QStringLiteral("文件已不存在，未计算。"));
+            return;
+        }
+        QScopedValueRollback<bool> keep(keepAfterMiddleClick_,true);
+        showFileDigests(this,path);
+    });
+    hash->setObjectName("searchMenuHash");
+    hash->setEnabled(info.isFile());
 }
 
 void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
@@ -3003,6 +3109,8 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     resultMenu_->clear();
     // QMenu::clear removes the menu action but the nested QMenu owns that action.
     qDeleteAll(resultMenu_->findChildren<QMenu*>(QString(),Qt::FindDirectChildrenOnly));
+    if (item.kind!=SearchResultKind::LocalFile && resultMenu_->styleSheet()!=windowMenu_->styleSheet())
+        resultMenu_->setStyleSheet(windowMenu_->styleSheet());
     if (item.kind==SearchResultKind::Realtime) {
         showRealtimeMenu(item,globalPoint);
         return;
@@ -3031,7 +3139,13 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     });
     primary->setObjectName("searchMenuRun");
     if (item.kind==SearchResultKind::LocalFile) {
-        primary->setIcon(style()->standardIcon(QStyle::SP_DirOpenIcon));
+        static const auto fileStyle=QStringLiteral(
+            "QMenu { background:white; border:1px solid #ebebeb; padding:2px 7px; border-radius:4px; }"
+            "QMenu::item { color:#222; padding:5px 26px 5px 11px; }"
+            "QMenu::item:selected { background:#eee; color:#222; }"
+            "QMenu::item:disabled { color:#999; }"
+            "QMenu::separator { height:1px; background:#eee; margin:3px 0; }");
+        if (resultMenu_->styleSheet()!=fileStyle) resultMenu_->setStyleSheet(fileStyle);
         addFileMenu(item);
         resultMenu_->addSeparator();
     }
@@ -3041,6 +3155,11 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         activateCurrent(true);
     })->setObjectName("searchMenuKeep");
     if (item.kind==SearchResultKind::LocalFile) {
+        const auto gear=fileMenuIcon("M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1Z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0");
+        resultMenu_->addAction(gear,QStringLiteral("设置..."),this,[this] {
+            if (!pin_->isChecked()) hide();
+            emit searchSettingsRequested();
+        })->setObjectName("searchMenuFileSettings");
         resultMenu_->popup(globalPoint);
         resultMenu_->setActiveAction(primary);
         return;
