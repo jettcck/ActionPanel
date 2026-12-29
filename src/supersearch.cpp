@@ -14,6 +14,7 @@
 #include <functional>
 #include "pinyinsearch.h"
 #include "platform.h"
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -1893,20 +1894,26 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         const auto* data=QApplication::clipboard()->mimeData();
         paste->setEnabled(!input_->isReadOnly() && data && data->hasText() && !data->text().isEmpty());
     });
-    windowMenu_->addSeparator();
+    // Switching scopes would discard the active action and its parameter.
+    globalSearchEntries_=new QActionGroup(windowMenu_);
+    globalSearchEntries_->setExclusive(false);
+    globalSearchEntries_->addAction(windowMenu_->addSeparator());
     const auto recent = [this](const QString& prefix) {
         leaveParameters();
         input_->setText(prefix);
         input_->setFocus();
         input_->setCursorPosition(prefix.size());
     };
-    windowMenu_->addAction(QStringLiteral("最后编辑的动作"),this,[recent] { recent("le:"); })
-        ->setObjectName("searchLastEdited");
-    windowMenu_->addAction(QStringLiteral("最后安装的动作"),this,[recent] { recent("li:"); })
-        ->setObjectName("searchLastInstalled");
+    auto* edited=windowMenu_->addAction(QStringLiteral("最后编辑的动作"),this,[recent] { recent("le:"); });
+    edited->setObjectName("searchLastEdited");
+    globalSearchEntries_->addAction(edited);
+    auto* installed=windowMenu_->addAction(QStringLiteral("最后安装的动作"),this,[recent] { recent("li:"); });
+    installed->setObjectName("searchLastInstalled");
+    globalSearchEntries_->addAction(installed);
     const auto addShortcut=[this](const QString& key,const QString& label) {
         auto* entry=windowMenu_->addAction(label);
         entry->setObjectName("searchInput_"+key);
+        globalSearchEntries_->addAction(entry);
         connect(entry,&QAction::triggered,this,[this,entry] {
             const auto prefix=entry->data().toString();
             if (prefix.isEmpty()) return;
@@ -1924,6 +1931,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     addShortcut("files",QStringLiteral("搜索文件或文件夹"));
     auto* scopes=windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
     scopes->setObjectName("searchWindowScopes");
+    globalSearchEntries_->addAction(scopes->menuAction());
     // Keep the commands alive when trigger edits rebuild the list of scopes.
     auto* refreshIndex=new QAction(QStringLiteral("刷新本地索引"),windowMenu_);
     refreshIndex->setObjectName("searchRefreshIndexes");
@@ -2571,6 +2579,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     previousQuery_ = previous;
     realtime_ = action.supportsRealtimeSearch;
     parameterAction_ = action.id;
+    globalSearchEntries_->setVisible(false);
     parameterTag_->setText(parameterTag_->fontMetrics().elidedText(action.title,Qt::ElideRight,155)
                            .replace("&","&&") + QStringLiteral("   ×"));
     parameterTag_->show();
@@ -2605,6 +2614,7 @@ void SuperSearchWindow::leaveParameters()
     realtime_ = false;
     showHints(false);
     parameterAction_.clear();
+    globalSearchEntries_->setVisible(true);
     parameterTag_->hide();
     input_->setPlaceholderText(defaultPlaceholder_);
     footer_->setText(defaultFooter_);

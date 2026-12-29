@@ -9086,6 +9086,92 @@ private slots:
         }
     }
 
+    void superSearchActionInputMenu()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzMenuPlain";
+        doc.actions[1].title="zzMenuRealtime";
+        doc.actions[1].supportsRealtimeSearch=true;
+        doc.panel.searchActionWords.insert("zzword",doc.actions[1].id);
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* menu=search.findChild<QMenu*>("superSearchWindowMenu");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(menu && input && tag && pin && footer);
+        auto* scopes=menu->findChild<QMenu*>("searchWindowScopes");
+        auto* documents=menu->findChild<QAction*>("searchInput_documents");
+        auto* paste=menu->findChild<QAction*>("searchInputPaste");
+        QVERIFY(scopes && documents && paste);
+        pin->setChecked(true);
+        search.show();
+        const auto popup=[&](QWidget* area,QContextMenuEvent::Reason reason) {
+            const auto pos=area->rect().center();
+            QContextMenuEvent event(reason,pos,area->mapToGlobal(pos));
+            QCoreApplication::sendEvent(area,&event);
+            QTRY_VERIFY(menu->isVisible());
+        };
+        const auto visible=[&] {
+            QStringList names;
+            for (auto* a:menu->actions()) if (a->isVisible())
+                names.append(a->isSeparator() ? QStringLiteral("-") : a->objectName());
+            return names;
+        };
+        const auto normal=visible();
+        const QStringList compact={"searchInputCopy","searchInputCut","searchInputPaste","-",
+                                   "searchWindowSettings","searchWindowReset","searchWindowHelp"};
+        QVERIFY(normal.contains("searchLastEdited") && normal.contains("searchInput_documents"));
+        QVERIFY(scopes->menuAction()->isVisible());
+        input->setText("zzMenuPlain");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(tag->isVisible());
+        input->setText("keep");
+        input->selectAll();
+        QApplication::clipboard()->setText("new\nvalue");
+        popup(input,QContextMenuEvent::Mouse);
+        QCOMPARE(visible(),compact);
+        QVERIFY(!scopes->menuAction()->isVisible());
+        QVERIFY(paste->isEnabled());
+        const auto dir=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+        QVERIFY(menu->grab().save(dir.absoluteFilePath(
+            "../artifacts/ws-search-action-input-"+QGuiApplication::platformName()+".png")));
+        menu->hide();
+        paste->trigger();
+        QCOMPARE(input->text(),QString("new value"));
+        QVERIFY(tag->isVisible());
+        doc.panel.searchExtensions["documents"].enabled=false;
+        search.setDocument(doc);
+        QCOMPARE(visible(),compact);
+        QTest::keyClick(input,Qt::Key_Escape);
+        QCOMPARE(input->text(),QString("zzMenuPlain"));
+        QCOMPARE(visible(),normal);
+        QVERIFY(!documents->isEnabled());
+        QVERIFY(scopes->menuAction()->isVisible());
+
+        input->setText("zzMenuRealtime");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(tag->isVisible());
+        popup(input,QContextMenuEvent::Keyboard);
+        QCOMPARE(visible(),compact);
+        menu->hide();
+        QTest::keyClick(input,Qt::Key_Escape);
+        QCOMPARE(input->text(),QString("zzMenuRealtime"));
+        QCOMPARE(visible(),normal);
+        input->setText("zzword query");
+        QCOMPARE(input->text(),QString("query"));
+        popup(footer,QContextMenuEvent::Mouse);
+        QCOMPARE(visible(),compact);
+        menu->hide();
+        doc.actions.removeAt(1);
+        search.setDocument(doc);
+        QVERIFY(!tag->isVisible());
+        QCOMPARE(visible(),normal);
+        QVERIFY(!documents->isEnabled());
+        QCOMPARE(input->text(),QString("zzword"));
+    }
+
     void superSearchMultilinePaste()
     {
         auto doc=ap::starterDocument();

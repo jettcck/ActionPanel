@@ -15,6 +15,7 @@
 #include <climits>
 #include <memory>
 
+class QActionGroup;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -249,6 +250,7 @@ private:
     QRect startRect_;
     QPoint startPointer_;
     QMenu* windowMenu_ = nullptr;
+    QActionGroup* globalSearchEntries_ = nullptr;
     void refreshSearchScopes();
     void updateResults();
     void activateCurrent(bool keepOpen = false);
