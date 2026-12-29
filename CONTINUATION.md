@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.123.0 后台测试不再打开资源管理器，支持独立打包目录
+
+- 已发布并回下载核验，提交 9f454a9。https://github.com/jettcck/ActionPanel/releases/tag/v1.123.0 无需重做。
+- 自 v1.60.0 后按标签计 63 轮，距 80 轮检查点还有 17 轮。第 63 轮后继续核查实时结果行、说明文字和图标。默认离屏，禁止测试主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录包含 .git、build 和生成物控制在 3 GB 以内，打包用工作区外的 -PackageDirectory 与 -ArchiveDirectory，核验后删除本轮临时副本。
+
 ## v1.122.0 实时搜索的文件结果支持资源管理器、复制、移动和工具菜单
 
 - 已发布并回下载核验，提交 ea0a26a。https://github.com/jettcck/ActionPanel/releases/tag/v1.122.0 无需重做。
