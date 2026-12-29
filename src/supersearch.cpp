@@ -2044,7 +2044,12 @@ void SuperSearchWindow::setDocument(const Document& doc)
 {
     const auto* before = findAction(document_,parameterAction_);
     const auto* after = findAction(doc,parameterAction_);
-    const bool changed = realtime_ && (!before || !after || !(*before==*after));
+    // Pinned requests and callbacks still refer to the same action ID after a
+    // rename. Invalidate them only if the executable definition has changed.
+    const bool changed = realtime_ && (!before || !after || (pin_->isChecked()
+        ? before->steps!=after->steps || before->variables!=after->variables ||
+          before->subprograms!=after->subprograms
+        : *before!=*after));
     if (doc.panel.searchHintKey!=document_.panel.searchHintKey) showHints(false);
     const bool updated=doc.panel.searchExtensions!=document_.panel.searchExtensions;
     const bool bookmarksChanged=updated && doc.panel.searchExtensions.value("bookmarks")!=

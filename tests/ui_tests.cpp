@@ -11282,6 +11282,11 @@ private slots:
         QFile file(out);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(QString::fromUtf8(file.readAll()),"original:"+value);
+        QVERIFY(search.isVisible() && pin->isChecked() && tag->isVisible());
+        QCOMPARE(input->text(),value);
+        QCOMPARE(list->count(),2);
+        QCOMPARE(list->currentRow(),0);
+        QCOMPARE(request.size(),2);
         input->setText("cancel");
         QTRY_COMPARE(request.size(),3);
         QTest::keyClick(input,Qt::Key_Escape);
@@ -11297,6 +11302,86 @@ private slots:
         QVERIFY(!tag->isVisible());
         QCOMPARE(input->text(),QString("zzRealtime"));
         ctrl.shutdown();
+    }
+
+    void superSearchPinnedRealtime()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzStickyProvider";
+        doc.actions[0].supportsRealtimeSearch=true;
+        const auto id=doc.actions[0].id;
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && tag && pin);
+        QSignalSpy requests(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy cancelled(&search,&ap::SuperSearchWindow::realtimeSearchCancelled);
+        QSignalSpy callbacks(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        pin->setChecked(true);
+        search.show();
+        input->setText("zzSticky");
+        QTest::keyClick(input,Qt::Key_Tab);
+        input->setText(QStringLiteral("原词 + 42"));
+        QTRY_COMPARE(requests.size(),1);
+        const auto generation=requests.first().at(2).toULongLong();
+        cancelled.clear();
+        doc.actions[0].title="zzSticky & new";
+        search.setDocument(doc);
+        QVERIFY(tag->isVisible());
+        const auto caption=tag->fontMetrics().elidedText(doc.actions[0].title,Qt::ElideRight,155);
+        QCOMPARE(tag->text(),QString(caption).replace("&","&&")+QStringLiteral("   ×"));
+        qInfo()<<"Pinned realtime caption"<<tag->text();
+        doc.actions[0].title="X&Y";
+        search.setDocument(doc);
+        QCOMPARE(tag->text(),QStringLiteral("X&&Y   ×"));
+        doc.actions[0].title="zzSticky & new";
+        search.setDocument(doc);
+        QVERIFY(cancelled.isEmpty());
+        search.setRealtimeResults(generation,"first|operation=copy&data=a\nsecond|operation=callback&data=b");
+        QCOMPARE(list->count(),2);
+        QTest::keyClick(input,Qt::Key_Down);
+        QCOMPARE(list->currentRow(),1);
+        doc.actions[0].description="updated";
+        doc.actions[0].icon="*";
+        doc.actions[0].hotkey="Ctrl+Shift+F11";
+        search.setDocument(doc);
+        search.presentCentered();
+        QCOMPARE(input->text(),QStringLiteral("原词 + 42"));
+        QCOMPARE(list->count(),2);
+        QCOMPARE(list->currentRow(),1);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(callbacks.size(),1);
+        QCOMPARE(callbacks.first().at(0).toString(),id);
+        QCOMPARE(callbacks.first().at(1).toString(),QString("b"));
+        QCOMPARE(list->currentRow(),1);
+        QCOMPARE(input->text(),QStringLiteral("原词 + 42"));
+        QCOMPARE(requests.size(),1);
+        QVERIFY(cancelled.isEmpty());
+        for (int change=0;change<5;++change) {
+            if (change>0) {
+                search.setDocument(doc);
+                input->setText("zzSticky");
+                QTest::keyClick(input,Qt::Key_Tab);
+            }
+            QVERIFY(tag->isVisible());
+            auto edited=doc;
+            auto& action=edited.actions[0];
+            if (change==0) action.steps={{ap::StepType::Return,"changed"}};
+            if (change==1) action.variables={{"newValue",ap::VariableType::Text,"changed",{}}};
+            if (change==2) action.subprograms={{"changed",{},{}}};
+            if (change==3) action.supportsRealtimeSearch=false;
+            if (change==4) {pin->setChecked(false);action.title="zzSticky renamed";}
+            cancelled.clear();
+            search.setDocument(edited);
+            QCOMPARE(cancelled.size(),1);
+            QVERIFY(!tag->isVisible());
+            QCOMPARE(input->text(),QString("zzSticky"));
+            search.setRealtimeResults(generation,"obsolete|operation=callback&data=stale");
+            QVERIFY(list->item(0) && list->item(0)->text().contains("zzSticky"));
+        }
     }
 
     void superSearchRealtimeMenusAndTimeout()

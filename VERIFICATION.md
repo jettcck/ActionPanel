@@ -2592,3 +2592,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 aa2bc0a，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.120.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.120.0-remote-verification.json。
+
+## v1.121.0 钉住实时搜索时保留改名后的关键词和结果
+
+- 完整 CTest 7/7 通过，耗时 137.14 秒。Windows 和离屏搜索专项各 105 项通过，含初始化与清理。日志见 artifacts/v1.121.0-package.log、artifacts/v1.121.0-search-windows.txt 和 artifacts/v1.121.0-search-offscreen.txt。
+- 完整 UI 测试 355 项通过、3 项跳过，见 artifacts/v1.121.0-full-ui.txt。首次离屏用例要求完整显示长标题，Windows 单测通过。补充记录确认离屏字体在 155 像素处省略标题，现按控件字体核对长标题，另用短标题核对 & 转义，见 artifacts/v1.121.0-first-offscreen.txt 和 artifacts/v1.121.0-first-windows.txt。钉住时核对异步返回前改名、更新说明和快捷键、再次呼出、回调后保持当前行，以及执行定义变化、取消实时支持和未钉住改名时旧响应失效。原版编辑动作的刷新边界未实测。见 artifacts/v1.121.0-focus-windows.txt、artifacts/v1.121.0-focus-offscreen.txt 和 artifacts/v1.121.0-scale-*.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.121.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.121.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.121.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @音yue 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.121.0-icons-chrome.png 和 artifacts/v1.121.0-icons-edge.png。见 artifacts/v1.121.0-live-chrome.json、artifacts/v1.121.0-live-edge.json、artifacts/v1.121.0-browser-host.txt、artifacts/v1.121.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.121.0-win-x64.zip 共 32,491,400 字节，SHA-256 为 dccfc11f1942961fa2ef7fd43f77953944f7e64e6b394509f1f38a4b1367ad69。EXE SHA-256 为 ea59be857cd632712ddc17faebc34e9b95e4560c15b9058095228818b91af29d。
