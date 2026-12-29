@@ -9086,6 +9086,77 @@ private slots:
         }
     }
 
+    void superSearchMultilinePaste()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzPasteArgs";
+        doc.actions[1].title="zzPasteLive";
+        doc.actions[1].supportsRealtimeSearch=true;
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* paste=search.findChild<QAction*>("searchInputPaste");
+        auto* tag=search.findChild<QPushButton*>("superSearchParameters");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && paste && pin && tag);
+        pin->setChecked(true);
+        search.show();
+        auto* clipboard=QApplication::clipboard();
+        const auto original=QStringLiteral("\n第一行\r\n\r\nsecond  part\r第三行\n");
+        clipboard->setText(original);
+        const auto before=clipboard->text();
+        input->setText("a--b");
+        input->setSelection(1,2);
+        QSignalSpy edits(input,&QLineEdit::textEdited);
+        QTest::keyClick(input,Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(input->text(),QStringLiteral("a第一行 second  part 第三行b"));
+        QCOMPARE(input->cursorPosition(),int(input->text().size())-1);
+        QCOMPARE(edits.size(),1);
+        QCOMPARE(clipboard->text(),before);
+        QTest::keyClick(input,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(input->text(),QString("a--b"));
+
+        input->selectAll();
+        clipboard->setText(QStringLiteral("  left\u2028middle\u2029right  "));
+        paste->trigger();
+        QCOMPARE(input->text(),QString("  left middle right  "));
+        input->setText("ab");
+        input->setCursorPosition(1);
+        clipboard->setText("X\nY");
+        QTest::keyClick(input,Qt::Key_Insert,Qt::ShiftModifier);
+        QCOMPARE(input->text(),QString("aX Yb"));
+        input->selectAll();
+        input->setReadOnly(true);
+        QTest::keyClick(input,Qt::Key_V,Qt::ControlModifier);
+        paste->trigger();
+        QCOMPARE(input->text(),QString("aX Yb"));
+        input->setReadOnly(false);
+        clipboard->setText("\r\n\n");
+        paste->trigger();
+        QCOMPARE(input->text(),QString("aX Yb"));
+        QVERIFY(input->hasSelectedText());
+
+        QSignalSpy submitted(&search,&ap::SuperSearchWindow::actionParametersRequested);
+        input->setText("zzPasteArgs");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(tag->isVisible());
+        clipboard->setText("one\ntwo");
+        QTest::keyClick(input,Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(input->text(),QString("one two"));
+        QVERIFY(submitted.isEmpty());
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(submitted.size(),1);
+        QCOMPARE(submitted.first().at(1).toString(),QString("one two"));
+        QTest::keyClick(input,Qt::Key_Escape);
+        input->setText("zzPasteLive");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QVERIFY(tag->isVisible());
+        QSignalSpy requested(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        paste->trigger();
+        QTRY_COMPARE(requested.size(),1);
+        QCOMPARE(requested.first().at(1).toString(),QString("one two"));
+    }
+
     void superSearchInputMenu()
     {
         ap::SuperSearchWindow search;

@@ -36,6 +36,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QTabBar>
 #include <QLineEdit>
@@ -1672,6 +1673,18 @@ QIcon searchPinIcon(bool pinned)
     painter.end();
     return QIcon(image);
 }
+
+void pasteSearchText(QLineEdit* input)
+{
+    if (input->isReadOnly() || !input->isEnabled()) return;
+    const auto* mime=QApplication::clipboard()->mimeData();
+    if (!mime || !mime->hasText()) return;
+    // Preserve inline whitespace, especially an explicit leading command prefix.
+    // Do not turn a leading line break into that prefix.
+    static const QRegularExpression breaks(QStringLiteral("\\R+"));
+    const auto text=mime->text().split(breaks,Qt::SkipEmptyParts).join(' ');
+    if (!text.isEmpty()) input->insert(text);
+}
 }
 
 SuperSearchWindow::SuperSearchWindow(QWidget* parent)
@@ -1871,7 +1884,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
             input_->del();
     });
     cut->setObjectName("searchInputCut");
-    auto* paste=windowMenu_->addAction(QStringLiteral("粘贴\tCtrl+V"),input_,&QLineEdit::paste);
+    auto* paste=windowMenu_->addAction(QStringLiteral("粘贴\tCtrl+V"),this,[this] { pasteSearchText(input_); });
     paste->setObjectName("searchInputPaste");
     connect(windowMenu_,&QMenu::aboutToShow,this,[this,copy,cut,paste] {
         const bool selected=input_->hasSelectedText();
@@ -4031,6 +4044,10 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
     }
     if ((watched == input_ || watched == results_) && event->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(event);
+        if (watched==input_ && ke->matches(QKeySequence::Paste)) {
+            pasteSearchText(input_);
+            return true;
+        }
         if (!parameterAction_.isEmpty()) {
             if (ke->key()==Qt::Key_Escape || (ke->key()==Qt::Key_Backspace && input_->text().isEmpty())) {
                 leaveParameters();

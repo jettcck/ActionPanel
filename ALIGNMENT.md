@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.118.0 依据[Quicker 1.45.5 更新记录](https://getquicker.net/Help/Versions/Version?version=1.45.5.0)实现搜索框粘贴多行自动合并。连续换行用一个空格连接，保留行内空白。原版对空行、首尾换行和 Unicode 分隔符的具体处理待实测。
+
 v1.117.0 延续[搜索文件结果菜单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655789152160-f1c8561c-d4a2-47d5-82fd-e171819409d5.png)的“移动到...”入口。普通文件跨卷时使用 Windows 进度回调，支持取消及同名保护。跨卷文件夹、重解析点、最近目录及原版进度窗样式待核。
 
 v1.116.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)的结果组切换。筛选当前分组和返回混合列表时按组内顺序定位，避免相同正文的条目被混淆。筛选时显示返回提示。Ctrl+0 是本项目已有快捷键，原版的返回行为和提示位置待实测。
