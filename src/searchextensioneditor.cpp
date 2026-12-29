@@ -802,7 +802,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
     triggerLayout->addWidget(add,0,Qt::AlignLeft);
     if (lookup) {
         auto* help=new QLabel(source.key=="documents" ?
-            QStringLiteral("在本机按标题、分类、页面标识和拼音首字母检索 Quicker 手册目录。按 Enter 在浏览器打开原文。") :
+            QStringLiteral("在本机按标题、分类、页面标识和全拼与首字母混输检索 Quicker 手册目录。按 Enter 在浏览器打开原文。") :
             QStringLiteral("使用本地 ECDICT 词库查英文单词和短语。优先显示完全匹配的单词。按 Enter 复制中文释义。"));
         help->setWordWrap(true);
         help->setObjectName("lookupHelp");
@@ -881,7 +881,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         layout->addWidget(box);
     }
     if (files) {
-        auto* hint=new QLabel(QStringLiteral("folder 仅目录，file 仅文件，ext:docx;pdf 指定类型。前面加 pinyin 和空格可匹配拼音首字母。"));
+        auto* hint=new QLabel(QStringLiteral("folder 仅目录，file 仅文件，ext:docx;pdf 指定类型。前面加 pinyin 和空格可匹配全拼与首字母混输。"));
         hint->setWordWrap(true);
         layout->addWidget(hint);
     }
@@ -1034,7 +1034,7 @@ bool configure(QWidget* owner,const SearchSource& source,SearchExtension& settin
         hint->setWordWrap(true);
         hint->setStyleSheet("color:#60728a;font-size:12px;");
         rows->addWidget(hint);
-        info->setText(QStringLiteral("触发词中 ⎵ 表示空格。条件填写 文件名关键词:匹配方式，如 C#:1。0 支持分词和拼音首字母，1 只匹配连续原文，留空搜索全部文件。"));
+        info->setText(QStringLiteral("触发词中 ⎵ 表示空格。条件填写 文件名关键词:匹配方式，如 C#:1。0 支持分词和全拼与首字母混输，1 只匹配连续原文，留空搜索全部文件。"));
         layout->addWidget(box);
     }
     QCheckBox* runCommand=nullptr;

@@ -1000,6 +1000,18 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         }
         return true;
     };
+    // Keep indexed initials as the fast path. A mixed spelling must
+    // consume each term in order and cannot reuse an earlier character.
+    const auto phonetic=[&](const QString& text,const QString& initials) {
+        if (matches(initials)) return true;
+        auto rest=QStringView(text);
+        for (const auto& term:terms) {
+            const auto span=matchPinyin(rest,term);
+            if (!span) return false;
+            rest=rest.sliced(span.end);
+        }
+        return true;
+    };
     // Use identical matchers for global and explicit searches. Only the scope,
     // condition, minimum length and weight depend on how a source was selected.
     for (const auto& source:searchSources()) {
@@ -1045,12 +1057,12 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                     item.title.compare(q,Qt::CaseInsensitive)==0 ? 950 :
                     item.title.startsWith(q,Qt::CaseInsensitive) ? 900 :
                     matches(item.title) ? 800 : matches(item.subtitle) ? 750 :
-                    matches(pinyinInitials(item.title)) ? 700 : 0;
+                    phonetic(item.title,pinyinInitials(item.title)) ? 700 : 0;
                 if (item.score) results.append(std::move(item));
             }
         } else if (key=="settings") {
             for (const auto& page : settingsPages_) {
-                const int rank = matches(page.title) ? 900 : matches(pinyinInitials(page.title)) ? 800 :
+                const int rank = matches(page.title) ? 900 : phonetic(page.title,pinyinInitials(page.title)) ? 800 :
                     matches(page.description) || matches(page.identifier) ? 600 : 0;
                 if (rank) results.append({SearchResultKind::SystemCommand,page.title,page.description,
                                           "settings/"+page.identifier,QStringLiteral("设置"),rank});
@@ -1069,7 +1081,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                     (rule.regularExpression && ready) || rule.keyword.compare(q,Qt::CaseInsensitive)==0 ? 980 :
                     rule.keyword.startsWith(q,Qt::CaseInsensitive) ? 870 : matches(rule.keyword) ? 790 :
                     matches(info) || (action && matches(action->title)) ? 740 :
-                    matches(pinyinInitials(info)) ? 670 : 0;
+                    phonetic(info,pinyinInitials(info)) ? 670 : 0;
                 if (!rank) continue;
                 const auto type=action ? action->title :
                     rule.operation.type!=QuickActionType::None ? quickActionTypeLabel(rule.operation.type) :
@@ -1097,7 +1109,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (!snippet.sourceName.contains(fileKeyword,Qt::CaseInsensitive)) continue;
                 const int rank=snippet.title.compare(q,Qt::CaseInsensitive)==0 ? 960 :
                     snippet.title.startsWith(q,Qt::CaseInsensitive) ? 850 :
-                    snippetMatches(snippet.title) ? 780 : !literal && matches(snippet.initials) ? 680 :
+                    snippetMatches(snippet.title) ? 780 : !literal && phonetic(snippet.title,snippet.initials) ? 680 :
                     snippetMatches(snippet.description) ? 640 : snippetMatches(snippet.body) ? 570 : 0;
                 if (!rank) continue;
                 const auto preview=!snippet.description.isEmpty() ? snippet.description.left(120).simplified() :
@@ -1160,7 +1172,7 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                     page.title.startsWith(q,Qt::CaseInsensitive) ? 900 :
                     matches(page.title) ? 830 :
                     matches(page.description) || matches(page.identifier.sliced(12)) ? 770 :
-                    matches(pinyinInitials(page.title)) ? 700 : 0;
+                    phonetic(page.title,pinyinInitials(page.title)) ? 700 : 0;
                 if (rank) results.append({SearchResultKind::WindowsSetting,page.title,page.identifier,
                                           page.identifier,QStringLiteral("系统设置"),rank});
             }
@@ -1182,7 +1194,8 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 if (!filter.accepts(file)) return;
                 const int rank=file.name.compare(q,Qt::CaseInsensitive)==0 ? 950 :
                     file.name.startsWith(q,Qt::CaseInsensitive) ? 850 : matches(file.name) ? 750 :
-                    (programs || filter.initials) && matches(file.initials) ? 650 : !global && matches(file.path) ? 550 : 0;
+                    (programs || filter.initials) && phonetic(file.name,file.initials) ? 650 :
+                    !global && matches(file.path) ? 550 : 0;
                 if (!rank) return;
                 const auto badge=file.isDir ? QStringLiteral("目录") :
                     programs ? QStringLiteral("程序") : QStringLiteral("文件");

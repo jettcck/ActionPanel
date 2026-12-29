@@ -342,7 +342,9 @@ void PanelToolsWindow::filterResults()
     int count = 0;
     for (int i = 0; i < list_->count(); ++i) {
         auto* item = list_->item(i);
-        const bool match = item->data(SearchText).toString().contains(query);
+        const auto entry = entries_.constFind(item->data(DragKey).toByteArray());
+        const bool match = item->data(SearchText).toString().contains(query)
+            || (entry != entries_.cend() && matchPinyin(entry->title, query));
         item->setHidden(!match);
         if (match) ++count;
     }

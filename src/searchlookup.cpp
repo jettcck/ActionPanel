@@ -76,7 +76,7 @@ LookupReply searchManual(const QString& term,int limit)
             const int score=topic.title.startsWith(part,Qt::CaseInsensitive) ? 920 :
                 topic.title.contains(part,Qt::CaseInsensitive) ? 890 :
                 topic.slug.compare(part,Qt::CaseInsensitive)==0 ? 910 :
-                topic.initials.contains(part,Qt::CaseInsensitive) ? 810 :
+                topic.initials.contains(part,Qt::CaseInsensitive) || matchPinyin(topic.title,part) ? 810 :
                 topic.slug.contains(part,Qt::CaseInsensitive) ? 730 :
                 topic.section.contains(part,Qt::CaseInsensitive) ? 610 : 0;
             rank=std::min(rank,score);

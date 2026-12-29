@@ -4351,7 +4351,7 @@ private slots:
             uris.insert(item.payload);
         }
         QVERIFY(uris.size()>=53);
-        for (auto q:QStringList{QStringLiteral("#蓝牙"),QStringLiteral("蓝牙 @#"),"#Bluetooth","#ly"}) {
+        for (auto q:QStringList{QStringLiteral("#蓝牙"),QStringLiteral("蓝牙 @#"),"#Bluetooth","#ly","#lanY","#lanya"}) {
             auto result=hits(q);
             QVERIFY(!result.isEmpty());
             QCOMPARE(result.first().payload,QString("ms-settings:bluetooth"));
@@ -4423,6 +4423,7 @@ private slots:
         QCOMPARE(ap::platform::processName(row.window),QFileInfo(row.subtitle).completeBaseName());
         QVERIFY(!hits("<ActionPanelUiTests.exe").isEmpty());
         QVERIFY(!hits("<kf APWindowCheck"+QString::number(GetCurrentProcessId())).isEmpty());
+        QVERIFY(!hits("<kaif APWindowCheck"+QString::number(GetCurrentProcessId())).isEmpty());
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         QVERIFY(pin);
         pin->setChecked(true);
@@ -5612,6 +5613,7 @@ private slots:
         QCOMPARE(hits("`").size(),2);
         QCOMPARE(hits(QStringLiteral("·addr")).size(),1);
         QCOMPARE(hits("sjdz @`").value(0).title,QString("addr"));
+        QCOMPARE(hits("shoujdZhi @`").value(0).title,QString("addr"));
         QCOMPARE(hits("`addr").value(0).kind,ap::SearchResultKind::TextCommand);
         QVERIFY(hits("`disabled").isEmpty());
         QVERIFY(hits("`scope").isEmpty());
@@ -6174,6 +6176,8 @@ private slots:
         const auto hits=[&](const QString& query){return search.engine().search(doc,query);};
         QCOMPARE(hits("t gs").size(),2);
         QCOMPARE(hits("tp gsmc").size(),1);
+        QCOMPARE(hits("tp gongsimingc").size(),1);
+        QCOMPARE(hits("tc gongsimingc").size(),0);
         QCOMPARE(hits("tc gsmc").size(),0);
         QCOMPARE(hits("tp alpha beta").size(),1);
         QCOMPARE(hits("tc alpha beta").size(),0);
@@ -7924,7 +7928,7 @@ private slots:
         QCOMPARE(hits("?",256).size(),110);
         const QString page="https://getquicker.net/KC/Manual/Doc/gestures";
         for (const auto& input:QStringList{QStringLiteral("?鼠标手势"),QStringLiteral("？鼠标 手势"),
-                QStringLiteral("鼠标手势 @?"),"?sbss","?gestures"}) {
+                QStringLiteral("鼠标手势 @?"),"?sbss","?shubshous","?shubiaoshoushi","?gestures"}) {
             const auto rows=hits(input);
             QVERIFY2(!rows.isEmpty(),qPrintable(input));
             QCOMPARE(rows.first().kind,ap::SearchResultKind::ManualTopic);
@@ -10100,6 +10104,48 @@ private slots:
         QCOMPARE(actions[1].payload,doc.actions.last().id);
     }
 
+    void superSearchLocalPinyin()
+    {
+        auto doc=ap::starterDocument();
+        ap::SuperSearchEngine engine;
+        const QString report=QStringLiteral("测试报告");
+        const auto entry=[](const QString& name) {
+            return ap::LocalFileEntry{name,"C:/Docs/"+name,false,ap::pinyinInitials(name),{}};
+        };
+        engine.setIndexedFiles({entry(report+".docx"),entry(report+".xlsx"),entry("Demo.docx")});
+        engine.setPrograms({entry(QStringLiteral("浏览器工具.exe"))});
+        engine.setSettingsPages({{QStringLiteral("鼠标手势"),"gestures","Gestures"}});
+        const auto hits=[&](const QString& query) { return engine.search(doc,query); };
+        QCOMPARE(hits("ff cesbaog").size(),2);
+        QCOMPARE(hits("ceshibaogao @ffw").size(),1);
+        QCOMPARE(hits("ffw ceS BaoG").value(0).title,report+".docx");
+        QVERIFY(hits("ffw baog ces").isEmpty());
+        QVERIFY(hits("ffw ces ces").isEmpty());
+        QVERIFY(hits("f cesbaog").isEmpty());
+        QVERIFY(hits("fw cesbaog").isEmpty());
+        const auto programs=hits("#liuLqgongj");
+        QCOMPARE(programs.size(),1);
+        QVERIFY(programs.first().program);
+        QCOMPARE(hits("sz shubshous").value(0).payload,QString("settings/gestures"));
+        QCOMPARE(hits("sBiaoSS @sz").value(0).payload,QString("settings/gestures"));
+        QCOMPARE(hits("?sousgn").value(0).payload,QString("https://getquicker.net/KC/Manual/Doc/searching"));
+
+        doc.actions.first().title=report;
+        QWidget owner;
+        owner.show();
+        ap::PanelToolsWindow toolbox(ap::PanelToolsWindow::Source::Toolbox,&owner);
+        toolbox.present(doc,false);
+        auto* input=toolbox.findChild<QLineEdit*>("toolSearch");
+        auto* list=toolbox.findChild<QListWidget*>("toolItems");
+        QVERIFY(input && list && list->count()>11);
+        input->setText("CEsbaog");
+        QVERIFY(!list->item(11)->isHidden());
+        input->setText("cexibaog");
+        QVERIFY(list->item(11)->isHidden());
+        input->clear();
+        QVERIFY(!list->item(11)->isHidden());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
@@ -10215,6 +10261,7 @@ private slots:
         QCOMPARE(hits("fi Budget").size(),5);
         QCOMPARE(hits("f ").size(),7);
         QCOMPARE(hits("FFW csbg").size(),1);
+        QCOMPARE(hits("ffw ceshIbg").size(),1);
         QCOMPARE(hits("csbg @ff").size(),1);
         QCOMPARE(hits("f csbg").size(),0);
         QCOMPARE(hits("something_unknown @fpdf").size(),0);
