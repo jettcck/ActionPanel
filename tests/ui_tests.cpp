@@ -78,6 +78,7 @@
 #include <QWheelEvent>
 #include <QTreeWidget>
 #include <QTableWidget>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -99,6 +100,7 @@
 #include <QTextBrowser>
 #include <QTimer>
 #include <windows.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <imm.h>
@@ -140,6 +142,12 @@ public slots:
 
 class UiTests : public QObject {
     Q_OBJECT
+    static int resultGroupCount(QTabBar* tabs,const QString& title)
+    {
+        for (int i=0;i<tabs->count();++i)
+            if (tabs->tabText(i)==title) return tabs->tabData(i).toInt();
+        return 0;
+    }
     static ap::PanelToolsWindow* openApplicationPicker(ap::EditorWindow& editor)
     {
         auto* browse=editor.findChild<QPushButton*>("browseStep");
@@ -1730,7 +1738,14 @@ private slots:
         auto next=editor.document();next.actions.removeFirst();for(auto& page:next.pages)for(auto& id:page.actionIds)if(id==doc.actions[0].id)id.clear();editor.documentEdited(next);
         QVERIFY(store.load(persisted,error));QCOMPARE(persisted.actions.size(),next.actions.size());QVERIFY(probe.apply("Ctrl+Alt+Shift+F20",error));
     }
-    void initTestCase() { ap::applyTheme(*qApp); }
+    void initTestCase()
+    {
+        // The offscreen QPA backend does not keep an OLE apartment alive.
+        // Shell icons and menus share the GUI thread across test cases.
+        QVERIFY(SUCCEEDED(OleInitialize(nullptr)));
+        ap::applyTheme(*qApp);
+    }
+    void cleanupTestCase() { OleUninitialize(); }
     void hoverZoomPreservesLayoutInputAndCleanup()
     {
         auto doc=ap::starterDocument();ap::PaletteWindow palette;palette.setDocument(doc);palette.present();palette.move(30,30);
@@ -5282,7 +5297,7 @@ private slots:
         ap::SuperSearchWindow search;
         auto* list=search.findChild<QListWidget*>("superSearchResults");
         auto* input=search.findChild<QLineEdit*>("superSearchInput");
-        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         QVERIFY(list && input && groups);
         search.setDocument(doc);
         search.engine().reloadLocalFiles({temp.path()});
@@ -5290,7 +5305,7 @@ private slots:
         input->setText("ff khlx");
         QCoreApplication::processEvents();
         QCOMPARE(list->count(),3);
-        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("文件")) && groups->text().contains(">3<"));
+        QVERIFY(groups->isVisible() && resultGroupCount(groups,QStringLiteral("文件"))==3);
         int folderRow=-1;
         for (int i=0;i<list->count();++i) {
             const auto* item=list->item(i);
@@ -5318,8 +5333,10 @@ private slots:
         input->setText(name);
         QCOMPARE(list->count(),2);
         QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
-        QCOMPARE(list->currentRow(),1);
-        QVERIFY(groups->text().contains(QStringLiteral("<b>搜索")));
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->currentRow(),0);
+        QCOMPARE(groups->tabText(groups->currentIndex()),QStringLiteral("搜索"));
+        QVERIFY(list->currentItem()->text().contains(QStringLiteral("[搜索]")));
         input->setText("fd absent");
         QVERIFY(groups->isHidden());
         QCOMPARE(list->count(),0);
@@ -5981,7 +5998,7 @@ private slots:
         ap::SuperSearchWindow search;
         auto* input=search.findChild<QLineEdit*>("superSearchInput");
         auto* list=search.findChild<QListWidget*>("superSearchResults");
-        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
         QVERIFY(input && list && pin && menu && groups);
@@ -5990,7 +6007,7 @@ private slots:
         search.presentCentered("whatismyipaddress");
         QCoreApplication::processEvents();
         QCOMPARE(list->count(),5);
-        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("默认操作")) && groups->text().contains(">4<"));
+        QVERIFY(groups->isVisible() && resultGroupCount(groups,QStringLiteral("默认操作"))==4);
         QVERIFY(!list->item(0)->icon().isNull() && list->sizeHintForRow(1)>=54);
         QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/ws-search-operation-rows-"+QGuiApplication::platformName()+".png")));
@@ -6644,7 +6661,7 @@ private slots:
         const auto doc=ap::starterDocument();
         auto* list=search.findChild<QListWidget*>("superSearchResults");
         auto* input=search.findChild<QLineEdit*>("superSearchInput");
-        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
         QVERIFY(list && input && pin && groups && menu);
@@ -6655,7 +6672,7 @@ private slots:
         input->setText("web ");
         QCoreApplication::processEvents();
         QCOMPARE(list->count(),15);
-        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("网络")));
+        QVERIFY(groups->isVisible() && resultGroupCount(groups,QStringLiteral("网络"))>0);
         QVERIFY(!list->item(0)->icon().isNull() && list->sizeHintForRow(0)>=54);
         QTest::keyClick(input,Qt::Key_Return);
         QCOMPARE(opened.size(),1);
@@ -7064,14 +7081,14 @@ private slots:
         auto* list=search.findChild<QListWidget*>("superSearchResults");
         auto* input=search.findChild<QLineEdit*>("superSearchInput");
         auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
-        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         QVERIFY(input && list && menu && groups && pin);
         pin->setChecked(true);
         search.setDocument(doc);
         search.presentCentered(QStringLiteral("##指南"));
         QTRY_COMPARE(list->count(),3);
-        QVERIFY(groups->isVisible() && groups->text().contains(QStringLiteral("书签")));
+        QVERIFY(groups->isVisible() && resultGroupCount(groups,QStringLiteral("书签"))>0);
         const auto folder=QStringLiteral("书签栏 / 设计参考");
         const auto detail=list->item(0)->data(Qt::AccessibleDescriptionRole).toString();
         QVERIFY(detail.contains(folder) && detail.contains("Chrome") && detail.contains(url));
@@ -7418,7 +7435,7 @@ private slots:
         auto* list=search.findChild<QListWidget*>("superSearchResults");
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         auto* status=search.findChild<QLabel*>("superSearchFooter");
-        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         QVERIFY(input && list && pin && status && groups);
         pin->setChecked(true);
         search.show();
@@ -7462,9 +7479,9 @@ private slots:
         respond(chrome,a,{tab,history,invalid,bookmark});
         respond(edge,b,{history,bookmark});
         QTRY_COMPARE(list->count(),3);
-        QTRY_VERIFY(groups->text().contains(QStringLiteral("历史")));
-        QVERIFY(groups->text().contains(QStringLiteral("标签页")));
-        QVERIFY(groups->text().contains(QStringLiteral("书签")));
+        QTRY_VERIFY(resultGroupCount(groups,QStringLiteral("历史"))>0);
+        QVERIFY(resultGroupCount(groups,QStringLiteral("标签页"))>0);
+        QVERIFY(resultGroupCount(groups,QStringLiteral("书签"))>0);
         QVERIFY(list->item(0)->text().contains("Chrome"));
         QVERIFY(list->item(2)->text().contains("Edge"));
         list->setCurrentRow(0);
@@ -7826,7 +7843,7 @@ private slots:
         search.setDocument(ap::starterDocument());
         auto* input=search.findChild<QLineEdit*>("superSearchInput");
         auto* list=search.findChild<QListWidget*>("superSearchResults");
-        auto* groups=search.findChild<QLabel*>("superSearchGroups");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         auto* status=search.findChild<QLabel*>("superSearchFooter");
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
@@ -7844,7 +7861,7 @@ private slots:
         input->setText(QStringLiteral("？鼠标手势"));
         QTRY_VERIFY(list->count()>=3);
         QVERIFY(!list->item(0)->icon().isNull());
-        QVERIFY(groups->text().contains(QStringLiteral("文档")));
+        QVERIFY(resultGroupCount(groups,QStringLiteral("文档"))>0);
         QVERIFY(capture("documents"));
         QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
         QCOMPARE(QApplication::clipboard()->text(),QString("https://getquicker.net/KC/Manual/Doc/gestures"));
@@ -7855,7 +7872,7 @@ private slots:
         QVERIFY(status->text().contains(QStringLiteral("英文单词")));
         input->setText("w computer");
         QTRY_VERIFY(list->count()>1);
-        QVERIFY(groups->text().contains(QStringLiteral("词典")));
+        QVERIFY(resultGroupCount(groups,QStringLiteral("词典"))>0);
         QVERIFY(list->item(0)->text().contains(QStringLiteral("电脑")));
         QVERIFY(!list->item(0)->icon().isNull());
         QVERIFY(capture("dictionary"));
@@ -8846,6 +8863,90 @@ private slots:
         QCOMPARE(opened.at(0).at(0).toString(),QString("https://getquicker.net/KC/Manual/Doc/searching"));
     }
 
+    void superSearchGroupFilter()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzFilter A";
+        doc.actions[1].title="zzFilter B";
+        doc.panel.searchExtensions["actions"].triggers={{"batch ",{},200}};
+        doc.panel.searchExtensions["settings"].triggers={{"batch ",{},100}};
+        search.engine().setSettingsPages({{"zzFilter Preferences","demo","Options"}});
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* tabs=search.findChild<QTabBar*>("superSearchGroups");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && list && tabs && menu && pin && footer);
+        QSignalSpy page(&search,&ap::SuperSearchWindow::settingsPageRequested);
+        QSignalSpy activated(&search,&ap::SuperSearchWindow::actionActivated);
+        pin->setChecked(true);
+        search.setFixedWidth(360);
+        search.show();
+        input->setText("batch zzFilter");
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),3);
+        QCOMPARE(tabs->count(),2);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("动作")),2);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("设置")),1);
+        QCOMPARE(tabs->currentIndex(),0);
+        const int fullHeight=list->height();
+        const auto save=[&](const QString& id){
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-groups-"+id+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(input->text(),QString("batch zzFilter"));
+        QCOMPARE(tabs->currentIndex(),1);
+        QCOMPARE(list->count(),1);
+        QVERIFY(list->currentItem()->text().contains("Preferences"));
+        QVERIFY(footer->text().contains("Ctrl+0"));
+        QVERIFY(list->height()<fullHeight);
+        QCOMPARE(tabs->accessibleTabName(1),QStringLiteral("设置 1"));
+        QVERIFY(save("single"));
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(page.size(),1);
+        QCOMPARE(page.first().first().toString(),QString("demo"));
+        QVERIFY(activated.isEmpty());
+        search.setDocument(doc);
+        QCOMPARE(tabs->currentIndex(),1);
+        QCOMPARE(list->count(),1);
+        QTest::mouseClick(tabs,Qt::LeftButton,{},tabs->tabRect(0).center());
+        QCOMPARE(tabs->currentIndex(),0);
+        QCOMPARE(list->count(),2);
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),1);
+        QVERIFY(save("actions"));
+        const auto chosen=list->currentItem()->text().contains("zzFilter A") ? doc.actions[0].id : doc.actions[1].id;
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_COMPARE(activated.size(),1);
+        QCOMPARE(activated.takeFirst().first().toString(),chosen);
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->count(),3);
+        QTest::mouseClick(tabs,Qt::LeftButton,{},tabs->tabRect(0).center());
+        QCOMPARE(list->count(),2);
+        input->setText("batch zzFilt");
+        QCOMPARE(list->count(),3);
+        QTest::keyClick(input,Qt::Key_Backtab,Qt::ControlModifier|Qt::ShiftModifier);
+        QCOMPARE(list->count(),1);
+        search.engine().setSettingsPages({});
+        search.setDocument(doc);
+        QCOMPARE(list->count(),2);
+        QCOMPARE(tabs->count(),1);
+        QVERIFY(!footer->text().contains("Ctrl+0"));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),2);
+        input->setText("batch zzzAbsent");
+        QCOMPARE(list->count(),0);
+        QVERIFY(tabs->isHidden());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
@@ -9730,12 +9831,20 @@ private slots:
         QCOMPARE(list->currentRow(),1);
         QTest::keyClick(input,Qt::Key_9,Qt::AltModifier);
         QCOMPARE(list->currentRow(),1);
+        const auto webRow=list->item(2)->text().mid(1);
+        const auto firstAction=list->item(0)->text();
         QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
-        QCOMPARE(list->currentRow(),2);
-        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),1);
         QCOMPARE(list->currentRow(),0);
+        QCOMPARE(list->currentItem()->text().mid(1),webRow);
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),2);
+        QCOMPARE(list->currentRow(),0);
+        QCOMPARE(list->currentItem()->text(),firstAction);
         QTest::keyClick(input,Qt::Key_Backtab,Qt::ControlModifier|Qt::ShiftModifier);
-        QCOMPARE(list->currentRow(),2);
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->currentRow(),0);
+        QCOMPARE(list->currentItem()->text().mid(1),webRow);
         input->setCursorPosition(1);
         QTest::keyClick(input,Qt::Key_Right);
         QCOMPARE(input->cursorPosition(),2);
@@ -9747,6 +9856,8 @@ private slots:
         QTest::keyClick(menu,Qt::Key_Escape);
         QTRY_VERIFY(!menu->isVisible());
         QVERIFY(search.isVisible() && activated.isEmpty());
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->count(),3);
         QTest::mouseClick(list->viewport(),Qt::RightButton,{},list->visualItemRect(list->item(1)).center());
         QTRY_VERIFY(menu->isVisible());
         QCOMPARE(list->currentRow(),1);

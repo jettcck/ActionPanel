@@ -37,6 +37,7 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QTabBar>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -1537,8 +1538,8 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         "QPushButton#superSearchPin {background:transparent; border:none; border-radius:6px; padding:0px;}"
         "QPushButton#superSearchPin:hover, QPushButton#superSearchPin:checked {background:#e3efff;}"
         "QListWidget#superSearchResults { border:none; background:transparent; outline:none; padding:4px; }"
-        "QListWidget#superSearchResults::item { padding:8px 12px; border-radius:8px; color:#1f2937; }"
-        "QListWidget#superSearchResults::item:selected { background:#eff6ff; color:#1d4ed8; }"
+        "QListWidget#superSearchResults::item { padding:8px 12px; border:none; border-radius:0; color:#1f2937; }"
+        "QListWidget#superSearchResults::item:selected { background:#efefef; color:#151515; }"
         "QLabel#superSearchFooter { color:#6b7280; font-size:11px; padding:6px 14px; background:#f9fafb; border-bottom-left-radius:12px; border-bottom-right-radius:12px; }"));
 
     auto* layout = new QVBoxLayout(this);
@@ -1577,14 +1578,32 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     updatePin(false);
     connect(pin_,&QPushButton::toggled,this,updatePin);
     top->addWidget(pin_);
-    groups_ = new QLabel;
+    groups_=new QTabBar;
     groups_->setObjectName("superSearchGroups");
-    groups_->setTextFormat(Qt::RichText);
-    groups_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    groups_->setStyleSheet("color:#515151;font-size:12px;padding:4px 10px;");
-    groups_->setToolTip(QStringLiteral("Ctrl+Tab 切换分组，数字为列表内的条数"));
+    groups_->setAccessibleName(QStringLiteral("搜索结果分组"));
+    groups_->setFocusPolicy(Qt::NoFocus);
+    groups_->setDrawBase(false);
+    groups_->setExpanding(false);
+    groups_->setUsesScrollButtons(true);
+    groups_->setElideMode(Qt::ElideNone);
+    groups_->setStyleSheet(QStringLiteral(
+        "QTabBar#superSearchGroups { background:transparent; }"
+        "QTabBar#superSearchGroups::tab { background:white; color:#252525; font-size:12px; font-weight:normal;"
+        " border:1px solid #d6d6d6; border-radius:4px; padding:3px 5px; margin-right:3px; }"
+        "QTabBar#superSearchGroups::tab:hover { background:#f5f5f5; }"
+        "QTabBar#superSearchGroups::tab:selected { background:#efefef; border-color:#555; }"));
     groups_->hide();
-    layout->addWidget(groups_);
+    auto* tabRow=new QHBoxLayout;
+    tabRow->setContentsMargins(3,5,3,2);
+    tabRow->addWidget(groups_);
+    layout->addLayout(tabRow);
+    connect(groups_,&QTabBar::tabBarClicked,this,[this](int index) {
+        if (index>=0) selectGroup(index);
+    });
+    connect(groups_,&QTabBar::currentChanged,this,[this](int index) {
+        if (index>=0 && index<groupKeys_.size() && activeGroup_!=groupKeys_.at(index))
+            selectGroup(index);
+    });
     layout->addLayout(top);
 
     dragPreview_ = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
@@ -1595,7 +1614,11 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     results_ = new SearchResultList(currentResults_);
     results_->setObjectName(QStringLiteral("superSearchResults"));
     results_->setItemDelegate(new SearchFileDelegate(results_));
-    connect(results_,&QListWidget::currentRowChanged,this,&SuperSearchWindow::updateGroupSummary);
+    connect(results_,&QListWidget::currentRowChanged,this,[this](int row) {
+        if (row<0 || row>=currentResults_.size() || groupKeys_.isEmpty()) return;
+        const QSignalBlocker block(groups_);
+        groups_->setCurrentIndex(groupKeys_.indexOf(groupOf(currentResults_.at(row))));
+    });
     results_->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     input_->installEventFilter(this);
@@ -1648,6 +1671,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         if (!isVisible() || !parameterAction_.isEmpty() || resultMenu_->isVisible() ||
             middleRow_>=0 || actionPressRow_>=0 || results_->viewport()->mouseGrabber()) return;
         const auto selected=currentResults_.value(results_->currentRow());
+        currentResults_=allResults_;
         updateSuggestions();
         renderResults();
         for (int i=0;i<currentResults_.size();++i) {
@@ -1761,6 +1785,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
 
     connect(input_, &QLineEdit::textChanged, this, [this](const QString& query) {
+        activeGroup_.reset();
         if (!selectActionWord(query)) updateResults();
     });
     connect(input_, &QLineEdit::textEdited, this, [this] { historyIndex_ = -1; });
@@ -2157,6 +2182,7 @@ void SuperSearchWindow::presentCentered(const QString& preset)
         }
     }
     leaveParameters();
+    activeGroup_.reset();
     historyIndex_ = -1;
     keepAfterMiddleClick_ = false;
     {
@@ -2349,6 +2375,9 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
                            .replace("&","&&") + QStringLiteral("   ×"));
     parameterTag_->show();
     groups_->hide();
+    groupKeys_.clear();
+    activeGroup_.reset();
+    allResults_.clear();
     results_->setVisible(realtime_);
     results_->clear();
     currentResults_.clear();
@@ -2571,9 +2600,12 @@ void SuperSearchWindow::setSearchStatus(const QString& text)
 {
     searchStatus_ = text;
     if (!showingHints_) {
-        const auto visible=footer_->fontMetrics().elidedText(text.simplified(),Qt::ElideRight,width()-46);
+        const auto message=activeGroup_ && text==defaultFooter_
+            ? QStringLiteral("Ctrl+Tab 切组    Ctrl+0 显示全部    → 菜单")
+            : activeGroup_ ? QStringLiteral("Ctrl+0 显示全部    ")+text.simplified() : text.simplified();
+        const auto visible=footer_->fontMetrics().elidedText(message,Qt::ElideRight,width()-46);
         footer_->setText(visible);
-        footer_->setToolTip(visible==text.simplified() ? QString() : text);
+        footer_->setToolTip(visible==message ? QString() : message);
     }
 }
 
@@ -2591,6 +2623,51 @@ void SuperSearchWindow::setRealtimeResults(quint64 generation, const QString& va
 
 void SuperSearchWindow::renderResults()
 {
+    // Keep the source order intact. Row-based activation, dragging and copying
+    // always use currentResults_, the same vector the visible list uses.
+    allResults_=currentResults_;
+    groupKeys_.clear();
+    const QSignalBlocker block(groups_);
+    while (groups_->count()) groups_->removeTab(groups_->count()-1);
+    if (!realtime_) {
+        for (const auto& item:std::as_const(allResults_)) {
+            const auto key=groupOf(item);
+            if (groupKeys_.contains(key)) continue;
+            groupKeys_.append(key);
+            const auto count=std::count_if(allResults_.cbegin(),allResults_.cend(),
+                [key](const auto& row){return groupOf(row)==key;});
+            auto name=item.badge;
+            if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
+            if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
+            if (item.kind==SearchResultKind::Bookmark) name=QStringLiteral("书签");
+            if (item.kind==SearchResultKind::BrowserTab) name=QStringLiteral("标签页");
+            if (item.kind==SearchResultKind::BrowserHistory) name=QStringLiteral("历史");
+            if (item.isDefaultOperation()) name=QStringLiteral("默认操作");
+            const int tab=groups_->addTab(name);
+            const auto quantity=QString::number(count);
+            auto* number=new QLabel(quantity,groups_);
+            number->setAttribute(Qt::WA_TransparentForMouseEvents);
+            number->setStyleSheet("color:#1676cc; background:transparent; font-size:13px; padding:0; border:none;");
+            number->adjustSize();
+            groups_->setTabButton(tab,QTabBar::RightSide,number);
+            groups_->setTabData(tab,int(count));
+            groups_->setAccessibleTabName(tab,name+" "+quantity);
+            groups_->setTabToolTip(tab,QStringLiteral("%1 · %2 项    Ctrl+Tab 切组，Ctrl+0 显示全部").arg(name,quantity));
+        }
+    }
+    if (groupKeys_.size()<2 || (activeGroup_ && !groupKeys_.contains(*activeGroup_))) activeGroup_.reset();
+    groups_->setVisible(!groupKeys_.isEmpty());
+    displayGroup();
+}
+
+void SuperSearchWindow::displayGroup()
+{
+    currentResults_=allResults_;
+    if (activeGroup_) {
+        currentResults_.removeIf([this](const auto& item){return groupOf(item)!=*activeGroup_;});
+        const QSignalBlocker block(groups_);
+        groups_->setCurrentIndex(groupKeys_.indexOf(*activeGroup_));
+    }
     results_->clear();
     const auto term=parseScope(input_->text(),document_.panel.searchExtensions).term;
     for (const auto& item : currentResults_) {
@@ -2636,8 +2713,11 @@ void SuperSearchWindow::renderResults()
             SearchFileDelegate::populate(*lw,item,term,number);
         } else lw->setToolTip(item.subtitle);
     }
-    if (results_->count() > 0) results_->setCurrentRow(0);
-    else groups_->hide();
+    if (results_->count() > 0) {
+        results_->setCurrentRow(0);
+        results_->scrollToTop();
+    }
+    if (!realtime_ && !searchStatus_.isEmpty()) setSearchStatus(searchStatus_);
     fitResultRows();
 }
 
@@ -2880,7 +2960,8 @@ void SuperSearchWindow::fitResultRows()
     const auto margin = results_->contentsMargins();
     const int extra=groups_->isHidden() ? 0 : groups_->sizeHint().height();
     const int available = screen() ? screen()->availableGeometry().height()-110-extra : 800;
-    const int rows = std::clamp(document_.panel.searchVisibleRows,1,16);
+    const int limit = std::clamp(document_.panel.searchVisibleRows,1,16);
+    const int rows = activeGroup_ ? std::min(limit,results_->count()) : limit;
     int height=margin.top()+margin.bottom();
     for (int i=0;i<rows;++i)
         height+=i<results_->count() ? std::max(1,results_->sizeHintForRow(i)) : defaultHeight;
@@ -2904,68 +2985,32 @@ void SuperSearchWindow::showHints(bool show)
     else setSearchStatus(searchStatus_.isEmpty() ? defaultFooter_ : searchStatus_);
 }
 
-namespace {
-using SearchGroup=QPair<SearchResultKind,bool>;
-
-SearchGroup groupOf(const SearchResultItem& item)
+SuperSearchWindow::ResultGroup SuperSearchWindow::groupOf(const SearchResultItem& item)
 {
     if (item.isDefaultOperation()) return {SearchResultKind::DefaultOperation,false};
+    // Local settings pages and built-in commands share a dispatch type.
+    if (item.kind==SearchResultKind::SystemCommand)
+        return {item.kind,item.payload.startsWith("settings/")};
     return {item.kind,item.program};
 }
-}
 
-void SuperSearchWindow::updateGroupSummary()
+void SuperSearchWindow::selectGroup(int index)
 {
-    const int row=results_->currentRow();
-    if (row<0 || row>=currentResults_.size() ||
-        std::none_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
-            return item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::Snippet ||
-                   item.kind==SearchResultKind::Bookmark || item.kind==SearchResultKind::BrowserTab ||
-                   item.kind==SearchResultKind::BrowserHistory || item.kind==SearchResultKind::ManualTopic ||
-                   item.kind==SearchResultKind::DictionaryEntry ||
-                   (item.kind==SearchResultKind::WebSearch && item.score>0) || item.isDefaultOperation();
-        })) {
-        groups_->hide();
-        return;
-    }
-    const auto current=groupOf(currentResults_.at(row));
-    QVector<SearchGroup> seen;
-    QStringList labels;
-    for (const auto& item:std::as_const(currentResults_)) {
-        const auto group=groupOf(item);
-        if (seen.contains(group)) continue;
-        seen.append(group);
-        const auto count=std::count_if(currentResults_.cbegin(),currentResults_.cend(),
-                                      [group](const auto& result){return groupOf(result)==group;});
-        auto name=item.badge;
-        if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
-        if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
-        if (item.kind==SearchResultKind::Bookmark) name=QStringLiteral("书签");
-        if (item.kind==SearchResultKind::BrowserTab) name=QStringLiteral("标签页");
-        if (item.kind==SearchResultKind::BrowserHistory) name=QStringLiteral("历史");
-        const auto label=name.toHtmlEscaped()+QStringLiteral(" <span style='color:#1676cc'>%1</span>").arg(count);
-        labels.append(group==current ? "<b>"+label+"</b>" : label);
-    }
-    groups_->setText(labels.join("&nbsp;&nbsp;&nbsp;"));
-    groups_->show();
+    if (groupKeys_.size()<2 || index < -1 || index>=groupKeys_.size()) return;
+    if (index<0) activeGroup_.reset();
+    else activeGroup_=groupKeys_.at(index);
+    cancelActionDrag();
+    middleRow_=-1;
+    resultMenu_->hide();
+    displayGroup();
+    input_->setFocus();
 }
 
 void SuperSearchWindow::selectNextGroup(bool backwards)
 {
-    const int selected = results_->currentRow();
-    if (selected < 0 || selected >= currentResults_.size()) return;
-    QVector<SearchGroup> kinds;
-    QVector<int> starts;
-    for (int row=0; row<currentResults_.size(); ++row) {
-        const auto kind = groupOf(currentResults_[row]);
-        if (kinds.contains(kind)) continue;
-        kinds.append(kind);
-        starts.append(row);
-    }
-    if (starts.size() < 2) return;
-    const auto group = kinds.indexOf(groupOf(currentResults_[selected]));
-    const auto next = (group + (backwards ? -1 : 1) + starts.size()) % starts.size();
-    results_->setCurrentRow(starts[next]);
+    const int size=groups_->count();
+    if (size<2 || groups_->isHidden()) return;
+    selectGroup((groups_->currentIndex()+(backwards ? -1 : 1)+size)%size);
 }
 
 namespace {
@@ -3355,6 +3400,7 @@ void SuperSearchWindow::showEvent(QShowEvent* event)
 void SuperSearchWindow::hideEvent(QHideEvent* event)
 {
     restoreOpeningIme();
+    activeGroup_.reset();
     cancelWindowDrag();
     windowMenu_->hide();
     cancelActionDrag();
@@ -3493,6 +3539,10 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
         }
         const auto key=ke->key();
         const auto mods=ke->modifiers();
+        if (key==Qt::Key_0 && mods==Qt::ControlModifier && activeGroup_) {
+            selectGroup(-1);
+            return true;
+        }
         if ((key==Qt::Key_Tab || key==Qt::Key_Backtab) && mods.testFlag(Qt::ControlModifier)) {
             selectNextGroup(key==Qt::Key_Backtab || mods.testFlag(Qt::ShiftModifier));
             return true;

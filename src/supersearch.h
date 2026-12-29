@@ -19,6 +19,7 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QMenu;
+class QTabBar;
 
 namespace ap {
 class WebSuggestions;
@@ -289,8 +290,14 @@ private:
     QLineEdit* input_ = nullptr;
     QListWidget* results_ = nullptr;
     QLabel* footer_ = nullptr;
-    QLabel* groups_ = nullptr;
-    void updateGroupSummary();
+    using ResultGroup = QPair<SearchResultKind,bool>;
+    static ResultGroup groupOf(const SearchResultItem& item);
+    QTabBar* groups_ = nullptr;
+    QVector<ResultGroup> groupKeys_;
+    std::optional<ResultGroup> activeGroup_;
+    QVector<SearchResultItem> allResults_;
+    void selectGroup(int index);
+    void displayGroup();
     QVector<SearchResultItem> currentResults_;
     void applyOpeningIme();
     void restoreOpeningIme();

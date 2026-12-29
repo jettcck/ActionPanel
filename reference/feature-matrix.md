@@ -108,6 +108,7 @@
 | 文件搜索移动到 | 文件、程序、文件夹 | 右键或方向键选择路径 | 同卷移动、直接路径跟随、刷新索引 | 取消、重名、父目录、目录嵌套和不存在 | 本地文件系统 | src/supersearch.cpp | superSearchMoveFile | 跨卷与最近目录待核 |
 | 文件工具和设置 | 本地搜索文件结果 | 工具、设置 | 分块读取三种文件摘要、跳转搜索设置 | 目录禁用、取消、文件失效或变更 | 本地文件系统 | src/supersearch.cpp | superSearchFileTools | 完整工具清单和第三方服务待核 |
 | 搜索框右键编辑与直达 | 输入框、窗口和页脚 | 右键、键盘 | 复制、剪切、粘贴、文档、文本指令、计算、文件及设置 | 空选区、只读、停用和替代来源 | panel.searchExtensions、系统剪贴板 | src/supersearch.cpp | superSearchInputMenu、superSearchSettingsNavigation | 额外保留范围子菜单，精确尺寸待核 |
+| 搜索结果分组 | 全局搜索顶部 | Ctrl+Tab、Ctrl+Shift+Tab、点击、Ctrl+0 | 切组、计数、按组缩放与重新编号 | 原组消失或查询变动时恢复混合 | 本次搜索 | src/supersearch.cpp | superSearchGroupFilter、superSearchKeyboardAndContextMenus | 计数受现有上限限制 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
