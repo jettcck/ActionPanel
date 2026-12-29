@@ -1,7 +1,8 @@
 param(
     [string]$QtRoot = '',
     [switch]$Package,
-    [string]$PackageDirectory = ''
+    [string]$PackageDirectory = '',
+    [string]$ArchiveDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -28,6 +29,13 @@ $env:QT_PLUGIN_PATH = Join-Path $QtRoot 'plugins'
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
 if ($Package) {
     $destination = if ([string]::IsNullOrWhiteSpace($PackageDirectory)) { Join-Path $projectRoot 'dist\ActionPanel' } else { [System.IO.Path]::GetFullPath($PackageDirectory, $projectRoot) }
+    $archive = if ([string]::IsNullOrWhiteSpace($ArchiveDirectory)) { Join-Path $projectRoot 'dist' } else { [System.IO.Path]::GetFullPath($ArchiveDirectory, $projectRoot) }
+    $stage = [System.IO.Path]::TrimEndingDirectorySeparator($destination)
+    $archive = [System.IO.Path]::TrimEndingDirectorySeparator($archive)
+    if ($archive -eq $stage -or $archive.StartsWith($stage + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The archive directory must be outside the deployed application directory.'
+    }
+    [System.IO.Directory]::CreateDirectory($archive) | Out-Null
     & cmake --install (Join-Path $projectRoot 'build') --config Release --prefix $destination
     if ($LASTEXITCODE -ne 0) { throw 'Install failed.' }
     & (Join-Path $QtRoot 'bin\windeployqt.exe') --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime $destination
@@ -45,14 +53,14 @@ if ($Package) {
     if (Test-Path -LiteralPath $licenseSource) { Copy-Item -LiteralPath $licenseSource -Destination $destination -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'ALIGNMENT.md') -Destination $destination -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination $destination -Recurse -Force
-    $packagePath = Join-Path $projectRoot "dist\ActionPanel-$version-win-x64.zip"
+    $packagePath = Join-Path $archive "ActionPanel-$version-win-x64.zip"
     Compress-Archive -Path (Join-Path $destination '*') -DestinationPath $packagePath -Force
     $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
     $executableHash = (Get-FileHash -LiteralPath (Join-Path $destination 'ActionPanel.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     @(
         "$packageHash  ActionPanel-$version-win-x64.zip"
         "$executableHash  ActionPanel.exe"
-    ) | Set-Content -LiteralPath (Join-Path $projectRoot 'dist\SHA256SUMS.txt') -Encoding ascii
+    ) | Set-Content -LiteralPath (Join-Path $archive 'SHA256SUMS.txt') -Encoding ascii
     Write-Output "Package SHA-256: $packageHash"
     Write-Output "Executable SHA-256: $executableHash"
     Write-Output "Package: $destination"

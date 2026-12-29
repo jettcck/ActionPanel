@@ -4427,19 +4427,42 @@ private slots:
         QVERIFY(!ap::executeDataModule(cancelled,context,error,services));
         QVERIFY(!error.isEmpty());
     }
-    void selectFileInExplorerValidatesPathsAndLaunchesExplorer()
+    void selectFileInExplorerValidatesPathsAndArguments()
     {
         QTemporaryDir temp;QVERIFY(temp.isValid());
-        const QString file=temp.filePath(QStringLiteral("selected.txt"));
+        const QString file=temp.filePath(QStringLiteral("选中 & 1.txt"));
         QFile output(file);QVERIFY(output.open(QIODevice::WriteOnly));output.write("select");output.close();
         ap::ExecutionContext context;QString error;
         QVERIFY(context.initialize({{"ok",ap::VariableType::Boolean,"false",{}}},error));
         auto step=module(ap::StepType::SelectFileInExplorer,{{"path",file},{"selectFile","true"},{"isSuccess","ok"}});
         QVERIFY(ap::validateDataModule(step).isEmpty());
-        QVERIFY2(ap::executeDataModule(step,context,error),qPrintable(error));
+        ap::ModuleServices services;
+        QList<QStringList> requests;
+        services.launchExplorer=[&](const QStringList& args,QString& failure){
+            requests.append(args);
+            if(requests.size()==4){failure="simulated launch error";return false;}
+            return true;
+        };
+        QVERIFY2(ap::executeDataModule(step,context,error,services),qPrintable(error));
         QVERIFY(context.values().value("ok").toBool());
-        auto invalid=step;invalid.parameters["path"]=temp.filePath(QStringLiteral("missing.txt"));
-        QVERIFY(!ap::validateDataModule(invalid).isEmpty());
+        QCOMPARE(requests.size(),1);
+        QCOMPARE(requests.last(),QStringList{"/select,"+QDir::toNativeSeparators(file)});
+        auto parent=step;
+        parent.parameters["selectFile"]="false";
+        QVERIFY2(ap::executeDataModule(parent,context,error,services),qPrintable(error));
+        QCOMPARE(requests.last(),QStringList{QDir::toNativeSeparators(temp.path())});
+        auto folder=step;
+        folder.parameters["path"]=temp.path();
+        QVERIFY2(ap::executeDataModule(folder,context,error,services),qPrintable(error));
+        QCOMPARE(requests.last(),QStringList{QDir::toNativeSeparators(temp.path())});
+        QVERIFY(!ap::executeDataModule(step,context,error,services));
+        QCOMPARE(error,QString("simulated launch error"));
+        QVERIFY(!context.values().value("ok").toBool());
+        QVERIFY(QFile::remove(file));
+        QVERIFY(!ap::validateDataModule(step).isEmpty());
+        QVERIFY(!ap::executeDataModule(step,context,error,services));
+        QVERIFY(error.contains(QStringLiteral("不存在")));
+        QCOMPARE(requests.size(),4);
     }
 };
 QTEST_MAIN(DataModuleTests)

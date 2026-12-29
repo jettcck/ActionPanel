@@ -33,6 +33,7 @@ struct ModuleServices {
     using MessageDone = std::function<void(bool, const QString&)>;
     using MessageHandler = std::function<void(QObject*, const QString&, const QString&, MessageDone)>;
     MessageHandler webSocketMessage;
+    std::function<bool(const QStringList&,QString&)> launchExplorer;
 };
 enum class ModuleFieldKind { Text, Multiline, Choice, Boolean, Variable, Output, Subprogram };
 struct ModuleField {

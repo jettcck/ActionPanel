@@ -1,4 +1,4 @@
-﻿#include "datamodules.h"
+#include "datamodules.h"
 #include "utilitymodules.h"
 #include "explorerselection.h"
 #include "systemmodules.h"
@@ -1243,10 +1243,30 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     if(kind==StepType::SelectFileInExplorer){
         const auto path=op.text("path");if(!op.ok)return false;
         const bool selectFile=op.flag("selectFile");if(!op.ok)return false;
-        QStringList args;if(selectFile&&QFileInfo(path).isFile())args.append(QStringLiteral("/select,%1").arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath())));
-        else args.append(QDir::toNativeSeparators(QFileInfo(path).isDir()?QFileInfo(path).absoluteFilePath():QFileInfo(path).absolutePath()));
-        QProcess process;process.setProgram(QStringLiteral("explorer.exe"));process.setArguments(args);
-        if(!process.startDetached()){if(!op.output("isSuccess",false))return false;return op.fail(process.errorString());}
+        const QFileInfo target(path);
+        if(path.trimmed().isEmpty() || !target.exists()){
+            if(!op.output("isSuccess",false))return false;
+            return op.fail(QStringLiteral("文件或文件夹不存在：%1").arg(path));
+        }
+        QStringList args;
+        if(selectFile && target.isFile())
+            args.append(QStringLiteral("/select,%1").arg(QDir::toNativeSeparators(target.absoluteFilePath())));
+        else
+            args.append(QDir::toNativeSeparators(target.isDir()?target.absoluteFilePath():target.absolutePath()));
+        QString failure;
+        bool launched=false;
+        if(services.launchExplorer) launched=services.launchExplorer(args,failure);
+        else {
+            QProcess process;
+            process.setProgram(QStringLiteral("explorer.exe"));
+            process.setArguments(args);
+            launched=process.startDetached();
+            if(!launched) failure=process.errorString();
+        }
+        if(!launched){
+            if(!op.output("isSuccess",false))return false;
+            return op.fail(failure.isEmpty()?QStringLiteral("无法启动资源管理器。"):failure);
+        }
         return op.output("isSuccess",true);
     }
     if(kind==StepType::SelectFile||kind==StepType::SelectFolder){
