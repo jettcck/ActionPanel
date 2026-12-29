@@ -1474,14 +1474,30 @@ QIcon searchSymbol(const QString& name)
 QIcon searchResultIcon(const SearchResultItem& item)
 {
     auto icon = searchSymbol(item.icon);
+    if (icon.isNull()) {
+        static const QIcon magnifier=[] {
+            QPixmap image(96,96);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.scale(3,3);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(QPen(QColor("#32baff"),2,Qt::SolidLine,Qt::RoundCap));
+            painter.drawEllipse(QPointF(13,13),12,12);
+            painter.drawLine(QPointF(21.5,21.5),QPointF(31,31));
+            painter.end();
+            return QIcon(image);
+        }();
+        icon=magnifier;
+    }
     const auto badge = searchSymbol(item.secondaryIcon);
     if (badge.isNull()) return icon;
-    QPixmap canvas(32,32);
+    QPixmap canvas(64,64);
     canvas.fill(Qt::transparent);
     QPainter painter(&canvas);
-    icon.paint(&painter,QRect(0,0,26,26));
-    painter.fillRect(16,16,16,16,Qt::white);
-    badge.paint(&painter,QRect(16,16,16,16));
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawPixmap(QRect(0,0,52,52),icon.pixmap(52,52));
+    painter.fillRect(32,32,32,32,Qt::white);
+    painter.drawPixmap(QRect(32,32,32,32),badge.pixmap(32,32));
     painter.end();
     return QIcon(canvas);
 }
@@ -2982,8 +2998,10 @@ struct SearchRowSource {
             : QStringLiteral("[%1]  %2   —   %3").arg(item.badge, item.title, item.subtitle);
         const QString prefix = number <= 9 ? QString::number(number) + "   " : QStringLiteral("     ");
         lw->setText(prefix + line);
-        if (item.kind==SearchResultKind::Realtime) lw->setIcon(searchResultIcon(item));
-        if (item.kind == SearchResultKind::Action) {
+        if (item.kind==SearchResultKind::Realtime) {
+            lw->setIcon(searchResultIcon(item));
+            SearchFileDelegate::populate(*lw,item,{},number);
+        } else if (item.kind == SearchResultKind::Action) {
             const auto* action=actions.value(item.payload);
             auto icon=action ? actionIcon(action->iconFile,action->icon) : QIcon();
             if (icon.isNull()) icon=actionIcon({},QStringLiteral("✦"));
@@ -3051,7 +3069,7 @@ public:
             case Kind::Action: case Kind::OpenWindow: case Kind::LocalFile: case Kind::ManualTopic:
             case Kind::DictionaryEntry: case Kind::WebSearch: case Kind::Bookmark:
             case Kind::BrowserTab: case Kind::BrowserHistory: case Kind::Snippet:
-            case Kind::DefaultOperation:
+            case Kind::DefaultOperation: case Kind::Realtime:
                 return item.title;
             default:
                 if (item.isDefaultOperation() || (item.kind==Kind::SystemCommand &&

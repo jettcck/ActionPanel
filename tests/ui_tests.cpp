@@ -11384,6 +11384,74 @@ private slots:
         }
     }
 
+    void superSearchRealtimeRows()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzRealtimeRows";
+        doc.actions[0].supportsRealtimeSearch=true;
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        QVERIFY(input && list);
+        QSignalSpy request(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy callback(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        search.show();
+        input->setText("zzRealtimeRows");
+        QTest::keyClick(input,Qt::Key_Tab);
+        QTRY_COMPARE(request.size(),1);
+        QJsonArray rows;
+        for (int i=1;i<=10;++i) {
+            QJsonObject row{{"Title",QString("Result <%1>").arg(i)},{"Operation","callback"},
+                            {"Data",QString("payload:%1").arg(i)},{"NoHide",true}};
+            if (i==1) row["Description"]="A & B\nSecond line";
+            if (i==2) row["SecondaryIcon"]="fa:Solid_History";
+            if (i==3) row["Icon"]="fa:Light_Cog";
+            if (i==4) row["Description"]=QString("long description ").repeated(30);
+            rows.append(row);
+        }
+        search.setRealtimeResults(request.first().at(2).toULongLong(),
+            QString::fromUtf8(QJsonDocument(QJsonObject{{"Items",rows}}).toJson(QJsonDocument::Compact)));
+        QCOMPARE(list->count(),10);
+        auto* first=list->item(0);
+        QCOMPARE(first->data(ap::SearchFileDelegate::NameRole).toString(),QString("Result <1>"));
+        QCOMPARE(first->data(Qt::AccessibleTextRole).toString(),QString("Result <1>"));
+        QCOMPARE(first->toolTip(),QString("<qt>Result &lt;1&gt;<br>A &amp; B<br>Second line</qt>"));
+        QVERIFY(first->data(Qt::AccessibleDescriptionRole).toString().endsWith("A & B Second line Alt + 1"));
+        QVERIFY(!list->item(1)->toolTip().contains("payload"));
+        QVERIFY(list->sizeHintForRow(0)>=54);
+        QCOMPARE(list->sizeHintForRow(0),list->sizeHintForRow(1));
+        QCOMPARE(list->sizeHintForRow(0),list->sizeHintForRow(3));
+        const auto glass=first->icon().pixmap(64,64).toImage();
+        const auto marked=list->item(1)->icon().pixmap(64,64).toImage();
+        QVERIFY(!glass.isNull() && !marked.isNull());
+        const auto hasBlue=[](const QImage& image) {
+            for (int y=0;y<image.height()/2;++y)
+                for (int x=0;x<image.width()/2;++x)
+                    if (image.pixelColor(x,y)==QColor("#32baff")) return true;
+            return false;
+        };
+        QVERIFY(hasBlue(glass) && hasBlue(marked));
+        QVERIFY(marked!=glass);
+        QVERIFY(!hasBlue(list->item(2)->icon().pixmap(64,64).toImage()));
+        QVERIFY(list->item(8)->data(Qt::AccessibleDescriptionRole).toString().endsWith("Alt + 9"));
+        QVERIFY(!list->item(9)->data(Qt::AccessibleDescriptionRole).toString().contains("Alt +"));
+        QTest::keyClick(input,Qt::Key_9,Qt::AltModifier);
+        QCOMPARE(list->currentRow(),8);
+        QVERIFY(callback.isEmpty());
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(callback.size(),1);
+        QCOMPARE(callback.first().at(1).toString(),QString("payload:9"));
+        QVERIFY(search.isVisible());
+        input->setText("plain");
+        QTRY_COMPARE(request.size(),2);
+        search.setRealtimeResults(request.last().at(2).toULongLong(),"Copy(copy command)|operation=copy&data=value");
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->item(0)->data(ap::SearchFileDelegate::NameRole).toString(),QString("Copy"));
+        QVERIFY(list->item(0)->toolTip().contains("copy command"));
+        QVERIFY(list->sizeHintForRow(0)>=54);
+    }
+
     void superSearchRealtimeFileMenu()
     {
         QTemporaryDir folder;

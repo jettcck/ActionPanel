@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel, BrowserRow, BrowserFolder, BrowserUrl
+    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel, BrowserRow, BrowserFolder, BrowserUrl, RealtimeRow
 };
 
 QString fileSize(qint64 bytes)
@@ -165,6 +165,16 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Shortcut,shortcut);
     row.setData(Term,term);
     if (!location.isEmpty()) row.setData(Location,location);
+    if (item.kind==SearchResultKind::Realtime) {
+        row.setData(RealtimeRow,true);
+        row.setData(Path,item.subtitle.simplified());
+        QStringList lines{item.title};
+        if (!item.subtitle.isEmpty()) lines.append(item.subtitle);
+        row.setToolTip("<qt>"+lines.join('\n').toHtmlEscaped().replace("\n","<br>")+"</qt>");
+        row.setData(Qt::AccessibleTextRole,item.title);
+        row.setData(Qt::AccessibleDescriptionRole,(item.badge+"  "+item.subtitle+"  "+shortcut).simplified());
+        return;
+    }
     if (item.kind==SearchResultKind::BrowserTab || item.kind==SearchResultKind::BrowserHistory ||
         item.kind==SearchResultKind::Bookmark) {
         const auto browser=item.badge=="Edge" ? QStringLiteral("msedge") : item.badge.toLower();
@@ -245,7 +255,8 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
     if (icon.isNull()) icon=fileIcon(path,index.data(Folder).toBool());
     icon.paint(painter,QRect(rect.left()+9,rect.top()+(rect.height()-32)/2,32,32));
-    const auto titleFont=rowFont(option.font,16);
+    auto titleFont=rowFont(option.font,16);
+    if (selected && index.data(RealtimeRow).toBool()) titleFont.setBold(true);
     const auto detailFont=rowFont(option.font,13);
     const auto keyFont=rowFont(option.font,11);
     const QFontMetrics detailMetrics(detailFont);
