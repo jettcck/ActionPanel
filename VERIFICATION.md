@@ -2527,3 +2527,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - Windows 首次完整搜索专项有三项失败，superSearchBrowserMenuRefresh 的菜单选中项为空，superSearchBrowserMouseRefresh 的列表从 1 行变成 2 行，superSearchRealtimeMenusAndTimeout 未见超时提示。四项组合复测第 2 次又出现 WebCompletionRefresh 和 BrowserMenuRefresh 的菜单选中项为空。保留原断言，使用同一构建，三次带信号日志的菜单及鼠标组合和后续连续两次含超时的四项组合均通过。原因尚未确定，原始记录见 artifacts/v1.115.0-first-windows.txt、artifacts/v1.115.0-interaction-check-*.txt、artifacts/v1.115.0-timing-*.txt。
 - 离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.115.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.115.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @音yue 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.115.0-icons-chrome.png 和 artifacts/v1.115.0-icons-edge.png。见 artifacts/v1.115.0-live-chrome.json、artifacts/v1.115.0-live-edge.json、artifacts/v1.115.0-browser-host.txt、artifacts/v1.115.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
 - ActionPanel-1.115.0-win-x64.zip 共 32,483,777 字节，SHA-256 为 b54f3a479d8f335c3f7ca21a2c45f02f88d472af0288a8460b4964625c9ed5aa。EXE SHA-256 为 0775b960d106ad80a2e2d4fc19b4279c812cf3d30049516f5c8214dc05fdf650。
+
+### v1.115.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 1f8e427，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.115.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.115.0-remote-verification.json。
