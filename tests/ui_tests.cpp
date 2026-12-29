@@ -9804,6 +9804,81 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(),url+"99");
     }
 
+    void superSearchBrowserInitials()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        const auto title=QStringLiteral("搜索功能 · 手册");
+        const auto folder=QStringLiteral("浏览器 / 资料");
+        const auto url=QString("https://example.org/manual");
+        ap::SuperSearchEngine index;
+        index.setBookmarks({{title,url,"Chrome",folder},{"Other",url+"/ssgn","Edge",{}},
+                            {"SSGN",url+"/exact","Edge",{}},{"Other",url+"/folder","Local",title}});
+        auto marks=index.search(doc,"##SsGn");
+        QCOMPARE(marks.size(),4);
+        QCOMPARE(marks.at(0).title,QString("SSGN"));
+        QCOMPARE(marks.at(1).title,title);
+        QCOMPARE(marks.at(2).payload,url+"/ssgn");
+        QCOMPARE(marks.at(3).payload,url+"/folder");
+        QCOMPARE(index.search(doc,QStringLiteral("##example llq 手册 ssgn")).size(),1);
+        QVERIFY(index.search(doc,"##example llq missing").isEmpty());
+        index.setBrowserHits({},{"Chrome"});
+        QVERIFY(index.search(doc,"##llq ssgn").isEmpty());
+
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.Initials."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        doc.panel.searchVisibleRows=5;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && groups && pin);
+        pin->setChecked(true);
+        search.show();
+        const auto send=[](QLocalSocket& s,const QJsonObject& obj) {
+            s.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            s.flush();
+        };
+        const auto read=[](QLocalSocket& s){return QJsonDocument::fromJson(s.readLine()).object();};
+        QLocalSocket chrome,edge;
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"},
+                        {"bookmarks",true},{"history",true}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
+        }
+        const auto save=[&](const QString& id) {
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-initials-"+id+"-"+QGuiApplication::platformName()+".png"));
+        };
+        for (const auto& term:QStringList{"ssgn","SSGN example"}) {
+            input->setText("@"+term);
+            QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+            const auto a=read(chrome),b=read(edge);
+            QCOMPARE(a["text"].toString(),term);
+            QCOMPARE(b["text"].toString(),term);
+            QJsonObject tab{{"source","browserTabs"},{"title",title},{"url",url},{"tab",7}};
+            auto other=tab;
+            other["url"]=url+"/ssgn";
+            other["title"]="Other";
+            const QJsonObject mark{{"source","bookmarks"},{"title","Index"},{"url",url},{"folder",title}};
+            const QJsonObject history{{"source","browserHistory"},{"title",title},{"url",url}};
+            send(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{other,mark}}});
+            QTRY_COMPARE(list->count(),2);
+            send(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{tab,history}}});
+            QTRY_COMPARE(list->count(),4);
+            QCOMPARE(groups->count(),3);
+            QCOMPARE(list->item(0)->data(ap::SearchFileDelegate::NameRole).toString(),title);
+            QVERIFY(list->item(0)->toolTip().contains("Chrome"));
+            QVERIFY(save(term=="ssgn" ? "main" : "mixed"));
+        }
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel
+    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel, BrowserRow
 };
 
 QString fileSize(qint64 bytes)
@@ -64,6 +64,26 @@ QList<QTextLayout::FormatRange> highlights(const QString& name,const QString& qu
         if (!ranges.isEmpty()) return ranges;
     }
     return {};
+}
+
+// Browser terms can match different fields. Only emphasize text visible
+// in this field, and never transliterate the URL in the second line.
+QList<QTextLayout::FormatRange> browserHighlights(const QString& value,const QString& query,bool detail)
+{
+    QList<QTextLayout::FormatRange> ranges;
+    const auto split=detail ? value.lastIndexOf(QStringLiteral("  ·  ")) : value.size();
+    const auto words=query.split(' ',Qt::SkipEmptyParts);
+    for (const auto& word:words) {
+        const auto pos=value.indexOf(word,0,Qt::CaseInsensitive);
+        if (pos>=0) {
+            QTextCharFormat bold;
+            bold.setFontWeight(QFont::Bold);
+            ranges.append({int(pos),int(word.size()),bold});
+        } else if (split>0) {
+            ranges.append(highlights(value.left(split),word));
+        }
+    }
+    return ranges;
 }
 
 // Obtain only a copy of a window-owned icon. An unresponsive application
@@ -140,6 +160,7 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     if (item.kind==SearchResultKind::BrowserTab || item.kind==SearchResultKind::BrowserHistory ||
         item.kind==SearchResultKind::Bookmark) {
         const auto browser=item.badge=="Edge" ? QStringLiteral("msedge") : item.badge.toLower();
+        row.setData(BrowserRow,true);
         row.setData(SourceLabel,browser);
         auto detail=item.payload;
         if (!item.bookmarkFolder.isEmpty()) detail=item.bookmarkFolder+QStringLiteral("  ·  ")+detail;
@@ -209,6 +230,8 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     const bool selected=option.state.testFlag(QStyle::State_Selected);
     painter->fillRect(rect,selected ? QColor("#efefef") : QColor(Qt::white));
     const auto path=index.data(Path).toString();
+    const auto term=index.data(Term).toString();
+    const bool browser=index.data(BrowserRow).toBool();
     auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
     if (icon.isNull()) icon=fileIcon(path,index.data(Folder).toBool());
     icon.paint(painter,QRect(rect.left()+9,rect.top()+(rect.height()-32)/2,32,32));
@@ -267,7 +290,7 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
         strong.setBold(true);
         const auto visibleDetail=QFontMetrics(strong).elidedText(path,Qt::ElideMiddle,detail.width());
         QTextLayout detailText(visibleDetail,detailFont);
-        detailText.setFormats(highlights(visibleDetail,index.data(Term).toString()));
+        detailText.setFormats(browser ? browserHighlights(visibleDetail,term,true) : highlights(visibleDetail,term));
         detailText.beginLayout();
         const auto detailLine=detailText.createLine();
         detailText.endLayout();
@@ -281,7 +304,7 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     bold.setBold(true);
     const auto visible=QFontMetrics(bold).elidedText(name,Qt::ElideMiddle,title.width());
     QTextLayout layout(visible,titleFont);
-    layout.setFormats(highlights(visible,index.data(Term).toString()));
+    layout.setFormats(browser ? browserHighlights(visible,term,false) : highlights(visible,term));
     layout.beginLayout();
     const auto line=layout.createLine();
     layout.endLayout();

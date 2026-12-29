@@ -305,6 +305,30 @@ bool tryUnitConversion(const QString& q, QString& outFormatted, QString& outCopy
     return true;
 }
 
+QString browserInitials(const QString& text)
+{
+    for (const auto ch:text)
+        if (ch.unicode()>=0x4e00 && ch.unicode()<=0x9fff) return pinyinInitials(text);
+    return {};
+}
+
+// Keep matches from the native history API even when the browser used
+// a different tokenizer. Local bookmarks must satisfy every term.
+int browserRank(const QStringList& terms,int base,const QString& title,const QString& url,
+                const QString& folder,const QString& nameKey,const QString& folderKey,bool live)
+{
+    int penalty=0;
+    for (const auto& word:terms) {
+        if (title.contains(word,Qt::CaseInsensitive)) continue;
+        if (nameKey.contains(word,Qt::CaseInsensitive)) penalty+=60;
+        else if (url.contains(word,Qt::CaseInsensitive)) penalty+=live ? 160 : 200;
+        else if (folder.contains(word,Qt::CaseInsensitive) || folderKey.contains(word,Qt::CaseInsensitive))
+            penalty+=live ? 240 : 320;
+        else return live ? base-240 : 0;
+    }
+    return terms.isEmpty() ? base : base-penalty/int(terms.size());
+}
+
 constexpr int MaxBookmarks=50000;
 void collectBookmarkNode(const QJsonObject& node,const QString& source,QVector<BookmarkEntry>& out,
                          QString folder={},int depth=0)
@@ -381,6 +405,13 @@ bool SuperSearchEngine::evaluateQuickCalc(const QString& input, QString& outForm
         outFormatted = QStringLiteral("%1 = %2").arg(expr, outCopyValue);
     }
     return true;
+}
+
+// Precompute the keys during indexing, away from the per-keystroke scan.
+BookmarkEntry::BookmarkEntry(QString label,QString address,QString browser,QString path)
+    : name(std::move(label)),url(std::move(address)),source(std::move(browser)),folder(std::move(path)),
+      nameInitials(browserInitials(name)),folderInitials(browserInitials(folder))
+{
 }
 
 void SuperSearchEngine::reloadBookmarks(const QStringList& customPaths)
@@ -1101,15 +1132,16 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 const auto kind=key=="browserTabs" ? SearchResultKind::BrowserTab :
                                 key=="bookmarks" ? SearchResultKind::Bookmark : SearchResultKind::BrowserHistory;
                 const auto base=key=="browserTabs" ? 880 : key=="bookmarks" ? 800 : 740;
-                const int rank=matches(hit.title) ? base : matches(hit.url) ? base-160 : base-240;
+                const int rank=browserRank(terms,base,hit.title,hit.url,hit.folder,
+                    browserInitials(hit.title),browserInitials(hit.folder),true);
                 results.append({kind,hit.title,hit.url,hit.url,browser,rank});
                 results.last().browserHit=hit;
                 results.last().bookmarkFolder=hit.folder;
             }
             if (key=="bookmarks") for (const auto& bm : bookmarks_) {
                 if (liveBookmarks_.contains(bm.source)) continue;
-                const int rank=matches(bm.name) ? 800 : matches(bm.url) ? 600 :
-                    !bm.folder.isEmpty() && matches(bm.folder) ? 480 : 0;
+                const int rank=browserRank(terms,800,bm.name,bm.url,bm.folder,
+                    bm.nameInitials,bm.folderInitials,false);
                 if (!rank) continue;
                 results.append({SearchResultKind::Bookmark,bm.name,bm.url,bm.url,bm.source,rank});
                 results.last().bookmarkFolder=bm.folder;

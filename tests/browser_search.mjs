@@ -54,6 +54,37 @@ granted.clear();
 assert.equal((await search("示例")).items.length,1);
 assert.equal((await search("资料")).bookmarkSearch,false);
 
+// Verify ranking before truncation, including a literal hit after 30 weaker ones.
+{
+    const page = {title:"搜索功能 · 中文手册", id:101, url:"https://example.org/manual"};
+    const weak = Array.from({length:30},(_,i)=>({...page,id:i,title:"其他",url:"https://example.org/ssgn/"+i}));
+    const exact = {...page,id:102,title:"SSGN",url:"https://example.org/exact"};
+    const pages = [...weak,page,exact,{...page,incognito:true,id:103},{...page,url:"file:///local",id:104}];
+    const indexed = {
+        permissions:api.permissions,
+        tabs:{query:async()=>pages},
+        bookmarks:{getTree:async()=>[{title:"浏览器",children:[...weak,page,exact]}]},
+        history:{search:async ({text})=>[...weak,page,exact].filter(row=>row.title.includes(text))}
+    };
+    const find = (text, opts={})=>query(indexed,{text,sources,request:"pinyin",historyLimit:100,...opts});
+    assert.deepEqual((await find("ssgn")).items.map(hit=>hit.tab).slice(0,2),[102,101]);
+    granted.add("bookmarks");
+    granted.add("history");
+    for (const source of sources) {
+        const rows = (await find("SsGn EXAMPLE")).items.filter(row=>row.source===source);
+        assert.equal(rows.length, source==="browserHistory" ? 32 : 24);
+        assert.deepEqual(rows.slice(0,2).map(row=>row.title),["SSGN",page.title]);
+        assert.ok(rows.every(row=>row.tab!==103 && row.tab!==104));
+    }
+    assert.equal((await find("ssgn 中文")).items.length,3);
+    assert.equal((await find("llq ssgn 中文")).items.length,1);
+    assert.equal((await find("ssgn 中文",{historyDays:10})).items.length,2);
+    assert.equal((await find("ssgn 中文",{excludedDomains:["example"]})).items.length,2);
+    assert.equal((await find("ssgn 缺失")).items.length,0);
+    granted.clear();
+    console.log("PASS browser initials, multi-field terms, native history, exclusions and ranked limits");
+}
+
 // Search the recent candidate set locally; full mode delegates text search.
 const historyCalls=[];
 const now=Date.now();

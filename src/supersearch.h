@@ -105,10 +105,13 @@ struct SearchResultItem {
 };
 
 struct BookmarkEntry {
+    BookmarkEntry() = default;
+    BookmarkEntry(QString name,QString url,QString source,QString folder={});
     QString name;
     QString url;
     QString source; // Chrome / Edge / Custom
     QString folder;
+    QString nameInitials, folderInitials;
 };
 
 struct SearchSettingsEntry {
