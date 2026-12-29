@@ -2437,3 +2437,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 CTest 7/7 通过，耗时 115.14 秒。Windows 和离屏搜索专项各 92 项通过，含初始化与清理。日志见 artifacts/v1.107.0-package.log、artifacts/v1.107.0-search-windows.txt 和 artifacts/v1.107.0-search-offscreen.txt。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.107.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。Windows 与离屏检查两个不同固定颜色的网页图标、透明图、非法地址、错误编码、缺失像素与下一查询回退。Node 模拟浏览器图标接口，覆盖网址去重、权限范围、480 KiB 总预算、超时和旧版。截图见 artifacts/ws-search-sites-windows.png。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.107.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.107.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @ssgn 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.107.0-icons-chrome.png 和 artifacts/v1.107.0-icons-edge.png。见 artifacts/v1.107.0-live-chrome.json、artifacts/v1.107.0-live-edge.json、artifacts/v1.107.0-browser-host.txt、artifacts/v1.107.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
 - ActionPanel-1.107.0-win-x64.zip 共 32,344,895 字节，SHA-256 为 dcde0f45cb0197be3468fd86d12c872b95f22d54d231c874b2f5422c6bc818ce。EXE SHA-256 为 3095dc5aeba33fd4296f50dbdb35c8f6453d093d563ab3b6ed93312ace9fb829。
+
+### v1.107.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 f713336，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.107.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.107.0-remote-verification.json。
