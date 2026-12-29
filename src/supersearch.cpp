@@ -42,6 +42,7 @@
 #include <QToolTip>
 #include <QThread>
 #include <QPainter>
+#include <QStyle>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
@@ -51,6 +52,8 @@
 #include <algorithm>
 #include <cmath>
 #include <windows.h>
+#include <shlobj.h>
+#include <cstring>
 #include <dwmapi.h>
 #include <imm.h>
 
@@ -2682,6 +2685,65 @@ void SuperSearchWindow::browseHistory(int direction)
     input_->selectAll();
 }
 
+namespace {
+// Publish a fully rendered Windows format. A clipboard monitor can read it
+// immediately, without waiting for this thread to service delayed OLE data.
+bool publishFileResult(HWND owner, const QString& value, bool file)
+{
+    if (!owner || value.isEmpty()) return false;
+    const DWORD sequence=GetClipboardSequenceNumber();
+    const size_t prefix=file ? sizeof(DROPFILES) : 0;
+    const size_t bytes=size_t(value.size())*sizeof(wchar_t);
+    HGLOBAL memory=GlobalAlloc(GHND,prefix+bytes+(file ? 2 : 1)*sizeof(wchar_t));
+    if (!memory) return false;
+    auto* data=static_cast<char*>(GlobalLock(memory));
+    if (!data) { GlobalFree(memory); return false; }
+    if (file) {
+        auto* drop=reinterpret_cast<DROPFILES*>(data);
+        drop->pFiles=sizeof(DROPFILES);
+        drop->fWide=TRUE;
+    }
+    std::memcpy(data+prefix,value.utf16(),bytes);
+    GlobalUnlock(memory);
+
+    const auto start=GetTickCount64();
+    do {
+        if (GetClipboardSequenceNumber()!=sequence) break;
+        if (OpenClipboard(owner)) {
+            // Recheck after taking the lock. A competing copy wins.
+            if (GetClipboardSequenceNumber()==sequence && EmptyClipboard() &&
+                SetClipboardData(file ? CF_HDROP : CF_UNICODETEXT,memory))
+                memory=nullptr; // Windows owns the allocation.
+            CloseClipboard();
+            break;
+        }
+        QThread::msleep(5);
+    } while (GetTickCount64()-start<250);
+    if (!memory) return true;
+    GlobalFree(memory);
+    return false;
+}
+}
+
+void SuperSearchWindow::copyFileToClipboard(const QString& path, const QString& text)
+{
+    if (!QFileInfo::exists(path)) {
+        setSearchStatus(QStringLiteral("目标已不存在，未复制。"));
+        return;
+    }
+    if (QGuiApplication::platformName()=="windows") {
+        const auto value=text.isNull() ? QDir::toNativeSeparators(path) : text;
+        if (!publishFileResult(reinterpret_cast<HWND>(winId()),value,text.isNull()))
+            setSearchStatus(QStringLiteral("剪贴板不可用或已变化，请重新复制"));
+    } else if (!text.isNull()) {
+        QApplication::clipboard()->setText(text);
+    } else {
+        auto* mime=new QMimeData;
+        mime->setUrls({QUrl::fromLocalFile(path)});
+        QApplication::clipboard()->setMimeData(mime);
+    }
+}
+
 void SuperSearchWindow::copySelection(bool file)
 {
     if (input_->hasSelectedText()) {
@@ -2692,10 +2754,7 @@ void SuperSearchWindow::copySelection(bool file)
     if (row<0 || row>=currentResults_.size()) return;
     const auto item = currentResults_[row];
     if (file) {
-        if (!item.isPath() || !QFileInfo::exists(item.payload)) return;
-        auto* mime = new QMimeData;
-        mime->setUrls({QUrl::fromLocalFile(item.payload)});
-        QApplication::clipboard()->setMimeData(mime);
+        if (item.isPath()) copyFileToClipboard(item.payload);
         return;
     }
     const auto text = item.kind==SearchResultKind::Action || item.kind==SearchResultKind::SystemCommand
@@ -2805,12 +2864,67 @@ void SuperSearchWindow::selectNextGroup(bool backwards)
     results_->setCurrentRow(starts[next]);
 }
 
+void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
+{
+    const QFileInfo info(item.payload);
+    const auto path=info.absoluteFilePath();
+    const auto native=QDir::toNativeSeparators(path);
+    const auto name=info.fileName().isEmpty() ? native : info.fileName();
+    const auto stem=info.isDir() || info.completeBaseName().isEmpty() ? name : info.completeBaseName();
+    const auto parent=QDir::toNativeSeparators(info.absolutePath());
+    resultMenu_->addAction(style()->standardIcon(QStyle::SP_DirOpenIcon),
+        QStringLiteral("打开所在位置"),this,[this,path] {
+            if (!QFileInfo::exists(path)) {
+                setSearchStatus(QStringLiteral("目标已不存在，无法定位。"));
+                return;
+            }
+            if (!pin_->isChecked()) hide();
+            emit revealFileRequested(path);
+        })->setObjectName("searchMenuReveal");
+    auto* copy=resultMenu_->addMenu(style()->standardIcon(QStyle::SP_FileDialogDetailedView),
+                                    QStringLiteral("复制"));
+    copy->setObjectName("searchFileCopyMenu");
+    copy->menuAction()->setObjectName("searchMenuCopy");
+    copy->addAction(style()->standardIcon(QStyle::SP_FileIcon),QStringLiteral("复制文件"),this,
+        [this,path] { copyFileToClipboard(path); })->setObjectName("searchMenuCopyFile");
+    const auto addText=[this,copy,path](const QString& label,const QString& key,const QString& value) {
+        auto* action=copy->addAction(label,this,[this,path,value] {
+            copyFileToClipboard(path,value);
+        });
+        action->setObjectName(key);
+    };
+    addText(QStringLiteral("完整路径和文件名"),"searchMenuValue",native);
+    addText(QStringLiteral("带引号的完整路径和文件名"),"searchMenuQuotedPath",'"'+native+'"');
+    addText(QStringLiteral("文件名"),"searchMenuTitle",name);
+    addText(QStringLiteral("去除扩展名的文件名"),"searchMenuStem",stem);
+    addText(QStringLiteral("所在文件夹路径"),"searchMenuParent",parent);
+    copy->addSeparator();
+    copy->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder),QStringLiteral("复制为动作"),this,[this,item] {
+        const QFileInfo info(item.payload);
+        const auto report = [this](const QString& message) {
+            QToolTip::showText(input_->mapToGlobal(input_->rect().bottomLeft()),message,input_);
+        };
+        if (!info.exists()) { report(QStringLiteral("目标已不存在")); return; }
+        const auto type = info.isDir() ? StepType::OpenFolder :
+            info.suffix().compare("exe",Qt::CaseInsensitive)==0 ? StepType::OpenProgram : StepType::OpenFile;
+        Action action;
+        action.id = newId();
+        action.title = item.title;
+        action.steps = {{type, QDir::toNativeSeparators(info.absoluteFilePath()), {}, {}}};
+        QString error = validateAction(action);
+        if (!error.isEmpty() || !ActionClipboard::copy(action,error)) { report(error); return; }
+        report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
+    })->setObjectName("searchMenuCopyAction");
+}
+
 void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
 {
     if (row < 0 || row >= currentResults_.size()) return;
     results_->setCurrentRow(row);
     const auto item = currentResults_[row];
     resultMenu_->clear();
+    // QMenu::clear removes the menu action but the nested QMenu owns that action.
+    delete resultMenu_->findChild<QMenu*>("searchFileCopyMenu",Qt::FindDirectChildrenOnly);
     if (item.kind==SearchResultKind::Realtime) {
         showRealtimeMenu(item,globalPoint);
         return;
@@ -2838,11 +2952,21 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         activateCurrent();
     });
     primary->setObjectName("searchMenuRun");
+    if (item.kind==SearchResultKind::LocalFile) {
+        primary->setIcon(style()->standardIcon(QStyle::SP_DirOpenIcon));
+        addFileMenu(item);
+        resultMenu_->addSeparator();
+    }
     resultMenu_->addAction(item.kind==SearchResultKind::Bookmark ? QStringLiteral("打开并保留搜索框") :
                            QStringLiteral("执行并保留搜索框"),this,[this,row] {
         results_->setCurrentRow(row);
         activateCurrent(true);
     })->setObjectName("searchMenuKeep");
+    if (item.kind==SearchResultKind::LocalFile) {
+        resultMenu_->popup(globalPoint);
+        resultMenu_->setActiveAction(primary);
+        return;
+    }
     resultMenu_->addSeparator();
     resultMenu_->addAction(item.kind==SearchResultKind::DictionaryEntry ? QStringLiteral("复制单词") :
                            QStringLiteral("复制标题"),this,[this,kind=item.kind,title=item.title] {
@@ -2853,24 +2977,6 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
         resultMenu_->addAction(QStringLiteral("复制书签文件夹路径"),this,[folder=item.bookmarkFolder] {
             QApplication::clipboard()->setText(folder);
         })->setObjectName("searchMenuBookmarkFolder");
-    }
-    if (item.kind == SearchResultKind::LocalFile) {
-        resultMenu_->addAction(QStringLiteral("复制为动作"),this,[this,item] {
-            const QFileInfo info(item.payload);
-            const auto report = [this](const QString& message) {
-                QToolTip::showText(input_->mapToGlobal(input_->rect().bottomLeft()),message,input_);
-            };
-            if (!info.exists()) { report(QStringLiteral("目标已不存在")); return; }
-            const auto type = info.isDir() ? StepType::OpenFolder :
-                info.suffix().compare("exe",Qt::CaseInsensitive)==0 ? StepType::OpenProgram : StepType::OpenFile;
-            Action action;
-            action.id = newId();
-            action.title = item.title;
-            action.steps = {{type, QDir::toNativeSeparators(info.absoluteFilePath()), {}, {}}};
-            QString error = validateAction(action);
-            if (!error.isEmpty() || !ActionClipboard::copy(action,error)) { report(error); return; }
-            report(QStringLiteral("已复制为动作，可在面板空位粘贴"));
-        })->setObjectName("searchMenuCopyAction");
     }
     if (item.kind == SearchResultKind::OpenWindow) {
         resultMenu_->addAction(QStringLiteral("复制进程名称"),this,[process=item.subtitle] {
@@ -2884,7 +2990,6 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                           item.kind == SearchResultKind::WindowsSetting ? QStringLiteral("复制设置地址") :
                           item.kind == SearchResultKind::TextCommand ? QStringLiteral("复制缩写") :
                           item.kind == SearchResultKind::Snippet ? QStringLiteral("复制片段正文") :
-                          item.kind == SearchResultKind::LocalFile ? QStringLiteral("复制路径") :
                           QStringLiteral("复制网址");
         resultMenu_->addAction(copy,this,[this,kind=item.kind,value=item.payload] {
             if (kind==SearchResultKind::Snippet) copySnippet(value);

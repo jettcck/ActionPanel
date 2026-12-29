@@ -58,6 +58,7 @@
 #include <functional>
 #include <utility>
 #include <windows.h>
+#include <shlobj.h>
 
 namespace ap {
 class TransferWindow final : public QDialog {
@@ -1128,6 +1129,22 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&superSearch_, &SuperSearchWindow::copyResultRequested, this, [this](const QString& val) {
         status(QStringLiteral("已复制计算结果：%1").arg(val));
+    });
+    connect(&superSearch_, &SuperSearchWindow::revealFileRequested, this, [this](const QString& path) {
+        const QFileInfo target(path);
+        if (!target.exists()) {
+            status(QStringLiteral("目标已不存在，无法定位。"));
+            return;
+        }
+        const auto native=QDir::toNativeSeparators(target.absoluteFilePath()).toStdWString();
+        PIDLIST_ABSOLUTE item=nullptr;
+        HRESULT hr=SHParseDisplayName(native.c_str(),nullptr,&item,0,nullptr);
+        if (SUCCEEDED(hr)) {
+            // With a zero child count the shell selects this absolute item in its parent.
+            hr=SHOpenFolderAndSelectItems(item,0,nullptr,0);
+            CoTaskMemFree(item);
+        }
+        if (FAILED(hr)) status(QStringLiteral("无法打开目标所在位置。"));
     });
     connect(&superSearch_, &SuperSearchWindow::openTargetRequested, this, [this](const QString& target) {
         QString err;

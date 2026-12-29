@@ -212,6 +212,7 @@ signals:
     void snippetPasteRequested(const QString& text);
     void copyResultRequested(const QString& value);
     void openTargetRequested(const QString& target);
+    void revealFileRequested(const QString& path);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -237,6 +238,8 @@ private:
     void updateResults();
     void activateCurrent(bool keepOpen = false);
     void showResultMenu(int row, const QPoint& globalPoint);
+    void addFileMenu(const SearchResultItem& item);
+    void copyFileToClipboard(const QString& path, const QString& text = {});
     void selectNextGroup(bool backwards);
     QMenu* resultMenu_ = nullptr;
     QPushButton* pin_ = nullptr;

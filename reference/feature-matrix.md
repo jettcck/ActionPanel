@@ -103,6 +103,7 @@
 | 符号直达词与动作选择 | 命令列、动作图标和可筛选的下拉框 | 大于号加空格、名称片段、完整 ID | 选取并传递参数、Esc 返回 | 重名与无效标识不覆盖原绑定 | panel.searchActionWords | src/model.cpp、src/settingswindow.cpp | superSearchSymbolBinding | 其他符号仍待核 |
 | 默认处理统一输入框 | 动作或命令模板 | 名称、ID、%s、%[s]、留空 | 匹配动作、预览展开结果、停用 | 重名不自动选择，动作绑定跟随 ID | panel.searchDefaultMode、searchDefaultAction、searchDefaultTemplate | src/settingswindow.cpp | superSearchDefaultSettings、superSearchDefaultEditor、superSearchDefaultProcessing | 空白语义和原版像素仍待核 |
 | 最近使用时间加权 | 全局和触发词优先级、匹配分值、时间 | 非空关键词 | 截断前按精确乘积与时间排序 | 兼容无时间的历史，清除和写入失败回退 | 配置文件名.search-usage.json | src/supersearch.cpp、src/supersearch.h | superSearchTimeRanking、superSearchUsageRanking | 原版衰减系数未知 |
+| 文件结果位置与复制子菜单 | 文件、目录、程序 | 右键、右方向键 | 打开所在位置、复制文件与路径、复制为动作 | 目标失效不覆盖剪贴板 | 系统剪贴板 | src/supersearch.cpp、src/controller.cpp | superSearchFileMenu、superSearchDragAndCopy | 资源管理器扩展菜单、移动与第三方工具待核 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |

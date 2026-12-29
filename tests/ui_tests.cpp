@@ -98,6 +98,7 @@
 #include <QTextBrowser>
 #include <QTimer>
 #include <windows.h>
+#include <shellapi.h>
 #include <dwmapi.h>
 #include <imm.h>
 #include <algorithm>
@@ -8323,6 +8324,137 @@ private slots:
         QCOMPARE(first("zzTime").kind,Kind::SystemCommand);
     }
 
+    void superSearchFileMenu()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto multi=temp.filePath(QStringLiteral("项目 & 说明 #1.tar.gz"));
+        const auto dot=temp.filePath(".env");
+        const auto directory=temp.filePath("folder.v2");
+        QVERIFY(QDir().mkpath(directory));
+        for (const auto& path:{multi,dot}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        ap::SuperSearchWindow search;
+        search.setDocument(ap::starterDocument());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && menu && footer && pin);
+        QSignalSpy reveal(&search,&ap::SuperSearchWindow::revealFileRequested);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        pin->setChecked(true);
+        search.show();
+        // Read Windows data under one lock. Two mimeData() calls can observe
+        // different availability while a listener handles the change.
+        const auto readValue=[](bool file) -> QString {
+            if (QGuiApplication::platformName()!="windows") {
+                const auto* data=QApplication::clipboard()->mimeData();
+                if (!data) return {};
+                if (!file) return data->text();
+                const auto urls=data->urls();
+                return urls.size()==1 ? QDir::toNativeSeparators(urls.first().toLocalFile()) : QString();
+            }
+            const auto start=GetTickCount64();
+            while (!OpenClipboard(nullptr)) {
+                if (GetTickCount64()-start>=1000) return {};
+                QThread::msleep(5);
+            }
+            QString value;
+            if (file) {
+                const auto drop=static_cast<HDROP>(GetClipboardData(CF_HDROP));
+                if (drop && DragQueryFileW(drop,0xffffffff,nullptr,0)==1) {
+                    const auto length=DragQueryFileW(drop,0,nullptr,0);
+                    std::wstring name(length+1,L'\0');
+                    if (DragQueryFileW(drop,0,name.data(),length+1)==length)
+                        value=QString::fromWCharArray(name.data());
+                }
+            } else if (const auto handle=GetClipboardData(CF_UNICODETEXT)) {
+                if (const auto* text=static_cast<const wchar_t*>(GlobalLock(handle))) {
+                    value=QString::fromWCharArray(text);
+                    GlobalUnlock(handle);
+                }
+            }
+            CloseClipboard();
+            return value;
+        };
+        for (const auto& path:{multi,dot,directory}) {
+            input->setText(path);
+            input->setCursorPosition(path.size());
+            QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(menu->isVisible());
+            QCOMPARE(menu->findChildren<QMenu*>("searchFileCopyMenu").size(),1);
+            auto* copy=menu->findChild<QMenu*>("searchFileCopyMenu");
+            auto* location=menu->findChild<QAction*>("searchMenuReveal");
+            QVERIFY(copy && location);
+            QCOMPARE(menu->actions().at(1),location);
+            QCOMPARE(menu->actions().at(2),copy->menuAction());
+            QCOMPARE(copy->actions().size(),8);
+            QCOMPARE(copy->actions().last()->objectName(),QString("searchMenuCopyAction"));
+            menu->setActiveAction(copy->menuAction());
+            QTest::keyClick(menu,Qt::Key_Right);
+            QTRY_VERIFY(copy->isVisible());
+            if (path==multi) {
+                const auto folder=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+                QVERIFY(menu->grab().save(folder.absoluteFilePath(
+                    "../artifacts/ws-search-file-main-"+QGuiApplication::platformName()+".png")));
+                QVERIFY(copy->grab().save(folder.absoluteFilePath(
+                    "../artifacts/ws-search-file-copy-"+QGuiApplication::platformName()+".png")));
+            }
+            QTest::keyClick(copy,Qt::Key_Escape);
+            QTRY_VERIFY(!copy->isVisible());
+            QVERIFY(menu->isVisible());
+            const auto native=QDir::toNativeSeparators(path);
+            const auto name=QFileInfo(path).fileName();
+            const auto stem=path==multi ? QStringLiteral("项目 & 说明 #1.tar") : name;
+            const QList<QPair<QString,QString>> values{
+                {"searchMenuValue",native},{"searchMenuQuotedPath",'"'+native+'"'},
+                {"searchMenuTitle",name},{"searchMenuStem",stem},
+                {"searchMenuParent",QDir::toNativeSeparators(temp.path())}};
+            for (const auto& [key,value]:values) {
+                auto* action=copy->findChild<QAction*>(key);
+                QVERIFY(action);
+                action->trigger();
+                QCOMPARE(readValue(false),value);
+            }
+            auto* file=copy->findChild<QAction*>("searchMenuCopyFile");
+            QVERIFY(file);
+            input->selectAll();
+            file->trigger();
+            if (QGuiApplication::platformName()=="windows") QVERIFY(IsClipboardFormatAvailable(CF_HDROP));
+            QCOMPARE(readValue(true),native);
+            input->deselect();
+            location->trigger();
+            QCOMPARE(reveal.takeFirst().first().toString(),path);
+            QVERIFY(search.isVisible() && opened.isEmpty());
+            menu->hide();
+        }
+        input->setText(multi);
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        auto* file=menu->findChild<QAction*>("searchMenuCopyFile");
+        auto* location=menu->findChild<QAction*>("searchMenuReveal");
+        QVERIFY(file && location);
+        QVERIFY(QFile::remove(multi));
+        auto* value=menu->findChild<QAction*>("searchMenuValue");
+        QVERIFY(value);
+        const auto previous=QDir::toNativeSeparators(directory);
+        file->trigger();
+        value->trigger();
+        QCOMPARE(readValue(true),previous);
+        location->trigger();
+        QVERIFY(reveal.isEmpty() && footer->text().contains(QStringLiteral("不存在")));
+        input->setText("https://example.org/");
+        QVERIFY(!menu->isVisible());
+        QTest::keyClick(input,Qt::Key_Right);
+        QTRY_VERIFY(menu->isVisible());
+        QVERIFY(!menu->findChild<QMenu*>("searchFileCopyMenu"));
+        QVERIFY(!menu->findChild<QAction*>("searchMenuReveal"));
+        menu->hide();
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
@@ -9079,8 +9211,9 @@ private slots:
             QCOMPARE(mime->text(),QDir::toNativeSeparators(target));
             QTest::keyClick(input,Qt::Key_Right);
             QTRY_VERIFY(menu->isVisible());
-            QAction* copy=nullptr;
-            for(auto* a:menu->actions())if(a->objectName()=="searchMenuCopyAction")copy=a;
+            auto* copyMenu=menu->findChild<QMenu*>("searchFileCopyMenu");
+            QVERIFY(copyMenu);
+            auto* copy=copyMenu->findChild<QAction*>("searchMenuCopyAction");
             QVERIFY(copy);
             if(type==ap::StepType::OpenFile)
                 QVERIFY(menu->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
