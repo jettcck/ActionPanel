@@ -20,6 +20,7 @@ bool registerUriProtocol(QString& error);
 Window foregroundWindow();
 bool isExternalWindow(Window window);
 QString processName(Window window);
+QString processFileName(Window window);
 QString windowSurface(Window window);
 bool restoreWindow(Window window);
 bool isForeground(Window window);

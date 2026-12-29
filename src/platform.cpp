@@ -179,7 +179,7 @@ bool isExternalWindow(Window window)
     return process && process != GetCurrentProcessId();
 }
 
-QString processName(Window window)
+QString processFileName(Window window)
 {
     DWORD pid = 0;
     GetWindowThreadProcessId(reinterpret_cast<HWND>(window), &pid);
@@ -189,7 +189,12 @@ QString processName(Window window)
     wchar_t path[32768]{}; DWORD length = 32768;
     const bool ok = QueryFullProcessImageNameW(process, 0, path, &length);
     CloseHandle(process);
-    return ok ? QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).completeBaseName() : QString();
+    return ok ? QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).fileName() : QString();
+}
+
+QString processName(Window window)
+{
+    return QFileInfo(processFileName(window)).completeBaseName();
 }
 
 QString windowSurface(Window window)

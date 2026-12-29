@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.99.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[窗口搜索示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655781581777-0e0f6143-24fd-4acc-9547-86363b9f94e3.png)增加应用图标、蓝色窗口徽标、进程文件名、双行信息和命中加粗。最小化状态移到悬停说明，窗口组名称不再随首行状态变化。使用独立测试窗口核对最小化恢复和前台句柄，受系统权限限制的窗口和多桌面仍待验证。
+
 v1.98.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，对照[默认操作示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1656914660475-aff9dbd3-66c0-4dee-b077-660090bffae7.png)和[窗口示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655781581777-0e0f6143-24fd-4acc-9547-86363b9f94e3.png)，独立绘制分组标签和白色浮窗，混合结果按行收起。保留图钉、错误和模式状态、提示键。使用当前屏幕工作区限制展开位置。阴影、默认宽度与物理多屏仍需对照。
 
 v1.97.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，[分组演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/webp/272392/1655734490669-54626a00-77d9-4b44-b4e1-c5f4dfe382e6.webp)显示 63 个动作、1 个设置和 4 个默认操作。[显示行数说明](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)明确可滚动查看后续条目。移除全局 16 条截断和网络补全的二次截断，保留来源本身的返回范围和显式请求上限。按照演示，在动作命中时保留默认操作组，其他来源独立命中时的精确触发阈值仍待实测。

@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location
+    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, WindowLabel
 };
 
 QString fileSize(qint64 bytes)
@@ -66,6 +66,55 @@ QList<QTextLayout::FormatRange> highlights(const QString& name,const QString& qu
     return {};
 }
 
+// Obtain only a copy of a window-owned icon. An unresponsive application
+// must not block a search indefinitely or contribute a stale handle.
+QImage windowImage(const SearchResultItem& item)
+{
+    const auto hwnd=reinterpret_cast<HWND>(item.window);
+    DWORD pid=0;
+    if (!hwnd || !GetWindowThreadProcessId(hwnd,&pid) || pid!=item.processId) return {};
+    DWORD_PTR handle=0;
+    if (!SendMessageTimeoutW(hwnd,WM_GETICON,ICON_BIG,0,
+                             SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_ERRORONEXIT,20,&handle))
+        handle=0;
+    if (!handle) handle=GetClassLongPtrW(hwnd,GCLP_HICON);
+    if (!handle) handle=GetClassLongPtrW(hwnd,GCLP_HICONSM);
+    if (!handle || !GetWindowThreadProcessId(hwnd,&pid) || pid!=item.processId) return {};
+    const auto copy=CopyIcon(reinterpret_cast<HICON>(handle));
+    if (!copy) return {};
+    const auto image=QImage::fromHICON(copy);
+    DestroyIcon(copy);
+    return image;
+}
+
+QIcon windowIcon(const SearchResultItem& item)
+{
+    const auto app=windowImage(item);
+    QPixmap canvas(96,96);
+    canvas.fill(Qt::transparent);
+    QPainter p(&canvas);
+    p.scale(3,3);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const auto drawWindow=[&](QRectF box,QColor accent) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(accent);
+        p.drawRoundedRect(box,1,1);
+        p.fillRect(box.adjusted(0.8,box.height()*0.29,-0.8,-0.8),Qt::white);
+        const qreal r=box.height()*0.055;
+        p.setBrush(Qt::white);
+        for (int i=1;i<=3;++i) p.drawEllipse(QPointF(box.left()+r*3*i,box.top()+r*2.7),r,r);
+    };
+    if (app.isNull()) drawWindow({1,4,29,23},QColor("#607c98"));
+    else p.drawImage(QRectF(0,0,31,31),app);
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawRoundedRect(QRectF(18,19,14,13),3,3);
+    drawWindow({20,21,10,9},QColor("#1687ef"));
+    p.end();
+    return QIcon(canvas);
+}
+
 QFont rowFont(QFont font,int pixels)
 {
     font.setPixelSize(pixels);
@@ -88,6 +137,14 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Shortcut,shortcut);
     row.setData(Term,term);
     if (!location.isEmpty()) row.setData(Location,location);
+    if (item.kind==SearchResultKind::OpenWindow) {
+        row.setIcon(windowIcon(item));
+        row.setData(WindowLabel,QStringLiteral("窗口"));
+        const auto info=item.badge+"  "+item.subtitle;
+        row.setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+info.toHtmlEscaped()+"</qt>");
+        row.setData(Qt::AccessibleDescriptionRole,(info+"  "+shortcut).trimmed());
+        return;
+    }
     const auto details=(size+"  "+modified).trimmed();
     row.setToolTip(item.kind!=SearchResultKind::LocalFile ? item.payload : path+(details.isEmpty() ? QString() : "\n"+details));
     row.setData(Qt::AccessibleDescriptionRole,(details+"  "+shortcut).trimmed());
@@ -163,9 +220,40 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
     right(detail,index.data(Shortcut).toString(),keyFont,50);
     painter->setFont(detailFont);
+    const auto label=index.data(WindowLabel).toString();
+    if (!label.isEmpty()) {
+        const auto font=rowFont(option.font,12);
+        const int width=QFontMetrics(font).horizontalAdvance(label)+8;
+        const QRect chip(detail.left(),detail.top(),width,detail.height());
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(selected ? "#dfdfdf" : "#ededed"));
+        painter->drawRoundedRect(chip,3,3);
+        painter->setFont(font);
+        painter->setPen(QColor("#424242"));
+        painter->drawText(chip,Qt::AlignCenter,label);
+        painter->restore();
+        detail.adjust(width+3,0,0,0);
+    }
     painter->setPen(QColor("#909090"));
-    painter->drawText(detail,Qt::AlignLeft|Qt::AlignVCenter|Qt::TextSingleLine,
-                      detailMetrics.elidedText(path,Qt::ElideMiddle,detail.width()));
+    if (label.isEmpty()) {
+        painter->drawText(detail,Qt::AlignLeft|Qt::AlignVCenter|Qt::TextSingleLine,
+                          detailMetrics.elidedText(path,Qt::ElideMiddle,detail.width()));
+    } else {
+        auto strong=detailFont;
+        strong.setBold(true);
+        const auto process=QFontMetrics(strong).elidedText(path,Qt::ElideMiddle,detail.width());
+        QTextLayout processText(process,detailFont);
+        processText.setFormats(highlights(process,index.data(Term).toString()));
+        processText.beginLayout();
+        const auto processLine=processText.createLine();
+        processText.endLayout();
+        painter->save();
+        painter->setClipRect(detail,Qt::IntersectClip);
+        if (processLine.isValid()) processLine.draw(painter,detail.topLeft());
+        painter->restore();
+    }
     const auto name=index.data(Name).toString();
     auto bold=titleFont;
     bold.setBold(true);

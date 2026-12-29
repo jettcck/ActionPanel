@@ -4,6 +4,7 @@
 #include "palettewindow.h"
 #include "paneltools.h"
 #include "pinyinsearch.h"
+#include "searchfiledelegate.h"
 #include "websuggestions.h"
 #include "everythingsearch.h"
 #include "searchextensioneditor.h"
@@ -4380,6 +4381,9 @@ private slots:
         if (!childTitle.isEmpty()) {
             QWidget window;
             window.setWindowTitle(childTitle);
+            QPixmap icon(48,48);
+            icon.fill(QColor("#189968"));
+            window.setWindowIcon(QIcon(icon));
             window.showMinimized();
             QTest::qWait(12000);
             return;
@@ -4390,7 +4394,7 @@ private slots:
         auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
         auto* footer=search.findChild<QLabel*>("superSearchFooter");
         QVERIFY(input && list && menu && footer);
-        const QString title="APWindowCheck"+QString::number(GetCurrentProcessId());
+        const QString title=QStringLiteral("软件系统开发及服务合同模板 - APWindowCheck")+QString::number(GetCurrentProcessId());
         auto hits=[&](const QString& query){return search.engine().search({},query,100);};
         search.setWindowTitle(title);
         search.show();
@@ -4415,20 +4419,43 @@ private slots:
         QVERIFY(row.window);
         QVERIFY(row.subtitle.contains("ActionPanelUiTests",Qt::CaseInsensitive));
         QTRY_VERIFY(IsIconic(reinterpret_cast<HWND>(row.window)));
-        QVERIFY(!hits("<ActionPanelUiTests").isEmpty());
+        QCOMPARE(row.subtitle,QFileInfo(QCoreApplication::applicationFilePath()).fileName());
+        QCOMPARE(ap::platform::processName(row.window),QFileInfo(row.subtitle).completeBaseName());
+        QVERIFY(!hits("<ActionPanelUiTests.exe").isEmpty());
+        QVERIFY(!hits("<kf APWindowCheck"+QString::number(GetCurrentProcessId())).isEmpty());
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
         QVERIFY(pin);
         pin->setChecked(true);
         input->setText(title+" @<");
         QCOMPARE(list->count(),1);
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        QVERIFY(groups);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("窗口")),1);
+        auto* first=list->item(0);
+        QVERIFY(!first->icon().isNull());
+        const auto image=first->icon().pixmap(32,32).toImage();
+        QCOMPARE(image.pixelColor(image.rect().center()),QColor("#189968"));
+        QVERIFY(first->toolTip().contains(QStringLiteral("已最小化")));
+        QVERIFY(first->data(Qt::AccessibleDescriptionRole).toString().contains(row.subtitle));
+        QVERIFY(list->sizeHintForRow(0)>=54);
+        input->setText("<kf APWindowCheck"+QString::number(GetCurrentProcessId()));
+        QCOMPARE(list->count(),1);
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-window-live-"+QGuiApplication::platformName()+".png")));
         QTest::keyClick(list,Qt::Key_Menu);
         QTRY_VERIFY(menu->isVisible());
-        QVERIFY(menu->findChild<QAction*>("searchMenuProcess"));
-        QTest::keyClick(menu,Qt::Key_Escape);
+        auto* copy=menu->findChild<QAction*>("searchMenuProcess");
+        QVERIFY(copy);
+        menu->setActiveAction(copy);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(QApplication::clipboard()->text(),row.subtitle);
         QTRY_VERIFY(!menu->isVisible());
         QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
         QTest::keyClick(input,Qt::Key_Return);
         QTRY_VERIFY(!IsIconic(reinterpret_cast<HWND>(row.window)));
+        QTRY_VERIFY_WITH_TIMEOUT(ap::platform::isForeground(row.window),2500);
+        qInfo()<<"Verified restored search window is foreground";
         QVERIFY(open.isEmpty());
         search.show();
         input->setText("<"+title);
@@ -9184,6 +9211,42 @@ private slots:
         QCOMPARE(search.height(),height);
         QVERIFY(area.contains(search.geometry()));
         QVERIFY(footer->isHidden());
+    }
+
+    void superSearchWindowRows()
+    {
+        QListWidget list;
+        list.setItemDelegate(new ap::SearchFileDelegate(&list));
+        list.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        list.resize(360,128);
+        ap::SearchResultItem row{ap::SearchResultKind::OpenWindow,
+            QStringLiteral("软件系统开发及服务合同模板 <记录>"),"Project.Tools.exe",{},QStringLiteral("窗口"),100};
+        for (int i=0;i<2;++i) {
+            auto* item=new QListWidgetItem(&list);
+            ap::SearchFileDelegate::populate(*item,row,i ? "Tools" : "kf",i+1);
+            QCOMPARE(item->data(ap::SearchFileDelegate::NameRole).toString(),row.title);
+            QCOMPARE(item->toolTip(),"<qt>"+row.title.toHtmlEscaped()+"<br>"+row.badge+"  "+row.subtitle+"</qt>");
+            QVERIFY(!item->toolTip().contains(QStringLiteral("<记录>")));
+            if (i==0) QVERIFY(item->toolTip().contains(QStringLiteral("&lt;记录&gt;")));
+            QVERIFY(item->data(Qt::AccessibleDescriptionRole).toString().contains(QString("Alt + %1").arg(i+1)));
+            QVERIFY(!item->icon().isNull());
+            const auto image=item->icon().pixmap(96,96).toImage();
+            QVERIFY(!image.isNull());
+            bool badge=false;
+            for (int y=image.height()*2/3;y<image.height();++y)
+                for (int x=image.width()*2/3;x<image.width();++x)
+                    if (image.pixelColor(x,y)==QColor("#1687ef")) badge=true;
+            QVERIFY(badge);
+            row.title=QStringLiteral("开发文档 - 项目管理工作区");
+            row.badge=QStringLiteral("已最小化");
+        }
+        list.setCurrentRow(0);
+        list.show();
+        QCoreApplication::processEvents();
+        QCOMPARE(list.sizeHintForRow(0),list.sizeHintForRow(1));
+        QVERIFY(list.sizeHintForRow(0)>=54);
+        QVERIFY(list.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-window-rows-"+QGuiApplication::platformName()+".png")));
     }
 
     void superSearchRecentActions()

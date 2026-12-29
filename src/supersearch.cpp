@@ -670,7 +670,7 @@ BOOL CALLBACK collectSearchWindow(HWND hwnd, LPARAM data)
     const auto caption = QString::fromWCharArray(title,length).simplified();
     if (caption.isEmpty()) return TRUE;
     const auto window = reinterpret_cast<platform::Window>(hwnd);
-    const auto process = platform::processName(window);
+    const auto process = platform::processFileName(window);
     const auto description = process.isEmpty() ? QStringLiteral("进程 %1").arg(pid) : process;
     SearchResultItem item{SearchResultKind::OpenWindow,caption,description,caption,
                           IsIconic(hwnd) ? QStringLiteral("已最小化") : QStringLiteral("窗口"),100};
@@ -678,6 +678,15 @@ BOOL CALLBACK collectSearchWindow(HWND hwnd, LPARAM data)
     item.processId = pid;
     reinterpret_cast<QVector<SearchResultItem>*>(data)->append(std::move(item));
     return TRUE;
+}
+
+bool sameSearchTarget(const SearchResultItem& a,const SearchResultItem& b)
+{
+    if (a.kind!=b.kind) return false;
+    if (a.kind==SearchResultKind::OpenWindow)
+        return a.window==b.window && a.processId==b.processId;
+    return a.payload==b.payload && a.browserHit.peer==b.browserHit.peer && a.browserHit.tab==b.browserHit.tab &&
+        (a.kind!=SearchResultKind::Bookmark || (a.badge==b.badge && a.bookmarkFolder==b.bookmarkFolder));
 }
 
 bool activateSearchWindow(const SearchResultItem& item)
@@ -1686,7 +1695,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         renderResults();
         for (int i=0;i<currentResults_.size();++i) {
             const auto& row=currentResults_.at(i);
-            if (row.kind==selected.kind && row.payload==selected.payload) {
+            if (sameSearchTarget(row,selected)) {
                 results_->setCurrentRow(i);
                 break;
             }
@@ -1957,10 +1966,7 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
         selected.kind==SearchResultKind::DefaultAction) return;
     for (int i=0;i<currentResults_.size();++i) {
         const auto& candidate=currentResults_.at(i);
-        if (candidate.kind==selected.kind && candidate.payload==selected.payload &&
-            candidate.browserHit.peer==selected.browserHit.peer && candidate.browserHit.tab==selected.browserHit.tab &&
-            (selected.kind!=SearchResultKind::Bookmark ||
-             (candidate.badge==selected.badge && candidate.bookmarkFolder==selected.bookmarkFolder))) {
+        if (sameSearchTarget(candidate,selected)) {
             results_->setCurrentRow(i);
             break;
         }
@@ -2651,6 +2657,7 @@ void SuperSearchWindow::renderResults()
             auto name=item.badge;
             if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
             if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
+            if (item.kind==SearchResultKind::OpenWindow) name=QStringLiteral("窗口");
             if (item.kind==SearchResultKind::Bookmark) name=QStringLiteral("书签");
             if (item.kind==SearchResultKind::BrowserTab) name=QStringLiteral("标签页");
             if (item.kind==SearchResultKind::BrowserHistory) name=QStringLiteral("历史");
@@ -2775,7 +2782,7 @@ struct SearchRowSource {
         } else if (item.isDefaultOperation()) {
             lw->setIcon(operationIcon(item));
             SearchFileDelegate::populate(*lw,item,{},number);
-        } else if (item.kind==SearchResultKind::LocalFile) {
+        } else if (item.kind==SearchResultKind::LocalFile || item.kind==SearchResultKind::OpenWindow) {
             SearchFileDelegate::populate(*lw,item,term,number);
         } else lw->setToolTip(item.subtitle);
     }
@@ -2797,7 +2804,7 @@ public:
             const auto& item=source_->rows.at(index_);
             using Kind=SearchResultKind;
             switch (item.kind) {
-            case Kind::Action: case Kind::LocalFile: case Kind::ManualTopic:
+            case Kind::Action: case Kind::OpenWindow: case Kind::LocalFile: case Kind::ManualTopic:
             case Kind::DictionaryEntry: case Kind::WebSearch: case Kind::Bookmark:
             case Kind::BrowserTab: case Kind::BrowserHistory: case Kind::Snippet:
             case Kind::DefaultOperation:
