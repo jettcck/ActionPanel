@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.91.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[文件菜单示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655789152160-f1c8561c-d4a2-47d5-82fd-e171819409d5.png)在定位与复制之间接入 Windows IContextMenu。完整扩展菜单在本机测试中出现卡顿，现使用 CMF_NOVERBS 查询标准文件操作并由 Qt 呈现，第三方扩展、原生图标与新式菜单外观仍待对齐。
+
 v1.90.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，对照[快速创建动作截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655789152160-f1c8561c-d4a2-47d5-82fd-e171819409d5.png)，补充文件所在位置、复制子菜单和七项复制操作。保留执行并保留搜索框入口。资源管理器扩展菜单、移动、第三方工具与像素细节待核。
 
 v1.89.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[搜索框设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)组合文字匹配、插件优先级与最后使用时间。权重保留到百分位，执行请求按时间衰减，旧版摘要没有时间信息，仅用于同分排序。手册未公开时间公式，本地取最多 8% 和七天半衰期。

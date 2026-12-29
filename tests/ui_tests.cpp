@@ -8390,7 +8390,8 @@ private slots:
             auto* location=menu->findChild<QAction*>("searchMenuReveal");
             QVERIFY(copy && location);
             QCOMPARE(menu->actions().at(1),location);
-            QCOMPARE(menu->actions().at(2),copy->menuAction());
+            QCOMPARE(menu->actions().at(2)->objectName(),QString("searchMenuExplorer"));
+            QCOMPARE(menu->actions().at(3),copy->menuAction());
             QCOMPARE(copy->actions().size(),8);
             QCOMPARE(copy->actions().last()->objectName(),QString("searchMenuCopyAction"));
             menu->setActiveAction(copy->menuAction());
@@ -8451,8 +8452,93 @@ private slots:
         QTest::keyClick(input,Qt::Key_Right);
         QTRY_VERIFY(menu->isVisible());
         QVERIFY(!menu->findChild<QMenu*>("searchFileCopyMenu"));
+        QVERIFY(!menu->findChild<QMenu*>("searchExplorerMenu"));
         QVERIFY(!menu->findChild<QAction*>("searchMenuReveal"));
         menu->hide();
+    }
+
+    void superSearchExplorerMenu()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath(QStringLiteral("测试 & 报告 #1.txt"));
+        QFile sample(path);
+        QVERIFY(sample.open(QIODevice::WriteOnly));
+        sample.close();
+        ap::SuperSearchWindow search;
+        search.setDocument(ap::starterDocument());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* main=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && main && pin && footer);
+        pin->setChecked(true);
+        search.show();
+        const bool native=QGuiApplication::platformName()=="windows";
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        for (const auto& target:{temp.path(),path}) {
+            input->setText(target);
+            QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(main->isVisible());
+            QCOMPARE(main->findChildren<QMenu*>("searchExplorerMenu").size(),1);
+            auto* explorer=main->findChild<QMenu*>("searchExplorerMenu");
+            QVERIFY(explorer && explorer->isEmpty());
+            QCOMPARE(explorer->title(),QStringLiteral("资源管理器菜单"));
+            main->setActiveAction(explorer->menuAction());
+            QTest::keyClick(main,Qt::Key_Right);
+            QTRY_VERIFY(explorer->isVisible());
+            QTRY_VERIFY(!explorer->isEmpty() && explorer->actions().first()->objectName()!="shellPending");
+            QVERIFY(explorer->isVisible());
+            QTest::keyClick(explorer,Qt::Key_Escape);
+            QTRY_VERIFY(!explorer->isVisible());
+            QVERIFY(main->isVisible());
+            if (native) {
+                QAction* copy=nullptr;
+                for (auto* action:explorer->actions()) {
+                    if (action->data().toString()=="copy") copy=action;
+                }
+                QVERIFY2(copy && copy->isEnabled(),"Windows Shell copy verb unavailable");
+                if (target==path) {
+                    const auto folder=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+                    QVERIFY(explorer->grab().save(folder.absoluteFilePath(
+                        "../artifacts/ws-search-explorer-windows.png")));
+                    QVERIFY(QFile::remove(path));
+                    copy->trigger();
+                    QVERIFY(footer->text().contains(QStringLiteral("不存在")));
+                } else {
+                    copy->trigger();
+                    const auto selected=[&] {
+                        const auto start=GetTickCount64();
+                        while (!OpenClipboard(nullptr)) {
+                            if (GetTickCount64()-start>=1000) return QString();
+                            QThread::msleep(5);
+                        }
+                        const auto drop=static_cast<HDROP>(GetClipboardData(CF_HDROP));
+                        wchar_t buffer[MAX_PATH]{};
+                        if (drop && DragQueryFileW(drop,0xffffffff,nullptr,0)==1)
+                            DragQueryFileW(drop,0,buffer,MAX_PATH);
+                        CloseClipboard();
+                        return QString::fromWCharArray(buffer);
+                    };
+                    QCOMPARE(selected(),QDir::toNativeSeparators(target));
+                }
+            } else {
+                QCOMPARE(explorer->actions().size(),1);
+                QVERIFY(!explorer->actions().first()->isEnabled());
+                if (target==path) QVERIFY(QFile::remove(path));
+            }
+            if (target==path) {
+                main->setActiveAction(explorer->menuAction());
+                QTest::keyClick(main,Qt::Key_Right);
+                QTRY_VERIFY(explorer->isVisible());
+                QCOMPARE(explorer->actions().size(),1);
+                QVERIFY(!explorer->actions().first()->isEnabled());
+                QVERIFY(explorer->actions().first()->text().contains(QStringLiteral("不存在")));
+                explorer->hide();
+            }
+            main->hide();
+        }
+        QVERIFY(opened.isEmpty());
     }
 
     void superSearchRecentActions()

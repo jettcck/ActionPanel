@@ -3,6 +3,7 @@
 #include "websuggestions.h"
 #include "everythingsearch.h"
 #include "searchfiledelegate.h"
+#include "searchshellmenu.h"
 #include "snippetfile.h"
 #include "snippeteditor.h"
 #include "actionclipboard.h"
@@ -2691,7 +2692,14 @@ namespace {
 bool publishFileResult(HWND owner, const QString& value, bool file)
 {
     if (!owner || value.isEmpty()) return false;
+    const HWND previous=GetClipboardOwner();
     const DWORD sequence=GetClipboardSequenceNumber();
+    // Rendering a delayed Shell format can advance the sequence while the
+    // same OLE owner is serving a reader on our own thread.
+    const bool localOwner=previous && GetWindowThreadProcessId(previous,nullptr)==GetCurrentThreadId();
+    const auto unchanged=[=] {
+        return previous==GetClipboardOwner() && (localOwner || sequence==GetClipboardSequenceNumber());
+    };
     const size_t prefix=file ? sizeof(DROPFILES) : 0;
     const size_t bytes=size_t(value.size())*sizeof(wchar_t);
     HGLOBAL memory=GlobalAlloc(GHND,prefix+bytes+(file ? 2 : 1)*sizeof(wchar_t));
@@ -2708,17 +2716,22 @@ bool publishFileResult(HWND owner, const QString& value, bool file)
 
     const auto start=GetTickCount64();
     do {
-        if (GetClipboardSequenceNumber()!=sequence) break;
+        if (!unchanged()) break;
         if (OpenClipboard(owner)) {
             // Recheck after taking the lock. A competing copy wins.
-            if (GetClipboardSequenceNumber()==sequence && EmptyClipboard() &&
+            if (unchanged() && EmptyClipboard() &&
                 SetClipboardData(file ? CF_HDROP : CF_UNICODETEXT,memory))
                 memory=nullptr; // Windows owns the allocation.
             CloseClipboard();
             break;
         }
-        QThread::msleep(5);
-    } while (GetTickCount64()-start<250);
+        // Deliver synchronous clipboard rendering messages without dispatching
+        // application input, timers or other queued copy commands.
+        if (localOwner && MsgWaitForMultipleObjectsEx(0,nullptr,5,QS_SENDMESSAGE,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0) {
+            MSG msg{};
+            PeekMessageW(&msg,nullptr,WM_NULL,WM_NULL,PM_NOREMOVE);
+        } else if (!localOwner) QThread::msleep(5);
+    } while (GetTickCount64()-start<350);
     if (!memory) return true;
     GlobalFree(memory);
     return false;
@@ -2881,6 +2894,10 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
             if (!pin_->isChecked()) hide();
             emit revealFileRequested(path);
         })->setObjectName("searchMenuReveal");
+    addSearchShellMenu(resultMenu_,this,path,[this](const QString& error) {
+        if (isVisible()) setSearchStatus(error);
+        else QToolTip::showText(QCursor::pos(),error);
+    });
     auto* copy=resultMenu_->addMenu(style()->standardIcon(QStyle::SP_FileDialogDetailedView),
                                     QStringLiteral("复制"));
     copy->setObjectName("searchFileCopyMenu");
@@ -2924,7 +2941,7 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
     const auto item = currentResults_[row];
     resultMenu_->clear();
     // QMenu::clear removes the menu action but the nested QMenu owns that action.
-    delete resultMenu_->findChild<QMenu*>("searchFileCopyMenu",Qt::FindDirectChildrenOnly);
+    qDeleteAll(resultMenu_->findChildren<QMenu*>(QString(),Qt::FindDirectChildrenOnly));
     if (item.kind==SearchResultKind::Realtime) {
         showRealtimeMenu(item,globalPoint);
         return;

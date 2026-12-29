@@ -2254,3 +2254,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 89a52eb，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.90.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.90.0-remote-verification.json。
+
+## v1.91.0 文件搜索结果接入资源管理器菜单
+
+- 完整 CTest 7/7 通过，耗时 107.92 秒。Windows 和离屏搜索专项各 76 项通过，含初始化与清理。日志见 artifacts/v1.91.0-package.log、artifacts/v1.91.0-search-windows.txt 和 artifacts/v1.91.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.91.0-package-smoke.json。Windows 与离屏验证系统菜单插入顺序、延迟读取、键盘展开与返回、切换结果和目标失效。Windows 使用真实 Shell 菜单查询普通文件和文件夹，核验复制命令。额外连续三轮实测系统复制临时目录、路径回读并切换到文件复制菜单，见 artifacts/v1.91.0-shell-repeated-*.txt 和 artifacts/ws-search-explorer-windows.png。未触发剪切、删除、创建快捷方式和属性。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.91.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.91.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 <tangerine 并回车后，两张本地页面分别上报可见性切换。见 artifacts/v1.91.0-live-chrome.json、artifacts/v1.91.0-live-edge.json、artifacts/v1.91.0-browser-host.txt、artifacts/v1.91.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示翻译文件不可用。
+- ActionPanel-1.91.0-win-x64.zip 共 32,290,957 字节，SHA-256 为 4ca83134daade9a49fc860ee7869d5b1b21007155da1c5714e9efc54e6d7f85d。EXE SHA-256 为 93b71f88bfcda193128e382c32fdec2180bbf860fc8c7bcaea8f27ca15cb74fc。
