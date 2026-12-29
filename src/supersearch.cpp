@@ -1803,7 +1803,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
     resultMenu_=new QMenu(this);
     resultMenu_->setObjectName("superSearchResultMenu");
-    connect(resultMenu_,&QMenu::aboutToHide,this,&SuperSearchWindow::scheduleBrowserRefresh);
+    connect(resultMenu_,&QMenu::aboutToHide,this,&SuperSearchWindow::scheduleDeferredResults);
     resultMenu_->setStyleSheet(QStringLiteral(
         "QMenu { background:white; border:1px solid #ebebeb; padding:2px 7px; border-radius:4px; }"
         "QMenu::item { color:#222; padding:5px 26px 5px 11px; }"
@@ -1840,21 +1840,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         setSearchStatus(message);
     });
     suggestions_=new WebSuggestions(this);
-    connect(suggestions_,&WebSuggestions::ready,this,[this] {
-        if (!isVisible() || !parameterAction_.isEmpty() || resultMenu_->isVisible() ||
-            resultPressRow_>=0 || results_->viewport()->mouseGrabber()) return;
-        const auto selected=currentResults_.value(results_->currentRow());
-        currentResults_=allResults_;
-        updateSuggestions();
-        renderResults();
-        for (int i=0;i<currentResults_.size();++i) {
-            const auto& row=currentResults_.at(i);
-            if (sameSearchTarget(row,selected)) {
-                results_->setCurrentRow(i);
-                break;
-            }
-        }
-    });
+    connect(suggestions_,&WebSuggestions::ready,this,&SuperSearchWindow::showReadySuggestions);
     debounce_.setSingleShot(true);
     debounce_.setInterval(150);
     deadline_.setSingleShot(true);
@@ -2564,6 +2550,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     cancelResultPress();
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
+    suggestionsReady_=false;
     suggestions_->cancel();
     cancelBrowserSearch();
     cancelEverything();
@@ -2771,8 +2758,29 @@ void SuperSearchWindow::updateResults()
     renderResults();
 }
 
+void SuperSearchWindow::showReadySuggestions()
+{
+    if (!isVisible() || !parameterAction_.isEmpty()) return;
+    if (resultMenu_->isVisible() || resultPressRow_>=0) {
+        suggestionsReady_=true;
+        return;
+    }
+    const auto selected=currentResults_.value(results_->currentRow());
+    currentResults_=allResults_;
+    updateSuggestions();
+    renderResults();
+    for (int i=0;i<currentResults_.size();++i) {
+        if (sameSearchTarget(currentResults_.at(i),selected)) {
+            results_->setCurrentRow(i);
+            break;
+        }
+    }
+}
+
 void SuperSearchWindow::updateSuggestions()
 {
+    // Full refreshes also use the cached reply, so only merge it once.
+    suggestionsReady_=false;
     for (int i=0;i<currentResults_.size();++i) {
         if (currentResults_.at(i).webKeyword.isEmpty()) continue;
         const auto base=currentResults_.at(i);
@@ -3742,14 +3750,16 @@ void SuperSearchWindow::showRealtimeMenu(const SearchResultItem& item, const QPo
     }
 }
 
-void SuperSearchWindow::scheduleBrowserRefresh()
+void SuperSearchWindow::scheduleDeferredResults()
 {
-    if (deferredBrowserSource_.isEmpty()) return;
+    if (deferredBrowserSource_.isEmpty() && !suggestionsReady_) return;
     // Let QListWidget::itemClicked or QAction::triggered finish on the
     // original list. A right-button release may open another menu first.
     QTimer::singleShot(0,this,[this] {
-        if (resultMenu_->isVisible() || resultPressRow_>=0 || deferredBrowserSource_.isEmpty()) return;
-        updateIndexedResults(std::exchange(deferredBrowserSource_,QString{}));
+        if (resultMenu_->isVisible() || resultPressRow_>=0) return;
+        if (!deferredBrowserSource_.isEmpty())
+            updateIndexedResults(std::exchange(deferredBrowserSource_,QString{}));
+        if (suggestionsReady_) showReadySuggestions();
     });
 }
 
@@ -3758,7 +3768,7 @@ void SuperSearchWindow::cancelResultPress()
     resultPressRow_=-1;
     resultPressButton_=Qt::NoButton;
     if (dragPreview_) dragPreview_->hide();
-    scheduleBrowserRefresh();
+    scheduleDeferredResults();
 }
 
 void SuperSearchWindow::paintEvent(QPaintEvent*)
@@ -3805,6 +3815,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     cancelResultPress();
     showHints(false);
     if (realtime_) leaveParameters();
+    suggestionsReady_=false;
     suggestions_->cancel();
     cancelBrowserSearch();
     cancelEverything();

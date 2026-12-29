@@ -6879,6 +6879,105 @@ private slots:
         QVERIFY(opened.isEmpty());
     }
 
+    void superSearchWebCompletionRefresh()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        int requests=0;
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            while (auto* socket=server.nextPendingConnection()) {
+                connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+                connect(socket,&QTcpSocket::readyRead,socket,[&,socket,raw=QByteArray()]() mutable {
+                    raw+=socket->readAll();
+                    if (!raw.contains("\r\n\r\n")) return;
+                    ++requests;
+                    const auto body=QByteArray(R"({"s":["fresh one","fresh two"]})");
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: "+QByteArray::number(body.size())+
+                                  "\r\nConnection: close\r\n\r\n"+body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        auto doc=ap::starterDocument();
+        auto& web=doc.panel.searchExtensions["web"];
+        for (auto& engine:web.engines) {
+            engine.suggestUrl=QString("http://127.0.0.1:%1/?q=%[s]").arg(server.serverPort());
+            engine.suggestPath=".s";
+        }
+        web.triggers={{"web ",{},200},{"mix ",{},200}};
+        doc.panel.searchExtensions["actions"].triggers={{"mix ",{},100}};
+        doc.actions[0].title="bd group";
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* tabs=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* suggestions=search.findChild<ap::WebSuggestions*>();
+        QVERIFY(list && input && tabs && pin && menu && suggestions);
+        QSignalSpy ready(suggestions,&ap::WebSuggestions::ready);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        pin->setChecked(true);
+        search.show();
+        enum Trial { Escape, Keep, Middle, Right, Change, Group, Hide };
+        for (auto trial:{Escape,Keep,Middle,Right,Change,Group,Hide}) {
+            const auto term=trial==Group ? QString("group") : QString("wait%1").arg(int(trial));
+            input->setText((trial==Group ? "mix bd " : "web bd ")+term);
+            QCOMPARE(list->count(),trial==Group ? 2 : 1);
+            if (trial==Group) {
+                QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+                QCOMPARE(list->count(),1);
+                QVERIFY(list->currentItem()->text().contains("bd group"));
+            }
+            const auto pos=list->visualItemRect(list->item(0)).center();
+            const bool mouse=trial==Middle || trial==Right;
+            const auto button=trial==Middle ? Qt::MiddleButton : Qt::RightButton;
+            if (mouse) QTest::mousePress(list->viewport(),button,{},pos);
+            else {
+                QTest::keyClick(input,Qt::Key_Menu);
+                QTRY_VERIFY(menu->isVisible());
+                QTest::keyClick(menu,Qt::Key_Down);
+            }
+            QTRY_COMPARE(ready.count(),int(trial)+1);
+            QCOMPARE(list->count(),1);
+            QCOMPARE(resultGroupCount(tabs,QStringLiteral("网络")),1);
+            if (mouse) QTest::mouseRelease(list->viewport(),button,{},pos);
+            if (trial!=Middle) {
+                QTRY_VERIFY(menu->isVisible());
+                QVERIFY(menu->activeAction());
+                QCOMPARE(menu->activeAction()->objectName(),trial==Right ? QString("searchMenuRun") : QString("searchMenuKeep"));
+                if (trial==Change) input->setText("=8+9");
+                else if (trial==Hide) search.hide();
+                else QTest::keyClick(menu,trial==Keep ? Qt::Key_Return : Qt::Key_Escape);
+                QTRY_VERIFY(!menu->isVisible());
+            }
+            if (trial==Middle || trial==Keep) {
+                QCOMPARE(opened.count(),1);
+                QCOMPARE(opened.takeFirst().first().toString(),"https://www.baidu.com/s?wd="+term);
+            }
+            QVERIFY(opened.isEmpty());
+            if (trial==Change || trial==Hide) {
+                QCoreApplication::processEvents();
+                QCOMPARE(search.isVisible(),trial==Change);
+                QCOMPARE(list->count(),1);
+                QVERIFY(!list->item(0)->text().contains("fresh"));
+                continue;
+            }
+            QTRY_COMPARE(resultGroupCount(tabs,QStringLiteral("网络")),3);
+            if (trial==Group) {
+                QCOMPARE(list->count(),1);
+                QVERIFY(list->currentItem()->text().contains("bd group"));
+                QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+            }
+            QCOMPARE(list->count(),3);
+            QCOMPARE(list->currentRow(),0);
+            QVERIFY(list->item(1)->text().contains("fresh one"));
+            QVERIFY(list->item(2)->text().contains("fresh two"));
+        }
+        QCOMPARE(requests,7);
+    }
+
     void superSearchSnippetInput()
     {
         auto doc=ap::starterDocument();

@@ -263,7 +263,7 @@ private:
     int resultPressRow_ = -1;
     Qt::MouseButton resultPressButton_ = Qt::NoButton;
     void cancelResultPress();
-    void scheduleBrowserRefresh();
+    void scheduleDeferredResults();
     void rememberQuery(const QString& query);
     void rememberResult(SearchResultKind kind,const QString& payload);
     void browseHistory(int direction);
@@ -272,6 +272,8 @@ private:
     void showHints(bool show);
     void renderResults();
     void updateSuggestions();
+    void showReadySuggestions();
+    bool suggestionsReady_=false;
     WebSuggestions* suggestions_ = nullptr;
     void invalidateRealtime();
     void setSearchStatus(const QString& text);
