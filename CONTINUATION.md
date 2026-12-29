@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.92.0 文件搜索结果移动到文件夹
+
+- 已发布并回下载核验，提交 acb8c9e。https://github.com/jettcck/ActionPanel/releases/tag/v1.92.0 无需重做。
+- 自 v1.60.0 后按标签计 32 轮，距 80 轮检查点还有 48 轮。下一项对照文件搜索结果的工具、设置和图标样式，再核对其他类型搜索菜单、导航、真实多屏、浏览器焦点和云端。
+
 ## v1.91.0 文件搜索结果接入资源管理器菜单
 
 - 已发布并回下载核验，提交 c28e8f2。https://github.com/jettcck/ActionPanel/releases/tag/v1.91.0 无需重做。
