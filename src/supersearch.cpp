@@ -3564,14 +3564,20 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     const auto stem=info.isDir() || info.completeBaseName().isEmpty() ? name : info.completeBaseName();
     const auto parent=QDir::toNativeSeparators(info.absolutePath());
     const auto folder=searchMenuIcon("M2 17V5h7l2 2h8v3 M2 19l4-9h16l-4 9Z");
+    const bool realtimePath=item.kind==SearchResultKind::Realtime;
+    const auto valid=[this,realtimePath,token=generation_] {
+        return !realtimePath || (realtime_ && generation_==token && isVisible());
+    };
     resultMenu_->actions().first()->setIcon(folder);
     resultMenu_->addAction(folder,
-        QStringLiteral("打开所在位置"),this,[this,path] {
+        QStringLiteral("打开所在位置"),this,[this,path,valid,keep=item.noHide] {
+            if (!valid()) return;
             if (!QFileInfo::exists(path)) {
                 setSearchStatus(QStringLiteral("目标已不存在，无法定位。"));
                 return;
             }
-            if (!pin_->isChecked()) hide();
+            if (keep) keepAfterMiddleClick_=true;
+            else if (!pin_->isChecked()) hide();
             emit revealFileRequested(path);
         })->setObjectName("searchMenuReveal");
     addSearchShellMenu(resultMenu_,this,path,[this](const QString& error) {
@@ -3585,10 +3591,10 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     copy->setObjectName("searchFileCopyMenu");
     copy->menuAction()->setObjectName("searchMenuCopy");
     copy->addAction(searchMenuIcon("M4 2h11l5 5v15H4z M14 2v6h6 M8 14l3 3 5-6"),QStringLiteral("复制文件"),this,
-        [this,path] { copyFileToClipboard(path); })->setObjectName("searchMenuCopyFile");
-    const auto addText=[this,copy,path](const QString& label,const QString& key,const QString& value) {
-        auto* action=copy->addAction(label,this,[this,path,value] {
-            copyFileToClipboard(path,value);
+        [this,path,valid] { if (valid()) copyFileToClipboard(path); })->setObjectName("searchMenuCopyFile");
+    const auto addText=[this,copy,path,valid](const QString& label,const QString& key,const QString& value) {
+        auto* action=copy->addAction(label,this,[this,path,value,valid] {
+            if (valid()) copyFileToClipboard(path,value);
         });
         action->setObjectName(key);
     };
@@ -3598,7 +3604,8 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
     addText(QStringLiteral("去除扩展名的文件名"),"searchMenuStem",stem);
     addText(QStringLiteral("所在文件夹路径"),"searchMenuParent",parent);
     copy->addSeparator();
-    copy->addAction(pages,QStringLiteral("复制为动作"),this,[this,item] {
+    copy->addAction(pages,QStringLiteral("复制为动作"),this,[this,item,valid] {
+        if (!valid()) return;
         const QFileInfo info(item.payload);
         const auto report = [this](const QString& message) {
             QToolTip::showText(input_->mapToGlobal(input_->rect().bottomLeft()),message,input_);
@@ -3619,7 +3626,8 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
                                     QStringLiteral("移动到..."));
     move->setObjectName("searchFileMoveMenu");
     move->menuAction()->setObjectName("searchMenuMove");
-    move->addAction(QStringLiteral("选择路径..."),this,[this,path] {
+    move->addAction(QStringLiteral("选择路径..."),this,[this,path,valid,realtimePath] {
+        if (!valid()) return;
         const auto report=[this](const QString& message) {
             if (isVisible()) setSearchStatus(message);
             else QToolTip::showText(QCursor::pos(),message);
@@ -3634,7 +3642,7 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
         picker.setObjectName("searchMoveDestination");
         picker.setFileMode(QFileDialog::Directory);
         picker.setOption(QFileDialog::ShowDirsOnly);
-        if (picker.exec()!=QDialog::Accepted) return;
+        if (picker.exec()!=QDialog::Accepted || !valid()) return;
         const auto selected=picker.selectedFiles().value(0);
         if (selected.isEmpty()) return;
         const QFileInfo source(path),destination(selected);
@@ -3684,8 +3692,22 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
             refreshFileIndex();
             refreshPrograms();
         }
+        if (!valid()) return;
+        if (realtimePath && !sourceRetained) {
+            // The query belongs to the provider. Do not resubmit it or replace
+            // it with a path. Refresh matching payloads and retire old menu callbacks.
+            ++generation_;
+            const auto row=results_->currentRow();
+            for (auto& hit:currentResults_) {
+                if (hit.isPath() && QDir::cleanPath(QDir::fromNativeSeparators(hit.payload))==QDir::cleanPath(path))
+                    hit.payload=nativeTarget;
+            }
+            renderResults();
+            results_->setCurrentRow(row);
+            return report(QStringLiteral("已移动到 %1").arg(nativeTarget));
+        }
         if (sourceRetained) {
-            updateResults();
+            if (!realtimePath) updateResults();
             return report(QStringLiteral("已复制到 %1，未确认源文件已删除。").arg(nativeTarget));
         }
         if (input_->text()==query && QDir::fromNativeSeparators(query).compare(path,Qt::CaseInsensitive)==0)
@@ -3697,7 +3719,8 @@ void SuperSearchWindow::addFileMenu(const SearchResultItem& item)
                                      QStringLiteral("工具"));
     tools->setObjectName("searchFileToolsMenu");
     tools->menuAction()->setObjectName("searchMenuTools");
-    auto* hash=tools->addAction(QStringLiteral("计算文件哈希值"),this,[this,path] {
+    auto* hash=tools->addAction(QStringLiteral("计算文件哈希值"),this,[this,path,valid] {
+        if (!valid()) return;
         if (!QFileInfo(path).isFile()) {
             setSearchStatus(QStringLiteral("文件已不存在，未计算。"));
             return;
@@ -3842,6 +3865,10 @@ void SuperSearchWindow::showRealtimeMenu(const SearchResultItem& item, const QPo
         command->setObjectName(name);
         connect(command,&QAction::triggered,this,[this,token,item,op,payload] {
             if (!realtime_ || generation_!=token || !isVisible()) return;
+            if (op=="run" && item.isPath() && !QFileInfo::exists(item.payload)) {
+                setSearchStatus(QStringLiteral("目标已不存在，未打开。"));
+                return;
+            }
             auto selected = item;
             selected.operation = op;
             selected.payload = payload;
@@ -3866,8 +3893,19 @@ void SuperSearchWindow::showRealtimeMenu(const SearchResultItem& item, const QPo
         }
         menu->setToolTipsVisible(true);
     };
+    // Relative paths are provider data. Do not turn them into file operations
+    // on the application's working directory.
+    const auto path=QDir::fromNativeSeparators(item.payload);
+    const bool fileMenu=item.isPath() && path.size()>=3 && path[0].isLetter() &&
+                        path[1]==':' && path[2]=='/' && !path.contains(QChar::Null) &&
+                        QFileInfo::exists(path);
+    if (fileMenu) {
+        add(resultMenu_,QStringLiteral("打开"),"searchOpenPath","run",item.payload);
+        addFileMenu(item);
+        if (!item.contextMenu.isEmpty()) resultMenu_->addSeparator();
+    }
     append(append,resultMenu_,item.contextMenu);
-    if (item.dataType!="custom") {
+    if (!fileMenu && item.dataType!="custom") {
         if (!resultMenu_->isEmpty()) resultMenu_->addSeparator();
         if (item.isPath()) {
             const QFileInfo file(item.payload);

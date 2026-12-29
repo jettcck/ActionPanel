@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.122.0 对照[动作搜索开发说明](https://getquicker.net/KC/Help/Doc/search-adv)与[路径菜单截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1624974328289-203e7dfb-065d-46a6-b29a-7f1eb3d31e69.png)，复用文件结果的六个入口。原版第三方资源管理器扩展及云端动作未覆盖，自动菜单仅对现有本机绝对路径扩展。
+
 v1.121.0 对照[Quicker 1.41.5 更新记录](https://getquicker.net/Help/Versions/Version?version=1.41.5.0)核查钉住时实时搜索词和结果保留。本地在动作 ID、执行步骤、变量、子程序和实时搜索开关不变时保留钉住的查询，更新动作标签。原版编辑时的精确刷新条件待实测。
 
 v1.120.0 依据[Quicker 1.45.5 更新记录](https://getquicker.net/Help/Versions/Version?version=1.45.5.0)降低文本指令正则匹配优先级。本地按同一次按键的有效候选处理，同类规则保持原顺序。搜索框对完整普通缩写优先排序，手动选择仍按原规则索引解析。原版搜索评分和同类规则次序待实测。

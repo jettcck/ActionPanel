@@ -11384,6 +11384,120 @@ private slots:
         }
     }
 
+    void superSearchRealtimeFileMenu()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path=folder.filePath(QStringLiteral("测试 & 1.txt"));
+        const auto target=folder.filePath("out");
+        const auto moved=QDir(target).filePath(QFileInfo(path).fileName());
+        QVERIFY(QDir().mkpath(target));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+        QCOMPARE(file.write("content"),7);
+        file.close();
+        const auto native=QDir::toNativeSeparators(path);
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzLiveFile";
+        doc.actions[0].supportsRealtimeSearch=true;
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        QVERIFY(input && menu && list && pin && footer);
+        QSignalSpy request(&search,&ap::SuperSearchWindow::realtimeSearchRequested);
+        QSignalSpy callback(&search,&ap::SuperSearchWindow::realtimeCallbackRequested);
+        QSignalSpy open(&search,&ap::SuperSearchWindow::openTargetRequested);
+        QSignalSpy reveal(&search,&ap::SuperSearchWindow::revealFileRequested);
+        pin->setChecked(true);
+        search.show();
+        input->setText("zzLiveFile");
+        QTest::keyClick(input,Qt::Key_Tab);
+        input->setText("keep query");
+        QTRY_COMPARE(request.size(),1);
+        const QJsonObject child{{"Title","Edit"},{"Data","edit"}};
+        const auto result=[&](const QString& name,const QString& data) {
+            return QJsonObject{{"Title",name},{"Operation","callback"},{"DataType","path"},
+                               {"Data",data},{"Children",QJsonArray{child}}};
+        };
+        const QJsonObject response{{"Items",QJsonArray{result("folder",folder.path()),result("file",native)}}};
+        search.setRealtimeResults(request.first().at(2).toULongLong(),
+            QString::fromUtf8(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+        QCOMPARE(list->count(),2);
+        const auto popup=[&] {
+            QTest::keyClick(input,Qt::Key_Menu);
+            QTRY_VERIFY(menu->isVisible());
+        };
+        const auto entry=[&](const char* name){return menu->findChild<QAction*>(name);};
+        popup();
+        QVERIFY(entry("searchMenuHash") && !entry("searchMenuHash")->isEnabled());
+        menu->hide();
+        list->setCurrentRow(1);
+        popup();
+        const QStringList ids={"searchOpenPath","searchMenuReveal","searchMenuExplorer",
+                               "searchMenuCopy","searchMenuMove","searchMenuTools"};
+        QCOMPARE(menu->actions().size(),8);
+        for (int i=0;i<ids.size();++i) QCOMPARE(menu->actions().at(i)->objectName(),ids.at(i));
+        QVERIFY(menu->actions().at(6)->isSeparator());
+        QCOMPARE(menu->actions().last()->objectName(),QString("searchCustomMenu"));
+        QVERIFY(entry("searchMenuHash") && entry("searchMenuHash")->isEnabled());
+        QVERIFY(entry("searchMenuCopyFile") && entry("searchMenuCopyAction") && entry("searchMenuValue"));
+        QVERIFY(menu->findChild<QMenu*>("searchExplorerMenu"));
+        const auto dir=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+        QVERIFY(menu->grab().save(dir.absoluteFilePath(
+            "../artifacts/ws-search-realtime-file-"+QGuiApplication::platformName()+".png")));
+        menu->hide();
+        entry("searchOpenPath")->trigger();
+        QCOMPARE(open.size(),1);
+        QCOMPARE(open.first().first().toString(),native);
+        entry("searchMenuReveal")->trigger();
+        QCOMPARE(reveal.size(),1);
+        QCOMPARE(reveal.first().first().toString(),path);
+        entry("searchMenuValue")->trigger();
+        QTRY_COMPARE(QApplication::clipboard()->text(),native);
+        entry("searchCustomMenu")->trigger();
+        QCOMPARE(callback.size(),1);
+        QCOMPARE(callback.first().at(1).toString(),"menu:edit:"+native);
+        auto* choose=entry("searchMenuMoveChoose");
+        QVERIFY(choose);
+        QTimer::singleShot(0,&search,[&] {
+            auto* dialog=search.findChild<QFileDialog*>("searchMoveDestination");
+            if (!dialog) return;
+            dialog->setDirectory(target);
+            static_cast<QDialog*>(dialog)->accept();
+        });
+        QTimer::singleShot(2000,&search,[&] {
+            if (auto* dialog=search.findChild<QFileDialog*>("searchMoveDestination")) dialog->reject();
+        });
+        choose->trigger();
+        QVERIFY2(!QFileInfo::exists(path) && QFileInfo::exists(moved),qPrintable(footer->text()));
+        QCOMPARE(list->currentRow(),1);
+        QCOMPARE(input->text(),QString("keep query"));
+        QCOMPARE(request.size(),1);
+        entry("searchCustomMenu")->trigger();
+        QCOMPARE(callback.size(),1);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(callback.size(),2);
+        QCOMPARE(callback.last().at(1).toString(),QDir::toNativeSeparators(moved));
+        popup();
+        menu->hide();
+        QVERIFY(entry("searchOpenPath"));
+        QVERIFY(QFile::remove(moved));
+        entry("searchOpenPath")->trigger();
+        QCOMPARE(open.size(),1);
+        QVERIFY(footer->text().contains(QStringLiteral("不存在")));
+        popup();
+        QVERIFY(!menu->findChild<QMenu*>("searchFileMoveMenu"));
+        QVERIFY(entry("searchCopyPath"));
+        menu->hide();
+    }
+
     void superSearchRealtimeMenusAndTimeout()
     {
         auto doc=ap::starterDocument();
