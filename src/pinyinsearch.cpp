@@ -1,6 +1,8 @@
 #include "pinyinsearch.h"
 
 #include <algorithm>
+#include <array>
+#include <QVarLengthArray>
 #include <windows.h>
 
 namespace ap {
@@ -36,7 +38,70 @@ char gbkCodeToInitial(quint16 code)
     }
 }
 
+// Each Han character has one preferred, toneless reading. A view points
+// into a static literal, so the index is shared by all search threads.
+QStringView reading(QChar ch)
+{
+    static const auto index=[] {
+        static constexpr struct { QStringView key, characters; } groups[] = {
+#include "pinyindata.inc"
+        };
+        std::array<quint16,0xa000-0x3400> ids{};
+        for (quint16 i=0;i<std::size(groups);++i)
+            for (const auto c:groups[i].characters) ids[c.unicode()-0x3400]=i+1;
+        return std::pair{ids,groups};
+    }();
+    const auto code=ch.unicode();
+    if (code<0x3400 || code>0x9fff) return {};
+    const auto id=index.first[code-0x3400];
+    return id ? index.second[id-1].key : QStringView{};
+}
+
 } // namespace
+
+PinyinSpan matchPinyin(QStringView text,QStringView term)
+{
+    if (term.isEmpty() || term.size()>text.size()*6) return {};
+    for (const auto c:term)
+        if (c.unicode()>=128 || !c.isLetterOrNumber()) return {};
+
+    // At each character boundary keep only the earliest start reaching
+    // each query offset. Descending updates cannot reuse a character.
+    QVarLengthArray<qsizetype,64> starts(term.size()+1);
+    std::fill(starts.begin(),starts.end(),-1);
+    qsizetype last=0;
+    for (qsizetype i=0;i<text.size();++i) {
+        const auto c=text[i];
+        const auto py=reading(c);
+        if (py.isEmpty() && !(c.unicode()<128 && c.isLetterOrNumber())) {
+            if (c.isLetterOrNumber()) {
+                std::fill_n(starts.begin(),last+1,-1);
+                last=0;
+            }
+            continue;
+        }
+        const auto first=py.isEmpty() ? c.toLower() : py[0];
+        if (!last && term[0].toLower()!=first) continue;
+        starts[0]=i;
+        const auto bound=last;
+        last=0;
+        for (qsizetype j=bound;j>=0;--j) {
+            const auto start=starts[j];
+            starts[j]=-1;
+            if (start<0 || term[j].toLower()!=first) continue;
+            const auto advance=[&](qsizetype end) {
+                auto& slot=starts[end];
+                if (slot<0 || start<slot) slot=start;
+                last=std::max(last,end);
+            };
+            advance(j+1);
+            if (py.size()>1 && term.sliced(j).startsWith(py,Qt::CaseInsensitive))
+                advance(j+py.size());
+        }
+        if (last==term.size()) return {starts[last],i+1};
+    }
+    return {};
+}
 
 QString pinyinInitials(const QString& text)
 {
@@ -88,12 +153,15 @@ int scoreActionSearch(const Action& action, const QString& rawQuery)
             return 520;
     }
 
+    if (const auto span=matchPinyin(action.title,qLower))
+        return span.start==0 ? (span.end==action.title.size() ? 650 : 600) : 520;
+
     const QString descLower = action.description.toLower();
     if (descLower.contains(qLower))
         return 400;
 
     const QString descPy = pinyinInitials(action.description);
-    if (!descPy.isEmpty() && descPy.contains(qLower))
+    if (descPy.contains(qLower) || matchPinyin(action.description,qLower))
         return 320;
 
     for (const auto& step : action.steps) {

@@ -9856,7 +9856,7 @@ private slots:
             return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
                 "../artifacts/ws-search-initials-"+id+"-"+QGuiApplication::platformName()+".png"));
         };
-        for (const auto& term:QStringList{"ssgn","SSGN example"}) {
+        for (const auto& term:QStringList{"ssgn","SSGN example","sousgn","SSuogongN example"}) {
             input->setText("@"+term);
             QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
             const auto a=read(chrome),b=read(edge);
@@ -9864,7 +9864,7 @@ private slots:
             QCOMPARE(b["text"].toString(),term);
             QJsonObject tab{{"source","browserTabs"},{"title",title},{"url",url},{"tab",7}};
             auto other=tab;
-            other["url"]=url+"/ssgn";
+            other["url"]=url+"/"+term.section(' ',0,0).toLower();
             other["title"]="Other";
             const QJsonObject mark{{"source","bookmarks"},{"title","Index"},{"url",url},{"folder",title}};
             const QJsonObject history{{"source","browserHistory"},{"title",title},{"url",url}};
@@ -9876,7 +9876,7 @@ private slots:
             QCOMPARE(list->item(0)->data(ap::SearchFileDelegate::NameRole).toString(),title);
             QVERIFY(list->item(0)->toolTip().contains("Chrome"));
             QCOMPARE(list->currentRow(),0);
-            QVERIFY(save(term=="ssgn" ? "main" : "mixed"));
+            QVERIFY(save(term.section(' ',0,0)));
         }
     }
 
@@ -10067,6 +10067,37 @@ private slots:
             QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
             QCOMPARE(QApplication::clipboard()->text(),url);
         }
+    }
+
+    void superSearchMixedPinyin()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        const auto title=QStringLiteral("搜索功能 · 中文手册");
+        const auto folder=QStringLiteral("资料 / 浏览器");
+        const auto url=QString("https://example.org/manual");
+        ap::SuperSearchEngine engine;
+        engine.setBookmarks({{title,url,"Chrome",folder},{"URL",url+"/sousgn","Edge",{}},
+                             {"SOUSGN",url+"/literal","Local",{}},{"Folder",url+"/folder","Local",title}});
+        const auto hits=engine.search(doc,"##sousgn");
+        QCOMPARE(hits.size(),4);
+        QCOMPARE(hits[0].title,QString("SOUSGN"));
+        QCOMPARE(hits[1].title,title);
+        QCOMPARE(hits[2].title,QString("URL"));
+        QCOMPARE(hits[3].title,QString("Folder"));
+        QCOMPARE(engine.search(doc,"##ssuogongn liulq example").size(),1);
+        QCOMPARE(engine.search(doc,"##sousuogongneng").size(),2);
+        QVERIFY(engine.search(doc,"##ousuogong").isEmpty());
+        engine.setBrowserHits({},{"Chrome"});
+        QVERIFY(engine.search(doc,"##ssuogongn liulq").isEmpty());
+
+        // Isolate action scores from the global bookmark provider used above.
+        engine.setBookmarks({});
+        doc.actions={{ap::newId(),title,{}, {}, {}},{ap::newId(),"Helper",title, {}, {}}};
+        const auto actions=engine.search(doc,"ssuogongn");
+        QVERIFY(actions.size()>=2);
+        QCOMPARE(actions.first().payload,doc.actions.first().id);
+        QCOMPARE(actions[1].payload,doc.actions.last().id);
     }
 
     void superSearchRecentActions()
@@ -13891,6 +13922,11 @@ private slots:
         auto* search = palette.findChild<QLineEdit*>("actionSearch");
         QVERIFY(search);
         search->setText(QStringLiteral("jdzb"));
+        QCoreApplication::processEvents();
+        auto* original=palette.findChild<QWidget*>("searchContent");
+        QVERIFY(original && original->layout());
+        QCOMPARE(original->layout()->count(),2);
+        search->setText(QStringLiteral("jidZhouB"));
         QCoreApplication::processEvents();
 
         auto* content = palette.findChild<QWidget*>("searchContent");

@@ -142,6 +142,45 @@ assert.ok(manifest.permissions.includes("favicon"));
     console.log("PASS browser initials, multi-field terms, native history, exclusions and ranked limits");
 }
 
+// Late title hits must survive the 24-row cutoff even with mixed spelling.
+{
+    const title = "搜索功能 · A2绿色";
+    const url = "https://example.org/manual";
+    const page = {title, url, id: 35};
+    const weak = Array.from({length: 30}, (_, id) => ({title: "其他", id, url: url+"/sousgn/"+id}));
+    const rows = [...weak, page];
+    const fixture = {
+        permissions: api.permissions,
+        tabs: {query: async () => [...rows, {...page, incognito: true, id: 36}]},
+        bookmarks: {getTree: async () => [{title: "浏览器", children: rows}]},
+        history: {search: async ({text}) => rows.filter(row => row.title.includes(text))}
+    };
+    const find = async (text, extra = {}) =>
+        (await query(fixture, {request: "mixed", text, sources, historyLimit: 100, ...extra})).items;
+    assert.deepEqual((await find("SSuoGongN")).map(x => x.tab), [35]);
+    granted.add("bookmarks");
+    granted.add("history");
+    for (const word of ["sousuogongneng", "SOUsGn", "ssuogongn", "gonga", "nengA2lvse", "suogn example"]) {
+        const hits = await find(word);
+        for (const source of sources) {
+            const filtered = hits.filter(row => row.source === source);
+            if (word === "gonga") assert.equal(filtered.length, 0);
+            else {
+                assert.equal(filtered[0].title, title);
+                // History also matches s-u-o-g-n as an ordered subsequence in /sousgn/.
+                const weakMatch = word === "SOUsGn" || (source === "browserHistory" && word === "suogn example");
+                assert.equal(filtered.length, weakMatch ? (source === "browserHistory" ? 31 : 24) : 1);
+            }
+        }
+    }
+    assert.deepEqual((await find("liuLq ssuoGN")).map(row => row.source), ["bookmarks"]);
+    assert.equal((await find("ousuogong")).length, 0);
+    assert.equal((await find("sousuogongneng", {historyDays: 10})).length, 2);
+    assert.equal((await find("sousuogongneng", {excludedDomains: ["example"]})).length, 2);
+    granted.clear();
+    console.log("PASS mixed pinyin, boundaries, title limits, permissions, folders, history and umlauts");
+}
+
 // Search the recent candidate set locally; full mode delegates text search.
 const historyCalls=[];
 const now=Date.now();

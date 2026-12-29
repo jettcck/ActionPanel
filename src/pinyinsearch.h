@@ -10,8 +10,18 @@ namespace ap {
 // and preserves ASCII alphanumerics in lowercase.
 QString pinyinInitials(const QString& text);
 
+// A half-open range in the original UTF-16 text, including intervening punctuation.
+struct PinyinSpan {
+    qsizetype start=-1;
+    qsizetype end=-1;
+    explicit operator bool() const { return start>=0; }
+};
+
+// One ASCII query term. Each Han character consumes one initial or a whole syllable.
+PinyinSpan matchPinyin(QStringView text,QStringView term);
+
 // Computes relevance score (>0 if matched, 0 if not matched) for an action against query.
-// Matches title, Pinyin initials of title, description, Pinyin initials of description,
+// Matches title, title and description Pinyin, description text,
 // and step targets (program/file/URL).
 int scoreActionSearch(const Action& action, const QString& query);
 

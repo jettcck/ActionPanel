@@ -63,7 +63,15 @@ QList<QTextLayout::FormatRange> highlights(const QString& name,const QString& qu
         }
         if (!ranges.isEmpty()) return ranges;
     }
-    return {};
+    QList<QTextLayout::FormatRange> ranges;
+    qsizetype next=0;
+    for (const auto& word:words) {
+        const auto span=matchPinyin(QStringView(name).sliced(next),word);
+        if (!span) return {};
+        ranges.append({int(next+span.start),int(span.end-span.start),bold});
+        next+=span.end;
+    }
+    return ranges;
 }
 
 // Browser terms can match different fields. Only emphasize text visible

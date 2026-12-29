@@ -877,6 +877,33 @@ private slots:
         QCOMPARE(mosaic.pixelColor(5,5),mosaic.pixelColor(9,9));
         QVERIFY(mosaic.pixelColor(5,5)!=gradient.pixelColor(5,5));
     }
+    void mixedPinyinBoundariesAndRanking()
+    {
+        const auto label=QStringLiteral("目录：搜-索功能 A2绿色");
+        for (const auto& term:QStringList{"sousuogongneng","SOUsGn","ssuoGongN"}) {
+            const auto span=ap::matchPinyin(label,term);
+            QCOMPARE(span.start,3);
+            QCOMPARE(span.end,8);
+        }
+        QVERIFY(ap::matchPinyin(label,QStringLiteral("nengA2lvse")));
+        QVERIFY(!ap::matchPinyin(label,QStringLiteral("ousuogong")));
+        QVERIFY(!ap::matchPinyin(label,QStringLiteral("sougong")));
+        QVERIFY(!ap::matchPinyin(label,QStringLiteral("sousugongneng")));
+        QVERIFY(!ap::matchPinyin(label,QString()));
+        QVERIFY(ap::matchPinyin(QStringLiteral("西安"),QStringLiteral("xan")));
+        QVERIFY(ap::matchPinyin(QStringLiteral("西安"),QStringLiteral("xian")));
+        QVERIFY(!ap::matchPinyin(QString(1024,QChar(u'搜')),QStringLiteral("sou").repeated(200)+"z"));
+        ap::Action named{ap::newId(),QStringLiteral("搜索功能"),{}, {}, {}};
+        ap::Action described{ap::newId(),QStringLiteral("设置"),named.title, {}, {}};
+        ap::Action literal{ap::newId(),"sousgn",{}, {}, {}};
+        const QVector<ap::Action> actions{described,named,literal};
+        const auto hits=ap::searchActionsRanked(actions,"sousgn");
+        QCOMPARE(hits.size(),3);
+        QCOMPARE(hits[0]->id,literal.id);
+        QCOMPARE(hits[1]->id,named.id);
+        QCOMPARE(hits[2]->id,described.id);
+    }
+
     void pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets()
     {
         QCOMPARE(ap::pinyinInitials(QStringLiteral("日报模板")), QStringLiteral("rbmb"));

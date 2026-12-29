@@ -308,7 +308,7 @@ bool tryUnitConversion(const QString& q, QString& outFormatted, QString& outCopy
 QString browserInitials(const QString& text)
 {
     for (const auto ch:text)
-        if (ch.unicode()>=0x4e00 && ch.unicode()<=0x9fff) return pinyinInitials(text);
+        if (ch.unicode()>=0x3400 && ch.unicode()<=0x9fff) return pinyinInitials(text);
     return {};
 }
 
@@ -317,12 +317,19 @@ QString browserInitials(const QString& text)
 int browserRank(const QStringList& terms,int base,const QString& title,const QString& url,
                 const QString& folder,const QString& nameKey,const QString& folderKey,bool live)
 {
+    const auto phonetic=[](const QString& value,const QString& key,const QString& term) {
+        if (key.contains(term,Qt::CaseInsensitive)) return true;
+        for (const auto ch:value)
+            if (ch.unicode()>=0x3400 && ch.unicode()<=0x9fff)
+                return bool(matchPinyin(value,term));
+        return false;
+    };
     int penalty=0;
     for (const auto& word:terms) {
         if (title.contains(word,Qt::CaseInsensitive)) continue;
-        if (nameKey.contains(word,Qt::CaseInsensitive)) penalty+=60;
+        if (phonetic(title,nameKey,word)) penalty+=60;
         else if (url.contains(word,Qt::CaseInsensitive)) penalty+=live ? 160 : 200;
-        else if (folder.contains(word,Qt::CaseInsensitive) || folderKey.contains(word,Qt::CaseInsensitive))
+        else if (folder.contains(word,Qt::CaseInsensitive) || phonetic(folder,folderKey,word))
             penalty+=live ? 240 : 320;
         else return live ? base-240 : 0;
     }

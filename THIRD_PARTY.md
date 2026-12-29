@@ -24,3 +24,5 @@ The offline English–Chinese index in search-data/english.apd is generated from
 The manual index in search-data/manual.tsv lists titles, sections and page identifiers from the [public Quicker manual](https://getquicker.net/KC/Manual). Selecting a topic opens its original page on getquicker.net.
 
 To regenerate the bundled data, save the manual table of contents as manual.html next to ecdict.csv from the revision linked above. Run "python scripts/build_lookup.py INPUT_DIRECTORY assets/lookup" from the repository root. The table of contents may change over time.
+
+The desktop and browser pinyin tables use kMandarin from the [Unicode 17.0 Unihan database](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip), © 1991–2026 Unicode, Inc. See [Unicode License v3](licenses/Unicode-3.0.txt). The generator takes the first reading for U+3400–U+9FFF where available, removes tone marks and represents ü as v. Run "python scripts/build_pinyin.py PATH_TO_Unihan.zip" to reproduce both tables.

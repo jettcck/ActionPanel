@@ -1,3 +1,5 @@
+import groups from "./pinyindata.mjs";
+
 const safe = url => {
     if (typeof url !== "string" || url.length > 4096) return false;
     try {
@@ -42,6 +44,48 @@ function initials(value) {
     return result;
 }
 
+// The generated lookup shares Unicode source data with src/pinyindata.inc.
+let readings;
+function mixedPinyin(value, term) {
+    if (!/[\u3400-\u9fff]/.test(value) || term.length > value.length * 6) return false;
+    if (!readings) {
+        readings = new Map();
+        for (const [key, chars] of groups)
+            for (const ch of chars) readings.set(ch, key);
+    }
+    // Iterate backwards over the active offsets so a character can consume
+    // either its initial or its full syllable, never both in one path.
+    const active = new Uint8Array(term.length + 1);
+    let last = 0;
+    for (const ch of value) {
+        const py = readings.get(ch) || (/[a-z0-9]/.test(ch) ? ch : "");
+        if (!py) {
+            if (/[\p{L}\p{N}]/u.test(ch)) {
+                active.fill(0, 0, last + 1);
+                last = 0;
+            }
+            continue;
+        }
+        if (!last && term[0] !== py[0]) continue;
+        active[0] = 1;
+        const bound = last;
+        last = 0;
+        for (let j = bound; j >= 0; --j) {
+            if (!active[j]) continue;
+            active[j] = 0;
+            if (term[j] !== py[0]) continue;
+            active[j + 1] = 1;
+            last = Math.max(last, j + 1);
+            if (py.length > 1 && term.startsWith(py, j)) {
+                active[j + py.length] = 1;
+                last = Math.max(last, j + py.length);
+            }
+        }
+        if (last === term.length) return true;
+    }
+    return false;
+}
+
 function ordered(value, term) {
     let next = 0;
     for (const char of term) {
@@ -62,9 +106,10 @@ function relevance(row, terms, fuzzy) {
     for (const term of terms) {
         if (title.includes(term)) continue;
         const latin = /^[a-z0-9]+$/.test(term);
-        if (latin && (titleKey ??= initials(title)).includes(term)) rank += 1;
+        if (latin && ((titleKey ??= initials(title)).includes(term) || mixedPinyin(title, term))) rank += 1;
         else if (url.includes(term)) rank += 2;
-        else if (folder.includes(term) || (latin && (folderKey ??= initials(folder)).includes(term)))
+        else if (folder.includes(term) || (latin &&
+            ((folderKey ??= initials(folder)).includes(term) || mixedPinyin(folder, term))))
             rank += 3;
         else if (fuzzy && (ordered(title, term) || ordered(url, term))) rank += 4;
         else return -1;

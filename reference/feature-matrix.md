@@ -122,6 +122,7 @@
 | 跨浏览器选中 | 标签、历史、书签 | 回车、Alt+数字、方向键 | 默认首行或手动目标 | 标签关闭、替换、跳转、延迟回包 | 请求内临时状态 | src/supersearch.cpp、browser-extension/connector/background.js | superSearchBrowserSelection、superSearchBrowserInitials、browser_search.mjs | 原版并发次序待核 |
 | 网站图标 | 浏览器标签、历史、书签 | 已匹配的实时结果 | 图标、来源角标 | 超时、旧版、无效像素和超长消息回退 | siteIcons、iconPixels | src/browsersearch.cpp、src/supersearch.cpp、browser-extension/connector/search.mjs | superSearchBrowserIcons、browser_search.mjs | 本地书签仅回退图标 |
 | 浏览器行布局 | 混合结果 | 长目录、网址、浏览器类型 | 自绘角标、来源标记、目录省略 | 窄窗优先网址，复制原值 | 无新增设置 | src/searchfiledelegate.cpp、src/supersearch.cpp | superSearchBrowserIconLayout、superSearchBrowserIcons | 原版像素待核 |
+| 全拼与首字母混输 | @、##、面板和超级搜索 | 标题、目录、动作说明 | 离线音节匹配、原字高亮 | 旧首字母兼容，网址不转写 | 无新增设置 | src/pinyinsearch.cpp、src/supersearch.cpp、browser-extension/connector/search.mjs | superSearchMixedPinyin、tests/browser_search.mjs | 多音字和长范围历史待核 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
