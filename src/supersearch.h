@@ -257,6 +257,7 @@ private:
     void copyFileToClipboard(const QString& path, const QString& text = {});
     void selectNextGroup(bool backwards);
     QMenu* resultMenu_ = nullptr;
+    QString deferredBrowserSource_;
     QPushButton* pin_ = nullptr;
     bool keepAfterMiddleClick_ = false;
     int middleRow_ = -1;

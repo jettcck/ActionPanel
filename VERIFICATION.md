@@ -2497,3 +2497,9 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 c2f256f，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.112.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.112.0-remote-verification.json。
+
+## v1.113.0 浏览器结果更新时保留正在操作的菜单
+
+- 完整 CTest 7/7 通过，耗时 137.60 秒。Windows 和离屏搜索专项各 98 项通过，含初始化与清理。日志见 artifacts/v1.113.0-package.log、artifacts/v1.113.0-search-windows.txt 和 artifacts/v1.113.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.113.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。两个模拟连接使用相同标签编号和网址，先从 Edge 打开菜单，再由 Chrome 返回排名更高的结果。验证键盘打开、右键打开、保持菜单项、Esc、执行并保留、标签关闭和换词。首轮离屏重点测试中 superSearchBrowserTransfer 发现另一浏览器撤销标签时列表仍有 4 行，应为 3 行。现对整份已列出结果检查有效性，标签撤销立即刷新。原始日志见 artifacts/v1.113.0-first-focus-offscreen.txt。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.113.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.113.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 @音yue 并回车后，两张本地页面分别上报可见性切换。测试页使用指定绿色网站图标，两个浏览器的桌面搜索窗口均检出目标像素，截图见 artifacts/v1.113.0-icons-chrome.png 和 artifacts/v1.113.0-icons-edge.png。见 artifacts/v1.113.0-live-chrome.json、artifacts/v1.113.0-live-edge.json、artifacts/v1.113.0-browser-host.txt、artifacts/v1.113.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.113.0-win-x64.zip 共 32,483,149 字节，SHA-256 为 b649073e4e9af24fb61fc0b3e62b24abe77421549aa0f3734f47335e770eafce。EXE SHA-256 为 c728226ead27351129480d018e5924fe90be9d7e373b9051ad6a6d996b8b49e6。

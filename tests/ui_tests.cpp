@@ -9943,6 +9943,93 @@ private slots:
         }
     }
 
+    void superSearchBrowserMenuRefresh()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.BrowserMenu."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && pin && menu);
+        pin->setChecked(true);
+        search.show();
+        const auto send=[](QLocalSocket& s,const QJsonObject& o) {
+            s.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');
+            s.flush();
+        };
+        const auto read=[](QLocalSocket& s){return QJsonDocument::fromJson(s.readLine()).object();};
+        QLocalSocket chrome,edge;
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
+        }
+        for (int pass=0;pass<4;++pass) {
+            const auto term=QString("menu%1").arg(pass);
+            const auto url="https://example.org/"+term;
+            input->setText("@"+term);
+            QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+            const auto a=read(chrome),b=read(edge);
+            const QJsonObject first{{"source","browserTabs"},{"title","Other"},{"tab",7},{"url",url}};
+            const QJsonObject later{{"source","browserTabs"},{"title",term},{"tab",7},{"url",url}};
+            send(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{first}}});
+            QTRY_COMPARE(list->count(),1);
+            if (pass==1)
+                QTest::mouseClick(list->viewport(),Qt::RightButton,{},list->visualItemRect(list->item(0)).center());
+            else QTest::keyClick(input,Qt::Key_Right);
+            QTRY_VERIFY(menu->isVisible());
+            auto* primary=menu->activeAction();
+            QVERIFY(primary && primary->objectName()=="searchMenuRun");
+            QTest::keyClick(menu,Qt::Key_Down);
+            QVERIFY(menu->activeAction());
+            QCOMPARE(menu->activeAction()->objectName(),QString("searchMenuKeep"));
+            send(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{later}}});
+            QTest::qWait(100);
+            QVERIFY(menu->isVisible());
+            QCOMPARE(list->count(),1);
+            QVERIFY(menu->activeAction());
+            QCOMPARE(menu->activeAction()->objectName(),QString("searchMenuKeep"));
+            if (pass==0) {
+                QTest::keyClick(menu,Qt::Key_Escape);
+                QTRY_COMPARE(list->count(),2);
+                QCOMPARE(list->currentRow(),1);
+                QVERIFY(list->currentItem()->toolTip().contains("Edge"));
+                QVERIFY(!edge.canReadLine() && !chrome.canReadLine());
+            } else if (pass==1) {
+                QTest::keyClick(menu,Qt::Key_Return);
+                QTRY_VERIFY(edge.canReadLine());
+                const auto message=read(edge);
+                QCOMPARE(message["type"].toString(),QString("activate"));
+                QCOMPARE(message["url"].toString(),url);
+                QVERIFY(!chrome.canReadLine());
+                QTRY_COMPARE(list->count(),2);
+                QVERIFY(list->currentItem()->toolTip().contains("Edge"));
+            } else if (pass==2) {
+                send(edge,{{"type","tabClosed"},{"request",b["request"]},{"tab",7}});
+                QTRY_VERIFY(!menu->isVisible());
+                QTRY_COMPARE(list->count(),1);
+                QVERIFY(list->currentItem()->toolTip().contains("Chrome"));
+                primary->trigger();
+                QTest::qWait(100);
+                QVERIFY(!chrome.canReadLine() && !edge.canReadLine());
+            } else {
+                input->setText("=2+3");
+                QTRY_VERIFY(!menu->isVisible());
+                QCoreApplication::processEvents();
+                QCOMPARE(input->text(),QString("=2+3"));
+                QVERIFY(!chrome.canReadLine() && !edge.canReadLine());
+            }
+            QVERIFY(!menu->isVisible() && search.isVisible());
+        }
+    }
+
     void superSearchBrowserIcons()
     {
         ap::SuperSearchWindow search;

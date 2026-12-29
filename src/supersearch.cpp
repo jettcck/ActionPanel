@@ -1798,6 +1798,16 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
     resultMenu_=new QMenu(this);
     resultMenu_->setObjectName("superSearchResultMenu");
+    connect(resultMenu_,&QMenu::aboutToHide,this,[this] {
+        if (deferredBrowserSource_.isEmpty()) return;
+        // QAction::triggered runs after aboutToHide. Dispatch it against
+        // the unchanged list before merging the browser replies.
+        QTimer::singleShot(0,this,[this] {
+            if (resultMenu_->isVisible() || deferredBrowserSource_.isEmpty()) return;
+            const auto source=std::exchange(deferredBrowserSource_,QString{});
+            updateIndexedResults(source);
+        });
+    });
     resultMenu_->setStyleSheet(QStringLiteral(
         "QMenu { background:white; border:1px solid #ebebeb; padding:2px 7px; border-radius:4px; }"
         "QMenu::item { color:#222; padding:5px 26px 5px 11px; }"
@@ -2109,6 +2119,23 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
         !(query.scope==SearchScope::Global && document_.panel.searchExtensions.value(source).global)) return;
     const int row=results_->currentRow();
     const auto selected=currentResults_.value(row);
+    if (resultMenu_->isVisible() &&
+        (source=="browserTabs" || source=="browserHistory" || source=="bookmarks")) {
+        // Defer additions only. If any listed tab has been withdrawn, remove
+        // it immediately, even when the menu belongs to a different browser.
+        const auto& hits=browsers_.hits();
+        const auto stillListed=[&hits](const SearchResultItem& item) {
+            const auto& target=item.browserHit;
+            return target.peer<=0 || std::any_of(hits.cbegin(),hits.cend(),[&](const BrowserHit& hit) {
+                return hit.peer==target.peer && hit.source==target.source && hit.tab==target.tab &&
+                       hit.url==target.url && hit.folder==target.folder;
+            });
+        };
+        if (std::all_of(allResults_.cbegin(),allResults_.cend(),stillListed)) {
+            deferredBrowserSource_=source;
+            return;
+        }
+    }
     const bool followFirst=!resultChosen_ && browserLink(selected.kind);
     updateResults();
     // A slow browser can provide a better match. Keep following the top
@@ -2599,6 +2626,7 @@ void SuperSearchWindow::leaveParameters()
 
 void SuperSearchWindow::updateResults()
 {
+    deferredBrowserSource_.clear();
     if (realtime_) {
         invalidateRealtime();
         setSearchStatus(QStringLiteral("正在搜索…  ·  Esc 返回"));
@@ -3571,20 +3599,21 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                          item.kind == SearchResultKind::BrowserHistory ? QStringLiteral("打开历史网址") :
                          item.kind == SearchResultKind::Bookmark ? QStringLiteral("打开书签") :
                          QStringLiteral("打开");
-    auto* primary = resultMenu_->addAction(execute,this,[this,row] {
+    const auto run=[this,row,item](bool keepOpen) {
+        if (!isVisible() || row>=currentResults_.size() ||
+            !sameSearchTarget(currentResults_.at(row),item)) return;
         results_->setCurrentRow(row);
-        activateCurrent();
-    });
+        activateCurrent(keepOpen);
+    };
+    auto* primary = resultMenu_->addAction(execute,this,[run] {run(false);});
     primary->setObjectName("searchMenuRun");
     if (item.kind==SearchResultKind::LocalFile) {
         addFileMenu(item);
         resultMenu_->addSeparator();
     }
     resultMenu_->addAction(item.kind==SearchResultKind::Bookmark ? QStringLiteral("打开并保留搜索框") :
-                           QStringLiteral("执行并保留搜索框"),this,[this,row] {
-        results_->setCurrentRow(row);
-        activateCurrent(true);
-    })->setObjectName("searchMenuKeep");
+                           QStringLiteral("执行并保留搜索框"),this,[run] {run(true);})
+        ->setObjectName("searchMenuKeep");
     if (item.kind==SearchResultKind::LocalFile) {
         const auto gear=searchSettingsIcon();
         resultMenu_->addAction(gear,QStringLiteral("设置..."),this,[this] {
@@ -3762,6 +3791,9 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     restoreOpeningIme();
     activeGroup_.reset();
     cancelWindowDrag();
+    deferredBrowserSource_.clear();
+    resultMenu_->hide();
+    middleRow_=-1;
     windowMenu_->hide();
     cancelActionDrag();
     showHints(false);
