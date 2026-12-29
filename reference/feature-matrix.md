@@ -114,6 +114,7 @@
 | 搜索浮窗布局 | 全局搜索 | 输入、分组、提示键 | 独立标签、动态高度、工作区限制 | 空结果、贴底、收起和再次展开 | searchVisibleRows、search-window.json | src/supersearch.cpp | superSearchCompactLayout、superSearchPlacementAndReset | 真实多屏待核 |
 | 窗口结果行 | 搜索框 | <、后置触发词、进程文件名 | 图标、窗口标记、标题和进程名、切换 | 图标缺失、最小化、同名、窗口失效 | 当次查询 | src/supersearch.cpp、src/searchfiledelegate.cpp、src/platform.cpp | superSearchWindowRows、superSearchOpenWindows | 多桌面待核 |
 | 浏览器历史筛选 | 浏览器历史 | 域名片段、full maxdays:N | 最近 4 天或指定天数、过滤域名 | 无权限、条件无效、迟到回包 | historyExclusions、condition、triggers | src/searchextensions.cpp、src/browsersearch.cpp、browser-extension/connector/search.mjs | superSearchHistoryFilters、superSearchBrowserSettings、browser_search.mjs | 扩展需刷新，返回上限 24 条 |
+| 混合浏览器结果 | 标签页、书签、历史、窗口 | @、<、Ctrl+Tab、Ctrl+0 | 来源、图标、选中行操作和定位 | 图标回退、迟到结果、同名同网址 | 无新增配置 | src/supersearch.cpp、src/searchfiledelegate.cpp | superSearchBrowserRows、superSearchBrowserBridge、superSearchOpenWindows | 本机图标，无网页请求 |
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |

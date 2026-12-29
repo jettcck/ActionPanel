@@ -2364,3 +2364,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 864cc94，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.100.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.100.0-remote-verification.json。
+- 补充核验记录。v1.100.0 的 Edge 标签切换通过后，测试脚本首次等待子进程退出超时。重新检查时无残留测试进程或临时消息主机，URI 注册项与该版冒烟测试前的备份一致。后续发布同时检查联测退出码及清理结果。
+
+## v1.101.0 混合搜索的浏览器图标、来源与选中提示
+
+- 完整 CTest 7/7 通过，耗时 134.67 秒。Windows 和离屏搜索专项各 86 项通过，含初始化与清理。日志见 artifacts/v1.101.0-package.log、artifacts/v1.101.0-search-windows.txt 和 artifacts/v1.101.0-search-offscreen.txt。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.101.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。首次离屏测试发现窄窗分组提示截断了历史操作。现优先显示回车操作，悬停保留完整快捷键。Windows 和离屏验证标签、书签、历史分类、读屏文本、转义、不同目录同网址、异步补充结果和同标题同网址同编号的两路标签。验证 Ctrl+0 恢复组内选中项、上下移动的操作提示及回车激活的连接和编号。截图见 artifacts/ws-search-browser-narrow-windows.png。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.101.0-scale-*.txt 和 artifacts/ws-search-file-main-windows.png。词库与目录重新校验，见 artifacts/v1.101.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。Chrome for Testing 和 Edge 使用隔离配置在无头模式加载包内扩展，桌面搜索框输入 <tangerine 并回车后，两张本地页面分别上报可见性切换。见 artifacts/v1.101.0-live-chrome.json、artifacts/v1.101.0-live-edge.json、artifacts/v1.101.0-browser-host.txt、artifacts/v1.101.0-browser-node.txt 和 artifacts/ws-search-browser-combined-windows.png。浏览器真实桌面焦点、授权弹窗和物理多屏未测。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.101.0-win-x64.zip 共 32,329,252 字节，SHA-256 为 182ede1c12b5e64eff90a7ebd0d9b585dcf48ed53283538af3a4d7299892f038。EXE SHA-256 为 e2182ea2290c152ded1e04ecf88ddf0e3e4609e57c8cae262384edfae64414af。

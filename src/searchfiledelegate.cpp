@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, WindowLabel
+    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location, SourceLabel
 };
 
 QString fileSize(qint64 bytes)
@@ -137,9 +137,23 @@ void SearchFileDelegate::populate(QListWidgetItem& row,const SearchResultItem& i
     row.setData(Shortcut,shortcut);
     row.setData(Term,term);
     if (!location.isEmpty()) row.setData(Location,location);
+    if (item.kind==SearchResultKind::BrowserTab || item.kind==SearchResultKind::BrowserHistory ||
+        item.kind==SearchResultKind::Bookmark) {
+        const auto label=item.kind==SearchResultKind::BrowserTab ? QStringLiteral("标签页") :
+                         item.kind==SearchResultKind::Bookmark ? QStringLiteral("书签") : QStringLiteral("历史");
+        row.setData(SourceLabel,label);
+        auto detail=item.badge;
+        if (!item.bookmarkFolder.isEmpty()) detail+=QStringLiteral("  ·  ")+item.bookmarkFolder;
+        detail+=QStringLiteral("  ·  ")+item.payload;
+        row.setData(Path,detail);
+        const auto info=label+"  "+detail;
+        row.setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+info.toHtmlEscaped()+"</qt>");
+        row.setData(Qt::AccessibleDescriptionRole,(info+"  "+shortcut).trimmed());
+        return;
+    }
     if (item.kind==SearchResultKind::OpenWindow) {
         row.setIcon(windowIcon(item));
-        row.setData(WindowLabel,QStringLiteral("窗口"));
+        row.setData(SourceLabel,QStringLiteral("窗口"));
         const auto info=item.badge+"  "+item.subtitle;
         row.setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+info.toHtmlEscaped()+"</qt>");
         row.setData(Qt::AccessibleDescriptionRole,(info+"  "+shortcut).trimmed());
@@ -220,8 +234,8 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else if (!right(title,meta,detailFont,160)) right(title,size,detailFont,90);
     right(detail,index.data(Shortcut).toString(),keyFont,50);
     painter->setFont(detailFont);
-    const auto label=index.data(WindowLabel).toString();
-    if (!label.isEmpty()) {
+    const auto label=index.data(SourceLabel).toString();
+    if (!label.isEmpty() && detail.width()>QFontMetrics(rowFont(option.font,12)).horizontalAdvance(label)+56) {
         const auto font=rowFont(option.font,12);
         const int width=QFontMetrics(font).horizontalAdvance(label)+8;
         const QRect chip(detail.left(),detail.top(),width,detail.height());
@@ -243,15 +257,15 @@ void SearchFileDelegate::paint(QPainter* painter,const QStyleOptionViewItem& opt
     } else {
         auto strong=detailFont;
         strong.setBold(true);
-        const auto process=QFontMetrics(strong).elidedText(path,Qt::ElideMiddle,detail.width());
-        QTextLayout processText(process,detailFont);
-        processText.setFormats(highlights(process,index.data(Term).toString()));
-        processText.beginLayout();
-        const auto processLine=processText.createLine();
-        processText.endLayout();
+        const auto visibleDetail=QFontMetrics(strong).elidedText(path,Qt::ElideMiddle,detail.width());
+        QTextLayout detailText(visibleDetail,detailFont);
+        detailText.setFormats(highlights(visibleDetail,index.data(Term).toString()));
+        detailText.beginLayout();
+        const auto detailLine=detailText.createLine();
+        detailText.endLayout();
         painter->save();
         painter->setClipRect(detail,Qt::IntersectClip);
-        if (processLine.isValid()) processLine.draw(painter,detail.topLeft());
+        if (detailLine.isValid()) detailLine.draw(painter,detail.topLeft());
         painter->restore();
     }
     const auto name=index.data(Name).toString();

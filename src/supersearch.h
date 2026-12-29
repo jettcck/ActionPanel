@@ -275,6 +275,7 @@ private:
     QTimer debounce_;
     QTimer deadline_;
     QString searchStatus_;
+    QString rowStatus_;
     void beginParameters(int row);
     void selectParameterAction(const Action& action, const QString& previous, const QString& initial);
     bool selectActionWord(const QString& query);

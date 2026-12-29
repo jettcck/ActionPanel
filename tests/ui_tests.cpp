@@ -4431,6 +4431,7 @@ private slots:
         auto* groups=search.findChild<QTabBar*>("superSearchGroups");
         QVERIFY(groups);
         QCOMPARE(resultGroupCount(groups,QStringLiteral("窗口")),1);
+        QVERIFY(footer->text().contains(QStringLiteral("切换到窗口")));
         auto* first=list->item(0);
         QVERIFY(!first->icon().isNull());
         const auto image=first->icon().pixmap(32,32).toImage();
@@ -7602,7 +7603,21 @@ private slots:
         QVERIFY(resultGroupCount(groups,QStringLiteral("书签"))>0);
         QVERIFY(list->item(0)->text().contains("Chrome"));
         QVERIFY(list->item(2)->text().contains("Edge"));
+        for (int i=0;i<3;++i) {
+            const auto* item=list->item(i);
+            QVERIFY(!item->icon().isNull() && list->sizeHintForRow(i)>=54);
+            const auto description=item->data(Qt::AccessibleDescriptionRole).toString();
+            QVERIFY(description.contains(groups->tabText(i)));
+            QVERIFY(description.contains(QString("Alt + %1").arg(i+1)));
+        }
         list->setCurrentRow(0);
+        QVERIFY(status->text().contains(QStringLiteral("切换到标签页")));
+        QTest::keyClick(input,Qt::Key_Down);
+        QVERIFY(status->text().contains(QStringLiteral("打开书签")));
+        QTest::keyClick(input,Qt::Key_Down);
+        QVERIFY(status->text().contains(QStringLiteral("打开历史网址")));
+        QTest::keyClick(input,Qt::Key_Home);
+        QCOMPARE(list->currentRow(),0);
         QCoreApplication::processEvents();
         QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/ws-search-browser-combined-"+QGuiApplication::platformName()+".png")));
@@ -7620,6 +7635,7 @@ private slots:
         QTRY_VERIFY(status->text().contains(QStringLiteral("已切换到标签页")));
         QVERIFY(opened.isEmpty());
         list->setCurrentRow(2);
+        QVERIFY(status->text().contains(QStringLiteral("打开历史网址")));
         QTest::keyClick(input,Qt::Key_Return);
         QCOMPARE(opened.size(),1);
         QCOMPARE(opened.first().first().toString(),kept["url"].toString());
@@ -9365,6 +9381,111 @@ private slots:
         config=defaults.value("browserTabs");
         config.condition="full maxdays:10";
         QVERIFY(!ap::validSearchExtension("browserTabs",config,error));
+    }
+
+    void superSearchBrowserRows()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.Mixed."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* status=search.findChild<QLabel*>("superSearchFooter");
+        auto* groups=search.findChild<QTabBar*>("superSearchGroups");
+        QVERIFY(input && list && pin && status && groups);
+        pin->setChecked(true);
+        search.setFixedWidth(360);
+        search.show();
+        const auto send=[](QLocalSocket& s,const QJsonObject& obj) {
+            s.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            s.flush();
+        };
+        const auto read=[](QLocalSocket& s){return QJsonDocument::fromJson(s.readLine()).object();};
+        QLocalSocket chrome,edge;
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"},
+                        {"bookmarks",true},{"history",true},{"confirmActivation",true}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
+        }
+        input->setText("@report");
+        QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+        const auto a=read(chrome),b=read(edge);
+        const auto url=QString("https://example.org/report/archive?a=1&b=2");
+        const auto title=QStringLiteral("Report <年度数据> & 进度");
+        const QJsonObject tab{{"source","browserTabs"},{"title",title},{"url",url},{"tab",8}};
+        auto second=tab;
+        second["tab"]=9;
+        const QJsonObject mark{{"source","bookmarks"},{"title",title},{"url",url},{"folder","Work <draft>"}};
+        auto other=mark;
+        other["folder"]="Team";
+        const QJsonObject history{{"source","browserHistory"},{"title",title},{"url",url}};
+        send(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{tab,second,mark,other,history}}});
+        QTRY_COMPARE(list->count(),5);
+        list->setCurrentRow(1);
+        QVERIFY(status->text().contains(QStringLiteral("正在搜索浏览器")));
+        // A result from another profile can have the same title, URL and tab ID.
+        send(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{second}}});
+        QTRY_COMPARE(list->count(),6);
+        QCOMPARE(list->currentRow(),1);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("标签页")),3);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("书签")),2);
+        QCOMPARE(resultGroupCount(groups,QStringLiteral("历史")),1);
+        QVERIFY(status->text().contains(QStringLiteral("切换到标签页")));
+        QVERIFY(list->currentItem()->toolTip().contains("Edge"));
+        QVERIFY(list->item(2)->toolTip().contains("Chrome"));
+        QVERIFY(list->item(3)->toolTip().contains("Work &lt;draft&gt;"));
+        QVERIFY(list->item(3)->toolTip().contains("a=1&amp;b=2"));
+        QVERIFY(list->item(3)->toolTip().contains(title.toHtmlEscaped()));
+        QVERIFY(list->item(3)->data(Qt::AccessibleDescriptionRole).toString().contains(url));
+        QVERIFY(list->item(0)->icon().pixmap(32,32).toImage()!=list->item(3)->icon().pixmap(32,32).toImage());
+        QVERIFY(list->item(3)->icon().pixmap(32,32).toImage()!=list->item(5)->icon().pixmap(32,32).toImage());
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),2);
+        QTest::keyClick(input,Qt::Key_Down);
+        QVERIFY(list->currentItem()->toolTip().contains("Team"));
+        QVERIFY(status->text().contains(QStringLiteral("打开书签")));
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),4);
+        QVERIFY(list->currentItem()->toolTip().contains("Team"));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),1);
+        QVERIFY2(status->text().contains(QStringLiteral("打开历史网址")),qPrintable(status->text()));
+        const auto message=status->toolTip().isEmpty() ? status->text() : status->toolTip();
+        QVERIFY(message.contains("Ctrl+0") && message.contains("Ctrl+C"));
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->currentRow(),5);
+        QVERIFY(!status->text().contains("Ctrl+0"));
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),url);
+        QCoreApplication::processEvents();
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-browser-narrow-"+QGuiApplication::platformName()+".png")));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),3);
+        QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->count(),6);
+        QCOMPARE(list->currentRow(),1);
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY(edge.canReadLine());
+        const auto activation=read(edge);
+        QCOMPARE(activation["type"].toString(),QString("activate"));
+        QCOMPARE(activation["tab"].toInt(),9);
+        QCOMPARE(activation["url"].toString(),url);
+        QVERIFY(!chrome.canReadLine());
+        QTest::keyClick(input,Qt::Key_Down);
+        QVERIFY(list->currentItem()->toolTip().contains("Chrome"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY(chrome.canReadLine());
+        QCOMPARE(read(chrome)["tab"].toInt(),9);
+        search.hide();
     }
 
     void superSearchRecentActions()

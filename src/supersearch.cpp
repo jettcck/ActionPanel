@@ -1465,6 +1465,62 @@ QIcon bookmarkIcon()
     return icon;
 }
 
+QImage installedBrowserImage(const QString& relative)
+{
+    for (const auto* root:{"ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"}) {
+        const auto path=qEnvironmentVariable(root);
+        if (path.isEmpty()) continue;
+        const auto image=loadActionIcon(QDir(path).filePath(relative));
+        if (!image.isNull()) return image;
+    }
+    return {};
+}
+
+QIcon browserRowIcon(const SearchResultItem& item)
+{
+    static const auto tab=browserResultIcon(true);
+    static const auto history=browserResultIcon(false);
+    const auto badge=item.kind==SearchResultKind::BrowserTab ? tab :
+                     item.kind==SearchResultKind::Bookmark ? bookmarkIcon() : history;
+    // Only fixed local installation paths, never a page-provided URL or file.
+    if (item.badge!="Chrome" && item.badge!="Edge") return badge;
+    static const QImage chrome=installedBrowserImage("Google/Chrome/Application/chrome.exe");
+    static const QImage edge=installedBrowserImage("Microsoft/Edge/Application/msedge.exe");
+    const auto& app=item.badge=="Chrome" ? chrome : edge;
+    if (app.isNull()) return badge;
+    static QHash<QPair<QString,int>,QIcon> icons;
+    const auto key=qMakePair(item.badge,int(item.kind));
+    if (const auto it=icons.constFind(key);it!=icons.cend()) return it.value();
+    QPixmap canvas(96,96);
+    canvas.fill(Qt::transparent);
+    QPainter p(&canvas);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(QRect(0,0,90,90),app);
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawRoundedRect(QRectF(49,49,47,47),10,10);
+    badge.paint(&p,QRect(50,50,45,45));
+    p.end();
+    return icons.insert(key,QIcon(canvas)).value();
+}
+
+QString targetHint(SearchResultKind kind)
+{
+    switch (kind) {
+    case SearchResultKind::OpenWindow:
+        return QStringLiteral("Enter 切换到窗口  ·  Ctrl+C 复制标题  ·  → 更多操作");
+    case SearchResultKind::BrowserTab:
+        return QStringLiteral("Enter 切换到标签页  ·  Ctrl+C 复制网址  ·  → 更多操作");
+    case SearchResultKind::BrowserHistory:
+        return QStringLiteral("Enter 打开历史网址  ·  Ctrl+C 复制网址  ·  → 更多操作");
+    case SearchResultKind::Bookmark:
+        return QStringLiteral("Enter 打开书签  ·  Ctrl+C 复制网址  ·  → 更多操作");
+    default:
+        return {};
+    }
+}
+
 QIcon snippetIcon()
 {
     QPixmap pixmap(64,64);
@@ -1634,7 +1690,11 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     connect(results_,&QListWidget::currentRowChanged,this,[this](int row) {
         if (row<0 || row>=currentResults_.size() || groupKeys_.isEmpty()) return;
         const QSignalBlocker block(groups_);
+        const auto kind=currentResults_.at(row).kind;
         groups_->setCurrentIndex(groupKeys_.indexOf(groupOf(currentResults_.at(row))));
+        if (rowStatus_.isEmpty() || realtime_ || !parameterAction_.isEmpty()) return;
+        const auto hint=targetHint(kind);
+        setSearchStatus(hint.isEmpty() ? rowStatus_ : hint);
     });
     results_->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -2541,14 +2601,10 @@ void SuperSearchWindow::updateResults()
             QStringLiteral("请连接 ActionPanel 浏览器扩展并开启历史记录权限"));
     else if (currentResults_.isEmpty() && query.sources.contains("browserTabs") && !browsers_.available("browserTabs"))
         setSearchStatus(QStringLiteral("请连接 ActionPanel 浏览器扩展以搜索标签页"));
-    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::BrowserTab)
-        setSearchStatus(QStringLiteral("Enter 切换到标签页  ·  Ctrl+C 复制网址  ·  → 更多操作"));
-    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::BrowserHistory)
-        setSearchStatus(QStringLiteral("Enter 打开历史网址  ·  Ctrl+C 复制网址  ·  → 更多操作"));
+    else if (!currentResults_.isEmpty() && !targetHint(currentResults_.first().kind).isEmpty())
+        setSearchStatus(targetHint(currentResults_.first().kind));
     else if (scopedBookmarks && currentResults_.isEmpty() && !bookmarks.readBookmarkFiles && browsers_.liveBookmarks().isEmpty())
         setSearchStatus(QStringLiteral("本地书签读取已关闭，可在浏览器书签设置中开启"));
-    else if (!currentResults_.isEmpty() && currentResults_.first().kind==SearchResultKind::Bookmark)
-        setSearchStatus(QStringLiteral("Enter 打开书签  ·  Ctrl+C 复制网址  ·  → 更多操作"));
     else if (missing && (query.sources.contains("snippets") || currentResults_.isEmpty())) setSearchStatus(snippetError_);
     else if (query.sources.contains("snippets") && snippets.snippetFile.isEmpty() && currentResults_.isEmpty())
         setSearchStatus(QStringLiteral("请在搜索设置中选择文本片段数据文件"));
@@ -2582,6 +2638,14 @@ void SuperSearchWindow::updateResults()
     else if (currentResults_.isEmpty() && scope!=SearchScope::Global)
         setSearchStatus(QStringLiteral("此范围内没有匹配项  ·  右键可切换范围或刷新本地索引"));
     else setSearchStatus(defaultFooter_);
+    // Keep progress, timeouts and empty-state messages until the query settles.
+    rowStatus_.clear();
+    if (!waiting && !everythingRequest_ && !pending && !reading && !browsers_.pending() && !browsers_.timedOut() &&
+        std::any_of(currentResults_.cbegin(),currentResults_.cend(),[](const auto& item) {
+            return !targetHint(item.kind).isEmpty();
+        })) {
+        rowStatus_=targetHint(currentResults_.first().kind).isEmpty() ? searchStatus_ : defaultFooter_;
+    }
     renderResults();
 }
 
@@ -2627,7 +2691,14 @@ void SuperSearchWindow::setSearchStatus(const QString& text)
         const auto message=activeGroup_ && text==defaultFooter_
             ? QStringLiteral("Ctrl+Tab 切组    Ctrl+0 显示全部    → 菜单")
             : activeGroup_ ? QStringLiteral("Ctrl+0 显示全部    ")+text.simplified() : text.simplified();
-        const auto visible=footer_->fontMetrics().elidedText(message,Qt::ElideRight,width()-46);
+        const auto metrics=footer_->fontMetrics();
+        auto visible=metrics.elidedText(message,Qt::ElideRight,width()-46);
+        if (activeGroup_ && visible!=message && !rowStatus_.isEmpty() &&
+            results_->currentRow()>=0 && results_->currentRow()<currentResults_.size() &&
+            text==targetHint(currentResults_.at(results_->currentRow()).kind)) {
+            const auto primary=text.section(QStringLiteral("  ·  "),0,0);
+            visible=metrics.elidedText(primary+QStringLiteral("    Ctrl+0 显示全部"),Qt::ElideRight,width()-46);
+        }
         footer_->setText(visible);
         footer_->setToolTip(visible==message ? QString() : message);
         footer_->setVisible(text!=defaultFooter_);
@@ -2774,16 +2845,8 @@ struct SearchRowSource {
             SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind==SearchResultKind::Bookmark || item.kind==SearchResultKind::BrowserTab ||
                    item.kind==SearchResultKind::BrowserHistory) {
-            auto display=item;
-            display.subtitle=item.badge;
-            if (!item.bookmarkFolder.isEmpty()) display.subtitle+=QStringLiteral("  ·  ")+item.bookmarkFolder;
-            display.subtitle+=QStringLiteral("  ·  ")+item.payload;
-            const bool tab=item.kind==SearchResultKind::BrowserTab;
-            lw->setIcon(item.kind==SearchResultKind::Bookmark ? bookmarkIcon() :
-                        browserResultIcon(tab));
-            SearchFileDelegate::populate(*lw,display,term,number);
-            lw->setToolTip(display.subtitle.toHtmlEscaped().prepend("<qt>").append("</qt>"));
-            lw->setData(Qt::AccessibleDescriptionRole,display.subtitle);
+            lw->setIcon(browserRowIcon(item));
+            SearchFileDelegate::populate(*lw,item,term,number);
         } else if (item.kind==SearchResultKind::Snippet) {
             lw->setIcon(snippetIcon());
             SearchFileDelegate::populate(*lw,item,term,number);
@@ -3138,12 +3201,21 @@ SuperSearchWindow::ResultGroup SuperSearchWindow::groupOf(const SearchResultItem
 void SuperSearchWindow::selectGroup(int index)
 {
     if (groupKeys_.size()<2 || index < -1 || index>=groupKeys_.size()) return;
+    const auto selected=currentResults_.value(results_->currentRow());
     if (index<0) activeGroup_.reset();
     else activeGroup_=groupKeys_.at(index);
     cancelActionDrag();
     middleRow_=-1;
     resultMenu_->hide();
     displayGroup();
+    if (index<0 && !targetHint(selected.kind).isEmpty()) {
+        for (int i=0;i<currentResults_.size();++i) {
+            if (!sameSearchTarget(currentResults_.at(i),selected)) continue;
+            results_->setCurrentRow(i);
+            results_->scrollToItem(results_->currentItem());
+            break;
+        }
+    }
     input_->setFocus();
 }
 
