@@ -23,6 +23,7 @@ class QTextBrowser;
 class QPlainTextEdit;
 namespace ap {
 class SearchExtensionEditor;
+class SearchDefaultEditor;
 class CircleSettingsEditor;
 class GestureSettingsEditor;
 class SettingsWindow : public QDialog {
@@ -169,10 +170,7 @@ private:
     SearchExtensionEditor* extensions_;
     QComboBox *searchImeMode_, *searchHintKey_;
     QSpinBox* searchVisibleRows_;
-    QComboBox *searchDefaultMode_, *searchDefaultAction_;
-    QLineEdit* searchDefaultTemplate_;
-    QString defaultActionSelector() const;
-    void setDefaultActionSelector(const QString& selector);
+    SearchDefaultEditor* searchDefault_;
     QLineEdit* searchWord_;
     QComboBox* searchAction_;
     QListWidget* searchWords_;
