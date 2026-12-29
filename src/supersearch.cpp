@@ -1386,6 +1386,8 @@ protected:
         const bool link=index>=0 && index<rows_.size() && browserLink(rows_.at(index).kind);
         QScopedValueRollback<bool> guard(draggingLink_,link);
         QListWidget::startDrag(supported);
+        // A native drop may consume the mouse release outside this viewport.
+        if (dragFinished) dragFinished();
     }
 
     Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
@@ -1420,6 +1422,7 @@ protected:
 
 public:
     bool draggingLink() const {return draggingLink_;}
+    std::function<void()> dragFinished;
 private:
     bool draggingLink_=false;
     const QVector<SearchResultItem>& rows_;
@@ -1770,7 +1773,9 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     dragPreview_->setAttribute(Qt::WA_ShowWithoutActivating);
     dragPreview_->setTextFormat(Qt::PlainText);
     dragPreview_->setStyleSheet("background:#2b3240; color:white; border-radius:6px; padding:8px 12px;");
-    results_ = new SearchResultList(currentResults_);
+    auto* list = new SearchResultList(currentResults_);
+    list->dragFinished=[this] {cancelResultPress();};
+    results_ = list;
     results_->setObjectName(QStringLiteral("superSearchResults"));
     results_->setItemDelegate(new SearchFileDelegate(results_));
     connect(results_,&QListWidget::currentRowChanged,this,[this](int row) {
@@ -1798,16 +1803,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
     resultMenu_=new QMenu(this);
     resultMenu_->setObjectName("superSearchResultMenu");
-    connect(resultMenu_,&QMenu::aboutToHide,this,[this] {
-        if (deferredBrowserSource_.isEmpty()) return;
-        // QAction::triggered runs after aboutToHide. Dispatch it against
-        // the unchanged list before merging the browser replies.
-        QTimer::singleShot(0,this,[this] {
-            if (resultMenu_->isVisible() || deferredBrowserSource_.isEmpty()) return;
-            const auto source=std::exchange(deferredBrowserSource_,QString{});
-            updateIndexedResults(source);
-        });
-    });
+    connect(resultMenu_,&QMenu::aboutToHide,this,&SuperSearchWindow::scheduleBrowserRefresh);
     resultMenu_->setStyleSheet(QStringLiteral(
         "QMenu { background:white; border:1px solid #ebebeb; padding:2px 7px; border-radius:4px; }"
         "QMenu::item { color:#222; padding:5px 26px 5px 11px; }"
@@ -1846,7 +1842,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     suggestions_=new WebSuggestions(this);
     connect(suggestions_,&WebSuggestions::ready,this,[this] {
         if (!isVisible() || !parameterAction_.isEmpty() || resultMenu_->isVisible() ||
-            middleRow_>=0 || actionPressRow_>=0 || results_->viewport()->mouseGrabber()) return;
+            resultPressRow_>=0 || results_->viewport()->mouseGrabber()) return;
         const auto selected=currentResults_.value(results_->currentRow());
         currentResults_=allResults_;
         updateSuggestions();
@@ -2119,10 +2115,10 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
         !(query.scope==SearchScope::Global && document_.panel.searchExtensions.value(source).global)) return;
     const int row=results_->currentRow();
     const auto selected=currentResults_.value(row);
-    if (resultMenu_->isVisible() &&
+    if ((resultMenu_->isVisible() || resultPressRow_>=0) &&
         (source=="browserTabs" || source=="browserHistory" || source=="bookmarks")) {
         // Defer additions only. If any listed tab has been withdrawn, remove
-        // it immediately, even when the menu belongs to a different browser.
+        // it immediately, even if a different browser is being selected.
         const auto& hits=browsers_.hits();
         const auto stillListed=[&hits](const SearchResultItem& item) {
             const auto& target=item.browserHit;
@@ -2277,6 +2273,7 @@ void SuperSearchWindow::setEverythingInstance(const QString& instance)
 
 void SuperSearchWindow::cancelBrowserSearch()
 {
+    deferredBrowserSource_.clear();
     browsers_.cancel();
     engine_.setBrowserHits({},{});
 }
@@ -2506,7 +2503,7 @@ bool SuperSearchWindow::handleWindowDrag(QObject* watched, QEvent* event)
         windowDrag_ = right ? DragMode::Resize : DragMode::Move;
         startRect_ = geometry();
         startPointer_ = point;
-        cancelActionDrag();
+        cancelResultPress();
         setCursor(right ? Qt::SizeHorCursor : Qt::SizeAllCursor);
         return true;
     }
@@ -2564,7 +2561,7 @@ bool SuperSearchWindow::selectActionWord(const QString& query)
 
 void SuperSearchWindow::selectParameterAction(const Action& action,const QString& previous,const QString& initial)
 {
-    cancelActionDrag();
+    cancelResultPress();
     if (resultMenu_->isVisible()) resultMenu_->hide();
     showHints(false);
     suggestions_->cancel();
@@ -2634,8 +2631,7 @@ void SuperSearchWindow::updateResults()
         return;
     }
     if (!parameterAction_.isEmpty()) return;
-    cancelActionDrag();
-    middleRow_ = -1;
+    cancelResultPress();
     if (resultMenu_->isVisible()) resultMenu_->hide();
     const auto query=parseScope(input_->text(),document_.panel.searchExtensions);
     const auto scope=query.scope;
@@ -2803,7 +2799,7 @@ void SuperSearchWindow::invalidateRealtime()
     ++generation_;
     debounce_.stop();
     deadline_.stop();
-    middleRow_ = -1;
+    cancelResultPress();
     resultMenu_->hide();
     results_->clear();
     currentResults_.clear();
@@ -3346,8 +3342,7 @@ void SuperSearchWindow::selectGroup(int index)
     resultChosen_=true;
     if (index<0) activeGroup_.reset();
     else activeGroup_=groupKeys_.at(index);
-    cancelActionDrag();
-    middleRow_=-1;
+    cancelResultPress();
     resultMenu_->hide();
     displayGroup();
     if (index<0 && !targetHint(selected.kind).isEmpty()) {
@@ -3747,10 +3742,23 @@ void SuperSearchWindow::showRealtimeMenu(const SearchResultItem& item, const QPo
     }
 }
 
-void SuperSearchWindow::cancelActionDrag()
+void SuperSearchWindow::scheduleBrowserRefresh()
 {
-    actionPressRow_ = -1;
+    if (deferredBrowserSource_.isEmpty()) return;
+    // Let QListWidget::itemClicked or QAction::triggered finish on the
+    // original list. A right-button release may open another menu first.
+    QTimer::singleShot(0,this,[this] {
+        if (resultMenu_->isVisible() || resultPressRow_>=0 || deferredBrowserSource_.isEmpty()) return;
+        updateIndexedResults(std::exchange(deferredBrowserSource_,QString{}));
+    });
+}
+
+void SuperSearchWindow::cancelResultPress()
+{
+    resultPressRow_=-1;
+    resultPressButton_=Qt::NoButton;
     if (dragPreview_) dragPreview_->hide();
+    scheduleBrowserRefresh();
 }
 
 void SuperSearchWindow::paintEvent(QPaintEvent*)
@@ -3793,9 +3801,8 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     cancelWindowDrag();
     deferredBrowserSource_.clear();
     resultMenu_->hide();
-    middleRow_=-1;
     windowMenu_->hide();
-    cancelActionDrag();
+    cancelResultPress();
     showHints(false);
     if (realtime_) leaveParameters();
     suggestions_->cancel();
@@ -3833,70 +3840,72 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             if (key->key()==hintKey() && !key->isAutoRepeat()) showHints(false);
         }
     }
-    if (actionPressRow_ >= 0 && event->type() == QEvent::KeyPress) {
-        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-            cancelActionDrag();
+    if (resultPressRow_>=0) {
+        if (event->type()==QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key()==Qt::Key_Escape) {
+            cancelResultPress();
             return true;
         }
+        if ((watched==this && event->type()==QEvent::WindowDeactivate) ||
+            (watched==results_->viewport() && event->type()==QEvent::UngrabMouse))
+            cancelResultPress();
     }
-    if (results_ && watched == results_->viewport() && event->type() == QEvent::MouseMove && actionPressRow_ >= 0) {
-        auto* mouse = static_cast<QMouseEvent*>(event);
-        if (!(mouse->buttons() & Qt::LeftButton)) { cancelActionDrag(); return true; }
-        const auto point = mouse->globalPosition().toPoint();
-        if ((point-actionPressPoint_).manhattanLength() >= QApplication::startDragDistance() || dragPreview_->isVisible()) {
-            const auto& item = currentResults_.at(actionPressRow_);
-            dragPreview_->setText(dragPreview_->fontMetrics().elidedText(item.title,Qt::ElideRight,220));
-            dragPreview_->adjustSize();
-            dragPreview_->move(point + QPoint(14,16));
-            dragPreview_->show();
-        }
-        return true;
-    }
-    if (results_ && watched == results_->viewport() && (event->type()==QEvent::MouseButtonPress ||
-        event->type()==QEvent::MouseButtonRelease || event->type()==QEvent::MouseButtonDblClick)) {
-        auto* mouse = static_cast<QMouseEvent*>(event);
-        if (mouse->button()==Qt::LeftButton) {
-            const int row = results_->indexAt(mouse->position().toPoint()).row();
-            if (event->type()==QEvent::MouseButtonPress && row>=0 && row<currentResults_.size()
-                && currentResults_[row].kind==SearchResultKind::Action) {
-                actionPressRow_ = row;
-                actionPressPoint_ = mouse->globalPosition().toPoint();
-                results_->setCurrentRow(row);
-                return true;
-            }
-            if (event->type()==QEvent::MouseButtonRelease && actionPressRow_>=0) {
-                const int pressed = actionPressRow_;
-                const auto point = mouse->globalPosition().toPoint();
-                const bool dragged = dragPreview_->isVisible() ||
-                    (point-actionPressPoint_).manhattanLength() >= QApplication::startDragDistance();
-                cancelActionDrag();
-                if (dragged && !frameGeometry().contains(point)) {
-                    const auto id = currentResults_[pressed].payload;
-                    if (!pin_->isChecked()) hide();
-                    emit floatActionRequested(id,point);
-                } else if (!dragged && row==pressed) {
-                    results_->setCurrentRow(row);
-                    activateCurrent();
+    if (results_ && watched==results_->viewport() &&
+        (event->type()==QEvent::MouseButtonPress || event->type()==QEvent::MouseButtonRelease ||
+         event->type()==QEvent::MouseButtonDblClick || event->type()==QEvent::MouseMove)) {
+        auto* mouse=static_cast<QMouseEvent*>(event);
+        const auto point=mouse->globalPosition().toPoint();
+        const auto isActionDrag=[this] {
+            return resultPressButton_==Qt::LeftButton && resultPressRow_>=0 &&
+                   resultPressRow_<currentResults_.size() && currentResults_[resultPressRow_].kind==SearchResultKind::Action;
+        };
+        if (event->type()==QEvent::MouseMove) {
+            if (resultPressRow_>=0 && !mouse->buttons().testFlag(resultPressButton_)) {
+                cancelResultPress();
+            } else if (isActionDrag()) {
+                if ((point-actionPressPoint_).manhattanLength()>=QApplication::startDragDistance() || dragPreview_->isVisible()) {
+                    const auto& item=currentResults_.at(resultPressRow_);
+                    dragPreview_->setText(dragPreview_->fontMetrics().elidedText(item.title,Qt::ElideRight,220));
+                    dragPreview_->adjustSize();
+                    dragPreview_->move(point+QPoint(14,16));
+                    dragPreview_->show();
                 }
                 return true;
             }
-        }
-        if (mouse->button()==Qt::MiddleButton) {
-            const int row = results_->indexAt(mouse->position().toPoint()).row();
-            if (event->type()==QEvent::MouseButtonPress) middleRow_=row;
-            else if (event->type()==QEvent::MouseButtonRelease) {
-                const auto pressed=middleRow_;
-                middleRow_=-1;
-                if (pressed>=0 && pressed==row) {
+        } else if (mouse->button()==Qt::LeftButton || mouse->button()==Qt::MiddleButton || mouse->button()==Qt::RightButton) {
+            const int row=results_->indexAt(mouse->position().toPoint()).row();
+            if (event->type()!=QEvent::MouseButtonRelease) {
+                cancelResultPress();
+                if (row<0 || row>=currentResults_.size()) return mouse->button()!=Qt::LeftButton;
+                resultPressButton_=mouse->button();
+                resultPressRow_=row;
+                resultChosen_=true;
+                if (isActionDrag()) {
+                    actionPressPoint_=point;
                     results_->setCurrentRow(row);
-                    activateCurrent(true);
+                    return true;
+                }
+                // Keep Qt's normal left-button click and native file/URL drag.
+                return mouse->button()!=Qt::LeftButton;
+            }
+            if (mouse->button()!=resultPressButton_) return true;
+            const int pressed=resultPressRow_;
+            const bool action=isActionDrag();
+            const bool dragged=action && (dragPreview_->isVisible() ||
+                (point-actionPressPoint_).manhattanLength()>=QApplication::startDragDistance());
+            cancelResultPress();
+            if (dragged && !frameGeometry().contains(point)) {
+                const auto id=currentResults_.at(pressed).payload;
+                if (!pin_->isChecked()) hide();
+                emit floatActionRequested(id,point);
+            } else if (mouse->button()==Qt::LeftButton && !action) {
+                return false;
+            } else if (!dragged && row==pressed && row>=0 && row<currentResults_.size()) {
+                if (mouse->button()==Qt::RightButton) showResultMenu(row,point);
+                else {
+                    results_->setCurrentRow(row);
+                    activateCurrent(mouse->button()==Qt::MiddleButton);
                 }
             }
-            return true;
-        }
-        if (mouse->button()==Qt::RightButton) {
-            if (event->type()==QEvent::MouseButtonRelease)
-                showResultMenu(results_->indexAt(mouse->position().toPoint()).row(),mouse->globalPosition().toPoint());
             return true;
         }
     }

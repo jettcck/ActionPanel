@@ -9943,14 +9943,41 @@ private slots:
         }
     }
 
-    void superSearchBrowserMenuRefresh()
+private:
+    static void sendSearchPacket(QLocalSocket& peer,const QJsonObject& message)
+    {
+        peer.write(QJsonDocument(message).toJson(QJsonDocument::Compact)+'\n');
+        peer.flush();
+    }
+
+    static QJsonObject readSearchPacket(QLocalSocket& peer)
+    {
+        return QJsonDocument::fromJson(peer.readLine()).object();
+    }
+
+    static void connectSearchBrowsers(ap::SuperSearchWindow& search,QLocalSocket& chrome,QLocalSocket& edge)
     {
         auto doc=ap::starterDocument();
         doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
-        ap::SuperSearchWindow search;
         const auto name="ActionPanelTests.BrowserMenu."+ap::newId();
         QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
         search.setDocument(doc);
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            sendSearchPacket(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(readSearchPacket(*peer)["type"].toString(),QString("connected"));
+        }
+    }
+
+private slots:
+    void superSearchBrowserMenuRefresh()
+    {
+        ap::SuperSearchWindow search;
+        QLocalSocket chrome,edge;
+        connectSearchBrowsers(search,chrome,edge);
+        QVERIFY(!QTest::currentTestFailed());
         auto* input=search.findChild<QLineEdit*>("superSearchInput");
         auto* list=search.findChild<QListWidget*>("superSearchResults");
         auto* pin=search.findChild<QPushButton*>("superSearchPin");
@@ -9958,28 +9985,15 @@ private slots:
         QVERIFY(input && list && pin && menu);
         pin->setChecked(true);
         search.show();
-        const auto send=[](QLocalSocket& s,const QJsonObject& o) {
-            s.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');
-            s.flush();
-        };
-        const auto read=[](QLocalSocket& s){return QJsonDocument::fromJson(s.readLine()).object();};
-        QLocalSocket chrome,edge;
-        for (auto* peer:{&chrome,&edge}) {
-            peer->connectToServer(name);
-            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
-            send(*peer,{{"type","hello"},{"browser",peer==&edge ? "msedge" : "chrome"}});
-            QTRY_VERIFY(peer->canReadLine());
-            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
-        }
         for (int pass=0;pass<4;++pass) {
             const auto term=QString("menu%1").arg(pass);
             const auto url="https://example.org/"+term;
             input->setText("@"+term);
             QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
-            const auto a=read(chrome),b=read(edge);
+            const auto a=readSearchPacket(chrome),b=readSearchPacket(edge);
             const QJsonObject first{{"source","browserTabs"},{"title","Other"},{"tab",7},{"url",url}};
             const QJsonObject later{{"source","browserTabs"},{"title",term},{"tab",7},{"url",url}};
-            send(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{first}}});
+            sendSearchPacket(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{first}}});
             QTRY_COMPARE(list->count(),1);
             if (pass==1)
                 QTest::mouseClick(list->viewport(),Qt::RightButton,{},list->visualItemRect(list->item(0)).center());
@@ -9990,7 +10004,7 @@ private slots:
             QTest::keyClick(menu,Qt::Key_Down);
             QVERIFY(menu->activeAction());
             QCOMPARE(menu->activeAction()->objectName(),QString("searchMenuKeep"));
-            send(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{later}}});
+            sendSearchPacket(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{later}}});
             QTest::qWait(100);
             QVERIFY(menu->isVisible());
             QCOMPARE(list->count(),1);
@@ -10005,14 +10019,14 @@ private slots:
             } else if (pass==1) {
                 QTest::keyClick(menu,Qt::Key_Return);
                 QTRY_VERIFY(edge.canReadLine());
-                const auto message=read(edge);
+                const auto message=readSearchPacket(edge);
                 QCOMPARE(message["type"].toString(),QString("activate"));
                 QCOMPARE(message["url"].toString(),url);
                 QVERIFY(!chrome.canReadLine());
                 QTRY_COMPARE(list->count(),2);
                 QVERIFY(list->currentItem()->toolTip().contains("Edge"));
             } else if (pass==2) {
-                send(edge,{{"type","tabClosed"},{"request",b["request"]},{"tab",7}});
+                sendSearchPacket(edge,{{"type","tabClosed"},{"request",b["request"]},{"tab",7}});
                 QTRY_VERIFY(!menu->isVisible());
                 QTRY_COMPARE(list->count(),1);
                 QVERIFY(list->currentItem()->toolTip().contains("Chrome"));
@@ -10027,6 +10041,84 @@ private slots:
                 QVERIFY(!chrome.canReadLine() && !edge.canReadLine());
             }
             QVERIFY(!menu->isVisible() && search.isVisible());
+        }
+    }
+
+    void superSearchBrowserMouseRefresh()
+    {
+        ap::SuperSearchWindow search;
+        QLocalSocket chrome,edge;
+        connectSearchBrowsers(search,chrome,edge);
+        QVERIFY(!QTest::currentTestFailed());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        QVERIFY(input && list && pin && menu);
+        pin->setChecked(true);
+        search.show();
+        auto* view=list->viewport();
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        enum Trial { Left, Middle, Right, Closed, Changed, LostGrab, Deactivated, Escape, Outside, Unpinned };
+        for (auto trial:{Left,Middle,Right,Closed,Changed,LostGrab,Deactivated,Escape,Outside,Unpinned}) {
+            const auto term=QString("hold%1").arg(int(trial));
+            const auto url="https://example.org/"+term;
+            pin->setChecked(trial!=Middle && trial!=Unpinned);
+            input->setText("@"+term);
+            QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+            const auto a=readSearchPacket(chrome),b=readSearchPacket(edge);
+            const QJsonObject weak{{"source","browserTabs"},{"title","Other"},{"tab",7},{"url",url}};
+            const QJsonObject strong{{"source","browserTabs"},{"title",term},{"tab",7},{"url",url}};
+            sendSearchPacket(edge,{{"type","results"},{"request",b["request"]},{"items",QJsonArray{weak}}});
+            QTRY_COMPARE(list->count(),1);
+            const auto button=(trial==Middle || trial==Deactivated) ? Qt::MiddleButton :
+                (trial==Left || trial==Unpinned || trial==Escape) ? Qt::LeftButton : Qt::RightButton;
+            const auto pos=list->visualItemRect(list->item(0)).center();
+            QTest::mousePress(view,button,{},pos);
+            sendSearchPacket(chrome,{{"type","results"},{"request",a["request"]},{"items",QJsonArray{strong}}});
+            QTest::qWait(100);
+            QCOMPARE(list->count(),1);
+            QVERIFY(list->item(0)->toolTip().contains("Edge"));
+            if (trial==Closed) {
+                sendSearchPacket(edge,{{"type","tabClosed"},{"request",b["request"]},{"tab",7}});
+                QTRY_VERIFY(list->item(0) && list->item(0)->toolTip().contains("Chrome"));
+            } else if (trial==Changed) {
+                input->setText("=4+5");
+            } else if (trial==LostGrab || trial==Deactivated) {
+                QEvent lost(trial==LostGrab ? QEvent::UngrabMouse : QEvent::WindowDeactivate);
+                QCoreApplication::sendEvent(trial==LostGrab ? view : &search,&lost);
+                QTRY_COMPARE(list->count(),2);
+            } else if (trial==Escape) {
+                QTest::keyClick(input,Qt::Key_Escape);
+                QTRY_COMPARE(list->count(),2);
+            }
+            QTest::mouseRelease(view,button,{},trial==Outside ? QPoint(-8,-8) : pos);
+            if (trial==Right) {
+                QTRY_VERIFY(menu->isVisible());
+                QCoreApplication::processEvents();
+                QCOMPARE(list->count(),1);
+                QTest::keyClick(menu,Qt::Key_Return);
+            }
+            if (trial==Left || trial==Middle || trial==Right || trial==Unpinned) {
+                QTRY_VERIFY(edge.canReadLine());
+                const auto message=readSearchPacket(edge);
+                QCOMPARE(message["type"].toString(),QString("activate"));
+                QCOMPARE(message["tab"].toInt(),7);
+                QCOMPARE(message["url"].toString(),url);
+            }
+            if (trial==Unpinned) {
+                QVERIFY(!search.isVisible());
+            } else if (trial==Changed) {
+                QCOMPARE(input->text(),QString("=4+5"));
+            } else if (trial!=Closed) {
+                QTRY_COMPARE(list->count(),2);
+                QVERIFY(list->currentItem()->toolTip().contains("Edge"));
+                QCOMPARE(input->text(),"@"+term);
+                QVERIFY(search.isVisible());
+            }
+            QTest::qWait(40);
+            QVERIFY(!menu->isVisible() && opened.isEmpty());
+            QVERIFY(!chrome.canReadLine() && !edge.canReadLine());
         }
     }
 

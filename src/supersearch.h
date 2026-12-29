@@ -260,8 +260,10 @@ private:
     QString deferredBrowserSource_;
     QPushButton* pin_ = nullptr;
     bool keepAfterMiddleClick_ = false;
-    int middleRow_ = -1;
-    void cancelActionDrag();
+    int resultPressRow_ = -1;
+    Qt::MouseButton resultPressButton_ = Qt::NoButton;
+    void cancelResultPress();
+    void scheduleBrowserRefresh();
     void rememberQuery(const QString& query);
     void rememberResult(SearchResultKind kind,const QString& payload);
     void browseHistory(int direction);
@@ -297,7 +299,6 @@ private:
     QString previousQuery_;
     QString defaultPlaceholder_;
     QString defaultFooter_;
-    int actionPressRow_ = -1;
     QPoint actionPressPoint_;
     QLabel* dragPreview_ = nullptr;
 

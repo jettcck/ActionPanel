@@ -124,6 +124,7 @@
 | 浏览器行布局 | 混合结果 | 长目录、网址、浏览器类型 | 自绘角标、来源标记、目录省略 | 窄窗优先网址，复制原值 | 无新增设置 | src/searchfiledelegate.cpp、src/supersearch.cpp | superSearchBrowserIconLayout、superSearchBrowserIcons | 原版像素待核 |
 | 全拼与首字母混输 | @、##、面板和超级搜索 | 标题、目录、动作说明 | 离线音节匹配、原字高亮 | 旧首字母兼容，网址不转写 | 无新增设置 | src/pinyinsearch.cpp、src/supersearch.cpp、browser-extension/connector/search.mjs | superSearchMixedPinyin、tests/browser_search.mjs | 多音字和长范围历史待核 |
 | 本地多来源拼音 | ff、ffw、#、<、sz、? 及工具窗口 | 文件、程序、窗口、设置、手册、文本指令和片段 | 顺序匹配和类型过滤 | 保留原文模式及 Everything 语义 | 沿用来源设置 | src/supersearch.cpp、src/searchlookup.cpp、src/paneltools.cpp | superSearchLocalPinyin、superSearchScopeTriggers、superSearchSnippetFiles | 词级多音字待核 |
+| 异步结果点击 | 左键、中键、右键 | 鼠标按住期间收到浏览器结果 | 松开后合并，右键延至菜单关闭 | Esc、失去捕获、窗口停用、撤销或换词取消点击 | 窗口内 | src/supersearch.cpp | superSearchBrowserMouseRefresh | 双连接模拟，实体拖放待核 |
 | 异步结果菜单 | →、右键、Esc、↓ 和回车 | Chrome、Edge 并发结果 | 关闭菜单后刷新并定位原标签 | 列表中任一标签失效或换词关闭菜单，旧操作不可激活其他行 | 窗口内 | src/supersearch.cpp | superSearchBrowserMenuRefresh | 模拟双连接，原版时序待核 |
 | 汉字与拼音组合 | 全局、动作、文件、浏览器 | 汉字、音节、简写和空格 | 按原字定位并保留相邻字读音 | 不重复使用同一个字，保留网址原文 | 无新增配置 | src/pinyinsearch.cpp、browser-extension/connector/search.mjs | superSearchHanPinyin、hanPinyinAndWildcards、tests/browser_search.mjs | 原版评分待核 |
 | 常用多音词 | 搜索框和浏览器扩展 | 相邻字、全拼和缩写 | 词中读音与原字音并行 | 原字音回退，不跨标点组词 | 本地读音表 | src/pinyinsearch.cpp、browser-extension/connector/search.mjs | superSearchPhrasePinyin、mixedPinyinPhrases、tests/browser_search.mjs | 仅覆盖表内词 |
