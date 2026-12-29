@@ -7,9 +7,24 @@ let hostVersion = "";
 let issue = "";
 let permissionRevision = 0;
 let attempt = 0;
+let tabResults;
+
+function forgetTab(tab) {
+    const current = tabResults;
+    if (!current || current.port !== port || !current.urls.delete(tab)) return;
+    current.port.postMessage({type: "tabClosed", request: current.request, tab});
+}
+
+chrome.tabs.onRemoved.addListener(forgetTab);
+chrome.tabs.onReplaced.addListener((_added, removed) => forgetTab(removed));
+chrome.tabs.onUpdated.addListener((tab, change) => {
+    if (change.url !== undefined && tabResults?.urls.has(tab) && tabResults.urls.get(tab) !== change.url)
+        forgetTab(tab);
+});
 
 async function hello() {
     const current = port;
+    tabResults = undefined;
     const revision = ++permissionRevision;
     const {permissions} = await chrome.permissions.getAll();
     if (current && current === port && revision === permissionRevision) {
@@ -33,6 +48,7 @@ function connect() {
         clearTimeout(watchdog);
         if (port !== client) return;
         issue = reason;
+        tabResults = undefined;
         port = undefined;
         version = "";
         if (++attempt < 4) setTimeout(connect, attempt * 2500);
@@ -46,9 +62,13 @@ function connect() {
             version = message.version;
             attempt = 0;
         } else if (message.type === "search") {
-            const revision = permissionRevision;
+            const current = {port: client, request: message.request, urls: new Map()};
+            tabResults = current;
             const reply = await query(chrome, message);
-            if (client === port && revision === permissionRevision) client.postMessage(reply);
+            if (client !== port || tabResults !== current) return;
+            for (const hit of reply.items)
+                if (hit.source === "browserTabs") current.urls.set(hit.tab, hit.url);
+            client.postMessage(reply);
         } else if (message.type === "activate") {
             const ok = await activate(chrome, message);
             if (client !== port) return;

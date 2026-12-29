@@ -97,15 +97,17 @@ export async function query(api, message) {
 }
 
 export async function activate(api, message) {
-    if (!Number.isInteger(message.tab) || !safe(message.url)) return false;
+    if (!Number.isInteger(message.tab) || message.tab < 0 || !safe(message.url)) return false;
+    const same = tab => tab?.id === message.tab && !tab.incognito && tab.url === message.url &&
+        (!tab.pendingUrl || tab.pendingUrl === message.url);
     try {
         const target = await api.tabs.get(message.tab);
-        if (target.incognito || target.url !== message.url) return false;
+        if (!same(target)) return false;
         const active = await api.tabs.update(target.id, {active: true});
-        if (!active?.active || active.incognito || active.url !== message.url) return false;
+        if (!same(active) || !active.active) return false;
         await api.windows.update(active.windowId, {focused: true});
         const current = await api.tabs.get(message.tab);
-        return current.active === true && !current.incognito && current.url === message.url;
+        return same(current) && current.active === true && current.windowId === active.windowId;
     } catch {
         return false;
     }

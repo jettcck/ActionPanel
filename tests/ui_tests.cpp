@@ -9608,6 +9608,120 @@ private slots:
         QTRY_VERIFY(bridge.bookmarksWithLiveQuery().isEmpty());
     }
 
+    void superSearchBrowserTransfer()
+    {
+        ap::SuperSearchWindow search;
+        const auto name="ActionPanelTests.Transfer."+ap::newId();
+        QVERIFY(search.listenForBrowsers(name,QCoreApplication::applicationFilePath()));
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["bookmarks"].readBookmarkFiles=false;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* menu=search.findChild<QMenu*>("superSearchResultMenu");
+        auto* footer=search.findChild<QLabel*>("superSearchFooter");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && menu && footer && pin);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        pin->setChecked(true);
+        search.show();
+        const auto send=[](QLocalSocket& peer,const QJsonObject& obj) {
+            peer.write(QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n');
+            peer.flush();
+        };
+        const auto read=[](QLocalSocket& peer){return QJsonDocument::fromJson(peer.readLine()).object();};
+        QLocalSocket chrome,edge;
+        for (auto* peer:{&chrome,&edge}) {
+            peer->connectToServer(name);
+            QTRY_COMPARE(peer->state(),QLocalSocket::ConnectedState);
+            send(*peer,{{"type","hello"},{"browser",peer==&chrome ? "chrome" : "msedge"},
+                        {"confirmActivation",true},{"bookmarks",true},{"history",true}});
+            QTRY_VERIFY(peer->canReadLine());
+            QCOMPARE(read(*peer)["type"].toString(),QString("connected"));
+        }
+        input->setText("@drag");
+        QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+        const auto request=read(chrome)["request"].toString();
+        QCOMPARE(read(edge)["request"].toString(),request);
+        const auto link=QString("https://example.org/%E6%B5%8B%E8%AF%95/report%20A?q=a%2Bb&x=1#part");
+        const QJsonObject tab{{"source","browserTabs"},{"title","drag tab"},{"tab",7},{"url",link}};
+        const QJsonObject mark{{"source","bookmarks"},{"title","drag bookmark"},{"folder","Team"},{"url",link}};
+        const QJsonObject page{{"source","browserHistory"},{"title","drag history"},{"url",link}};
+        send(chrome,{{"type","results"},{"request",request},{"items",QJsonArray{tab,mark,page}},{"bookmarkSearch",true}});
+        QTRY_COMPARE(list->count(),3);
+        send(edge,{{"type","results"},{"request",request},{"items",QJsonArray{tab}}});
+        QTRY_COMPARE(list->count(),4);
+        auto* clipboard=QApplication::clipboard();
+        for (int i=0;i<4;++i) {
+            list->setCurrentRow(i);
+            QScopedPointer<QMimeData> mime(list->model()->mimeData({list->model()->index(i,0)}));
+            QVERIFY(mime && mime->hasUrls() && mime->hasText());
+            QCOMPARE(mime->urls(),QList<QUrl>{QUrl(link)});
+            QCOMPARE(mime->text(),link);
+            QLineEdit receiver;
+            receiver.resize(420,30);
+            receiver.setAcceptDrops(true);
+            QDragEnterEvent enter(QPoint(7,12),Qt::CopyAction,mime.data(),Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&receiver,&enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(QPointF(7,12),Qt::CopyAction,mime.data(),Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&receiver,&drop);
+            QVERIFY(drop.isAccepted());
+            QCOMPARE(receiver.text(),link);
+            QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+            QCOMPARE(clipboard->text(),link);
+            QCOMPARE(clipboard->mimeData()->urls(),QList<QUrl>{QUrl(link)});
+            QVERIFY(search.isVisible() && opened.isEmpty());
+        }
+        input->setSelection(1,3);
+        QTest::keyClick(input,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(clipboard->text(),QString("dra"));
+        input->deselect();
+        list->setCurrentRow(0);
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        auto* copy=menu->findChild<QAction*>("searchMenuValue");
+        QVERIFY(copy);
+        menu->setActiveAction(copy);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QCOMPARE(clipboard->text(),link);
+        QCOMPARE(clipboard->mimeData()->urls(),QList<QUrl>{QUrl(link)});
+        list->setCurrentRow(1);
+        QVERIFY(list->currentItem()->toolTip().contains("Edge"));
+        QTest::keyClick(input,Qt::Key_Menu);
+        QTRY_VERIFY(menu->isVisible());
+        send(chrome,{{"type","tabClosed"},{"request","old"},{"tab",7}});
+        send(chrome,{{"type","tabClosed"},{"request",request},{"tab",7}});
+        QTRY_COMPARE(list->count(),3);
+        QVERIFY(!menu->isVisible());
+        QVERIFY(list->currentItem()->toolTip().contains("Edge"));
+        QCOMPARE(list->currentRow(),0);
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY(edge.canReadLine());
+        const auto activation=read(edge);
+        QCOMPARE(activation["tab"].toInt(),7);
+        QVERIFY(!chrome.canReadLine());
+        input->setText("@other");
+        input->setText("@drag");
+        QTRY_VERIFY(chrome.canReadLine() && edge.canReadLine());
+        const auto renewed=read(edge)["request"].toString();
+        QCOMPARE(read(chrome)["request"].toString(),renewed);
+        QVERIFY(renewed!=request);
+        send(chrome,{{"type","results"},{"request",renewed},{"items",QJsonArray{mark,page}}});
+        send(edge,{{"type","results"},{"request",renewed},{"items",QJsonArray{tab}}});
+        QTRY_COMPARE(list->count(),3);
+        send(edge,{{"type","activationResult"},{"request",activation["request"]},{"ok",false}});
+        send(edge,{{"type","tabClosed"},{"request",request},{"tab",7}});
+        send(edge,{{"type","tabClosed"},{"request",renewed},{"tab",7}});
+        QTRY_COMPARE(list->count(),2);
+        QVERIFY(!footer->text().contains(QStringLiteral("未能切换")));
+        QVERIFY(list->item(0)->text().contains("bookmark"));
+        QVERIFY(list->item(1)->text().contains("history"));
+        QVERIFY(opened.isEmpty());
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-browser-transfer-"+QGuiApplication::platformName()+".png")));
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;

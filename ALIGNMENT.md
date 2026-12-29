@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.103.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，依据[拖动文字、网址示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/gif/272392/1656466961896-14e4b564-b8e2-4126-8368-dcb378636bae.gif)保留完整网址和拖动期间的搜索窗口。扩展只通知当前结果中变动的标签编号和对应请求号。桌面端核对连接、查询与编号，移除失效行。旧扩展仍可在切换时核对网址。第三方应用拖放及原版失效提示待核。
+
 v1.102.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，根据[浏览器书签设置](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)区分已授权的实时查询和未连接时的本地书签。按 Chrome 和 Edge 分别控制等待时的显示，其他来源互不影响。本机索引仍可预先加载，查询失败、断开或权限不足时按设置回退。未核实原版的超时策略和右键菜单像素。
 
 v1.101.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按窗口和浏览器组合触发词增加分类标记、网址与目录命中加粗、完整悬停说明、快捷键读屏信息和逐行操作提示。图标只取自本机常用安装目录或内置绘图，不访问网页。核对在浏览器异步补充结果、切组和恢复全部结果时的同名目标。应用图标和角标为独立实现，原版网站图标和精确间距仍待对照。

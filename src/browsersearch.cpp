@@ -118,6 +118,14 @@ void BrowserSearch::receive(int id,const QJsonObject& message)
         emit changed();
         return;
     }
+    if (type=="tabClosed") {
+        const int tab=message["tab"].toInt(-1);
+        if (tab<0 || message["request"].toString()!=QString::number(generation_)) return;
+        if (hits_.removeIf([&](const BrowserHit& hit) {
+                return hit.source=="browserTabs" && hit.peer==id && hit.tab==tab;
+            })) emit changed();
+        return;
+    }
     if (type=="activationResult" || type=="activationFailed") {
         if (id!=activationPeer_) return;
         if (it->confirmsActivation) {

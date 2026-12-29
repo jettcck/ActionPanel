@@ -57,6 +57,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <windows.h>
 #include <shlobj.h>
@@ -1300,6 +1301,24 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
 }
 
 namespace {
+bool browserLink(SearchResultKind kind)
+{
+    return kind==SearchResultKind::BrowserTab || kind==SearchResultKind::BrowserHistory ||
+           kind==SearchResultKind::Bookmark;
+}
+
+QMimeData* browserLinkData(const QString& text)
+{
+    auto* mime=new QMimeData;
+    const QUrl url(text,QUrl::StrictMode);
+    if (url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty() &&
+        (url.scheme()=="https" || url.scheme()=="http"))
+        mime->setUrls({url});
+    // Some editors accept only text. Keep percent escapes, query order and fragments.
+    mime->setText(text);
+    return mime;
+}
+
 class SearchResultList final : public QListWidget {
 public:
     explicit SearchResultList(const QVector<SearchResultItem>& rows) : rows_(rows)
@@ -1309,6 +1328,14 @@ public:
     }
 
 protected:
+    void startDrag(Qt::DropActions supported) override
+    {
+        const int index=currentRow();
+        const bool link=index>=0 && index<rows_.size() && browserLink(rows_.at(index).kind);
+        QScopedValueRollback<bool> guard(draggingLink_,link);
+        QListWidget::startDrag(supported);
+    }
+
     Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
 
     QMimeData* mimeData(const QList<QListWidgetItem*>& items) const override
@@ -1318,6 +1345,7 @@ protected:
         if (index < 0 || index >= rows_.size()) return nullptr;
         const auto& result = rows_.at(index);
         if (result.kind == SearchResultKind::Action) return nullptr;
+        if (browserLink(result.kind)) return browserLinkData(result.payload);
         auto* mime = new QMimeData;
         if (result.isPath()) {
             if (!QFileInfo::exists(result.payload)) { delete mime; return nullptr; }
@@ -1338,7 +1366,10 @@ protected:
         return mime;
     }
 
+public:
+    bool draggingLink() const {return draggingLink_;}
 private:
+    bool draggingLink_=false;
     const QVector<SearchResultItem>& rows_;
 };
 
@@ -1737,11 +1768,12 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
         }
     });
     connect(&browsers_,&BrowserSearch::activationFinished,this,[this](bool success,const QString& message) {
+        const auto activated=std::exchange(activationInput_,std::nullopt);
+        if (!activated || *activated!=input_->text() || !parameterAction_.isEmpty()) return;
         if (!isVisible()) {
             if (!success) QToolTip::showText(QCursor::pos(),message);
             return;
         }
-        if (input_->text()!=activationInput_ || !parameterAction_.isEmpty()) return;
         if (!success) {cancelBrowserSearch();updateResults();}
         setSearchStatus(message);
     });
@@ -1865,6 +1897,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
 
     connect(input_, &QLineEdit::textChanged, this, [this](const QString& query) {
+        activationInput_.reset();
         activeGroup_.reset();
         if (!selectActionWord(query)) updateResults();
     });
@@ -2028,8 +2061,12 @@ void SuperSearchWindow::updateIndexedResults(const QString& source)
         const auto& candidate=currentResults_.at(i);
         if (sameSearchTarget(candidate,selected)) {
             results_->setCurrentRow(i);
-            break;
+            return;
         }
+    }
+    if (selected.kind==SearchResultKind::BrowserTab && !currentResults_.isEmpty()) {
+        results_->setCurrentRow(qMin(row,results_->count()-1));
+        activationInput_.reset();
     }
 }
 
@@ -3143,7 +3180,8 @@ void SuperSearchWindow::copySelection(bool file)
     }
     const auto text = item.kind==SearchResultKind::Action || item.kind==SearchResultKind::SystemCommand
         ? item.title : item.isPath() ? QDir::toNativeSeparators(item.payload) : item.payload;
-    if (item.kind==SearchResultKind::Snippet) copySnippet(text);
+    if (browserLink(item.kind)) QApplication::clipboard()->setMimeData(browserLinkData(text));
+    else if (item.kind==SearchResultKind::Snippet) copySnippet(text);
     else QApplication::clipboard()->setText(text);
 }
 
@@ -3505,7 +3543,8 @@ void SuperSearchWindow::showResultMenu(int row, const QPoint& globalPoint)
                           item.kind == SearchResultKind::Snippet ? QStringLiteral("复制片段正文") :
                           QStringLiteral("复制网址");
         resultMenu_->addAction(copy,this,[this,kind=item.kind,value=item.payload] {
-            if (kind==SearchResultKind::Snippet) copySnippet(value);
+            if (browserLink(kind)) QApplication::clipboard()->setMimeData(browserLinkData(value));
+            else if (kind==SearchResultKind::Snippet) copySnippet(value);
             else QApplication::clipboard()->setText(value);
         })->setObjectName("searchMenuValue");
     }
@@ -3636,6 +3675,7 @@ void SuperSearchWindow::paintEvent(QPaintEvent*)
 
 void SuperSearchWindow::showEvent(QShowEvent* event)
 {
+    activationInput_.reset();
     QDialog::showEvent(event);
     if (parameterAction_.isEmpty()) updateResults();
 }
@@ -3861,7 +3901,9 @@ void SuperSearchWindow::changeEvent(QEvent* event)
 {
     if (event->type() == QEvent::ActivationChange) {
         if (isActiveWindow()) keepAfterMiddleClick_=false;
-        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_ && !(resultMenu_ && resultMenu_->isVisible())
+        else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_ &&
+                 !(results_ && static_cast<SearchResultList*>(results_)->draggingLink()) &&
+                 !(resultMenu_ && resultMenu_->isVisible())
                  && !(windowMenu_ && windowMenu_->isVisible())) hide();
     }
     QDialog::changeEvent(event);

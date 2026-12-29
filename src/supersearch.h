@@ -316,7 +316,7 @@ private:
     bool loadingSnippets_=false;
     QString snippetError_;
     BrowserSearch browsers_;
-    QString activationInput_;
+    std::optional<QString> activationInput_;
     void cancelBrowserSearch();
     void cancelEverything();
     void startEverything(const QString& term,const QString& condition,const SearchExtension& config);

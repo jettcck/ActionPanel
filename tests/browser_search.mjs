@@ -124,7 +124,8 @@ globalThis.document={getElementById(name){
 let port;
 const packets=[];
 runtime.connectNative=()=>port={postMessage:m=>packets.push(m),onMessage:events(),onDisconnect:events()};
-globalThis.chrome={...api,runtime,permissions,alarms:{onAlarm:events(),create(){}}};
+const tabEvents={onRemoved:events(),onReplaced:events(),onUpdated:events()};
+globalThis.chrome={...api,tabs:{...api.tabs,...tabEvents},runtime,permissions,alarms:{onAlarm:events(),create(){}}};
 const status=(refresh=false)=>new Promise(resolve=>runtime.onMessage.fire({type:"status",refresh},{id},resolve));
 runtime.sendMessage=({refresh})=>status(refresh);
 const schedule=globalThis.setTimeout;
@@ -134,6 +135,33 @@ globalThis.setInterval=fn=>{runtime.refresh=fn;};
 try {
     await import("../browser-extension/connector/background.js");
     assert.equal(packets[0].confirmActivation,true);
+    const listTabs=request=>port.onMessage.fire({type:"search",request,text:"示例",sources:["browserTabs"]});
+    await listTabs("initial");
+    assert.equal(packets.at(-1).items[0].tab,7);
+    const start=packets.length;
+    await tabEvents.onUpdated.fire(7,{title:"changed"});
+    await tabEvents.onUpdated.fire(7,{url:tab.url});
+    await tabEvents.onRemoved.fire(88);
+    assert.equal(packets.length,start);
+    await tabEvents.onUpdated.fire(7,{url:"https://example.org/new"});
+    await tabEvents.onRemoved.fire(7);
+    assert.deepEqual(packets.slice(start),[{type:"tabClosed",request:"initial",tab:7}]);
+    await listTabs("next");
+    await tabEvents.onReplaced.fire(99,7);
+    assert.deepEqual(packets.at(-1),{type:"tabClosed",request:"next",tab:7});
+    await listTabs("removed");
+    await tabEvents.onRemoved.fire(7);
+    assert.deepEqual(packets.at(-1),{type:"tabClosed",request:"removed",tab:7});
+    await listTabs("old");
+    await port.onMessage.fire({type:"search",request:"empty",text:"nothing",sources:["browserTabs"]});
+    await tabEvents.onRemoved.fire(7);
+    assert.equal(packets.at(-1).type,"results");
+    assert.equal(packets.at(-1).request,"empty");
+    const mismatch={...api,tabs:{...api.tabs,get:async()=>({...tab,id:12})}};
+    assert.equal(await activate(mismatch,{tab:7,url:tab.url}),false);
+    mismatch.tabs.get=async()=>({...tab,pendingUrl:"https://example.org/new"});
+    assert.equal(await activate(mismatch,{tab:7,url:tab.url}),false);
+    console.log("PASS tab invalidation, request scope, replacement and pending navigation");
     let finishTree;
     const entered=new Promise(resolve=>{
         chrome.bookmarks={getTree:()=>new Promise(done=>{finishTree=done;resolve();})};
@@ -180,7 +208,7 @@ try {
     assert.equal(rows.get("history").checked,false);
     assert.equal(rows.get("error").hidden,false);
     for(const ok of [true,false]) {
-        api.tabs.get=async()=>({...tab,active:ok});
+        chrome.tabs.get=async()=>({...tab,active:ok});
         await port.onMessage.fire({type:"activate",tab:7,url:tab.url,request:"21"});
         assert.deepEqual(packets.at(-1),{type:"activationResult",request:"21",ok});
     }
