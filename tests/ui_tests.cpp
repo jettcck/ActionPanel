@@ -5912,6 +5912,15 @@ private slots:
         config.priority=5000;
         QCOMPARE(hits(term).first().kind,Kind::DefaultOperation);
         doc.actions[1].title=term+"2";
+        QCOMPARE(hits(term).size(),4);
+        QCOMPARE(hits(term).first().kind,Kind::DefaultOperation);
+        config.priority=20;
+        const auto multi=hits(term);
+        QCOMPARE(multi[0].kind,Kind::Action);
+        QCOMPARE(multi[1].kind,Kind::Action);
+        QCOMPARE(multi[2].kind,Kind::DefaultOperation);
+        QCOMPARE(multi[3].kind,Kind::WebSearch);
+        config.enabled=false;
         QCOMPARE(hits(term).size(),3);
         QCOMPARE(hits(term).first().kind,Kind::Action);
     }
@@ -9022,6 +9031,97 @@ private slots:
         QCOMPARE(list->currentRow(),1);
     }
 
+    void superSearchLargeGroups()
+    {
+        ap::SuperSearchWindow search;
+        auto doc=ap::starterDocument();
+        auto& ext=doc.panel.searchExtensions;
+        for (auto it=ext.begin();it!=ext.end();++it)
+            it->global=it.key()=="actions" || it.key()=="settings" || it.key()=="defaultOperations";
+        ext["actions"].priority=200;
+        ext["defaultOperations"].openWebsite=true;
+        ext["defaultOperations"].extraCommands=QStringLiteral(
+            "搜索 %s|https://example.org/find?q=%[s]\n文档 %s|https://example.org/docs?q=%[s]");
+        doc.panel.searchVisibleRows=3;
+        doc.actions.clear();
+        for (int i=1;i<=63;++i) {
+            ap::Action action;
+            action.title=QStringLiteral("ks 快速操作 %1").arg(i);
+            action.id="ks-"+QString::number(i);
+            action.description=QStringLiteral("切换窗口和工作区");
+            doc.actions.append(action);
+        }
+        search.engine().setSettingsPages({{QStringLiteral("ks 快速截图"),"capture",QStringLiteral("设置截图快捷键")}});
+        search.setDocument(doc);
+        const auto all=search.engine().search(doc,"ks");
+        QCOMPARE(all.size(),68);
+        QCOMPARE(search.engine().search(doc,"ks",16).size(),16);
+        QCOMPARE(search.engine().search(doc,"ks",1).first().payload,all.first().payload);
+        QVERIFY(search.engine().search(doc,"ks",0).isEmpty());
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        auto* tabs=search.findChild<QTabBar*>("superSearchGroups");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && list && tabs && pin);
+        pin->setChecked(true);
+        QSignalSpy activated(&search,&ap::SuperSearchWindow::actionActivated);
+        QSignalSpy opened(&search,&ap::SuperSearchWindow::openTargetRequested);
+        search.show();
+        input->setText("ks");
+        QCoreApplication::processEvents();
+        QCOMPARE(tabs->count(),3);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("动作")),63);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("设置")),1);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("默认操作")),4);
+        QCOMPARE(list->count(),68);
+        QVERIFY(list->verticalScrollBar()->maximum()>0);
+        QVERIFY(list->viewport()->height()<4*list->sizeHintForRow(0));
+        const auto save=[&](const QString& name) {
+            QCoreApplication::processEvents();
+            return search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-search-large-"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(save("mixed"));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),1);
+        QVERIFY(list->currentItem()->text().contains(QStringLiteral("快速截图")));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),4);
+        QVERIFY(save("operations"));
+        QTest::keyClick(input,Qt::Key_End);
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.first().first().toString(),QString("https://example.org/docs?q=ks"));
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),63);
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),62);
+        QTRY_VERIFY(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem())));
+        QVERIFY(!list->currentItem()->icon().isNull());
+        QVERIFY(!list->currentItem()->data(Qt::AccessibleDescriptionRole).toString().contains("Alt +"));
+        QVERIFY(save("end"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(activated.size(),1);
+        QCOMPARE(activated.first().first().toString(),QString("ks-63"));
+        QTest::keyClick(input,Qt::Key_Home);
+        QCOMPARE(list->currentRow(),0);
+        QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
+        QCOMPARE(list->count(),68);
+        input->setText("?");
+        QCOMPARE(list->count(),110);
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),109);
+        QCOMPARE(resultGroupCount(tabs,QStringLiteral("文档")),110);
+        input->setText("w a");
+        QVERIFY(list->count()>300);
+        QTest::keyClick(input,Qt::Key_End);
+        QCOMPARE(list->currentRow(),list->count()-1);
+        QVERIFY(!list->currentItem()->data(Qt::AccessibleDescriptionRole).toString().isEmpty());
+        input->setText("w zz-no-such-entry");
+        QCOMPARE(list->count(),0);
+        QVERIFY(tabs->isHidden());
+    }
+
     void superSearchRecentActions()
     {
         QTemporaryDir temp;
@@ -9904,17 +10004,24 @@ private slots:
         input->setText("zzTest");
         input->setFocus();
         QCoreApplication::processEvents();
-        QCOMPARE(list->count(),3);
+        QCOMPARE(list->count(),4);
         QTest::keyClick(input,Qt::Key_End);
-        QCOMPARE(list->currentRow(),2);
+        QCOMPARE(list->currentRow(),3);
         QTest::keyClick(input,Qt::Key_Home);
         QCOMPARE(list->currentRow(),0);
         QTest::keyClick(input,Qt::Key_2,Qt::AltModifier);
         QCOMPARE(list->currentRow(),1);
         QTest::keyClick(input,Qt::Key_9,Qt::AltModifier);
         QCOMPARE(list->currentRow(),1);
-        const auto webRow=list->item(2)->text().mid(1);
+        const auto operationRow=list->item(2)->text().mid(1);
+        QVERIFY(operationRow.contains(QStringLiteral("作为命令运行")));
+        const auto webRow=list->item(3)->text().mid(1);
+        QVERIFY(webRow.contains(QStringLiteral("[搜索]")));
         const auto firstAction=list->item(0)->text();
+        QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->currentRow(),0);
+        QCOMPARE(list->currentItem()->text().mid(1),operationRow);
         QTest::keyClick(input,Qt::Key_Tab,Qt::ControlModifier);
         QCOMPARE(list->count(),1);
         QCOMPARE(list->currentRow(),0);
@@ -9939,7 +10046,7 @@ private slots:
         QTRY_VERIFY(!menu->isVisible());
         QVERIFY(search.isVisible() && activated.isEmpty());
         QTest::keyClick(input,Qt::Key_0,Qt::ControlModifier);
-        QCOMPARE(list->count(),3);
+        QCOMPARE(list->count(),4);
         QTest::mouseClick(list->viewport(),Qt::RightButton,{},list->visualItemRect(list->item(1)).center());
         QTRY_VERIFY(menu->isVisible());
         QCOMPARE(list->currentRow(),1);

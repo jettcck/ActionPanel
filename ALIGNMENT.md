@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.97.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，[分组演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/webp/272392/1655734490669-54626a00-77d9-4b44-b4e1-c5f4dfe382e6.webp)显示 63 个动作、1 个设置和 4 个默认操作。[显示行数说明](https://getquicker.net/KC/Manual/Doc/settings-searchsettings)明确可滚动查看后续条目。移除全局 16 条截断和网络补全的二次截断，保留来源本身的返回范围和显式请求上限。按照演示，在动作命中时保留默认操作组，其他来源独立命中时的精确触发阈值仍待实测。
+
 v1.96.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，参照[搜索结果截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1655780809901-4ba2462b-3f8b-4540-88a4-bec4b7b87d5c.png)和[分组演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/webp/272392/1655734490669-54626a00-77d9-4b44-b4e1-c5f4dfe382e6.webp)绘制动作图标、标题与说明、面板名和页码、设置行及快捷键。多位置按配置顺序显示第一个，悬停列出全部，属于本地约定。原版图标细节和默认字号仍待核。
 
 v1.95.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)，按[切换结果组演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/webp/272392/1655734490669-54626a00-77d9-4b44-b4e1-c5f4dfe382e6.webp)更新组边框、蓝色数量和按组筛选。初始保留混合排序，按 Ctrl+0 还原为本地约定。当前最多返回 16 条，完整命中计数及原版逐像素布局仍待核。

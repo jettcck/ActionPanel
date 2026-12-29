@@ -1221,7 +1221,10 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
         const auto matchesFound=results.size();
         if (!matchesFound) appendDefault(rawQuery);
         const auto config=settings.value("defaultOperations");
-        if (config.enabled && config.global && q.size()>=config.minimum && matchesFound<2) {
+        // An action search can include an operations tab even with many hits.
+        const bool offerOperations=matchesFound<2 || std::any_of(results.cbegin(),results.cend(),
+            [](const auto& row){return row.kind==SearchResultKind::Action;});
+        if (config.enabled && config.global && q.size()>=config.minimum && offerOperations) {
             QSet<QString> targets;
             bool direct=false;
             for (const auto& row:std::as_const(results)) {
@@ -2569,7 +2572,6 @@ void SuperSearchWindow::updateSuggestions()
             if (base.webKeyword!=engine.keyword) continue;
             suggestions_->schedule(QUrl(webSearchTarget(engine.suggestUrl,base.title)),engine.suggestPath,base.title);
             for (const auto& term:suggestions_->values()) {
-                if (i>=SuperSearchEngine::DefaultLimit-1) break;
                 const auto url=webSearchTarget(engine.pattern,term);
                 if (url.isEmpty()) continue;
                 SearchResultItem row{SearchResultKind::WebSearch,term,QStringLiteral("%1 搜索 “%2”").arg(engine.name,term),
@@ -2577,7 +2579,6 @@ void SuperSearchWindow::updateSuggestions()
                 row.icon=base.icon;
                 currentResults_.insert(++i,row);
             }
-            if (currentResults_.size()>SuperSearchEngine::DefaultLimit) currentResults_.resize(SuperSearchEngine::DefaultLimit);
             return;
         }
     }
@@ -2630,12 +2631,13 @@ void SuperSearchWindow::renderResults()
     const QSignalBlocker block(groups_);
     while (groups_->count()) groups_->removeTab(groups_->count()-1);
     if (!realtime_) {
+        QHash<ResultGroup,int> counts;
+        for (const auto& item:std::as_const(allResults_)) ++counts[groupOf(item)];
         for (const auto& item:std::as_const(allResults_)) {
             const auto key=groupOf(item);
-            if (groupKeys_.contains(key)) continue;
+            const int count=counts.take(key);
+            if (!count) continue;
             groupKeys_.append(key);
-            const auto count=std::count_if(allResults_.cbegin(),allResults_.cend(),
-                [key](const auto& row){return groupOf(row)==key;});
             auto name=item.badge;
             if (item.kind==SearchResultKind::LocalFile) name=item.program ? QStringLiteral("程序") : QStringLiteral("文件");
             if (item.kind==SearchResultKind::Action) name=QStringLiteral("动作");
@@ -2686,30 +2688,34 @@ QHash<QString,QStringList> actionLocations(const Document& doc,const QVector<Sea
     }
     return locations;
 }
-}
 
-void SuperSearchWindow::displayGroup()
-{
-    currentResults_=allResults_;
-    if (activeGroup_) {
-        currentResults_.removeIf([this](const auto& item){return groupOf(item)!=*activeGroup_;});
-        const QSignalBlocker block(groups_);
-        groups_->setCurrentIndex(groupKeys_.indexOf(*activeGroup_));
+// All list items share a snapshot. Qt may query the previous rows during a
+// refresh, after the window has already selected a different result vector.
+struct SearchRowSource {
+    const Document doc;
+    const QVector<SearchResultItem> rows;
+    const QString term;
+    const QHash<QString,QStringList> locations;
+    QHash<QString,const Action*> actions;
+
+    SearchRowSource(const Document& document,const QVector<SearchResultItem>& results,const QString& query)
+        : doc(document),rows(results),term(query),locations(actionLocations(doc,rows))
+    {
+        if (!locations.isEmpty())
+            for (const auto& action:doc.actions) actions.insert(action.id,&action);
     }
-    results_->clear();
-    const auto term=parseScope(input_->text(),document_.panel.searchExtensions).term;
-    const auto locations=actionLocations(document_,currentResults_);
-    for (const auto& item : std::as_const(currentResults_)) {
+    void populate(QListWidgetItem* lw,int index) const
+    {
+        const auto& item=rows.at(index);
+        const int number=index+1;
         const QString line = item.subtitle.isEmpty()
             ? QStringLiteral("[%1]  %2").arg(item.badge, item.title)
             : QStringLiteral("[%1]  %2   —   %3").arg(item.badge, item.title, item.subtitle);
-        const int number = results_->count() + 1;
         const QString prefix = number <= 9 ? QString::number(number) + "   " : QStringLiteral("     ");
-        auto* lw = new QListWidgetItem(prefix + line, results_);
+        lw->setText(prefix + line);
         if (item.kind==SearchResultKind::Realtime) lw->setIcon(searchResultIcon(item));
         if (item.kind == SearchResultKind::Action) {
-            lw->setFlags(lw->flags() & ~Qt::ItemIsDragEnabled);
-            const auto* action=findAction(document_,item.payload);
+            const auto* action=actions.value(item.payload);
             auto icon=action ? actionIcon(action->iconFile,action->icon) : QIcon();
             if (icon.isNull()) icon=actionIcon({},QStringLiteral("✦"));
             lw->setIcon(icon);
@@ -2732,10 +2738,10 @@ void SuperSearchWindow::displayGroup()
             lw->setToolTip("<qt>"+item.title.toHtmlEscaped()+"<br>"+item.subtitle.toHtmlEscaped()+"</qt>");
             lw->setData(Qt::AccessibleDescriptionRole,(item.subtitle+"  "+lw->data(Qt::AccessibleDescriptionRole).toString()).trimmed());
         } else if (item.kind==SearchResultKind::ManualTopic || item.kind==SearchResultKind::DictionaryEntry) {
-            const bool doc=item.kind==SearchResultKind::ManualTopic;
-            lw->setIcon(lookupIcon(doc));
+            const bool manual=item.kind==SearchResultKind::ManualTopic;
+            lw->setIcon(lookupIcon(manual));
             SearchFileDelegate::populate(*lw,item,term,number);
-            const auto detail=doc ? item.subtitle+"\n"+item.payload : item.title+"\n"+item.payload;
+            const auto detail=manual ? item.subtitle+"\n"+item.payload : item.title+"\n"+item.payload;
             lw->setToolTip("<qt>"+detail.toHtmlEscaped().replace("\n","<br>")+"</qt>");
             lw->setData(Qt::AccessibleDescriptionRole,detail);
         } else if (item.kind==SearchResultKind::WebSearch) {
@@ -2763,6 +2769,62 @@ void SuperSearchWindow::displayGroup()
             SearchFileDelegate::populate(*lw,item,term,number);
         } else lw->setToolTip(item.subtitle);
     }
+};
+
+// QListView requests size hints for *every* row. Supply the title cheaply for
+// two-line rows, and defer icons, formatted tooltips and details until needed.
+class SearchListItem final : public QListWidgetItem {
+public:
+    SearchListItem(const std::shared_ptr<const SearchRowSource>& source,int index)
+        : source_(source),index_(index)
+    {
+        if (source_->rows.at(index).kind==SearchResultKind::Action)
+            setFlags(flags() & ~Qt::ItemIsDragEnabled);
+    }
+    QVariant data(int role) const override
+    {
+        if (role==SearchFileDelegate::NameRole) {
+            const auto& item=source_->rows.at(index_);
+            using Kind=SearchResultKind;
+            switch (item.kind) {
+            case Kind::Action: case Kind::LocalFile: case Kind::ManualTopic:
+            case Kind::DictionaryEntry: case Kind::WebSearch: case Kind::Bookmark:
+            case Kind::BrowserTab: case Kind::BrowserHistory: case Kind::Snippet:
+            case Kind::DefaultOperation:
+                return item.title;
+            default:
+                if (item.isDefaultOperation() || (item.kind==Kind::SystemCommand &&
+                    item.payload.startsWith("settings/"))) return item.title;
+                return {};
+            }
+        }
+        if (!details_) {
+            details_=std::make_unique<QListWidgetItem>();
+            source_->populate(details_.get(),index_);
+        }
+        return details_->data(role);
+    }
+
+private:
+    std::shared_ptr<const SearchRowSource> source_;
+    int index_;
+    mutable std::unique_ptr<QListWidgetItem> details_;
+};
+}
+
+void SuperSearchWindow::displayGroup()
+{
+    currentResults_=allResults_;
+    if (activeGroup_) {
+        currentResults_.removeIf([this](const auto& item){return groupOf(item)!=*activeGroup_;});
+        const QSignalBlocker block(groups_);
+        groups_->setCurrentIndex(groupKeys_.indexOf(*activeGroup_));
+    }
+    results_->clear();
+    const auto source=std::make_shared<SearchRowSource>(document_,currentResults_,
+        parseScope(input_->text(),document_.panel.searchExtensions).term);
+    for (int i=0;i<currentResults_.size();++i)
+        results_->addItem(new SearchListItem(source,i));
     if (results_->count() > 0) {
         results_->setCurrentRow(0);
         results_->scrollToTop();

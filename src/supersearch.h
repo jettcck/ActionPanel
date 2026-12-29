@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QVector>
 #include <atomic>
+#include <climits>
 #include <memory>
 
 class QLabel;
@@ -154,7 +155,8 @@ public:
     const QVector<BookmarkEntry>& bookmarks() const { return bookmarks_; }
     const QVector<LocalFileEntry>& localFiles() const { return localFiles_; }
 
-    static constexpr int DefaultLimit=16;
+    // The UI's visible row count is independent of the query result set.
+    static constexpr int DefaultLimit=INT_MAX;
     QVector<SearchResultItem> search(const Document& doc, const QString& rawQuery, int maxResults = DefaultLimit,
                                      const QVector<LocalFileEntry>& everythingFiles = {},QString* lookupError=nullptr) const;
 

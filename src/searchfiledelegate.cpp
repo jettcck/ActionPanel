@@ -14,7 +14,7 @@
 namespace ap {
 namespace {
 enum FileRole {
-    Name = Qt::UserRole+1, Path, Folder, FileSize, Modified, Shortcut, Term, Location
+    Name = SearchFileDelegate::NameRole, Path, Folder, FileSize, Modified, Shortcut, Term, Location
 };
 
 QString fileSize(qint64 bytes)
