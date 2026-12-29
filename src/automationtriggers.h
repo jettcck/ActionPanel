@@ -186,6 +186,7 @@ private:
     AutomationTriggerConfig config_;
     QString textBuffer_;
     QVector<QRegularExpression> textPatterns_;
+    QVector<qsizetype> textMatchOrder_;
     quint64 textCommandRevision_=0;
     QSet<QString> textCommandExcludedProcesses_;
     QString textBufferProcess_;

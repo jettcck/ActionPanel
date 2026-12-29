@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.120.0 依据[Quicker 1.45.5 更新记录](https://getquicker.net/Help/Versions/Version?version=1.45.5.0)降低文本指令正则匹配优先级。本地按同一次按键的有效候选处理，同类规则保持原顺序。搜索框对完整普通缩写优先排序，手动选择仍按原规则索引解析。原版搜索评分和同类规则次序待实测。
+
 v1.119.0 依据[Quicker 1.43.51 更新记录](https://getquicker.net/Help/Versions/Version?version=1.43.51.0)在使用动作时收起常规搜索入口。保留文字编辑和窗口操作，退出动作后恢复。公开说明没有列出具体菜单项，保留项目和尺寸待原版实测。
 
 v1.118.0 依据[Quicker 1.45.5 更新记录](https://getquicker.net/Help/Versions/Version?version=1.45.5.0)实现搜索框粘贴多行自动合并。连续换行用一个空格连接，保留行内空白。原版对空行、首尾换行和 Unicode 分隔符的具体处理待实测。

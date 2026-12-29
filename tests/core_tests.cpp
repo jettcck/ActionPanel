@@ -1278,6 +1278,87 @@ private slots:
         QCOMPARE(match.parameters, QStringLiteral(" ;old"));
         QCOMPARE(match.replacementText, QStringLiteral(" expanded "));
     }
+    void textCommandLiteralPriority()
+    {
+        ap::AutomationTriggerEngine engine;
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule pattern;
+        pattern.id="pattern";
+        pattern.regularExpression=true;
+        pattern.keyword=R"(id(\d{2}))";
+        pattern.triggerKey="Tab";
+        pattern.replacementText="number {$1}";
+        pattern.passFirstCaptureAsParameter=true;
+        auto fallback=pattern;
+        fallback.id="fallback";
+        fallback.keyword=R"((id42))";
+        ap::TextCommandRule literal;
+        literal.id="literal";
+        literal.triggerKey="Default";
+        literal.keyword="id42";
+        literal.replacementText="literal text";
+        auto suffix=literal;
+        suffix.id="suffix";
+        suffix.keyword="42";
+        ap::TextCommandMatch match;
+        const auto type=[&](const QString& input) {
+            for (auto ch:input) if (engine.feedTypedChar(ch,"notepad",match,false)) return true;
+            return false;
+        };
+        config.textCommands={pattern,literal,fallback,suffix};
+        engine.setConfig(config);
+        QCOMPARE(engine.config().textCommands.first().id,pattern.id);
+        QVERIFY(type("prefix ID42\t"));
+        QCOMPARE(match.rule.id,literal.id);
+        QCOMPARE(match.eraseLength,4);
+        QCOMPARE(match.matchedText,QString("ID42"));
+        QVERIFY(match.consumesTriggerKey);
+        QVERIFY(type("id13\t"));
+        QCOMPARE(match.rule.id,pattern.id);
+        QCOMPARE(match.parameters,QString("13"));
+        QCOMPARE(match.replacementText,QString("number 13"));
+
+        config.textCommands={pattern,suffix,literal};
+        engine.setConfig(config);
+        QVERIFY(type("id42\t"));
+        QCOMPARE(match.rule.id,suffix.id);
+        QCOMPARE(match.eraseLength,2);
+        literal.caseSensitive=true;
+        config.textCommands={pattern,fallback,literal};
+        engine.setConfig(config);
+        QVERIFY(type("ID42\t"));
+        QCOMPARE(match.rule.id,pattern.id);
+        QCOMPARE(match.parameters,QString("42"));
+        literal.processFilter="code.exe";
+        config.textCommands={fallback,pattern,literal};
+        engine.setConfig(config);
+        QVERIFY(type("id42\t"));
+        QCOMPARE(match.rule.id,fallback.id);
+        literal.processFilter.clear();
+        literal.enabled=false;
+        config.textCommands={pattern,literal};
+        engine.setConfig(config);
+        QVERIFY(type("id42\t"));
+        QCOMPARE(match.rule.id,pattern.id);
+
+        literal.enabled=true;
+        literal.triggerKey="Enter";
+        config.textCommands={pattern,literal};
+        engine.setConfig(config);
+        QVERIFY(type("id42\t"));
+        QCOMPARE(match.rule.id,pattern.id);
+        QVERIFY(type("id42\n"));
+        QCOMPARE(match.rule.id,literal.id);
+        literal.triggerKey.clear();
+        pattern.triggerKey.clear();
+        config.textCommands={pattern,literal};
+        engine.setConfig(config);
+        QVERIFY(type("id42"));
+        QCOMPARE(match.rule.id,literal.id);
+        QVERIFY(!match.consumesTriggerKey);
+        engine.setConfig({});
+        QVERIFY(!type("id42\t"));
+    }
     void textCommandPackagesRoundTripAndRejectMalformedInput()
     {
         QTemporaryDir directory;

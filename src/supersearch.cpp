@@ -1081,7 +1081,8 @@ QVector<SearchResultItem> SuperSearchEngine::search(const Document& doc, const Q
                 const bool ready=!rule.regularExpression || textSource_->matchSelectedCommand(i,textProcess_,q,match);
                 const auto info=(rule.group+" "+rule.description).simplified();
                 const int rank=q.isEmpty() ? 500 :
-                    (rule.regularExpression && ready) || rule.keyword.compare(q,Qt::CaseInsensitive)==0 ? 980 :
+                    !rule.regularExpression && rule.keyword.compare(q,rule.caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive)==0 ? 980 :
+                    rule.regularExpression && ready ? 970 :
                     rule.keyword.startsWith(q,Qt::CaseInsensitive) ? 870 : matches(rule.keyword) ? 790 :
                     matches(info) || (action && matches(action->title)) ? 740 :
                     phonetic(info,pinyinInitials(info)) ? 670 : 0;

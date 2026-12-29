@@ -5595,6 +5595,52 @@ private slots:
         QCOMPARE(list->count(),0);
     }
 
+    void superSearchTextCommandPriority()
+    {
+        ap::AutomationTriggerEngine source;
+        ap::AutomationTriggerConfig config;
+        ap::TextCommandRule pattern;
+        pattern.id="pattern";
+        pattern.regularExpression=true;
+        pattern.keyword=R"(order-(\d+))";
+        pattern.replacementText="No. {$1}";
+        pattern.passFirstCaptureAsParameter=true;
+        ap::TextCommandRule literal;
+        literal.id="literal";
+        literal.keyword="order-42";
+        literal.replacementText="custom";
+        config.textCommands={pattern,literal};
+        source.setConfig(config);
+        auto doc=ap::starterDocument();
+        doc.panel.searchExtensions["textCommands"].triggers={{"tc "}};
+        ap::SuperSearchWindow search;
+        auto& engine=search.engine();
+        engine.setTextCommandSource(&source,"notepad");
+        const auto hits=engine.search(doc,"tc order-42");
+        QCOMPARE(hits.size(),2);
+        QCOMPARE(hits.first().commandIndex,1);
+        QCOMPARE(hits.last().commandIndex,0);
+        ap::TextCommandMatch selected;
+        QVERIFY(engine.resolveTextCommand(hits.first(),"order-42",selected));
+        QCOMPARE(selected.replacementText,QString("custom"));
+        QVERIFY(engine.resolveTextCommand(hits.last(),"order-42",selected));
+        QCOMPARE(selected.parameters,QString("42"));
+        QCOMPARE(selected.replacementText,QString("No. 42"));
+        QCOMPARE(selected.eraseLength,0);
+        QCOMPARE(engine.search(doc,"tc ORDER-42").first().commandIndex,1);
+        literal.caseSensitive=true;
+        config.textCommands={pattern,literal};
+        source.setConfig(config);
+        QVERIFY(!engine.resolveTextCommand(hits.first(),"order-42",selected));
+        QCOMPARE(engine.search(doc,"tc ORDER-42").first().commandIndex,0);
+        literal.enabled=false;
+        config.textCommands={pattern,literal};
+        source.setConfig(config);
+        const auto single=engine.search(doc,"tc order-42");
+        QCOMPARE(single.size(),1);
+        QCOMPARE(single.first().commandIndex,0);
+    }
+
     void superSearchTextCommands()
     {
         ap::AutomationTriggerEngine source;

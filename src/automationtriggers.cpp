@@ -558,11 +558,19 @@ void AutomationTriggerEngine::setConfig(const AutomationTriggerConfig& config)
     }
     textPatterns_.clear();
     textPatterns_.reserve(config_.textCommands.size());
-    for (const auto& rule : config_.textCommands) {
+    textMatchOrder_.clear();
+    textMatchOrder_.reserve(config_.textCommands.size());
+    for (const auto& rule : std::as_const(config_.textCommands)) {
+        textMatchOrder_.append(textPatterns_.size());
         textPatterns_.append(rule.regularExpression ? textPattern(rule) : QRegularExpression());
         if (rule.regularExpression && textPatterns_.last().isValid())
             textPatterns_.last().optimize();
     }
+    // Keep original indices for the editor, search selection and capture patterns.
+    // Build the priority order once, outside the keyboard event path.
+    std::stable_partition(textMatchOrder_.begin(),textMatchOrder_.end(),[this](qsizetype i) {
+        return !config_.textCommands.at(i).regularExpression;
+    });
     rebuildFileWatchers();
 }
 
@@ -801,7 +809,7 @@ bool AutomationTriggerEngine::feedTextCommandKey(QChar ch, const QString& trigge
     }
 
     const auto matchesRule = [&](bool delimited) {
-        for (qsizetype i = 0; i < config_.textCommands.size(); ++i) {
+        for (const auto i : std::as_const(textMatchOrder_)) {
             const auto& rule = config_.textCommands.at(i);
             if (!hasTextOperation(rule)) continue;
             const QString key = rule.triggerKey.compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0
