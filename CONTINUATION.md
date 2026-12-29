@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.126.0 工作流可直接打开、切换和关闭实时搜索
+
+- 已发布并回下载核验，提交 2d87fa4。https://github.com/jettcck/ActionPanel/releases/tag/v1.126.0 无需重做。
+- 自 v1.60.0 后按标签计 66 轮，距 80 轮检查点还有 14 轮。第 66 轮后继续核对实时搜索文件类型图标、本地预览以及搜索窗口菜单。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.125.0 实时搜索支持彩色矢量图标、文字和动作图标
 
 - 已发布并回下载核验，提交 264814f。https://github.com/jettcck/ActionPanel/releases/tag/v1.125.0 无需重做。
