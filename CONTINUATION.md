@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.171.0 每个步骤的列表输入与双输出
+
+- 已发布并回下载核验，提交 21d57e9。https://github.com/jettcck/ActionPanel/releases/tag/v1.171.0 无需重做。
+- 自 v1.140.0 后按标签计 31 轮，距 80 轮检查点还有 49 轮。第 31 轮后按 reference/break.md、reference/continue.md、reference/stop.md 对齐跳出循环、跳过后续步骤与停止模块，复核嵌套循环与子程序返回。每个步骤的多线程和上下文隔离另列待实现项。默认离屏，测试不呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录。
+
 ## v1.170.0 重复步骤参数与计数输出
 
 - 已发布并回下载核验，提交 61153cc。https://github.com/jettcck/ActionPanel/releases/tag/v1.170.0 无需重做。
