@@ -1148,6 +1148,39 @@ private slots:
         test.variables={{"delay",ap::VariableType::Text,"not-a-number",{}}};done.clear();
         QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
     }
+    void singleBranchConditionRunsAndSerializes()
+    {
+        auto yes=control(ap::StepType::IfOnly,"{flag}",{assign("n","$= {n}+2")});
+        auto no=control(ap::StepType::IfOnly,"$= {n} == 0",{assign("n","99")});
+        auto test=action({{"flag",ap::VariableType::Boolean,"true",{}},{"n",ap::VariableType::Integer,"0",{}}},
+                         {yes,no,assign("n","$= {n}+1")});
+        QString error;
+        QVector<ap::Step> decoded;
+        const auto serialized=ap::serializeSteps(test.steps);
+        QCOMPARE(serialized.first().toObject()["type"].toString(),QString("ifOnly"));
+        QVERIFY2(ap::deserializeSteps(serialized,decoded,error),qPrintable(error));
+        QVERIFY(decoded==test.steps);
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.variables().value("n").toLongLong(),3LL);
+        test.steps[0].otherwise={assign("n","8")};
+        QVERIFY(!ap::validateAction(test).isEmpty());
+        QVERIFY(!ap::deserializeSteps(ap::serializeSteps(test.steps),decoded,error));
+        QVERIFY(decoded[0]==yes);
+        test.steps[0].type=ap::StepType::If;
+        QVERIFY(ap::deserializeSteps(ap::serializeSteps(test.steps),decoded,error));
+        QVERIFY(decoded==test.steps);
+        test.steps[0].value="false";
+        done.clear();
+        QVERIFY(runner.start(test,0));
+        QTRY_COMPARE(done.size(),1);
+        QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toLongLong(),9LL);
+    }
+
     void branchLoopsBreakContinueAndInterpolation()
     {
         auto skip=control(ap::StepType::If,"$= {i} == 2",{control(ap::StepType::Continue)});

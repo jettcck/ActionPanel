@@ -24,12 +24,13 @@ enum class StepType { OpenProgram, OpenFolder, OpenUrl, CopyText, PasteText, Wai
     HttpRequest, FileTransfer, WebSocketClient, SendEmail,
     QrCode, OcrRecognize, ScreenFind,
     ScriptExecute, BrowserControl, OfficeAutomation,
-    UiAutomation, ZipArchive, SelectFileInExplorer, SelectFile, SelectFolder, CustomForm, SearchControl };
+    UiAutomation, ZipArchive, SelectFileInExplorer, SelectFile, SelectFolder, CustomForm, SearchControl, IfOnly };
 const QVector<StepType>& stepTypes();
 QString stepTypeKey(StepType type);
 bool stepTypeFromKey(const QString& key, StepType& type);
 QString stepTypeLabel(StepType type);
 QString stepTypeCategory(StepType type);
+constexpr bool isConditional(StepType type) { return type==StepType::If || type==StepType::IfOnly; }
 bool isContainer(StepType type);
 
 enum class VariableType { Text, Number, Integer, Boolean, List, Dictionary, Object, DateTime };

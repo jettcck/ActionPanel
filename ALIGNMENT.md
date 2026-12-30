@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.165.0 对照[如果和如果/否则](https://getquicker.net/KC/Help/Doc/if)与[动作编辑器](https://getquicker.net/KC/Help/Doc/xaction-editor)。已接入单分支条件、右键互转、两组快捷键和条件参数窗口。原有 `if` 保留双分支，新增 `ifOnly`。表达式沿用现有解析器，暂缺布尔表达式助手。步骤菜单、保存和按住 Ctrl 保存已接入。清空保留子程序、转单分支前检查非空“否则”、取消时恢复最近手动保存的动作均为本地处理规则。离屏检查了布局与交互，未对照真实桌面逐像素验证。
+
 v1.164.0 对照[动作编辑器的使用](https://getquicker.net/KC/Help/Doc/xaction-editor)、[工具箱截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1582004746404-69600574-26d2-4a9d-bebb-76ca13ec34ee.png)及[帮助目录](reference/help-index.md)。左侧分类图标、右键收藏、左下角工具菜单、拼音搜索、模块提示、帮助入口、双击追加和默认分类已接入。沿用本项目的 8 组分类，部分常用模块也在原分类展示。排序按当前配置中的步骤出现次数或中文名称。自动收藏取前 20 种，保留已有收藏。原版具体数量、统计口径和跨分类分配尚未确认。模块帮助指向相关公开文档，多用途模块仅链接到其中一项。未进行真实 Windows 鼠标和浏览器前台测试。
 
 v1.163.0 对照[动作历史版本](https://getquicker.net/KC/Manual/Doc/action-history)、[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)和[组合动作编辑器](reference/xaction-editor.md)。手动备份可填备注，自动历史保留 3 天，手动历史可选 30 天或永久。编辑窗口可从三列历史表加载旧定义、撤销还原、导入和导出。每分钟备份默认关闭，编辑结束会单独保存文件。ActionPanel 使用配置目录下的 `_actionBackups` 和独立格式，未实现账号退出清理、云端备份或原版文件互通。真实 Windows 文件对话框和原版窗口像素未核对。

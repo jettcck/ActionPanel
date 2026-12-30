@@ -518,6 +518,7 @@ void ActionRunner::executeNext()
     }
     case StepType::GetClipboard:
         if(!storeOutput(step.output,QApplication::clipboard()->text(),error)){fail(error);return;}break;
+    case StepType::IfOnly:
     case StepType::If: {
         QVariant value;bool condition=false;
         if(!context_.resolve(source_->value,value,error)||!ExecutionContext::boolean(value,condition)){fail(error.isEmpty()?QStringLiteral("如果条件需要布尔值。"):error);return;}
@@ -831,7 +832,7 @@ bool ActionRunner::resolveStep(const Step& source,Step& result,QString& error)
 {
     result=source;
     if(isDataModule(source.type))return true;
-    if(source.type==StepType::Assign||source.type==StepType::If||source.type==StepType::Repeat||source.type==StepType::Each||source.type==StepType::CallSubprogram||source.type==StepType::Comment||source.type==StepType::Group)return true;
+    if(source.type==StepType::Assign||isConditional(source.type)||source.type==StepType::Repeat||source.type==StepType::Each||source.type==StepType::CallSubprogram||source.type==StepType::Comment||source.type==StepType::Group)return true;
     QVariant value;
     for(auto pair:{qMakePair(&source.value,&result.value),qMakePair(&source.arguments,&result.arguments),qMakePair(&source.workingDirectory,&result.workingDirectory)}){
         if(!context_.resolve(*pair.first,value,error))return false;*pair.second=ExecutionContext::text(value);

@@ -11539,6 +11539,320 @@ private slots:
         return seen;
     }
 
+    void superSearchConditionalSteps()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::Comment,"A"},{ap::StepType::Wait,"25"},{ap::StepType::Comment,"B"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        QVERIFY(list && tree && undo);
+        QCOMPARE(list->findItems(QStringLiteral("如果"),Qt::MatchExactly).size(),1);
+        QCOMPARE(list->findItems(QStringLiteral("如果/否则"),Qt::MatchExactly).size(),1);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        tree->topLevelItem(1)->setSelected(true);
+        tree->setFocus();
+        QTest::keyClick(tree,Qt::Key_I,Qt::ControlModifier|Qt::ShiftModifier);
+        const auto single=w.document();
+        QCOMPARE(single.actions[0].steps.size(),2);
+        QCOMPARE(single.actions[0].steps[0].type,ap::StepType::IfOnly);
+        QCOMPARE(single.actions[0].steps[0].value,QString("true"));
+        QCOMPARE(single.actions[0].steps[0].children.size(),2);
+        QCOMPARE(tree->topLevelItem(0)->childCount(),1);
+        QCOMPARE(tree->topLevelItem(0)->child(0)->text(0),QStringLiteral("如果成立"));
+        auto* branch=tree->topLevelItem(0)->child(0);
+        tree->setCurrentItem(branch->child(0));
+        w.findChild<QPushButton*>("workflowToggleBreakpoint")->click();
+        QVERIFY(w.breakpoints().contains(QStringLiteral("主程序/1/如果/1")));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QVERIFY(workflowMenu(tree,QStringLiteral("转换为“如果/否则”")));
+        QCOMPARE(tree->topLevelItem(0)->childCount(),2);
+        QCOMPARE(w.document().actions[0].steps[0].type,ap::StepType::If);
+        QVERIFY(workflowMenu(tree,QStringLiteral("转换为“如果”")));
+        QVERIFY(w.document()==single);
+        undo->click();
+        undo->click();
+        QVERIFY(w.document()==single);
+        undo->click();
+        QVERIFY(w.document()==doc);
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        tree->setFocus();
+        QTRY_VERIFY(tree->hasFocus());
+        QVERIFY(tree->topLevelItem(0)->isSelected());
+        QTest::keyClick(tree,Qt::Key_I,Qt::ControlModifier);
+        QCOMPARE(tree->topLevelItem(0)->childCount(),2);
+        auto dual=w.document();
+        dual.actions[0].steps[0].otherwise={{ap::StepType::Comment,"keep"}};
+        w.setDocument(dual);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QVERIFY(workflowMenu(tree,QStringLiteral("转换为“如果”")));
+        QVERIFY(w.document()==dual);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("先移走")));
+        QMimeData mime;
+        mime.setData("application/x-actionpanel-module","ifOnly");
+        auto* slot=tree->topLevelItem(0)->child(1);
+        const auto pos=tree->visualItemRect(slot).center();
+        QDragEnterEvent enter(pos,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(tree->viewport(),&enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(pos,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(tree->viewport(),&drop);
+        QVERIFY(drop.isAccepted());
+        const auto inserted=w.document().actions[0].steps[0].otherwise.last();
+        QCOMPARE(inserted.type,ap::StepType::IfOnly);
+        QCOMPARE(inserted.value,QString("true"));
+        undo->click();
+        QVERIFY(w.document()==dual);
+        w.close();
+    }
+
+    void superSearchConditionDialog()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::IfOnly,"true"}};
+        doc.actions[0].variables={{"flag",ap::VariableType::Boolean,"true",QStringLiteral("是否选中")},{"text"}};
+        doc.actions[0].subprograms={{"sub",{{ap::StepType::If,"{local}"}},{{"local",ap::VariableType::Boolean,"false"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        QVERIFY(tree && edit && scope);
+        LibraryUrlCapture urls;
+        const auto inspect=[&](int pass){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool seen=false;
+            QTimer::singleShot(0,&w,[&]{
+                auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!d)return;
+                const auto cleanup=qScopeGuard([d]{if(d->isVisible())d->reject();});
+                auto* source=d->findChild<QComboBox*>("conditionSource");
+                auto* expr=d->findChild<QPlainTextEdit*>("workflowValue");
+                auto* note=d->findChild<QLineEdit*>("parameter_note");
+                auto* save=d->findChild<QPushButton*>("wsSave");
+                auto* disabled=d->findChild<QCheckBox*>("wsDisabled");
+                if(!source || !expr || !save || !note || !disabled || source->count()!=2)return;
+                if(pass==0){
+                    if(source->findData("{flag}")<0 || source->findData("{text}")!=-1)return;
+                    expr->clear();
+                    save->click();
+                    if(!d->isVisible() || d->findChild<QLabel*>("wsError")->text().isEmpty())return;
+                    d->findChild<QPushButton*>("wsHelp")->click();
+                    source->setCurrentIndex(source->findData("{flag}"));
+                    note->setText(QStringLiteral("判断选择"));
+                    disabled->setChecked(true);
+                    d->findChild<QSpinBox*>("stepPostDelay")->setValue(50);
+                    if(expr->isVisible() || d->findChild<QLabel*>("wsError")->isVisible())return;
+                }else if(pass==1){
+                    if(source->currentData()!="{flag}" || !disabled->isChecked())return;
+                    source->setCurrentIndex(0);
+                    disabled->setChecked(false);
+                    expr->setPlainText("$= {flag} == true");
+                    if(!expr->isVisible())return;
+                }else{
+                    if(source->currentData()!="{local}" || source->findData("{flag}")!=-1)return;
+                    const auto file=qEnvironmentVariable("ACTIONPANEL_CONDITION_PREVIEW");
+                    if(!file.isEmpty())d->grab().save(file);
+                    seen=true;
+                    return;
+                }
+                save->click();
+                seen=!d->isVisible();
+            });
+            edit->click();
+            return seen;
+        };
+        QVERIFY(inspect(0));
+        QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls.front(),QUrl("https://getquicker.net/KC/Help/Doc/if"));
+        const auto saved=w.document().actions[0].steps[0];
+        QCOMPARE(saved.value,QString("{flag}"));
+        QCOMPARE(saved.parameters.value("note"),QStringLiteral("判断选择"));
+        QCOMPARE(saved.postDelayMs,50);
+        QVERIFY(!saved.enabled);
+        QVERIFY(inspect(1));
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("$= {flag} == true"));
+        QVERIFY(w.document().actions[0].steps[0].enabled);
+        const auto before=w.document();
+        scope->setCurrentIndex(1);
+        QVERIFY(inspect(2));
+        QVERIFY(w.document()==before);
+        w.close();
+    }
+
+    void superSearchDefinitionMenu()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.steps={{ap::StepType::IfOnly,"true"}};
+        action.steps[0].children={{ap::StepType::Comment,"nested"}};
+        action.variables={{"text"}};
+        action.subprograms={{"keep",{{ap::StepType::Comment,"saved"}}}};
+        action.hotkey="Ctrl+Alt+F19";
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* menu=w.findChild<QPushButton*>("workflowDefinitionMenuButton");
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        QVERIFY(menu && tree && undo);
+        QSignalSpy floated(&w,&ap::WorkflowWindow::floatActionRequested);
+        QVERIFY(subprogramMenu(menu,QStringLiteral("折叠所有")));
+        QVERIFY(!tree->topLevelItem(0)->isExpanded());
+        QVERIFY(subprogramMenu(menu,QStringLiteral("展开所有")));
+        QVERIFY(tree->topLevelItem(0)->isExpanded());
+        QVERIFY(subprogramMenu(menu,QStringLiteral("悬浮动作")));
+        QCOMPARE(floated.size(),1);
+        QCOMPARE(floated[0][0].toString(),action.id);
+        QVERIFY(!undo->isEnabled());
+        w.setBusy(true);
+        QVERIFY(!menu->isEnabled());
+        w.setBusy(false);
+        for(const auto vote:{QMessageBox::No,QMessageBox::Yes}){
+            bool seen=false;
+            QVERIFY(subprogramMenu(menu,QStringLiteral("清空动作"),[&]{
+                auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if(!box)return;
+                seen=box->objectName()=="workflowClearConfirm" && box->defaultButton()==box->button(QMessageBox::No);
+                box->button(vote)->click();
+            }));
+            QVERIFY(seen);
+            if(vote==QMessageBox::No)QVERIFY(w.document()==doc);
+        }
+        auto cleared=doc;
+        cleared.actions[0].steps.clear();
+        cleared.actions[0].variables.clear();
+        QVERIFY(w.document()==cleared);
+        QCOMPARE(tree->topLevelItemCount(),0);
+        QVERIFY(!subprogramMenu(menu,QStringLiteral("清空动作")));
+        undo->click();
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    static bool discardWorkflowChanges(QPushButton* cancel,QMessageBox::StandardButton vote)
+    {
+        bool seen=false;
+        QObject guard;
+        QTimer::singleShot(0,&guard,[&]{
+            auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if(!box)return;
+            seen=box->objectName()=="workflowDiscardConfirm" && box->defaultButton()==box->button(QMessageBox::No);
+            box->button(vote)->click();
+        });
+        cancel->click();
+        return seen;
+    }
+
+    void superSearchWorkflowSave()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.actions[0].steps={{ap::StepType::Comment,"a"},{ap::StepType::Comment,"b"}};
+        ap::ActionStore store(dir.filePath("config.json"));
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller ctrl(store.filePath());
+        QVERIFY(ctrl.initialize(false,true));
+        const auto id=doc.actions[0].id;
+        ctrl.palette().editActionRequested(id);
+        ap::WorkflowWindow* w=nullptr;
+        for(auto* top:QApplication::topLevelWidgets())
+            if(top->isVisible() && qobject_cast<ap::WorkflowWindow*>(top))w=qobject_cast<ap::WorkflowWindow*>(top);
+        QVERIFY(w && QTest::qWaitForWindowExposed(w));
+        auto* title=w->findChild<QLineEdit*>("workflowTitle");
+        auto* hotkey=w->findChild<QLineEdit*>("workflowHotkey");
+        auto* save=w->findChild<QPushButton*>("workflowSaveAction");
+        auto* cancel=w->findChild<QPushButton*>("workflowCancelEdits");
+        QVERIFY(title && hotkey && save && cancel && save->isEnabled());
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_EDITOR_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(w->grab().save(preview));
+        title->selectAll();
+        QTest::keyClicks(title,"first");
+        QTest::mouseClick(save,Qt::LeftButton,Qt::ControlModifier);
+        QVERIFY(w->isVisible());
+        ap::Document loaded;
+        QVERIFY(store.load(loaded,error));
+        QCOMPARE(loaded.actions[0].title,QString("first"));
+        QTest::keyClicks(title," draft");
+        QTRY_VERIFY(store.load(loaded,error) && loaded.actions[0].title=="first draft");
+        loaded.actions[1].title="other";
+        ctrl.editor().documentEdited(loaded);
+        QVERIFY(discardWorkflowChanges(cancel,QMessageBox::No));
+        QVERIFY(w->isVisible());
+        QCOMPARE(title->text(),QString("first draft"));
+        QVERIFY(discardWorkflowChanges(cancel,QMessageBox::Yes));
+        QVERIFY(!w->isVisible());
+        QVERIFY(store.load(loaded,error));
+        QCOMPARE(loaded.actions[0].title,QString("first"));
+        QCOMPARE(loaded.actions[1].title,QString("other"));
+        ctrl.palette().editActionRequested(id);
+        QVERIFY(w->isVisible());
+        title->selectAll();
+        QTest::keyClicks(title,"final");
+        hotkey->setText("bad");
+        save->click();
+        QVERIFY(w->isVisible());
+        hotkey->clear();
+        QTest::mouseClick(save,Qt::LeftButton);
+        QVERIFY(!w->isVisible());
+        QVERIFY(store.load(loaded,error));
+        QCOMPARE(loaded.actions[0].title,QString("final"));
+        ctrl.shutdown();
+    }
+
+    void superSearchWorkflowSaveFailure()
+    {
+        const auto doc=ap::starterDocument();
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        bool fail=true;
+        ap::Document written;
+        w.setSaveHandler([&](const ap::Document& draft,QString& error){
+            if(fail){error="write failed";return false;}
+            written=draft;
+            return true;
+        });
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* title=w.findChild<QLineEdit*>("workflowTitle");
+        auto* save=w.findChild<QPushButton*>("workflowSaveAction");
+        auto* cancel=w.findChild<QPushButton*>("workflowCancelEdits");
+        QVERIFY(title && save && cancel);
+        w.setBusy(true);
+        QVERIFY(!save->isEnabled() && !cancel->isEnabled());
+        w.setBusy(false);
+        title->selectAll();
+        QTest::keyClicks(title,"retained");
+        const auto draft=w.document();
+        save->click();
+        QVERIFY(w.isVisible());
+        QCOMPARE(w.statusBar()->currentMessage(),QString("write failed"));
+        QVERIFY(discardWorkflowChanges(cancel,QMessageBox::Yes));
+        QVERIFY(w.isVisible() && w.document()==draft);
+        QCOMPARE(w.statusBar()->currentMessage(),QString("write failed"));
+        fail=false;
+        w.setDocument(draft,doc.actions[1].id);
+        title->selectAll();
+        QTest::keyClicks(title,"discard");
+        QVERIFY(discardWorkflowChanges(cancel,QMessageBox::Yes));
+        QVERIFY(!w.isVisible());
+        QVERIFY(written==draft);
+    }
+
     void superSearchModuleCategories()
     {
         auto doc=ap::starterDocument();

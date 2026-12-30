@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <functional>
+#include <optional>
 class QCloseEvent;
 class QCheckBox;
 class QComboBox;
@@ -27,6 +28,7 @@ public:
     void setDefinitionDirectories(const QString& history,const QString& backups);
     void finishDefinitionSession();
     void setModulePreferencesPath(const QString& path);
+    void setSaveHandler(std::function<bool(const Document&,QString&)> handler);
     void setBusy(bool busy);
     void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {}, const QStringList& callStack = {});
     void setRuntimeValues(const QVariantMap& values, const QString& scope = {});
@@ -35,6 +37,7 @@ public:
     const QSet<QString>& breakpoints() const { return breakpoints_; }
 signals:
     void definitionBackupFailed(const QString& error);
+    void floatActionRequested(const QString& actionId,const QPoint& point);
     void documentEdited(const ap::Document& document);
     void runRequested(const QString& id, bool debug);
     void autoDebugRequested(const QString& id);
@@ -88,6 +91,7 @@ private:
     void pasteStep();
     void pasteBefore();
     void toggleSteps();
+    void convertCondition();
     void groupSteps(StepType type);
     void ungroupSteps();
     void expandSelected(bool expand);
@@ -102,6 +106,17 @@ private:
     void historyForward();
     void updateHistoryButtons();
     void beginDefinitionSession();
+    void showDefinitionMenu();
+    void clearDefinition();
+    bool applyHotkey();
+    void saveAction(bool keepOpen);
+    void cancelEdits();
+    bool flushAction();
+    std::function<bool(const Document&,QString&)> saveHandler_;
+    std::optional<Action> savedAction_;
+    QPushButton* saveAction_;
+    QPushButton* cancelEdits_;
+    QPushButton* definitionMenu_;
     void saveSessionDefinition(bool closing);
     void backupDefinition();
     void showDefinitionHistory();

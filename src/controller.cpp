@@ -534,6 +534,20 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&workflow_,&WorkflowWindow::definitionBackupFailed,this,[this](const QString& message){
         log("DEFINITION_BACKUP_ERROR "+message);
     });
+    workflow_.setSaveHandler([this](const Document& draft,QString& error){
+        if(draft!=document_){
+            error=QStringLiteral("动作更改未应用，请检查快捷键是否冲突。");
+            return false;
+        }
+        if(save())return true;
+        error=QStringLiteral("配置写入失败，修改仍在内存中。请检查文件大小和目录写入权限。");
+        return false;
+    });
+    connect(&workflow_,&WorkflowWindow::floatActionRequested,this,[this](const QString& id,const QPoint& point){
+        QString error;
+        if(!busy() && !floatAction(id,point,true,error,floatingProcess(),true))
+            workflow_.statusBar()->showMessage(error);
+    });
     connect(&workflow_, &WorkflowWindow::documentEdited, this, [this](const Document& doc) { updateDocument(doc, &workflow_); });
     connect(&editor_, &EditorWindow::workflowRequested, this, &Controller::showWorkflow);
     connect(&workflow_, &WorkflowWindow::runRequested, this, &Controller::runWorkflow);

@@ -219,6 +219,8 @@
 
 | 功能模块 | 组件 / 类型 | 关键能力与参数 | 失败 / 保护策略 | 持久化格式 | 实现文件 | 测试名称 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 组合动作条件分支 | `IfOnly`、`If` | 布尔变量、表达式、拖入、分组快捷键、右键互转 | 非空否则分支阻止转为单分支 | `ifOnly`、`if` | src/model.cpp、src/actionrunner.cpp、src/workflowwindow.cpp | singleBranchConditionRunsAndSerializes、superSearchConditionalSteps、superSearchConditionDialog | 部分（缺布尔表达式助手） |
+| 组合动作保存与步骤菜单 | `WorkflowWindow` | 显式保存、按住 Ctrl 保存、取消、清空、悬浮、折叠 | 写入失败保持编辑，清空可撤销 | 当前配置、历史版本 | src/workflowwindow.cpp、src/controller.cpp | superSearchDefinitionMenu、superSearchWorkflowSave、superSearchWorkflowSaveFailure | 部分（取消和清空范围为本地处理规则） |
 | 组合动作模块工具箱 | `ModuleToolbox` | 全部、收藏、分类、拼音、按名称或使用次数排序、自动添加常用模块、帮助与双击追加 | 写入失败保留原偏好，未知标识忽略 | `.toolbox.json` | src/moduletoolbox.cpp、src/workflowwindow.cpp | superSearchModuleCategories、superSearchModuleFavorites、superSearchModuleUsage、superSearchModuleAppend | 部分（自动收藏前 20 种为本地取值，原版分类和图标存在差异） |
 | 组合动作历史与本地备份 | `DefinitionHistory`、`WorkflowWindow` | Ctrl+S、备注、恢复、撤销、导入导出、定时及关闭备份 | 按动作隔离，写入前校验结构及 8 MB 限制，忽略损坏记录 | `.version.json`、`.apdef.json` | src/definitionhistory.cpp、src/workflowwindow.cpp、src/controller.cpp、src/settingswindow.cpp | superSearchDefinitionVersions、superSearchDefinitionFiles、superSearchDefinitionRetention、superSearchDefinitionSession、superSearchDefinitionAutosave | 部分（本地实现，原版格式、云备份未实现） |
 | 拼音首字母与多维度搜索排序 | `pinyinsearch` | 支持 GB2312/CP936 中文拼音首字母提取（含常用二级字）、精确标题 > 前缀 > 标题包含 > 拼音首字母 > 说明 > 步骤 URL/路径相关性排序，并接入主面板搜索框 | 空查询返回全部动作，非匹配项得分为 0 过滤 | 运行时索引 | `src/pinyinsearch.h/.cpp`, `src/palettewindow.cpp` | `CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`, `UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 已测（核心 + 主面板 UI） |

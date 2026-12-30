@@ -200,7 +200,7 @@ const QVector<StepType>& stepTypes()
     static const QVector<StepType> types{StepType::OpenProgram, StepType::OpenFolder,
         StepType::OpenUrl, StepType::CopyText, StepType::PasteText, StepType::Wait,
         StepType::OpenFile, StepType::SendKeys, StepType::RunScript, StepType::LoadPage,
-        StepType::Assign, StepType::If, StepType::Repeat, StepType::Each, StepType::Break, StepType::Continue,
+        StepType::Assign, StepType::If, StepType::IfOnly, StepType::Repeat, StepType::Each, StepType::Break, StepType::Continue,
         StepType::Return, StepType::Group, StepType::Comment, StepType::CallSubprogram, StepType::GetClipboard,
         StepType::GetClipboardText, StepType::GetClipboardImage, StepType::GetClipboardFiles, StepType::GetSelectedFiles,
         StepType::SplitText, StepType::JoinList, StepType::ReplaceText, StepType::ProcessText, StepType::ListOperation,
@@ -288,6 +288,7 @@ QString stepTypeKey(StepType type)
     case StepType::LoadPage: return QStringLiteral("loadPage");
     case StepType::Assign: return QStringLiteral("assign");
     case StepType::If: return QStringLiteral("if");
+    case StepType::IfOnly: return QStringLiteral("ifOnly");
     case StepType::Repeat: return QStringLiteral("repeat");
     case StepType::Each: return QStringLiteral("each");
     case StepType::Break: return QStringLiteral("break");
@@ -382,6 +383,7 @@ QString stepTypeLabel(StepType type)
     case StepType::LoadPage: return QStringLiteral("加载动作页");
     case StepType::Assign: return QStringLiteral("赋值");
     case StepType::If: return QStringLiteral("如果/否则");
+    case StepType::IfOnly: return QStringLiteral("如果");
     case StepType::Repeat: return QStringLiteral("重复");
     case StepType::Each: return QStringLiteral("每个");
     case StepType::Break: return QStringLiteral("跳出循环");
@@ -399,7 +401,7 @@ QString stepTypeLabel(StepType type)
     return {};
 }
 
-bool isContainer(StepType type) { return type==StepType::If || type==StepType::Repeat || type==StepType::Each || type==StepType::Group; }
+bool isContainer(StepType type) { return isConditional(type) || type==StepType::Repeat || type==StepType::Each || type==StepType::Group; }
 QString stepTypeCategory(StepType type)
 {
     if(type==StepType::HttpRequest||type==StepType::FileTransfer||type==StepType::WebSocketClient||type==StepType::SendEmail
@@ -1373,6 +1375,9 @@ QString validateStep(const Step& step, bool allowDynamic)
     case StepType::GetClipboard:
         if(!validVariableName(step.output))return QStringLiteral("请选择有效的输出变量。");
         break;
+    case StepType::IfOnly:
+        if(!step.otherwise.isEmpty())return QStringLiteral("单分支“如果”不支持“否则”步骤。");
+        [[fallthrough]];
     case StepType::If:
     case StepType::Repeat:
     case StepType::Each:

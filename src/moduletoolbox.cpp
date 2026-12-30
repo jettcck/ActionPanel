@@ -48,6 +48,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::RunScript: return {"runscript",QStringLiteral("选择脚本类型并运行脚本。")};
     case StepType::LoadPage: return {"quickeroperations",QStringLiteral("切换到指定的动作页。")};
     case StepType::Assign: return {"assign",QStringLiteral("为变量设置一个值。")};
+    case StepType::IfOnly: return {"if",QStringLiteral("满足条件时执行子步骤，否则跳过。")};
     case StepType::If: return {"if",QStringLiteral("根据条件选择执行哪个分支。")};
     case StepType::Repeat: return {"repeat",QStringLiteral("按指定次数执行子步骤。")};
     case StepType::Each: return {"each",QStringLiteral("逐项处理集合里的内容。")};
@@ -124,7 +125,7 @@ ModuleHelp moduleHelp(StepType type)
 bool alsoCommon(StepType type)
 {
     switch(type){
-    case StepType::PasteText: case StepType::If: case StepType::WriteClipboard:
+    case StepType::PasteText: case StepType::If: case StepType::IfOnly: case StepType::WriteClipboard:
     case StepType::Return: case StepType::Each: case StepType::Repeat: case StepType::ProcessText:
         return true;
     default:return false;
