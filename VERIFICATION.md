@@ -3007,3 +3007,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 388 项通过、3 项跳过，见 artifacts/v1.155.0-full-ui.txt。新增 superSearchPanelBlacklist，分别以 100%、125%、150% 的缩放比例离屏验证。数据模块测试捕获 Explorer 参数并验证启动成功、失败以及运行时目标消失，不启动真实资源管理器。见 artifacts/v1.155.0-explorer-quiet.txt。未执行真实 Windows 搜索窗口、输入法切换和浏览器前台联测。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.155.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.155.0-scale-*.txt。词库与目录重新校验，见 artifacts/v1.155.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。为避免切换用户桌面，本轮未执行会呼出真实搜索窗口的 Chrome 和 Edge 联测。见 artifacts/v1.155.0-browser-host.txt 和 artifacts/v1.155.0-browser-node.txt。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
 - ActionPanel-1.155.0-win-x64.zip 共 32,628,645 字节，SHA-256 为 709a3d8a9260375e980e0290183a1ed777b7b7eb8bc57c34157aabdb225e14ea。EXE SHA-256 为 c4fb1eae7c791f64e3248f6c8b2cb4b9600aa43418d7c9867890cf72234f1108。
+
+### v1.155.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 739f9a9，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.155.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.155.0-remote-verification.json。
