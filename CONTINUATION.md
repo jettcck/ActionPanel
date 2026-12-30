@@ -1,5 +1,19 @@
 # 续接记录
 
+## v1.140.0 操作类型列表调整顺序并支持键盘翻页
+
+- 已发布并回下载核验，提交 afb2ffa。https://github.com/jettcck/ActionPanel/releases/tag/v1.140.0 无需重做。
+
+## 第 80 轮压缩续接摘要 · v1.140.0
+
+- 本周期从 v1.60.0 之后计数。v1.61.0 至 v1.140.0 共 80 个版本。下周期从 v1.140.0 后计数，v1.141.0 为第 1 轮。整体复刻尚未完成。
+- v1.61.0 至 v1.89.0 补了搜索设置、动作直达词、文本片段、应用和文件索引、网络补全、Everything、浏览器接入、手册与离线词典。v1.90.0 至 v1.119.0 重点为文件菜单、浮窗、分组、浏览器标签和历史、拼音混输、跨卷普通文件及更新期间保持选中。
+- v1.120.0 至 v1.129.0 处理文本指令优先级、实时搜索、提示层和菜单。v1.130.0 至 v1.140.0 增加工作流窗口与场景控制、编辑器分组和输出、动作信息、类型检索、悬浮管理、暂停与停止、剪贴板菜单和键盘复位。配置沿用 searchControl，关键入口在 src/datamodules.cpp、src/workflowwindow.cpp 和 src/controller.cpp。
+- 先核对 git status、main、标签和 GitHub 正式发布。标签指向功能提交，其后是核验提交。逐版结果见 VERIFICATION.md 和 artifacts/v版本号-remote-verification.json。下一轮从操作类型的变量与表达式、创建变量、公共子程序、屏幕取点等缺口择一。文件菜单、跨盘目录、插件、云端与界面差异仍按 ALIGNMENT.md 和 reference/feature-matrix.md 核对。
+- 工作区为 C++20、Qt 6.8.3 和 MSVC 2022 的 ActionPanel，保留原版安装和用户配置。仅用 Qt offscreen、独立配置与 --hidden。测试不主动弹出资源管理器或浏览器，不使用真实剪贴板、物理按键，桌面、多屏和前台联测未执行。Qt 翻译包未包含。
+- 每轮单独正式发布，回下载 ZIP 和 SHA256SUMS.txt 核验后再清理临时副本。项目含 .git、build 保持在 3 GB 内。使用 scripts/build.ps1 的 -PackageDirectory 和 -ArchiveDirectory 将打包目录放到项目外。未核实的历史备份保留。
+
+
 ## v1.139.0 托盘和组合动作可重置键盘状态
 
 - 已发布并回下载核验，提交 4fde991。https://github.com/jettcck/ActionPanel/releases/tag/v1.139.0 无需重做。
