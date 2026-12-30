@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.170.0 重复步骤参数与计数输出
+
+- 已发布并回下载核验，提交 61153cc。https://github.com/jettcck/ActionPanel/releases/tag/v1.170.0 无需重做。
+- 自 v1.140.0 后按标签计 30 轮，距 80 轮检查点还有 50 轮。第 30 轮后按 reference/each.md 对齐“每个”模块的列表输入、项与计数输出，保留原有按序执行语义，多线程和独立上下文单独核对。默认离屏，测试不呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录。
+
 ## v1.169.0 布尔判断表达式助手
 
 - 已发布并回下载核验，提交 d1b18db。https://github.com/jettcck/ActionPanel/releases/tag/v1.169.0 无需重做。
