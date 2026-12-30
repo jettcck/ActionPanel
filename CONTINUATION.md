@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.165.0 单分支条件与组合动作保存
+
+- 已发布并回下载核验，提交 4e76ff4。https://github.com/jettcck/ActionPanel/releases/tag/v1.165.0 无需重做。
+- 自 v1.140.0 后按标签计 25 轮，距 80 轮检查点还有 55 轮。第 25 轮后按 reference/xaction-editor.md 继续核对 _template_ 模板动作、步骤左侧蓝色选中线和步骤行编辑、删除图标。默认离屏，测试不呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录。
+
 ## v1.164.0 组合动作工具箱与模块收藏夹
 
 - 已发布并回下载核验，提交 eabc42d。https://github.com/jettcck/ActionPanel/releases/tag/v1.164.0 无需重做。
