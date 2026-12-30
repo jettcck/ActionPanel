@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.159.0 动作触发按键与设置页记忆
+
+- 已发布并回下载核验，提交 3c3549f。https://github.com/jettcck/ActionPanel/releases/tag/v1.159.0 无需重做。
+- 自 v1.140.0 后按标签计 19 轮，距 80 轮检查点还有 61 轮。第 19 轮后对照常规页剩余选项，优先核对上下文进程图标、托盘图标颜色和显示启动完成提示。默认离屏，测试不呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录。
+
 ## v1.158.0 面板循环翻页与空白按钮菜单开关
 
 - 已发布并回下载核验，提交 4b3fc49。https://github.com/jettcck/ActionPanel/releases/tag/v1.158.0 无需重做。

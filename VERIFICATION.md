@@ -3055,3 +3055,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 393 项通过、3 项跳过，见 artifacts/v1.159.0-full-ui.txt。新增 superSearchPanelTriggerKeys、superSearchRememberSettingsPage，分别以 100%、125%、150% 的缩放比例离屏验证。数据模块测试捕获 Explorer 参数并验证启动成功、失败以及运行时目标消失，不启动真实资源管理器。见 artifacts/v1.159.0-explorer-quiet.txt。未执行真实 Windows 搜索窗口、输入法切换和浏览器前台联测。
 - 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.159.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.159.0-scale-*.txt。词库与目录重新校验，见 artifacts/v1.159.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。为避免切换用户桌面，本轮未执行会呼出真实搜索窗口的 Chrome 和 Edge 联测。见 artifacts/v1.159.0-browser-host.txt 和 artifacts/v1.159.0-browser-node.txt。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
 - ActionPanel-1.159.0-win-x64.zip 共 32,650,889 字节，SHA-256 为 24b410bfd6a133562345aa9661256e813bf83f3b06328a0eafd287dd66e9fa43。EXE SHA-256 为 c19102af8217f57ebc89cbec8fda663d7f935bb2be34331575f532c91150253e。
+
+### v1.159.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 3c3549f，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.159.0。
+- ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.159.0-remote-verification.json。
