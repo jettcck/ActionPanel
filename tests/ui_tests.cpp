@@ -9395,6 +9395,95 @@ private slots:
         QCOMPARE(requested.first().at(1).toString(),QString("one two"));
     }
 
+    void superSearchWindowMenuLayout()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzMenuTarget";
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* menu=search.findChild<QMenu*>("superSearchWindowMenu");
+        auto* scopes=search.findChild<QMenu*>("searchWindowScopes");
+        auto* pin=search.findChild<QPushButton*>("superSearchPin");
+        QVERIFY(input && menu && scopes && pin);
+        QVERIFY(input->accessibleDescription().contains("Ctrl + Shift + F10"));
+        pin->setChecked(true);
+        search.show();
+        input->setText("fd zzMenuTarget");
+        const auto popup=[&](Qt::KeyboardModifiers mods) {
+            const auto pt=input->rect().center();
+            QContextMenuEvent context(QContextMenuEvent::Mouse,pt,input->mapToGlobal(pt),mods);
+            QCoreApplication::sendEvent(input,&context);
+            QCoreApplication::processEvents();
+        };
+        popup(Qt::NoModifier);
+        QVERIFY(menu->isVisible() && !scopes->isVisible());
+        const QStringList expected{"searchInputCopy","searchInputCut","searchInputPaste","-",
+            "searchLastEdited","searchLastInstalled","searchInput_documents","searchInput_textCommands",
+            "searchInput_calculator","searchInput_files","-","searchWindowSettings","searchWindowReset","searchWindowHelp"};
+        QStringList names;
+        int bottom=-1;
+        for (auto* action:menu->actions()) {
+            if (!action->isVisible()) continue;
+            names.append(action->isSeparator() ? QString("-") : action->objectName());
+            QVERIFY(!action->menu());
+            const auto bounds=menu->actionGeometry(action);
+            QVERIFY(bounds.top()>bottom);
+            QVERIFY(menu->rect().contains(bounds));
+            if (!action->isSeparator()) {
+                QVERIFY(bounds.height()>=menu->fontMetrics().height());
+                QVERIFY(bounds.width()>menu->fontMetrics().horizontalAdvance(action->text().section('\t',0,0))+38);
+                if (action->objectName().startsWith("searchWindow")) QVERIFY(!action->icon().isNull());
+            }
+            bottom=bounds.bottom();
+        }
+        QCOMPARE(names,expected);
+        QVERIFY(menu->width()>=251);
+        if (!qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR") && menu->fontMetrics().height()==17) {
+            // At 150% the manual image measures 377 by 486 physical pixels.
+            QVERIFY(qAbs(menu->width()-251)<=2);
+            QVERIFY(qAbs(menu->height()-324)<=2);
+        }
+        QCOMPARE(menu->actions().at(11)->text(),QStringLiteral("设置"));
+        QCOMPARE(menu->actions().at(12)->text(),QStringLiteral("恢复默认位置和宽度"));
+        QCOMPARE(menu->actions().at(13)->text(),QStringLiteral("帮助"));
+        QTest::keyClick(menu,Qt::Key_Escape);
+        QTRY_VERIFY(!menu->isVisible());
+        popup(Qt::ShiftModifier);
+        QVERIFY(scopes->isVisible() && !menu->isVisible());
+        const auto find=[&](const QString& prefix)->QAction* {
+            for (auto* action:scopes->actions()) if (action->data()==prefix) return action;
+            return nullptr;
+        };
+        auto* docs=find("?");
+        QVERIFY(docs);
+        scopes->setActiveAction(docs);
+        QTest::keyClick(scopes,Qt::Key_Return);
+        QTRY_VERIFY(!scopes->isVisible());
+        QCOMPARE(input->text(),QString("?zzMenuTarget"));
+        QTest::keyClick(input,Qt::Key_F10,Qt::ControlModifier|Qt::ShiftModifier);
+        QTRY_VERIFY(scopes->isVisible());
+        doc.panel.searchExtensions["documents"].enabled=false;
+        search.setDocument(doc);
+        QVERIFY(!scopes->isVisible() && !find("?"));
+        QVERIFY(scopes->actions().contains(menu->findChild<QAction*>("searchRefreshIndexes")));
+        QCOMPARE(scopes->actions().last()->objectName(),QString("searchClearUsage"));
+        input->setText("zzMenuTarget");
+        QTest::keyClick(input,Qt::Key_Tab);
+        input->setText("parameter");
+        popup(Qt::ShiftModifier);
+        QVERIFY(!scopes->isVisible() && menu->isVisible());
+        QTest::keyClick(menu,Qt::Key_Escape);
+        QTest::keyClick(input,Qt::Key_F10,Qt::ControlModifier|Qt::ShiftModifier);
+        QVERIFY(!scopes->isVisible());
+        QCOMPARE(input->text(),QString("parameter"));
+        QTest::keyClick(input,Qt::Key_Escape);
+        popup(Qt::ShiftModifier);
+        QVERIFY(scopes->isVisible());
+        search.hide();
+        QVERIFY(!scopes->isVisible());
+    }
+
     void superSearchInputMenu()
     {
         ap::SuperSearchWindow search;

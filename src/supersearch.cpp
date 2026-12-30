@@ -1957,8 +1957,9 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     footer_ = new QLabel(QStringLiteral("↑↓ 选择 · Tab 传参 · Alt+序号 定位 · Ctrl+Tab 切组 · → 菜单 · 中键保留 · Esc 关闭"));
     footer_->setObjectName(QStringLiteral("superSearchFooter"));
     defaultFooter_ = footer_->text();
-    input_->setAccessibleDescription(defaultFooter_);
-    input_->setToolTip(defaultFooter_);
+    const auto inputHelp=defaultFooter_+QStringLiteral("\nShift + 右键或 Ctrl + Shift + F10 限定搜索范围");
+    input_->setAccessibleDescription(inputHelp);
+    input_->setToolTip(inputHelp);
     footer_->setTextFormat(Qt::PlainText);
     footer_->setMinimumWidth(0);
     footer_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
@@ -2002,8 +2003,16 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     footer_->hide();
     windowMenu_ = new QMenu(this);
     windowMenu_->setObjectName("superSearchWindowMenu");
-    windowMenu_->setStyleSheet(resultMenu_->styleSheet());
-    windowMenu_->setMinimumWidth(250);
+    auto menuFont=windowMenu_->font();
+    menuFont.setFamilies({"Microsoft YaHei UI","Segoe UI"});
+    menuFont.setPixelSize(12);
+    windowMenu_->setFont(menuFont);
+    windowMenu_->setStyleSheet(resultMenu_->styleSheet()+QStringLiteral(
+        "QMenu#superSearchWindowMenu {padding:2px 8px;}"
+        "QMenu#superSearchWindowMenu::item {min-height:17px; padding:4px 34px 4px 6px;}"
+        "QMenu#superSearchWindowMenu::item:disabled {color:#a3a3a3;}"
+        "QMenu#superSearchWindowMenu::separator {background:#f4f4f4; margin:4px 0;}"));
+    windowMenu_->setMinimumWidth(251);
     auto* copy=windowMenu_->addAction(QStringLiteral("复制\tCtrl+C"),this,[this] {
         if (input_->hasSelectedText()) copySnippet(input_->selectedText());
     });
@@ -2058,9 +2067,12 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     addShortcut("textCommands",QStringLiteral("搜索文本指令"));
     addShortcut("calculator",QStringLiteral("计算公式并返回结果"));
     addShortcut("files",QStringLiteral("搜索文件或文件夹"));
-    auto* scopes=windowMenu_->addMenu(QStringLiteral("限定搜索范围"));
-    scopes->setObjectName("searchWindowScopes");
-    globalSearchEntries_->addAction(scopes->menuAction());
+    // Keep additional providers and index maintenance in their own popup.
+    // The standard search menu stays at three groups even on small screens.
+    scopeMenu_=new QMenu(QStringLiteral("限定搜索范围"),windowMenu_);
+    scopeMenu_->setObjectName("searchWindowScopes");
+    scopeMenu_->setStyleSheet(resultMenu_->styleSheet());
+    globalSearchEntries_->addAction(scopeMenu_->menuAction());
     // Keep the commands alive when trigger edits rebuild the list of scopes.
     auto* refreshIndex=new QAction(QStringLiteral("刷新本地索引"),windowMenu_);
     refreshIndex->setObjectName("searchRefreshIndexes");
@@ -2117,7 +2129,8 @@ void SuperSearchWindow::refreshPlaceholder()
 
 void SuperSearchWindow::refreshSearchScopes()
 {
-    auto* menu=windowMenu_->findChild<QMenu*>("searchWindowScopes");
+    auto* menu=scopeMenu_;
+    menu->hide();
     menu->clear();
     QMap<QString,QStringList> names;
     QMap<QString,QStringList> conditions;
@@ -2664,10 +2677,12 @@ bool SuperSearchWindow::handleWindowDrag(QObject* watched, QEvent* event)
         return true;
     }
     if (event->type()==QEvent::ContextMenu && (watched==this || watched==footer_ || watched==input_)) {
-        auto* context = static_cast<QContextMenuEvent*>(event);
-        const auto where = context->reason()==QContextMenuEvent::Keyboard
-            ? input_->mapToGlobal(input_->rect().bottomLeft()) : context->globalPos();
-        windowMenu_->popup(where);
+        const auto* context=static_cast<QContextMenuEvent*>(event);
+        const bool keyboard=context->reason()==QContextMenuEvent::Keyboard;
+        const auto where=keyboard ? input_->mapToGlobal(input_->rect().bottomLeft()) : context->globalPos();
+        const bool extended=!keyboard && context->modifiers().testFlag(Qt::ShiftModifier);
+        auto* menu=extended && parameterAction_.isEmpty() ? scopeMenu_ : windowMenu_;
+        menu->popup(where);
         return true;
     }
     if (event->type()!=QEvent::MouseButtonPress && event->type()!=QEvent::MouseButtonRelease &&
@@ -2756,6 +2771,7 @@ void SuperSearchWindow::selectParameterAction(const Action& action,const QString
     previousQuery_ = previous;
     realtime_ = action.supportsRealtimeSearch;
     parameterAction_ = action.id;
+    scopeMenu_->hide();
     globalSearchEntries_->setVisible(false);
     parameterTag_->setText(parameterTag_->fontMetrics().elidedText(action.title,Qt::ElideRight,155)
                            .replace("&","&&") + QStringLiteral("   ×"));
@@ -4174,6 +4190,7 @@ void SuperSearchWindow::hideEvent(QHideEvent* event)
     cancelWindowDrag();
     deferredBrowserSource_.clear();
     resultMenu_->hide();
+    scopeMenu_->hide();
     windowMenu_->hide();
     cancelResultPress();
     showHints(false);
@@ -4333,6 +4350,10 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
         }
         const auto key=ke->key();
         const auto mods=ke->modifiers();
+        if (key==Qt::Key_F10 && mods==(Qt::ControlModifier|Qt::ShiftModifier) && parameterAction_.isEmpty()) {
+            if (!ke->isAutoRepeat()) scopeMenu_->popup(input_->mapToGlobal(input_->rect().bottomLeft()));
+            return true;
+        }
         if (key==Qt::Key_0 && mods==Qt::ControlModifier && activeGroup_) {
             selectGroup(-1);
             return true;
@@ -4416,7 +4437,8 @@ void SuperSearchWindow::changeEvent(QEvent* event)
         else if (pin_ && !pin_->isChecked() && !keepAfterMiddleClick_ &&
                  !(results_ && static_cast<SearchResultList*>(results_)->draggingLink()) &&
                  !(resultMenu_ && resultMenu_->isVisible())
-                 && !(windowMenu_ && windowMenu_->isVisible())) hide();
+                 && !(windowMenu_ && windowMenu_->isVisible())
+                 && !(scopeMenu_ && scopeMenu_->isVisible())) hide();
     }
     QDialog::changeEvent(event);
 }

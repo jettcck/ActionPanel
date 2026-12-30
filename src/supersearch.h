@@ -253,6 +253,7 @@ private:
     QRect startRect_;
     QPoint startPointer_;
     QMenu* windowMenu_ = nullptr;
+    QMenu* scopeMenu_ = nullptr;
     QActionGroup* globalSearchEntries_ = nullptr;
     void refreshSearchScopes();
     void updateResults();
