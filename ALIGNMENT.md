@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.140.0 对照[操作列表截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116555935-64d78e17-27f3-4e2c-b81f-be266df5b92e.png)与[说明顺序](https://getquicker.net/KC/Help/Doc/quickeroperations)调整已接入选项的排列，补底部放大镜和帮助标识。翻页与首尾快捷键为本项目交互。未接入的操作、变量和创建入口不放置占位按钮。
+
 v1.139.0 按[重置键盘状态](https://getquicker.net/KC/Help/Doc/quickeroperations)增加 ResetKeyboard，并与面板检测窗口共用等待状态复位。Qt 离屏模式不读取或发送系统复位按键，按键释放逻辑由原检测窗口的模拟测试覆盖。物理按键与引导键自动复位待核。
 
 v1.138.0 参考[显示剪贴板上下文菜单](https://getquicker.net/KC/Help/Doc/quickeroperations)增加工作流入口，复用轮盘菜单的内容识别和操作列表。空内容按失败处理为项目约定。只在 Qt 离屏环境中使用隔离剪贴板测试。

@@ -415,8 +415,40 @@ public:
         filter_->setPlaceholderText(QStringLiteral("筛选操作(Ctrl+F)"));
         filter_->setAccessibleName(QStringLiteral("筛选操作"));
         filter_->setClearButtonEnabled(true);
+        QPixmap lens(36,36);
+        lens.setDevicePixelRatio(2);
+        lens.fill(Qt::transparent);
+        {
+            QPainter painter(&lens);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(QPen(QColor("#386fff"),1.5,Qt::SolidLine,Qt::RoundCap));
+            painter.drawEllipse(QRectF(2,2,10.5,10.5));
+            painter.drawLine(QPointF(11,11),QPointF(15.5,15.5));
+        }
+        auto* find=filter_->addAction(QIcon(lens),QLineEdit::TrailingPosition);
+        find->setObjectName("operationFind");
+        find->setToolTip(QStringLiteral("筛选操作 (Ctrl+F)"));
+        connect(find,&QAction::triggered,this,[this]{filter_->setFocus();filter_->selectAll();});
         bottom->addWidget(filter_,1);
-        auto* help=new QPushButton(QStringLiteral("查看帮助"));
+        auto* help=new QPushButton(QStringLiteral("帮助"));
+        help->setMinimumWidth(84);
+        QPixmap badge(36,36);
+        badge.setDevicePixelRatio(2);
+        badge.fill(Qt::transparent);
+        {
+            QPainter painter(&badge);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor("#386fff"));
+            painter.drawEllipse(QRectF(1,1,16,16));
+            auto type=font();
+            type.setBold(true);
+            type.setPixelSize(13);
+            painter.setFont(type);
+            painter.setPen(Qt::white);
+            painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,"?");
+        }
+        help->setIcon(QIcon(badge));
         help->setObjectName("operationHelp");
         help->setAutoDefault(false);
         bottom->addWidget(help);
@@ -508,11 +540,21 @@ protected:
                 choose(list_->currentItem());
                 return true;
             }
-            if(key->key()==Qt::Key_Down || key->key()==Qt::Key_Up){
-                if(list_->count()){
-                    const int target=list_->currentRow()+(key->key()==Qt::Key_Down ? 1 : -1);
-                    list_->setCurrentRow(std::clamp(target,0,list_->count()-1));
+            const int code=key->key();
+            const bool jump=key->modifiers().testFlag(Qt::ControlModifier) &&
+                            (code==Qt::Key_Home || code==Qt::Key_End);
+            if(jump || code==Qt::Key_PageDown || code==Qt::Key_PageUp ||
+               code==Qt::Key_Down || code==Qt::Key_Up){
+                if(!list_->count() || !list_->item(0)->data(Qt::UserRole).isValid())return true;
+                int target=list_->currentRow();
+                if(jump)target=code==Qt::Key_Home ? 0 : list_->count()-1;
+                else {
+                    const int page=std::max(1,list_->viewport()->height()/std::max(1,list_->sizeHintForRow(0))-1);
+                    const int distance=(code==Qt::Key_PageDown || code==Qt::Key_PageUp) ? page : 1;
+                    target+=(code==Qt::Key_Down || code==Qt::Key_PageDown) ? distance : -distance;
                 }
+                list_->setCurrentRow(std::clamp(target,0,list_->count()-1));
+                list_->scrollToItem(list_->currentItem());
                 return true;
             }
         }

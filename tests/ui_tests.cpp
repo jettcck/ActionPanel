@@ -11512,6 +11512,74 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationNavigation()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        const ap::Step step{ap::StepType::SearchControl};
+        action.steps={step};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(4000,dialog,&QDialog::reject);
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* popup=dialog->findChild<QWidget*>("operationPopup");
+            auto* list=dialog->findChild<QListWidget*>("operationList");
+            auto* filter=dialog->findChild<QLineEdit*>("operationFilter");
+            auto* find=dialog->findChild<QAction*>("operationFind");
+            auto* help=dialog->findChild<QPushButton*>("operationHelp");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(mode && popup && list && filter && find && help && buttons);
+            QVERIFY(!find->icon().isNull() && !help->icon().isNull());
+            QCOMPARE(mode->currentData().toString(),QString("show"));
+            mode->showPopup();
+            QCOMPARE(list->count(),21);
+            const QStringList first{"showPanel","showSearch","closeSearch","showCircleMenu","togglePause",
+                                    "stopAllActions","ResetKeyboard"};
+            for(int row=0;row<first.size();++row)
+                QCOMPARE(list->item(row)->data(Qt::UserRole+1).toString(),first[row]);
+            QTest::keyClick(filter,Qt::Key_Home,Qt::ControlModifier);
+            QCOMPARE(list->currentRow(),0);
+            QTest::keyClick(filter,Qt::Key_PageDown);
+            QVERIFY(list->currentRow()>1);
+            QTest::keyClick(filter,Qt::Key_PageUp);
+            QCOMPARE(list->currentRow(),0);
+            QVERIFY(popup->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-operation-navigation-"+QGuiApplication::platformName()+".png")));
+            QTest::keyClick(filter,Qt::Key_End,Qt::ControlModifier);
+            QCOMPARE(list->currentRow(),list->count()-1);
+            QCOMPARE(list->currentItem()->data(Qt::UserRole+1).toString(),QString("GetActionInfo"));
+            QTest::keyClick(filter,Qt::Key_Down);
+            QCOMPARE(list->currentRow(),list->count()-1);
+            filter->setText("no-match-123");
+            QTest::keyClick(filter,Qt::Key_PageDown);
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(popup->isVisible());
+            filter->setText(QStringLiteral("搜索框"));
+            find->trigger();
+            QCOMPARE(filter->selectedText(),filter->text());
+            QCOMPARE(list->count(),2);
+            QTest::keyClick(filter,Qt::Key_End,Qt::ControlModifier);
+            QTest::keyClick(filter,Qt::Key_Return);
+            QCOMPARE(mode->currentData().toString(),QString("close"));
+            buttons->button(QDialogButtonBox::Ok)->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        const auto stored=designer.document().actions.first().steps.first();
+        QCOMPARE(stored.parameters.value("operation"),QString("close"));
+        QCOMPARE(stored.parameters.size(),1);
+    }
+
     void superSearchOperationPicker()
     {
         auto doc=ap::starterDocument();
@@ -12081,7 +12149,7 @@ private slots:
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
             QCOMPARE(op->count(),21);
-            QCOMPARE(op->findData("show"),0);
+            QCOMPARE(op->findData("show"),1);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
             QVERIFY(!term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
