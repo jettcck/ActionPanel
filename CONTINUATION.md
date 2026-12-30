@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.145.0 桌面仪表盘同时展开全局与场景动作页
+
+- 已发布并回下载核验，提交 0b0036e。https://github.com/jettcck/ActionPanel/releases/tag/v1.145.0 无需重做。
+- 自 v1.140.0 后按标签计 5 轮，距 80 轮检查点还有 75 轮。第 5 轮后继续核对文本悬浮窗、动作页布局和应用操作剩余项。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.144.0 应用操作的输出变量支持筛选和就地创建
 
 - 已发布并回下载核验，提交 a23ad4d。https://github.com/jettcck/ActionPanel/releases/tag/v1.144.0 无需重做。
