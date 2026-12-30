@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.132.0 组合动作可编辑指定动作和按 ID 读取标题与图标
+
+- 已发布并回下载核验，提交 d10fbab。https://github.com/jettcck/ActionPanel/releases/tag/v1.132.0 无需重做。
+- 自 v1.60.0 后按标签计 72 轮，距 80 轮检查点还有 8 轮。第 72 轮后优先核对操作类型下拉框检索、悬浮按钮与公共子程序。文件菜单与跨卷目录、真实桌面待核。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.131.0 应用操作编辑器支持折叠分组和失败结果输出
 
 - 已发布并回下载核验，提交 cb538fa。https://github.com/jettcck/ActionPanel/releases/tag/v1.131.0 无需重做。
