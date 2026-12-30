@@ -217,6 +217,8 @@ struct Profile {
 
 bool validSearchActionWord(const QString& word);
 
+enum class TextFloatMode { Selection, Editing, Always };
+
 struct PanelSettings {
     bool middleButton = true;
     bool ctrlTap = false;
@@ -281,6 +283,8 @@ struct PanelSettings {
     SearchExtensions searchExtensions=defaultSearchExtensions();
     QString superSearchHotkey;
     QString dashboardHotkey;
+    QString textFloatHotkey;
+    bool textFloatAtStartup = false;
     QString searchImeMode = QStringLiteral("keep");
     int searchHintKey = 1; // F1..F12, 0 disables the hint
     int searchVisibleRows = 7;

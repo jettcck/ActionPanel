@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.146.0 根据[文本悬浮窗](https://getquicker.net/KC/Manual/Doc/text-select-float-panel)与[应用操作](https://getquicker.net/KC/Help/Doc/quickeroperations)接入 toggleTextFloatWindow、托盘、快捷键、拖动和动作页。触发依赖文本光标与鼠标事件，不提取选区。命中时浮标优先于划词菜单。默认页、停留时间和失焦处理采用本项目实现。实际外部应用光标识别和混合缩放多屏待实测。
+
 v1.145.0 参考[仪表盘视图](https://getquicker.net/KC/Manual/Doc/dashboard-view)和[操作参数](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724114459359-eb8d042b-a629-43b2-bb51-9f930595e8ae.png)，接入 showDashboardWindow、可选场景标识和快捷键。桌面仪表盘按页展示全局 4×3 与上下文 4×4 槽位，窄屏换行和滚动为本项目适配。真实触屏和多屏待核。
 
 v1.144.0 依据[变量手册](https://getquicker.net/KC/Help/Doc/variables)的步骤内创建与输出绑定说明，应用操作的四个输出框增加创建入口、类型说明和筛选。按变量类型、说明匹配是本项目交互。保留已有变量类型转换规则。

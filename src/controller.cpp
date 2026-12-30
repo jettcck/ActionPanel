@@ -177,6 +177,8 @@ QMap<QString, QString> documentHotkeys(const Document& document)
         result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
     if(!document.panel.dashboardHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
+    if(!document.panel.textFloatHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__text_float__"),document.panel.textFloatHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
@@ -193,6 +195,8 @@ QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& 
         result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
     if(!document.panel.dashboardHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
+    if(!document.panel.textFloatHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__text_float__"),document.panel.textFloatHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
@@ -641,6 +645,10 @@ Controller::Controller(QString configPath, QObject* parent)
         if(id.isEmpty()){log("HOTKEY");triggerPanel(false,foreground);return;}
         if(id==QStringLiteral("__quick_capture_legacy__")){startQuickCapture(foreground);return;}
         if(id==QStringLiteral("__super_search__")){showSuperSearch();return;}
+        if(id=="__text_float__"){
+            if(textFloatAction_)textFloatAction_->trigger();
+            return;
+        }
         if(id=="__dashboard__"){
             if(palette_.dismissDashboard())return;
             ApplicationControlRequest request;
@@ -755,6 +763,7 @@ Controller::Controller(QString configPath, QObject* parent)
     hotkeyContextTimer_.setInterval(50);
     connect(&hotkeyContextTimer_,&QTimer::timeout,this,&Controller::refreshHotkeys);
     connect(&contextTimer_, &QTimer::timeout, this, [this] {
+        if(textFloat_.isVisible() && !platform::isForeground(textFloatTarget_))textFloat_.hide();
         if (!palette_.isVisible()) return;
         const auto foreground = platform::foregroundWindow();
         if (foreground != target_ && platform::isExternalWindow(foreground)) {
@@ -950,8 +959,33 @@ Controller::Controller(QString configPath, QObject* parent)
         ExtendedHotkeyRule rule;
         automation_.feedKeyHold(key, heldMs, platform::processName(target), rule);
     });
+    connect(&textFloat_,&TextFloatWindow::modeChanged,&trigger_,&PanelTrigger::setTextFloatMode);
+    connect(&textFloat_,&TextFloatWindow::saveFailed,this,&Controller::status);
+    connect(&textFloat_,&TextFloatWindow::disabled,this,[this]{
+        QString error;
+        if(!enableTextFloat(false,error))status(error);
+    });
+    connect(&palette_,&PaletteWindow::addTextPageRequested,this,[this](const QString& id){
+        if(textFloat_.addPage(id))status(QStringLiteral("已添加到文本悬浮窗，可从托盘开启。"));
+    });
+    connect(&palette_,&PaletteWindow::textPagesChanged,&textFloat_,&QWidget::hide);
+    connect(&trigger_,&PanelTrigger::dismissTextFloatRequested,&textFloat_,&QWidget::hide);
+    connect(&trigger_,&PanelTrigger::textFloatRequested,this,[this](const QPoint& pos,quintptr target){
+        if(!textFloatAction_ || !textFloatAction_->isChecked() || quitting_ || busy() || trigger_.isPaused()
+           || !platform::isExternalWindow(target) || !platform::isForeground(target))return;
+        selectionAssist_.hide();
+        textFloatTarget_=target;
+        textFloat_.present(pos);
+    });
+    connect(&textFloat_,&TextFloatWindow::runRequested,this,[this](const QString& id){
+        if(quitting_ || busy() || trigger_.isPaused() || !platform::isExternalWindow(textFloatTarget_)
+           || !platform::isForeground(textFloatTarget_))return;
+        target_=textFloatTarget_;
+        run(id);
+    });
     connect(&trigger_, &PanelTrigger::selectionGestureFinished, this, [this](const QPoint& pos, quintptr target) {
         if (quitting_ || busy()) return;
+        textFloat_.hide();
         const auto selected = platform::captureSelectedContent(target, [this](std::function<void()> restore) {
             QTimer::singleShot(1500, this, std::move(restore));
         });
@@ -1296,6 +1330,13 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     menu->addAction(QStringLiteral("快速截图"), this, [this]{startQuickCapture(platform::foregroundWindow());});
     menu->addAction(QStringLiteral("📋 剪贴板历史"), this, &Controller::showClipboardHistory);
     menu->addAction(QStringLiteral("🔐 凭据加密保险箱"), this, &Controller::showCredentialVault);
+    textFloatAction_=menu->addAction(QStringLiteral("开启文本悬浮窗"));
+    textFloatAction_->setObjectName("trayTextFloat");
+    textFloatAction_->setCheckable(true);
+    connect(textFloatAction_,&QAction::triggered,this,[this](bool enabled){
+        QString error;
+        if(!enableTextFloat(enabled,error))status(error);
+    });
     auto* selAssistAct = menu->addAction(QStringLiteral("✨ 划词菜单与左键辅助")); selAssistAct->setCheckable(true);
     connect(selAssistAct, &QAction::toggled, &trigger_, &PanelTrigger::setSelectionAssistEnabled);
     remoteAction_ = menu->addAction(QStringLiteral("局域网手机遥控"));
@@ -1316,7 +1357,8 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     pause->setToolTip(QStringLiteral("暂停鼠标与轻按 Ctrl 触发"));
     pauseAction_=pause;
     connect(pause, &QAction::toggled, &trigger_, &PanelTrigger::setPaused);
-    connect(pause,&QAction::toggled,this,[pause](bool paused){
+    connect(pause,&QAction::toggled,this,[this,pause](bool paused){
+        if(paused)textFloat_.hide();
         pause->setText(paused ? QStringLiteral("恢复") : QStringLiteral("暂停"));
         pause->setToolTip(paused ? QStringLiteral("恢复鼠标与轻按 Ctrl 触发")
                                  : QStringLiteral("暂停鼠标与轻按 Ctrl 触发"));
@@ -1345,6 +1387,8 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     if (!trigger_.apply(document_.panel, document_.circle, document_.gestureSettings, error)) { status(error); log("TRIGGER_ERROR " + error); }
     contextTimer_.start();
     loadSidecarConfigs();
+    textFloat_.load(QFileInfo(store_.filePath()).absolutePath()+QStringLiteral("/text-float.json"));
+    if(!enableTextFloat(document_.panel.textFloatAtStartup,error))status(error);
     clipboardHistory_.loadFromFile(QFileInfo(store_.filePath()).absolutePath() + QStringLiteral("/clipboard-history.json"));
     {
         QString vaultErr;
@@ -1744,6 +1788,7 @@ bool Controller::busy() const { return runner_.busy()||quickRunner_.busy(); }
 
 void Controller::setBusy(bool value)
 {
+    if(value)textFloat_.hide();
     palette_.setBusy(value);editor_.setBusy(value);workflow_.setBusy(value);
 }
 
@@ -1963,6 +2008,7 @@ void Controller::shutdown()
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     palette_.dismissDashboard();
+    textFloat_.hide();
     selectionAssist_.hide();
     pushClient_.stop();
     webSocketService_.stop();
@@ -2226,8 +2272,23 @@ void Controller::showKeyboardStatus()
     keyboardDialog_->activateWindow();
 }
 
+bool Controller::enableTextFloat(bool enabled,QString& error)
+{
+    if(!textFloatAction_){error=QStringLiteral("文本悬浮窗不可用。");return false;}
+    const bool ok=trigger_.setTextFloatEnabled(enabled,error);
+    const bool active=ok ? enabled : !enabled;
+    textFloatAction_->setChecked(active);
+    textFloatAction_->setText(active ? QStringLiteral("关闭文本悬浮窗") : QStringLiteral("开启文本悬浮窗"));
+    if(!active)textFloat_.hide();
+    return ok;
+}
+
 void Controller::resetTextNotes()
 {
+    if(textFloatAction_ && textFloatAction_->isChecked()){
+        if(textFloat_.resetPosition())status(QStringLiteral("已重置文本悬浮窗的浮标位置。"));
+        return;
+    }
     auto* screen = palette_.isVisible() ? palette_.screen() : QGuiApplication::primaryScreen();
     if (!screen || !screen->availableGeometry().isValid()) {
         status(QStringLiteral("没有找到可用屏幕。"));
@@ -2462,6 +2523,8 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
         error=QStringLiteral("剪贴板中没有可处理的文本、图片或本地文件。");
         return false;
     }
+    if(request.mode==Mode::ToggleTextFloat)
+        return enableTextFloat(!textFloatAction_ || !textFloatAction_->isChecked(),error);
     if (request.mode==Mode::TogglePause) {
         if(!pauseAction_) { error=QStringLiteral("暂停命令不可用。");return false; }
         pauseAction_->toggle();

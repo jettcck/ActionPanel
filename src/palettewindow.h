@@ -46,6 +46,10 @@ public:
     void present(bool atCursor = false);
     bool presentDashboard(const QString& profile,QString& error);
     bool dismissDashboard();
+    const Page* localTextPage(const QString& id) const;
+    QString defaultTextPage() const;
+    int textPageSlotCount(const QString& id) const;
+    QPushButton* createTextFloatButton(QWidget* parent,const QString& actionId) const;
     void showSearch(const QString& initialQuery = {}, bool replaceQuery = false);
     void toggleContextLock();
     void showActionMenu(const QString& id, const QPoint& position);
@@ -71,6 +75,8 @@ signals:
     void recycleBinRequested();
     void exportActionListRequested();
     void resetTextNotesRequested();
+    void addTextPageRequested(const QString& pageId);
+    void textPagesChanged();
     void keyboardStatusRequested();
     void checkUpdatesRequested();
     void aboutRequested();

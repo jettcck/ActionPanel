@@ -754,6 +754,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("停止运行中的动作"),"stopAllActions"},
             {QStringLiteral("重置键盘状态"),"ResetKeyboard"},
             {QStringLiteral("显示仪表盘窗口"),"showDashboardWindow"},
+            {QStringLiteral("开启/关闭文本悬浮窗功能"),"toggleTextFloatWindow"},
             {QStringLiteral("显示配置窗口"),"settings"},
             {QStringLiteral("显示场景与动作管理窗口"),"manager"},
             {QStringLiteral("关闭所有悬浮按钮"),"closeFloatButtons"},
@@ -1371,7 +1372,8 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo},{"ToggleFloatButtons",Mode::ToggleFloatButtons},
                 {"FloatAction",Mode::FloatAction},{"closeFloatButtons",Mode::CloseFloatButtons},
                 {"togglePause",Mode::TogglePause},{"stopAllActions",Mode::StopAllActions},{"clipboardMenu",Mode::ClipboardMenu},
-                {"ResetKeyboard",Mode::ResetKeyboard},{"showDashboardWindow",Mode::Dashboard}
+                {"ResetKeyboard",Mode::ResetKeyboard},{"showDashboardWindow",Mode::Dashboard},
+                {"toggleTextFloatWindow",Mode::ToggleTextFloat}
             };
             // A literal key always wins over a workflow variable of the same name.
             if(isDynamicOperation(operation)){
@@ -1423,7 +1425,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 }
                 request.query=op.text("input");
                 break;
-            case Mode::TogglePause: case Mode::StopAllActions: case Mode::ClipboardMenu: case Mode::ResetKeyboard:
+            case Mode::TogglePause: case Mode::StopAllActions: case Mode::ClipboardMenu: case Mode::ResetKeyboard: case Mode::ToggleTextFloat:
             case Mode::Close: case Mode::Settings: case Mode::ToggleLock: case Mode::CloseFloatButtons:
                 break;
             }

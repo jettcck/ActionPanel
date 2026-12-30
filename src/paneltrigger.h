@@ -22,6 +22,9 @@ public:
     void setTextCommandHandler(std::function<bool(QChar, const QString&, quintptr, quintptr)> handler);
     bool isPaused() const { return paused_; }
     void setSelectionAssistEnabled(bool enabled);
+    bool setTextFloatEnabled(bool enabled, QString& error);
+    void setTextFloatMode(TextFloatMode mode) { textFloatMode_=mode; }
+    static bool matchesTextFloat(TextFloatMode mode,bool before,bool after,bool doubleClick,double distance);
     void setLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules) { leftButtonAssistRules_ = rules; }
     void setLeftButtonAssistExcludedProcesses(const QString& processes) { leftButtonAssistExcludedProcesses_ = processes; }
     void setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled);
@@ -52,6 +55,8 @@ signals:
     void gestureCancelled();
     void globalKeyTapped(const QString& keyName, qint64 timestampMs, quintptr target);
     void globalKeyHeld(const QString& keyName, int heldMs, quintptr target);
+    void textFloatRequested(const QPoint& globalPos,quintptr target);
+    void dismissTextFloatRequested();
     void selectionGestureFinished(const QPoint& globalPos, quintptr target);
 private:
     friend class ::CircleTests;
@@ -128,6 +133,11 @@ private:
     bool globalKbEnabled_ = false;
     std::function<bool(QChar, const QString&, quintptr, quintptr)> textCommandHandler_;
     bool selectionAssistEnabled_ = false;
+    bool textFloatEnabled_ = false;
+    TextFloatMode textFloatMode_ = TextFloatMode::Selection;
+    bool textCursorAtPress_ = false;
+    bool previousTextCursor_ = false;
+    quintptr previousTextWindow_ = 0;
     QVector<LeftButtonAssistRule> leftButtonAssistRules_;
     QString leftButtonAssistExcludedProcesses_;
     bool leftButtonAssistRulesConfigured_ = false;

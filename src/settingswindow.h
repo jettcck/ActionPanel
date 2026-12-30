@@ -134,7 +134,7 @@ private:
     bool loading_=false;
     int currentPage_=-1;
     QListWidget *categories_, *pages_;
-    QLineEdit *search_, *hotkey_, *dashboardHotkey_, *background_, *textColor_, *buttonColor_, *emptyButtonColor_, *toolbarColor_, *iconColor_, *toolbarTextColor_, *hoverColor_, *emptyHoverColor_, *backgroundImage_;
+    QLineEdit *search_, *hotkey_, *dashboardHotkey_, *textFloatHotkey_, *background_, *textColor_, *buttonColor_, *emptyButtonColor_, *toolbarColor_, *iconColor_, *toolbarTextColor_, *hoverColor_, *emptyHoverColor_, *backgroundImage_;
     QFontComboBox* fontFamily_;
     QFontComboBox* fontFamily2_;
     QStackedWidget* content_;
@@ -163,7 +163,7 @@ private:
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
     QCheckBox *autoStart_;
     QListWidget *backupList_, *recycleList_;
-    QCheckBox *selectionAssistEnabled_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
+    QCheckBox *selectionAssistEnabled_, *textFloatAtStartup_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
     QPlainTextEdit* syncHistory_;
     QLabel* syncStatus_;
     QPushButton* syncNow_;

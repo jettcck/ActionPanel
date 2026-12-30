@@ -4,12 +4,20 @@
 #include "circlemodel.h"
 #include "quickcapture.h"
 #include <QCursor>
+#include <QGuiApplication>
 #include <QMetaObject>
 #include <QScopedValueRollback>
 #include <algorithm>
 #include <cmath>
 namespace ap {
 namespace {
+bool textCursorVisible()
+{
+    CURSORINFO info{};
+    info.cbSize=sizeof(info);
+    return GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING)
+        && info.hCursor==LoadCursorW(nullptr,MAKEINTRESOURCEW(32513)); // IDC_IBEAM
+}
 quint64 mouseMessageKey(WPARAM message, DWORD mouseData)
 {
     const auto sideButton = message == WM_XBUTTONDOWN || message == WM_XBUTTONUP ? HIWORD(mouseData) : 0;
@@ -241,7 +249,7 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     const bool advancedEnabled=std::any_of(gesture.advancedRules.cbegin(),gesture.advancedRules.cend(),[](const GestureTriggerRule& rule){return rule.enabled;});
     const auto quickButton=normalizeQuickCaptureTrigger(settings.quickCaptureTrigger);
     const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
-    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_||bool(textCommandHandler_);
+    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||(textFloatEnabled_ && QGuiApplication::platformName()=="windows")||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_||bool(textCommandHandler_);
     const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_||bool(textCommandHandler_)||selectionAssistEnabled_;
     if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
     if(needsKeyboard && !keyboard_)keyboard_=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
@@ -268,6 +276,23 @@ void PanelTrigger::setTextCommandHandler(std::function<bool(QChar, const QString
     const bool installationChanged = bool(handler) != bool(textCommandHandler_);
     textCommandHandler_ = std::move(handler);
     if (installationChanged) refreshHookInstallation();
+}
+bool PanelTrigger::matchesTextFloat(TextFloatMode mode,bool before,bool after,bool doubleClick,double distance)
+{
+    if(mode==TextFloatMode::Always)return true;
+    if(mode==TextFloatMode::Editing)return after;
+    return (before || after) && (doubleClick || distance>=15.0);
+}
+bool PanelTrigger::setTextFloatEnabled(bool enabled,QString& error)
+{
+    if(enabled==textFloatEnabled_)return true;
+    textFloatEnabled_=enabled;
+    previousTextWindow_=0;
+    if(!selectionAssistEnabled_)leftDragTracking_=false;
+    if(apply(settings_,circleSettings_,gestureSettings_,error))return true;
+    textFloatEnabled_=!enabled;
+    refreshHookInstallation();
+    return false;
 }
 void PanelTrigger::setSelectionAssistEnabled(bool enabled)
 {
@@ -346,6 +371,7 @@ void PanelTrigger::setPaused(bool paused)
 {
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
     if (paused) {
+        previousTextWindow_=0;
         leftButtonAssistTimer_.stop();
         leftButtonAssistKeyVk_ = 0;
         leftDragTracking_ = false;
@@ -636,11 +662,16 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
             }
         }
         // Selection-assist (划词/拖选/双击选词) detection
-        if(!self->paused_ && self->selectionAssistEnabled_) {
+        if(!self->paused_ && (self->selectionAssistEnabled_ || self->textFloatEnabled_)) {
             if (message == WM_LBUTTONDOWN) {
                 self->leftDragTracking_ = true;
                 const auto window = GetAncestor(WindowFromPoint(data->pt), GA_ROOT);
                 self->leftButtonTarget_ = reinterpret_cast<quintptr>(window);
+                if(self->textFloatEnabled_){
+                    self->textCursorAtPress_=textCursorVisible();
+                    if(platform::isExternalWindow(self->leftButtonTarget_))
+                        QMetaObject::invokeMethod(self,&PanelTrigger::dismissTextFloatRequested,Qt::QueuedConnection);
+                }
                 self->leftButtonCommandTriggered_ = false;
                 ++self->leftButtonSequence_;
                 self->leftDownPt_ = data->pt;
@@ -659,15 +690,29 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
                 const double dragDist = std::hypot(data->pt.x - self->leftDownPt_.x, data->pt.y - self->leftDownPt_.y);
                 const bool isDoubleClick = (now - self->lastLeftUpMs_ <= 420)
                     && std::hypot(data->pt.x - self->lastLeftUpPt_.x, data->pt.y - self->lastLeftUpPt_.y) <= 8.0;
+                bool showFloat=false;
+                if(self->textFloatEnabled_){
+                    const bool second=self->previousTextWindow_==target && self->lastLeftUpMs_
+                        && self->leftDownMs_-self->lastLeftUpMs_<500
+                        && std::hypot(self->leftDownPt_.x-self->lastLeftUpPt_.x,self->leftDownPt_.y-self->lastLeftUpPt_.y)<=8;
+                    const bool before=self->textCursorAtPress_ || (second && self->previousTextCursor_);
+                    showFloat=matchesTextFloat(self->textFloatMode_,before,textCursorVisible(),second,dragDist);
+                    self->previousTextWindow_=target;
+                    self->previousTextCursor_=self->textCursorAtPress_;
+                }
                 self->lastLeftUpMs_ = now;
                 self->lastLeftUpPt_ = data->pt;
-                if (!commandTriggered && (dragDist >= 18.0 || isDoubleClick)) {
-                    if (platform::isExternalWindow(target) && platform::isForeground(target)) {
-                        const QPoint pos = QCursor::pos();
-                        QMetaObject::invokeMethod(self, [self, pos, target] {
-                            emit self->selectionGestureFinished(pos, target);
-                        }, Qt::QueuedConnection);
-                    }
+                const bool assist=self->selectionAssistEnabled_ && (dragDist>=18.0 || isDoubleClick);
+                if(!commandTriggered && (showFloat || assist) && platform::isExternalWindow(target)
+                   && platform::isForeground(target)){
+                    const QPoint pos=QCursor::pos();
+                    const auto sequence=self->leftButtonSequence_;
+                    QMetaObject::invokeMethod(self,[self,pos,target,sequence,showFloat]{
+                        if(self->paused_ || sequence!=self->leftButtonSequence_ || !platform::isForeground(target))return;
+                        if(showFloat){
+                            if(self->textFloatEnabled_)emit self->textFloatRequested(pos,target);
+                        }else if(self->selectionAssistEnabled_)emit self->selectionGestureFinished(pos,target);
+                    },Qt::QueuedConnection);
                 }
             }
         }

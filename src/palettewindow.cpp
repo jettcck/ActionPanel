@@ -124,7 +124,7 @@ protected:
         p.setPen(QColor(appearance.iconColor));
         QFont iconFont("Segoe UI Symbol", empty ? 19 : 23); p.setFont(iconFont);
         const bool hideName=appearance.hideNames&&(!symbol.isEmpty()||!image.isNull())&&!empty;
-        const bool compact=height()<62 && objectName()=="dashboardAction";
+        const bool compact=height()<62 && (objectName()=="dashboardAction" || objectName()=="textFloatAction");
         if(compact){iconFont.setPixelSize(20);p.setFont(iconFont);}
         const int iconHeight=hideName?height()-8:compact ? height()-26 : std::max(28,height()-34);
         const QRect iconRect(0,4,width(),iconHeight);const auto glyph=empty?QStringLiteral("＋"):symbol;
@@ -218,6 +218,28 @@ private:
     }
     QPointer<QLabel> zoom_;
 };
+Tile* pageActionButton(QWidget* parent,const Action* action,const PanelSettings& appearance,
+                       const ActionAdornment& badge,bool busy,const char* name)
+{
+    auto* button=new Tile(parent);
+    button->setObjectName(name);
+    button->setAutoDefault(false);
+    button->setAcceptDrops(false);
+    button->setProperty("actionId",action->id);
+    button->setAccessibleName(action->title);
+    button->setToolTip(action->title+'\n'+action->description);
+    button->appearance=appearance;
+    button->appearance.buttonSpacing=0;
+    button->appearance.cornerRadius=0;
+    button->appearance.hoverZoom=false;
+    button->caption=action->title;
+    button->symbol=action->icon;
+    button->image=loadActionIcon(action->iconFile);
+    button->setAdornment(badge);
+    button->setEnabled(!busy);
+    return button;
+}
+
 // Keep every page in the layout, but only allocate buttons and decode icons
 // for pages in the viewport. Large profiles may contain hundreds of pages.
 class PageDashboard final : public QDialog {
@@ -358,25 +380,10 @@ private:
             for(int i=0;i<count;++i){
                 const auto* action=findAction(document_,pageData->actionIds.value(i));
                 if(!action)continue; // Empty cells dismiss the dashboard like the gaps.
-                auto* button=new Tile(pane);
-                button->setObjectName("dashboardAction");
-                button->setAutoDefault(false);
-                button->setAcceptDrops(false);
-                button->setProperty("actionId",action->id);
+                auto* button=pageActionButton(pane,action,document_.panel,badges_.value(action->id),busy_,"dashboardAction");
                 button->setProperty("slot",i);
-                button->setAccessibleName(action->title);
-                button->setToolTip(action->title+'\n'+action->description);
-                button->appearance=document_.panel;
-                button->appearance.buttonSpacing=0;
-                button->appearance.cornerRadius=0;
-                button->appearance.hoverZoom=false;
                 button->setFixedSize(cell_);
                 button->move(i%4*cell_.width(),i/4*cell_.height());
-                button->caption=action->title;
-                button->symbol=action->icon;
-                button->image=loadActionIcon(action->iconFile);
-                button->setAdornment(badges_.value(action->id));
-                button->setEnabled(!busy_);
                 connect(button,&QPushButton::clicked,this,[this,id=action->id]{
                     if(busy_ || !isVisible())return;
                     const auto run=run_;
@@ -969,6 +976,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
 
 void PaletteWindow::setDocument(const Document& doc)
 {
+    emit textPagesChanged();
     dismissDashboard();
     document_=doc; initializeLayout(document_);
     if (!document_.panel.showPinButton) pinButton_->setChecked(false);
@@ -991,6 +999,7 @@ void PaletteWindow::setDocument(const Document& doc)
 }
 void PaletteWindow::setHostName(const QString& hostName)
 {
+    emit textPagesChanged();
     dismissDashboard();
     hostName_=hostName.trimmed();
     if(!temporaryPage_.isEmpty()){
@@ -1244,6 +1253,9 @@ void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& positi
     const auto id=page->actionIds[slot]; QMenu menu(this);
     if(!id.isEmpty()){
         actionMenu(menu,id);
+        auto* addTextPage=menu.addAction(QStringLiteral("添加动作页到文本悬浮窗"),this,[this,pageId]{emit addTextPageRequested(pageId);});
+        addTextPage->setObjectName("panelAddTextPage");
+        addTextPage->setEnabled(!busy_ && localTextPage(pageId));
         menu.addAction(QStringLiteral("剪切"),this,[this,pageId,slot]{clipboardAction(pageId,slot,1);})->setEnabled(!busy_);
         menu.addAction(QStringLiteral("创建副本"),this,[this,id,pageId,slot]{
             const auto* existing=findAction(document_,id); if(!existing || document_.actions.size()>=1000) return;
@@ -1323,7 +1335,7 @@ void PaletteWindow::pageMenu(bool global,const QPoint& position)
     create->setEnabled(!busy_&&document_.pages.size()<1000);
     menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
 }
-void PaletteWindow::commit(){refreshTools();rebuild();emit documentEdited(document_);}
+void PaletteWindow::commit(){emit textPagesChanged();refreshTools();rebuild();emit documentEdited(document_);}
 void PaletteWindow::setBusy(bool busy)
 {
     busy_=busy; cancel_->setVisible(busy); applyAppearance();
@@ -1387,6 +1399,35 @@ void PaletteWindow::showSearch(const QString& initialQuery,bool replaceQuery)
     search_->show();search_->setFocus();rebuild();
 }
 void PaletteWindow::toggleContextLock() { lock_->toggle(); }
+const Page* PaletteWindow::localTextPage(const QString& id) const
+{
+    const auto* page=findPage(document_,id);
+    if(!page || (!page->hostName.trimmed().isEmpty() && page->hostName.compare(hostName_,Qt::CaseInsensitive)!=0))
+        return nullptr;
+    return page;
+}
+
+QString PaletteWindow::defaultTextPage() const
+{
+    const auto* global=findProfile(document_,"global");
+    return global ? availablePageIds(document_,*global,hostName_).value(0) : QString();
+}
+
+int PaletteWindow::textPageSlotCount(const QString& id) const
+{
+    const auto* global=findProfile(document_,"global");
+    return global && global->pageIds.contains(id) ? GlobalSlots : PageSlots;
+}
+
+QPushButton* PaletteWindow::createTextFloatButton(QWidget* parent,const QString& actionId) const
+{
+    const auto* action=findAction(document_,actionId);
+    if(!action)return nullptr;
+    auto* tile=pageActionButton(parent,action,document_.panel,adornments_.value(actionId),busy_,"textFloatAction");
+    tile->setFocusPolicy(Qt::NoFocus);
+    return tile;
+}
+
 bool PaletteWindow::dismissDashboard()
 {
     if(!dashboard_ || !dashboard_->isVisible())return false;

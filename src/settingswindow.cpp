@@ -479,6 +479,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     dashboardHotkey_->setObjectName("settingsDashboardHotkey");
     dashboardHotkey_->setPlaceholderText(QStringLiteral("留空禁用，按同一快捷键关闭仪表盘"));
     popup->addRow(QStringLiteral("仪表盘快捷键"),dashboardHotkey_);
+    textFloatHotkey_=new QLineEdit;
+    textFloatHotkey_->setObjectName("settingsTextFloatHotkey");
+    textFloatHotkey_->setPlaceholderText(QStringLiteral("留空禁用，按同一快捷键开启或关闭"));
+    popup->addRow(QStringLiteral("文本悬浮窗快捷键"),textFloatHotkey_);
+    textFloatAtStartup_=new QCheckBox(QStringLiteral("启动时开启文本悬浮窗"));
+    textFloatAtStartup_->setObjectName("settingsTextFloatAtStartup");
+    textFloatAtStartup_->setToolTip(QStringLiteral("鼠标移入选字浮标后展开动作页。运行时可从托盘切换。"));
+    popup->addRow(textFloatAtStartup_);
     cursor_=new QCheckBox(QStringLiteral("键盘呼出时，位置跟随鼠标"));cursor_->setObjectName("settingsAtCursor");popup->addRow(cursor_);
     auto* appearance=page();
     showPinButton_=new QCheckBox(QStringLiteral("在标题栏显示“钉住面板”按钮"));
@@ -1421,6 +1429,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketReceiveFolder_->setText(QDir::toNativeSeparators(displayPanel.webSocketReceiveFolder));
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     dashboardHotkey_->setText(displayPanel.dashboardHotkey);
+    textFloatHotkey_->setText(displayPanel.textFloatHotkey);
+    textFloatAtStartup_->setChecked(displayPanel.textFloatAtStartup);
     superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     searchImeMode_->setCurrentIndex(searchImeMode_->findData(displayPanel.searchImeMode));
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
@@ -1618,6 +1628,8 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketReceiveFolder = QDir::fromNativeSeparators(webSocketReceiveFolder_->text().trimmed());
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     panel.dashboardHotkey=dashboardHotkey_->text().trimmed();
+    panel.textFloatHotkey=textFloatHotkey_->text().trimmed();
+    panel.textFloatAtStartup=textFloatAtStartup_->isChecked();
     panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.searchImeMode=searchImeMode_->currentData().toString();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
@@ -1926,8 +1938,9 @@ bool SettingsWindow::apply()
     for(const auto& color:{next.backgroundColor,next.textColor,next.buttonColor,next.emptyButtonColor,next.toolbarColor,next.iconColor,next.toolbarTextColor,next.hoverColor,next.emptyHoverColor})
         if(!QColor::isValidColorName(color)){status_->setText(QStringLiteral("请输入有效颜色，例如 #cecece 或 #80ffffff（AARRGGBB）。"));return false;}
     QMap<QString,HotkeyBinding> bindings;QMap<QString,QString> combinations{{QString(),hotkey.text}},normalized;
-    if(!next.dashboardHotkey.isEmpty()){
-        combinations.insert("__dashboard__",next.dashboardHotkey);
+    if(!next.dashboardHotkey.isEmpty() || !next.textFloatHotkey.isEmpty()){
+        if(!next.dashboardHotkey.isEmpty())combinations.insert("__dashboard__",next.dashboardHotkey);
+        if(!next.textFloatHotkey.isEmpty())combinations.insert("__text_float__",next.textFloatHotkey);
         if(!next.superSearchHotkey.isEmpty())combinations.insert("__super_search__",next.superSearchHotkey);
     }
     for(int row=0;row<actionHotkeys_->rowCount();++row){
@@ -1939,6 +1952,7 @@ bool SettingsWindow::apply()
     }
     if(!normalizeHotkeyBindings(combinations,normalized,error)){status_->setText(error);return false;}
     next.dashboardHotkey=normalized.value("__dashboard__");
+    next.textFloatHotkey=normalized.value("__text_float__");
     for(auto it=bindings.begin();it!=bindings.end();++it)it->combination=normalized.value(it.key());
     const auto gesture=gestureEditor_->settings();GestureSettings normalizedGesture;
     if(!deserializeGestureSettings(serializeGestureSettings(gesture),normalizedGesture,error)){status_->setText(error);return false;}
@@ -1962,7 +1976,7 @@ bool SettingsWindow::apply()
     if (next.searchDefaultMode=="action") searchDefault_->showAction(next.searchDefaultAction);
     savedActionHotkeys_=bindings;
     {QSignalBlocker blocker(actionHotkeys_);for(int row=0;row<actionHotkeys_->rowCount();++row)actionHotkeys_->item(row,1)->setText(bindings.value(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString()).combination);}
-    saved_=next;savedCircle_=circle;savedGesture_=normalizedGesture;savedHotkey_=hotkey.text;hotkey_->setText(hotkey.text);dashboardHotkey_->setText(next.dashboardHotkey);status_->setText(QStringLiteral("设置已保存并应用"));return true;
+    saved_=next;savedCircle_=circle;savedGesture_=normalizedGesture;savedHotkey_=hotkey.text;hotkey_->setText(hotkey.text);dashboardHotkey_->setText(next.dashboardHotkey);textFloatHotkey_->setText(next.textFloatHotkey);status_->setText(QStringLiteral("设置已保存并应用"));return true;
 }
 void SettingsWindow::filterPages()
 {

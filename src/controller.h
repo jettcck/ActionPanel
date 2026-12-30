@@ -20,6 +20,7 @@
 #include "floatingwindow.h"
 #include "maintenance.h"
 #include "selectionassist.h"
+#include "textfloatwindow.h"
 #include "ecosystem.h"
 #include "clipboardhistory.h"
 #include "credentialvault.h"
@@ -122,6 +123,7 @@ private:
     bool handleTextCommandKey(QChar ch, const QString& key, quintptr target, quintptr focus);
     bool saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     void resetTextNotes();
+    bool enableTextFloat(bool enabled,QString& error);
     void showKeyboardStatus();
     void clearKeyboardTracking();
     bool resetKeyboard(QString& error);
@@ -174,6 +176,9 @@ private:
     platform::Window quickCaptureTarget_ = 0;
     QPointer<QMenu> clipboardMenu_;
     QAction* pauseAction_ = nullptr;
+    QAction* textFloatAction_ = nullptr;
+    TextFloatWindow textFloat_{palette_};
+    quintptr textFloatTarget_=0;
     bool stoppingFromWorkflow_ = false;
     QAction* remoteAction_ = nullptr;
     QAction* copyRemoteAction_ = nullptr;

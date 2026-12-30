@@ -11512,6 +11512,195 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationTextFloat()
+    {
+        using Mode=ap::TextFloatMode;
+        const auto matches=ap::PanelTrigger::matchesTextFloat;
+        QVERIFY(!matches(Mode::Selection,true,true,false,14.9));
+        QVERIFY(matches(Mode::Selection,true,false,false,15));
+        QVERIFY(matches(Mode::Selection,false,true,true,0));
+        QVERIFY(!matches(Mode::Selection,false,false,true,60));
+        QVERIFY(!matches(Mode::Editing,true,false,false,2));
+        QVERIFY(matches(Mode::Editing,false,true,false,0));
+        QVERIFY(matches(Mode::Always,false,false,false,0));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file=dir.filePath("text-float.json");
+        auto doc=ap::starterDocument();
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        const auto first=ap::findProfile(doc,"global")->pageIds.first();
+        const auto other=ap::findProfile(doc,"generic")->pageIds.first();
+        const auto id=doc.actions.first().id;
+        doc.actions.first().steps={{ap::StepType::Wait,"1"}};
+        ap::findPage(doc,other)->actionIds[15]=id;
+        ap::Page remote{ap::newId(),"foreign"};
+        remote.hostName=QSysInfo::machineHostName()+"-foreign";
+        ap::findProfile(doc,"generic")->pageIds.append(remote.id);
+        doc.pages.append(remote);
+        ap::Step toggle{ap::StepType::SearchControl};
+        toggle.parameters={{"operation","toggleTextFloatWindow"}};
+        const ap::Action launch{ap::newId(),"zzTextFloat",{},"T",{toggle}};
+        doc.actions.append(launch);
+        QString error;
+        {
+            ap::SettingsWindow settings;
+            settings.setSettings(doc.panel,doc.hotkey);
+            auto* startup=settings.findChild<QCheckBox*>("settingsTextFloatAtStartup");
+            auto* key=settings.findChild<QLineEdit*>("settingsTextFloatHotkey");
+            auto* dashboard=settings.findChild<QLineEdit*>("settingsDashboardHotkey");
+            QVERIFY(startup && !startup->isChecked() && key && dashboard && key->text().isEmpty());
+            settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+            startup->setChecked(true);
+            key->setText(doc.hotkey);
+            QVERIFY(!settings.apply());
+            key->setText("Ctrl+Alt+Shift+F18");
+            dashboard->setText(key->text());
+            QVERIFY(!settings.apply());
+            dashboard->clear();
+            QVERIFY(settings.apply());
+            ap::Document copy;
+            QVERIFY2(ap::deserialize(ap::serialize(doc),copy,error),qPrintable(error));
+            QVERIFY(copy.panel.textFloatAtStartup);
+            QVERIFY(!copy.panel.textFloatHotkey.isEmpty());
+            QCOMPARE(copy.panel.textFloatHotkey,doc.panel.textFloatHotkey);
+            key->clear();
+            QVERIFY(settings.apply());
+            QVERIFY(doc.panel.textFloatHotkey.isEmpty());
+        }
+        {
+            ap::PaletteWindow panel;
+            panel.setDocument(doc);
+            panel.setAdornment(id,{"9","#a8142a","#ffffff",""});
+            ap::TextFloatWindow view(panel);
+            view.load(file);
+            QVERIFY(!view.addPage(remote.id));
+            QVERIFY(!view.addPage("missing"));
+            QVERIFY(!QFileInfo::exists(file));
+            const auto area=QGuiApplication::primaryScreen()->availableGeometry();
+            const auto anchor=area.center();
+            view.present(area.bottomRight());
+            QVERIFY(view.isVisible() && area.contains(view.geometry()));
+            QVERIFY(view.testAttribute(Qt::WA_ShowWithoutActivating));
+            QVERIFY(view.windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
+            QEnterEvent enter(QPointF(3,3),QPointF(3,3),view.pos()+QPoint(3,3));
+            QApplication::sendEvent(&view,&enter);
+            QTRY_VERIFY(view.property("expanded").toBool());
+            QCOMPARE(view.property("pageId").toString(),first);
+            QVERIFY(area.contains(view.geometry()));
+            const auto button=[&](const char* name) -> QPushButton* {
+                for(auto* b:view.findChildren<QPushButton*>(name))if(b->isVisible())return b;
+                return nullptr;
+            };
+            QVERIFY(button("textFloatRemove") && !button("textFloatRemove")->isEnabled());
+            QVERIFY(view.addPage(first));
+            QVERIFY(view.addPage(other));
+            QVERIFY(view.addPage(other));
+            view.present(anchor);
+            const auto initial=view.pos();
+            const QPoint delta(-45,38);
+            const QPoint inside(8,9);
+            QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,inside);
+            QMouseEvent move(QEvent::MouseMove,inside+delta,initial+inside+delta,
+                             Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&view,&move);
+            QTest::mouseRelease(&view,Qt::LeftButton,Qt::NoModifier,inside);
+            QCOMPARE(view.pos(),initial+delta);
+            view.load(file);
+            view.present(anchor);
+            QCOMPARE(view.pos(),initial+delta);
+            QTest::mouseClick(&view,Qt::LeftButton);
+            QCOMPARE(view.property("pageId").toString(),first);
+            QVERIFY(button("textFloatMode"));
+            button("textFloatMode")->click();
+            QCOMPARE(view.mode(),Mode::Editing);
+            button("textFloatMode")->click();
+            QCOMPARE(view.mode(),Mode::Always);
+            view.load(file);
+            QCOMPARE(view.mode(),Mode::Always);
+            view.present(anchor);
+            QTest::mouseClick(&view,Qt::LeftButton);
+            QVERIFY(button("textFloatMode"));
+            button("textFloatMode")->click();
+            QCOMPARE(view.mode(),Mode::Selection);
+            QVERIFY(view.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-text-float-"+QGuiApplication::platformName()+".png")));
+            const auto wheel=[&]{
+                QWheelEvent event(QPointF(5,5),view.pos()+QPoint(5,5),{},QPoint(0,-120),
+                                  Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+                QApplication::sendEvent(&view,&event);
+            };
+            wheel();
+            QCOMPARE(view.property("pageId").toString(),other);
+            QVERIFY(area.contains(view.geometry()));
+            auto* dot=button("textFloatDot");
+            QVERIFY(dot);
+            dot->click();
+            QCOMPARE(view.property("pageId").toString(),first);
+            wheel();
+            auto* action=button("textFloatAction");
+            QVERIFY(action);
+            QCOMPARE(action->property("slot").toInt(),15);
+            QCOMPARE(action->property("badgeText").toString(),QString("9"));
+            QSignalSpy run(&view,&ap::TextFloatWindow::runRequested);
+            action->click();
+            QCOMPARE(run.size(),1);
+            QCOMPARE(run.first().first().toString(),id);
+            QVERIFY(!view.isVisible());
+            view.present(anchor);
+            QTest::mouseClick(&view,Qt::LeftButton);
+            QVERIFY(button("textFloatRemove"));
+            button("textFloatRemove")->click();
+            QCOMPARE(view.property("pageId").toString(),first);
+            QVERIFY(ap::findPage(doc,other));
+            QSignalSpy disabled(&view,&ap::TextFloatWindow::disabled);
+            QVERIFY(button("textFloatClose"));
+            button("textFloatClose")->click();
+            QCOMPARE(disabled.size(),1);
+            QVERIFY(!view.isVisible());
+            QSignalSpy errors(&view,&ap::TextFloatWindow::saveFailed);
+            view.load(dir.path());
+            QVERIFY(!view.addPage(first));
+            QCOMPARE(errors.size(),1);
+        }
+        const auto path=dir.filePath("profile.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto* tray=ctrl.editor().findChild<QAction*>("trayTextFloat");
+        auto* keys=ctrl.findChild<ap::HotkeyBindings*>();
+        QVERIFY(keys && tray && tray->isChecked());
+        auto* reset=ctrl.palette().findChild<QAction*>("panelResetTextNotes");
+        QVERIFY(reset);
+        reset->trigger();
+        const auto dataFile=[&]{
+            QFile f(file);
+            if(!f.open(QIODevice::ReadOnly))return QJsonObject{};
+            return QJsonDocument::fromJson(f.readAll()).object();
+        };
+        QCOMPARE(dataFile().value("x").toInt(),12);
+        QCOMPARE(dataFile().value("y").toInt(),-30);
+        QCOMPARE(dataFile().value("pages").toArray().size(),1);
+        ctrl.palette().addTextPageRequested(other);
+        QCOMPARE(dataFile().value("pages").toArray().size(),2);
+        keys->activated("__text_float__");
+        QVERIFY(!tray->isChecked());
+        tray->trigger();
+        QVERIFY(tray->isChecked());
+        auto result=std::make_shared<ap::CommandReply>();
+        const auto accepted=ctrl.executeExternalAsync({"run",launch.id,{},0,2500},
+            [result](const auto& reply){*result=reply;});
+        QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+        QTRY_VERIFY(result->completed);
+        QVERIFY2(result->success,qPrintable(result->error));
+        QVERIFY(!tray->isChecked());
+        QVERIFY(ctrl.floatingWindows().isEmpty());
+        ctrl.shutdown();
+    }
+
     void superSearchOperationDashboard()
     {
         auto doc=ap::starterDocument();
@@ -11983,9 +12172,9 @@ private slots:
             QVERIFY(!find->icon().isNull() && !help->icon().isNull());
             QCOMPARE(mode->currentData().toString(),QString("show"));
             mode->showPopup();
-            QCOMPARE(list->count(),22);
+            QCOMPARE(list->count(),23);
             const QStringList first{"showPanel","showSearch","closeSearch","showCircleMenu","togglePause",
-                                    "stopAllActions","ResetKeyboard","showDashboardWindow"};
+                                    "stopAllActions","ResetKeyboard","showDashboardWindow","toggleTextFloatWindow"};
             for(int row=0;row<first.size();++row)
                 QCOMPARE(list->item(row)->data(Qt::UserRole+1).toString(),first[row]);
             QTest::keyClick(filter,Qt::Key_Home,Qt::ControlModifier);
@@ -12590,7 +12779,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),22);
+            QCOMPARE(op->count(),23);
             QCOMPARE(op->findData("show"),1);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
