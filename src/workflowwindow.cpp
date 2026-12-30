@@ -694,6 +694,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         return label;
     };
     QMap<QString,QWidget*> rows;
+    auto* selectorHint=hint(QString());
     for(const auto& field:dataModuleFields(result.type)){
         const auto key=field.key;
         auto* widget=fields.value(key);
@@ -713,8 +714,11 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         box->addLayout(line);
         if(field.kind==ModuleFieldKind::Output){
             widget->setMaximumWidth(260);
-            line->addWidget(hint(key=="isSuccess" ? QStringLiteral("步骤是否成功完成")
-                                                  : QStringLiteral("步骤执行出错时的消息")),1);
+            const auto description=key=="isSuccess" ? QStringLiteral("步骤是否成功完成") :
+                                   key=="actionTitle" ? QStringLiteral("指定动作的标题") :
+                                   key=="actionIcon" ? QStringLiteral("图标文件路径或图标文本") :
+                                   QStringLiteral("步骤执行出错时的消息");
+            line->addWidget(hint(description),1);
             outputs->addRow(label,row);
             continue;
         }
@@ -736,6 +740,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             picker->setMenu(menu);
             picker->setPopupMode(QToolButton::InstantPopup);
             line->addWidget(picker);
+            if(key=="selector")box->addWidget(selectorHint);
             QObject::connect(edit,&QLineEdit::textChanged,footer.error,&QLabel::hide);
         } else if(key=="operation")box->addWidget(hint(QStringLiteral("操作类型")));
         general->addRow(label,row);
@@ -744,7 +749,12 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         const auto method=mode->currentData().toString();
         const bool scene=method=="scene" || method=="lockedScene";
         const auto show=[&](const QString& key,bool on) { general->setRowVisible(rows.value(key),on); };
-        show("selector",method=="specified");
+        const bool info=method=="GetActionInfo";
+        show("selector",method=="specified" || method=="editAction" || info);
+        selectorHint->setText(info ? QStringLiteral("获取动作信息时只能填写动作 ID。")
+                                  : QStringLiteral("填写动作 ID 或唯一名称。同名动作请使用 ID。"));
+        outputs->setRowVisible(rows.value("actionTitle"),info);
+        outputs->setRowVisible(rows.value("actionIcon"),info);
         show("input",method=="show" || method=="specified" || method=="current");
         show("atCursor",method=="panel");
         show("activateWindow",method=="panel");
@@ -766,7 +776,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             if(rows.value(it.key())->isHidden())continue;
             const auto value=moduleWidgetValue(it.value());
             if((it.key()=="stopIfFail" && value=="true") ||
-               ((it.key()=="isSuccess" || it.key()=="errorMessage") && value.isEmpty()))continue;
+               (it.key()!="operation" && qobject_cast<QComboBox*>(it.value()) && value.isEmpty()))continue;
             next.parameters.insert(it.key(),value);
         }
         if(!footer.note->text().isEmpty())next.parameters["note"]=footer.note->text();

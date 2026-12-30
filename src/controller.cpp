@@ -612,15 +612,9 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&palette_, &PaletteWindow::actionHotkeyRequested, this,[this](const QString& id){showSettings();settings_.selectActionHotkey(id);});
     connect(&palette_, &PaletteWindow::actionDataRequested,this,&Controller::manageActionData);
     connect(&palette_, &PaletteWindow::quitRequested, this, &Controller::shutdown);
-    const auto editAction = [this](const QString& id) {
-        const auto* action=findAction(document_,id);if(!action)return;
-        bool composite=!action->variables.isEmpty()||!action->subprograms.isEmpty()||action->steps.size()!=1;
-        for(const auto& step:action->steps)if(static_cast<int>(step.type)>static_cast<int>(StepType::LoadPage))composite=true;
-        if(composite)showWorkflow(id);else{showEditor();editor_.editAction(id);}
-    };
-    connect(&palette_, &PaletteWindow::editActionRequested, this, editAction);
-    connect(&manager_, &ProfileManager::editActionRequested, this, editAction);
-    connect(&circleManager_, &CircleManager::editActionRequested, this, editAction);
+    connect(&palette_, &PaletteWindow::editActionRequested, this, &Controller::editAction);
+    connect(&manager_, &ProfileManager::editActionRequested, this, &Controller::editAction);
+    connect(&circleManager_, &CircleManager::editActionRequested, this, &Controller::editAction);
     connect(&palette_, &PaletteWindow::newActionRequested, this, [this](const QString& pageId, int slot) {
         if (document_.actions.size() >= 1000 || slot < 0 || slot >= PageSlots || !findPage(document_, pageId)) return;
         Action action{newId(), QStringLiteral("新动作"), {}, QStringLiteral("✦"), {}};
@@ -738,8 +732,8 @@ Controller::Controller(QString configPath, QObject* parent)
         setBusy(busy());status(message);log((success?"QUICK_OK ":"QUICK_STOP ")+message);
     });
     connect(&circle_,&CircleWindow::actionMenuRequested,&palette_,&PaletteWindow::showActionMenu);
-    runner_.setApplicationControlHandler([this](const ApplicationControlRequest& request,QString& error) {
-        return controlApplication(request,error);
+    runner_.setApplicationControlHandler([this](const ApplicationControlRequest& request,ApplicationControlResult& result,QString& error) {
+        return controlApplication(request,result,error);
     });
     runner_.setPageLoader([this](const QString& id, QString& error) { return palette_.loadPage(id, error); });
     contextTimer_.setInterval(200);
@@ -1566,6 +1560,20 @@ void Controller::activate(bool editorFirst, bool settingsFirst)
     if (settingsFirst) showSettings(); else if (editorFirst) showEditor(); else showPalette();
 }
 
+bool Controller::editAction(const QString& id)
+{
+    const auto* action=findAction(document_,id);
+    if(!action)return false;
+    if(!action->variables.isEmpty() || !action->subprograms.isEmpty() || action->steps.size()!=1 ||
+       static_cast<int>(action->steps.first().type)>static_cast<int>(StepType::LoadPage)){
+        showWorkflow(id);
+        return workflow_.isVisible();
+    }
+    showEditor();
+    editor_.editAction(id);
+    return editor_.isVisible();
+}
+
 void Controller::showEditor()
 {
     palette_.hide(); editor_.show(); editor_.raise(); editor_.activateWindow();
@@ -2352,10 +2360,24 @@ void Controller::showSearchWithPreset(const QString& preset)
     superSearch_.presentCentered(preset);
 }
 
-bool Controller::controlApplication(const ApplicationControlRequest& request,QString& error)
+bool Controller::controlApplication(const ApplicationControlRequest& request,ApplicationControlResult& result,QString& error)
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::GetActionInfo) {
+        const auto* action=findAction(document_,request.selector);
+        if (!action) {
+            error=QStringLiteral("未找到动作 ID：%1").arg(request.selector);
+            return false;
+        }
+        result.actionTitle=action->title;
+        result.actionIcon=action->iconFile.isEmpty() ? action->icon : action->iconFile;
+        return true;
+    }
+    if (request.mode==Mode::EditAction) {
+        const auto id=resolveActionSelector(document_,request.selector,error);
+        return !id.isEmpty() && editAction(id);
+    }
     if (request.mode==Mode::Settings) {
         showSettings();
         return settings_.isVisible();

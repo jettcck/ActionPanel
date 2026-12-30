@@ -717,7 +717,9 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("加载动作页"),"page"},
             {QStringLiteral("加载指定应用程序的所有动作页（锁定切换）"),"lockedScene"},
             {QStringLiteral("加载指定应用程序的所有动作页（不锁定切换）"),"scene"},
-            {QStringLiteral("锁定/解锁动作页自动切换"),"toggleLock"}}),
+            {QStringLiteral("锁定/解锁动作页自动切换"),"toggleLock"},
+            {QStringLiteral("编辑动作"),"editAction"},
+            {QStringLiteral("根据ID获取动作信息"),"GetActionInfo"}}),
         field("selector",QStringLiteral("动作 ID 或名称")),
         field("input",QStringLiteral("搜索词")),
         field("activateWindow",QStringLiteral("自动激活鼠标位置窗口"),Kind::Boolean,"false"),
@@ -726,6 +728,8 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("pageId",QStringLiteral("动作页 ID")),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("步骤是否成功"),Kind::Output),
+        field("actionTitle",QStringLiteral("动作标题"),Kind::Output),
+        field("actionIcon",QStringLiteral("动作图标"),Kind::Output),
         field("errorMessage",QStringLiteral("错误消息"),Kind::Output)};
     if(type==StepType::SelectFileInExplorer)return {
         field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
@@ -982,17 +986,19 @@ QString validateDataModule(const Step& step)
     }
     if(step.type==StepType::SearchControl){
         const auto mode=step.parameters.value("operation");
-        if(mode=="specified" && step.parameters.value("selector").trimmed().isEmpty())
-            return QStringLiteral("请填写实时搜索动作 ID 或名称。");
+        if((mode=="specified" || mode=="editAction" || mode=="GetActionInfo") &&
+           step.parameters.value("selector").trimmed().isEmpty())
+            return mode=="GetActionInfo" ? QStringLiteral("请填写动作 ID。") : QStringLiteral("请填写动作 ID 或名称。");
         if(mode=="page" && step.parameters.value("pageId").trimmed().isEmpty())
             return QStringLiteral("请填写动作页 ID。");
         if((mode=="scene" || mode=="lockedScene") && step.parameters.value("profile").trimmed().isEmpty())
             return QStringLiteral("请填写场景标识。");
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
             return QStringLiteral("失败后停止选项无效。");
-        if(!step.parameters.value("isSuccess").isEmpty() &&
-           step.parameters.value("isSuccess")==step.parameters.value("errorMessage"))
-            return QStringLiteral("步骤是否成功和错误消息需要使用不同的变量。");
+        QStringList bindings{step.parameters.value("isSuccess"),step.parameters.value("errorMessage")};
+        if(mode=="GetActionInfo")bindings << step.parameters.value("actionTitle") << step.parameters.value("actionIcon");
+        bindings.removeAll(QString());
+        if(bindings.removeDuplicates())return QStringLiteral("每个输出需要使用不同的变量。");
         if(mode=="panel") for(const auto* key:{"atCursor","activateWindow"})
             if(step.parameters.contains(key) && !QStringList{"true","false"}.contains(step.parameters.value(key)))
                 return QStringLiteral("显示面板选项无效。");
@@ -1285,13 +1291,15 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         const auto validation=validateDataModule(step);
         if(!validation.isEmpty())return op.fail(validation);
         if(services.cancelled && services.cancelled())return op.fail(QStringLiteral("已取消。"));
+        ApplicationControlResult details;
         const auto invoke=[&]() -> bool {
             if(!services.controlApplication) return op.fail(QStringLiteral("当前执行环境不支持控制应用，请在普通动作或结果回调中使用。"));
             using Mode=ApplicationControlRequest::Mode;
             static const QMap<QString,Mode> modes{
                 {"show",Mode::Show},{"close",Mode::Close},{"current",Mode::Current},{"specified",Mode::Specified},
                 {"panel",Mode::Panel},{"circle",Mode::Circle},{"settings",Mode::Settings},{"manager",Mode::Manager},
-                {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock}
+                {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock},
+                {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo}
             };
             const auto found=modes.constFind(op.raw("operation"));
             if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
@@ -1312,6 +1320,11 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 if(request.selector.isEmpty() && (request.mode==Mode::Scene || request.mode==Mode::LockedScene))
                     return op.fail(QStringLiteral("请填写场景标识。"));
                 break;
+            case Mode::EditAction: case Mode::GetActionInfo:
+                request.selector=op.text("selector").trimmed();
+                if(request.selector.isEmpty())return op.fail(request.mode==Mode::GetActionInfo
+                    ? QStringLiteral("请填写动作 ID。") : QStringLiteral("请填写动作 ID 或名称。"));
+                break;
             case Mode::Current: case Mode::Specified: case Mode::Show:
                 if(request.mode==Mode::Current) request.selector=services.actionId;
                 if(request.mode==Mode::Specified){
@@ -1324,7 +1337,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 break;
             }
             if(!op.ok)return false;
-            return services.controlApplication(request,error);
+            return services.controlApplication(request,details,error);
         };
         const bool success=invoke();
         if(services.cancelled && services.cancelled())return op.fail(QStringLiteral("已取消。"));
@@ -1335,6 +1348,9 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         auto next=context;
         Operation outputs(step,next,error);
         if(!outputs.output("isSuccess",success) || !outputs.output("errorMessage",message))return false;
+        if(op.raw("operation")=="GetActionInfo" &&
+           (!outputs.output("actionTitle",success ? details.actionTitle : QString()) ||
+            !outputs.output("actionIcon",success ? details.actionIcon : QString())))return false;
         context=std::move(next);
         return true;
     }

@@ -10,7 +10,7 @@ namespace ap {
 struct ApplicationControlRequest {
     enum class Mode {
         Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
-        Scene, LockedScene, ToggleLock
+        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo
     };
     Mode mode=Mode::Show;
     QString selector;
@@ -19,7 +19,12 @@ struct ApplicationControlRequest {
     bool atCursor=false;
     bool activateWindow=false;
 };
-using ApplicationControlHandler=std::function<bool(const ApplicationControlRequest&,QString&)>;
+
+struct ApplicationControlResult {
+    QString actionTitle;
+    QString actionIcon;
+};
+using ApplicationControlHandler=std::function<bool(const ApplicationControlRequest&,ApplicationControlResult&,QString&)>;
 
 enum class ActionTrigger {
     Unknown,

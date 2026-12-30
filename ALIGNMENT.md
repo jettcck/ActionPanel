@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.132.0 按[编辑动作](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724115260180-9417cb9a-1dfb-421e-974b-4cd4bc5a12ca.png)和[获取动作信息](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116555935-64d78e17-27f3-4e2c-b81f-be266df5b92e.png)补充 editAction、GetActionInfo。复用现有编辑路由，查询只认 ID。图标返回路径或文本是本项目约定。公共子程序 %% 选择器与操作类型检索尚未实现。
+
 v1.131.0 按[操作编辑器示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724113303819-88882988-633f-43c8-8c1e-1e799bb63ac5.png)补齐三个折叠区、默认勾选、变量选择、注释、停用和延迟。失败默认中止，允许继续时写入状态和错误说明。两个输出一并提交。保留项目原有操作名与配置键，搜索式下拉列表和编辑指定动作待核。
 
 v1.130.0 按[操作模块](https://getquicker.net/KC/Help/Doc/quickeroperations)补齐八种面板、轮盘、设置和动作页操作。轮盘使用点击模式，动作页沿用本机绑定校验。保留原有 searchControl 类型键。物理鼠标与窗口激活、扩展圈、其余应用操作待核。

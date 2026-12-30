@@ -71,7 +71,8 @@ public:
 private:
     void showSearchWithPreset(const QString& preset);
     void prepareSearch(platform::Window foreground);
-    bool controlApplication(const ApplicationControlRequest& request,QString& error);
+    bool controlApplication(const ApplicationControlRequest& request,ApplicationControlResult& result,QString& error);
+    bool editAction(const QString& id);
     void showPalette();
     void showEditor();
     void showManager();

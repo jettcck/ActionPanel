@@ -11339,6 +11339,152 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchWorkflowActions()
+    {
+        using Type=ap::StepType;
+        using Var=ap::VariableType;
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        ap::Action basic{ap::newId(),QStringLiteral("测试普通动作"),{},"ABC",{{Type::Wait,"10"}}};
+        ap::Action composite{ap::newId(),QStringLiteral("测试组合动作"),{},"DEF",{{Type::Return,"unused"}}};
+        composite.iconFile="icons/work.png";
+        doc.actions.append(basic);
+        doc.actions.append(composite);
+        auto duplicate=basic;
+        duplicate.title="ambiguousAction";
+        for(int i=0;i<2;++i){
+            duplicate.id=ap::newId();
+            doc.actions.append(duplicate);
+        }
+        ap::Step step{Type::SearchControl};
+        step.parameters={{"operation","editAction"}};
+        QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters["selector"]="{quicker_in_param}";
+        ap::Action editAction{ap::newId(),"zzEditTarget",{},"E",{step}};
+        doc.actions.append(editAction);
+        ap::Action lookup{ap::newId(),"zzReadTarget",{},"R",{step}};
+        lookup.variables={{"ok",Var::Boolean,"false"},{"caption",Var::Text,"old"},
+                          {"symbol",Var::Text,"old"},{"reason",Var::Text,"old"}};
+        doc.actions.append(lookup);
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,lookup.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(3000,dialog,&QDialog::reject);
+            const auto field=[&](const QString& key){return dialog->findChild<QComboBox*>("parameter_"+key);};
+            auto* mode=field("operation");
+            auto* selector=dialog->findChild<QLineEdit*>("parameter_selector");
+            auto* title=field("actionTitle");
+            auto* icon=field("actionIcon");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(mode && title && icon && selector && buttons && field("isSuccess") && field("errorMessage"));
+            QCOMPARE(mode->currentData().toString(),QString("editAction"));
+            QVERIFY(selector->isVisibleTo(dialog) && !title->isVisibleTo(dialog));
+            mode->setCurrentIndex(mode->findData("GetActionInfo"));
+            QVERIFY(selector->isVisibleTo(dialog) && title->isVisibleTo(dialog) && icon->isVisibleTo(dialog));
+            auto* accept=buttons->button(QDialogButtonBox::Ok);
+            selector->clear();
+            accept->click();
+            QVERIFY(dialog->isVisible());
+            selector->setText("{quicker_in_param}");
+            field("isSuccess")->setCurrentIndex(field("isSuccess")->findData("ok"));
+            field("errorMessage")->setCurrentIndex(field("errorMessage")->findData("reason"));
+            title->setCurrentIndex(title->findData("caption"));
+            icon->setCurrentIndex(icon->findData("caption"));
+            accept->click();
+            QVERIFY(dialog->isVisible());
+            icon->setCurrentIndex(icon->findData("symbol"));
+            mode->setCurrentIndex(mode->findData("editAction"));
+            QVERIFY(!icon->isVisibleTo(dialog) && !title->isVisibleTo(dialog));
+            mode->setCurrentIndex(mode->findData("GetActionInfo"));
+            accept->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        designer.hide();
+        step=ap::findAction(designer.document(),lookup.id)->steps.first();
+        QCOMPARE(step.parameters.value("actionTitle"),QString("caption"));
+        QCOMPARE(step.parameters.value("actionIcon"),QString("symbol"));
+        QString error;
+        ap::ExecutionContext context;
+        QVERIFY(context.initialize(lookup.variables,error));
+        QVERIFY(context.applyActionParameters(basic.id,error));
+        const auto original=context.values();
+        ap::ModuleServices services;
+        services.controlApplication=[](const auto&,ap::ApplicationControlResult& result,QString&){
+            result.actionTitle="changed";
+            return true;
+        };
+        auto bad=step;
+        bad.parameters["actionIcon"]="undeclared";
+        QVERIFY(!ap::executeDataModule(bad,context,error,services));
+        QVERIFY(error.contains("undeclared"));
+        QCOMPARE(context.values(),original);
+        lookup.steps={step,{Type::Return,"$${caption}|{symbol}|{reason}"}};
+        doc.actions.last()=lookup;
+        auto optional=lookup;
+        optional.id=ap::newId();
+        optional.title="zzOptional";
+        optional.steps.first().parameters["stopIfFail"]="false";
+        doc.actions.append(optional);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("action-operations.json");
+        ap::ActionStore store(path);
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Document restored;
+        QVERIFY2(store.load(restored,error),qPrintable(error));
+        QCOMPARE(ap::findAction(restored,lookup.id)->steps.first(),step);
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        QString value;
+        const auto run=[&](const QString& id,const QString& selector,bool ok=true) {
+            auto reply=std::make_shared<ap::CommandReply>();
+            const auto accepted=ctrl.executeExternalAsync({"run",id,selector,0,2000},
+                [reply](const auto& result){*reply=result;});
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_VERIFY(reply->completed);
+            QVERIFY2(reply->success==ok,qPrintable(reply->error));
+            value=ok ? reply->result : reply->error;
+        };
+        run(lookup.id,basic.id);
+        QCOMPARE(value,basic.title+"|ABC|");
+        run(lookup.id,composite.id);
+        QCOMPARE(value,composite.title+"|icons/work.png|");
+        run(lookup.id,basic.title,false);
+        QVERIFY(value.contains("ID"));
+        run(optional.id,"missing-id");
+        QVERIFY(value.startsWith("||") && value.contains("missing-id"));
+        run(editAction.id,duplicate.title,false);
+        QVERIFY(value.contains(QStringLiteral("重复")));
+        run(editAction.id,"missing-id",false);
+        QVERIFY(!ctrl.editor().isVisible() && !ctrl.superSearchWindow().isVisible());
+        run(editAction.id,basic.title);
+        QVERIFY(ctrl.editor().isVisible());
+        auto* title=ctrl.editor().findChild<QLineEdit*>("actionTitle");
+        QVERIFY(title && title->text()==basic.title);
+        ctrl.editor().hide();
+        run(editAction.id,composite.id);
+        bool found=false;
+        for(auto* w:QApplication::topLevelWidgets())if(w->isVisible()){
+            auto* name=w->findChild<QLineEdit*>("workflowTitle");
+            if(name && name->text()==composite.title)found=true;
+        }
+        QVERIFY(found);
+        ctrl.shutdown();
+    }
+
     void superSearchWorkflowOutputs()
     {
         auto doc=ap::starterDocument();
@@ -11419,7 +11565,7 @@ private slots:
         ap::ModuleServices services;
         bool succeed=false;
         int calls=0;
-        services.controlApplication=[&](const auto& request,QString& why) {
+        services.controlApplication=[&](const auto& request,ap::ApplicationControlResult&,QString& why) {
             ++calls;
             if(request.selector!="desktop"){why="wrong profile";return false;}
             if(!succeed)why="unavailable";
@@ -11474,7 +11620,7 @@ private slots:
         QVERIFY(context.initialize({},error));
         ap::ModuleServices services;
         ap::ApplicationControlRequest captured;
-        services.controlApplication=[&](const auto& r,QString&){captured=r;return true;};
+        services.controlApplication=[&](const auto& r,ap::ApplicationControlResult&,QString&){captured=r;return true;};
         QVERIFY(ap::executeDataModule(panel,context,error,services));
         QVERIFY(captured.mode==Mode::Panel && !captured.atCursor && captured.activateWindow);
         panel.parameters["activateWindow"]="false";
@@ -11680,7 +11826,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),12);
+            QCOMPARE(op->count(),14);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
