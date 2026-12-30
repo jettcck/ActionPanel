@@ -11339,6 +11339,59 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchOperationKeyboard()
+    {
+        if(QGuiApplication::platformName()!="offscreen")QSKIP("No physical key releases in tests");
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters["operation"]="ResetKeyboard";
+        const ap::Action reset{ap::newId(),"zzResetKeyboard",{},"K",{step,{ap::StepType::Return,"done"}}};
+        doc.actions.append(reset);
+        QString error;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("reset-state.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto* status=ctrl.editor().findChild<QAction*>("trayKeyboardStatus");
+        auto* tray=ctrl.editor().findChild<QAction*>("trayResetKeyboard");
+        QVERIFY(status && tray);
+        auto& engine=ctrl.automationEngine();
+        ap::ExtendedHotkeyRule rule;
+        rule.id="test";
+        rule.key="Ctrl";
+        rule.thresholdMs=350;
+        ap::AutomationTriggerConfig config;
+        config.extendedHotkeys={rule};
+        engine.setConfig(config);
+        ap::ExtendedHotkeyRule matched;
+        QVERIFY(!engine.feedKeyTap("Ctrl",10,"",matched));
+        tray->trigger();
+        QVERIFY(!engine.feedKeyTap("Ctrl",50,"",matched));
+        auto reply=std::make_shared<ap::CommandReply>();
+        const auto accepted=ctrl.executeExternalAsync({"run",reset.id,{},0,2000},
+            [reply](const auto& result){*reply=result;});
+        QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+        QTRY_VERIFY(reply->completed);
+        QVERIFY2(reply->success,qPrintable(reply->error));
+        QCOMPARE(reply->result,QString("done"));
+        QVERIFY(!engine.feedKeyTap("Ctrl",80,"",matched));
+        QVERIFY(engine.feedKeyTap("Ctrl",95,"",matched));
+        QVERIFY(!ctrl.editor().findChild<ap::KeyboardStatusDialog*>("keyboardStatusDialog"));
+        status->trigger();
+        auto* dialog=ctrl.editor().findChild<ap::KeyboardStatusDialog*>("keyboardStatusDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        status->trigger();
+        QCOMPARE(ctrl.editor().findChildren<ap::KeyboardStatusDialog*>().size(),1);
+        dialog->hide();
+        ctrl.shutdown();
+    }
+
     void superSearchOperationClipboard()
     {
         if(QGuiApplication::platformName()!="offscreen")QSKIP("Isolated clipboard required");
@@ -12027,7 +12080,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),20);
+            QCOMPARE(op->count(),21);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));

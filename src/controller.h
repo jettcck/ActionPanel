@@ -123,6 +123,8 @@ private:
     bool saveFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     void resetTextNotes();
     void showKeyboardStatus();
+    void clearKeyboardTracking();
+    bool resetKeyboard(QString& error);
     bool floatAction(const QString& id,const QPoint& point,bool center,QString& error);
     bool closeFloatButtons(QString& error);
     void rebuildFloatingWindows();

@@ -1307,6 +1307,12 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
         pause->setToolTip(paused ? QStringLiteral("恢复鼠标与轻按 Ctrl 触发")
                                  : QStringLiteral("暂停鼠标与轻按 Ctrl 触发"));
     });
+    menu->addAction(QStringLiteral("键盘状态"),this,&Controller::showKeyboardStatus)
+        ->setObjectName("trayKeyboardStatus");
+    menu->addAction(QStringLiteral("重置键盘状态"),this,[this]{
+        QString error;
+        status(resetKeyboard(error) ? QStringLiteral("键盘状态已重置。") : error);
+    })->setObjectName("trayResetKeyboard");
     menu->addAction(QStringLiteral("关闭所有悬浮按钮"),this,[this]{
         QString error;
         if(!closeFloatButtons(error))status(error);
@@ -2171,19 +2177,34 @@ bool Controller::saveFloatingConfigs(const QVector<FloatingWidgetConfig>& config
     return true;
 }
 
+void Controller::clearKeyboardTracking()
+{
+    hotkeyRelease_.cancel();
+    pendingHotkeyTarget_=0;
+    trigger_.resetKeyboardState();
+    automation_.resetKeySequence();
+    handleTextCommandKey({}, {}, 0, 0);
+}
+
+bool Controller::resetKeyboard(QString& error)
+{
+    const bool desktop=QGuiApplication::platformName()==QStringLiteral("windows");
+    const auto detected=desktop ? platform::pressedKeyboardKeys() : QVector<quint16>{};
+    clearKeyboardTracking();
+    if(!detected.isEmpty() && !platform::releaseDetectedKeys(detected)){
+        error=QStringLiteral("热键等待已清除，Windows 未接受全部抬键请求。");
+        return false;
+    }
+    return true;
+}
+
 void Controller::showKeyboardStatus()
 {
     if (!palette_.pinned()) palette_.hide();
     if (!keyboardDialog_) {
         auto* dialog = new KeyboardStatusDialog(&editor_,platform::pressedKeyboardKeys,platform::releaseDetectedKeys);
         keyboardDialog_ = dialog;
-        connect(dialog,&KeyboardStatusDialog::resetRequested,this,[this] {
-            hotkeyRelease_.cancel();
-            pendingHotkeyTarget_ = 0;
-            trigger_.resetKeyboardState();
-            automation_.resetKeySequence();
-            handleTextCommandKey({}, {}, 0, 0);
-        });
+        connect(dialog,&KeyboardStatusDialog::resetRequested,this,&Controller::clearKeyboardTracking);
     }
     keyboardDialog_->showNormal();
     keyboardDialog_->raise();
@@ -2420,6 +2441,7 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::ResetKeyboard)return resetKeyboard(error);
     if (request.mode==Mode::ClipboardMenu) {
         if(showClipboardMenu())return true;
         error=QStringLiteral("剪贴板中没有可处理的文本、图片或本地文件。");
