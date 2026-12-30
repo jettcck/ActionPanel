@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.149.0 对照[功能快捷键](https://getquicker.net/KC/Manual/Doc/settings-functionhotkeys)和[设置截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616814786792-0e4ecb9e-52b7-4c2b-a1e2-e50fec7a53f2.png)分组，支持八项功能，未添加已过时的手机语音输入和未接入的重新加载挂钩。保留现有设置导航和搜索页绑定。组合键不预设，Ctrl+Break、Ctrl+/ 已支持解析，真实键盘布局及全局触发待核。
+
 v1.148.0 参考[变量手册](https://getquicker.net/KC/Help/Doc/variables)的输入与就地创建行为。五个文本输入框复用变量筛选、类型显示、键盘导航和帮助。主程序列出 quicker_in_param，子程序使用自己的变量。表达式中的光标插入和按说明筛选为本项目交互。
 
 v1.147.0 依据[应用操作](https://getquicker.net/KC/Help/Doc/quickeroperations)及 reference/settings-functionhotkeys.md 接入 runLastAction。按本项目约定，只记本次启动后成功运行的普通动作，在工作流内部同步等待，拦截自身及嵌套重放。快捷键共用修饰键释放等待。原版历史更新时机和物理键盘待核。

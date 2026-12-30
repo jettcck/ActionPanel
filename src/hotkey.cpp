@@ -42,7 +42,7 @@ bool parseHotkey(const QString& input, HotkeySpec& spec, QString& error)
     }
     auto key = parts.last().trimmed().toUpper();
     const QHash<QString, unsigned int> special{
-        {"SPACE", VK_SPACE}, {"TAB", VK_TAB}, {"ENTER", VK_RETURN}, {"RETURN", VK_RETURN},
+        {"BREAK",VK_CANCEL}, {"/",VK_OEM_2}, {"SPACE", VK_SPACE}, {"TAB", VK_TAB}, {"ENTER", VK_RETURN}, {"RETURN", VK_RETURN},
         {"ESC", VK_ESCAPE}, {"ESCAPE", VK_ESCAPE}, {"HOME", VK_HOME}, {"END", VK_END},
         {"PAGEUP", VK_PRIOR}, {"PAGEDOWN", VK_NEXT}, {"INSERT", VK_INSERT}, {"DELETE", VK_DELETE},
         {"UP", VK_UP}, {"DOWN", VK_DOWN}, {"LEFT", VK_LEFT}, {"RIGHT", VK_RIGHT}
@@ -61,6 +61,7 @@ bool parseHotkey(const QString& input, HotkeySpec& spec, QString& error)
     if (next.modifiers & MOD_ALT) canonical << "Alt";
     if (next.modifiers & MOD_SHIFT) canonical << "Shift";
     if (next.modifiers & MOD_WIN) canonical << "Win";
+    if (key == "BREAK") key = "Break";
     if (key == "SPACE") key = "Space";
     if (key == "RETURN") key = "ENTER";
     if (key == "ESC") key = "ESCAPE";

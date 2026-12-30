@@ -166,21 +166,22 @@ private:
 };
 
 namespace {
-QMap<QString, QString> documentHotkeys(const Document& document)
+QMap<QString, QString> globalHotkeys(const Document& document)
 {
     QMap<QString, QString> result{{QString(), document.hotkey}};
     const auto legacyHotkey=document.panel.quickCaptureLegacyHotkey.trimmed().isEmpty()&&document.panel.quickCaptureTrigger.contains(QLatin1Char('+'))
         ?document.panel.quickCaptureTrigger:document.panel.quickCaptureLegacyHotkey;
     if(document.panel.quickCaptureEnabled&&!legacyHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
-    if(!document.panel.superSearchHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
-    if(!document.panel.dashboardHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
-    if(!document.panel.textFloatHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__text_float__"),document.panel.textFloatHotkey.trimmed());
-    if(!document.panel.runLastHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__run_last__"),document.panel.runLastHotkey.trimmed());
+    for(const auto& entry:functionHotkeys){
+        const auto key=(document.panel.*entry.field).trimmed();
+        if(!key.isEmpty())result.insert(entry.id,key);
+    }
+    return result;
+}
+QMap<QString,QString> documentHotkeys(const Document& document)
+{
+    auto result=globalHotkeys(document);
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
@@ -188,19 +189,7 @@ QMap<QString, QString> documentHotkeys(const Document& document)
 }
 QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& process)
 {
-    QMap<QString,QString> result{{QString(),document.hotkey}};
-    const auto legacyHotkey=document.panel.quickCaptureLegacyHotkey.trimmed().isEmpty()&&document.panel.quickCaptureTrigger.contains(QLatin1Char('+'))
-        ?document.panel.quickCaptureTrigger:document.panel.quickCaptureLegacyHotkey;
-    if(document.panel.quickCaptureEnabled&&!legacyHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
-    if(!document.panel.superSearchHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
-    if(!document.panel.dashboardHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
-    if(!document.panel.textFloatHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__text_float__"),document.panel.textFloatHotkey.trimmed());
-    if(!document.panel.runLastHotkey.trimmed().isEmpty())
-        result.insert(QStringLiteral("__run_last__"),document.panel.runLastHotkey.trimmed());
+    auto result=globalHotkeys(document);
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
@@ -649,6 +638,20 @@ Controller::Controller(QString configPath, QObject* parent)
         if(id.isEmpty()){log("HOTKEY");triggerPanel(false,foreground);return;}
         if(id==QStringLiteral("__quick_capture_legacy__")){startQuickCapture(foreground);return;}
         if(id==QStringLiteral("__super_search__")){showSuperSearch();return;}
+        if(id=="__stop_actions__"){
+            hotkeyRelease_.cancel();
+            pendingHotkeyTarget_=0;
+            const QScopedValueRollback<bool> guard(stoppingFromWorkflow_,true);
+            cancelExecution();
+            return;
+        }
+        if(id=="__pause__"){if(pauseAction_)pauseAction_->toggle();return;}
+        if(id=="__settings__"){showSettings();return;}
+        if(id=="__close_buttons__"){
+            QString error;
+            if(!closeFloatButtons(error))status(error);
+            return;
+        }
         if(id=="__run_last__"){
             if(busy() || quitting_)return;
             if(!findAction(document_,lastAction_.id)){status(QStringLiteral("尚无可再次运行的动作。"));return;}
@@ -1610,6 +1613,8 @@ void Controller::refreshHotkeys()
         }
         states.insert(it.key(),state);
     }
+    for(const auto& entry:functionHotkeys)if(desired.contains(entry.id))
+        states.insert(entry.id,errors.value(entry.id,QStringLiteral("已启用")));
     settings_.setHotkeyStates(states);
 }
 

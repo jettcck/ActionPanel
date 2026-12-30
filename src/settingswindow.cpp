@@ -35,6 +35,7 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QToolButton>
+#include <QToolTip>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
@@ -167,6 +168,55 @@ private:
     QBoxLayout* columns_;
 };
 
+class FunctionKeyField final : public QLineEdit {
+public:
+    FunctionKeyField()
+    {
+        setClearButtonEnabled(true);
+        setAlignment(Qt::AlignCenter);
+        setMinimumWidth(135);
+        setMaximumWidth(260);
+        setMaxLength(128);
+        setContextMenuPolicy(Qt::NoContextMenu);
+        setAcceptDrops(false);
+        setAttribute(Qt::WA_InputMethodEnabled,false);
+    }
+protected:
+    bool event(QEvent* event) override
+    {
+        if(event->type()==QEvent::ShortcutOverride){event->accept();return true;}
+        if(event->type()!=QEvent::KeyPress)return QLineEdit::event(event);
+        const auto* press=static_cast<QKeyEvent*>(event);
+        const int key=press->key();
+        const auto mods=press->modifiers();
+        if(!mods || mods==Qt::ShiftModifier){
+            if(key==Qt::Key_Tab || key==Qt::Key_Backtab || (!mods && key==Qt::Key_Escape))
+                return QLineEdit::event(event);
+            if(!mods && (key==Qt::Key_Delete || key==Qt::Key_Backspace)){clear();return true;}
+        }
+        if(press->isAutoRepeat() || key==Qt::Key_Control || key==Qt::Key_Shift ||
+           key==Qt::Key_Meta || key==Qt::Key_Alt || key==Qt::Key_AltGr)return true;
+        QStringList parts;
+        if(mods & Qt::ControlModifier)parts<<"Ctrl";
+        if(mods & Qt::AltModifier)parts<<"Alt";
+        if(mods & Qt::ShiftModifier)parts<<"Shift";
+        if(mods & Qt::MetaModifier)parts<<"Win";
+        auto name=QKeySequence(key).toString(QKeySequence::PortableText);
+        if(key==Qt::Key_Pause || key==Qt::Key_Cancel)name="Break";
+        else if(key==Qt::Key_PageUp)name="PageUp";
+        else if(key==Qt::Key_PageDown)name="PageDown";
+        else if(key==Qt::Key_Insert)name="Insert";
+        else if(key==Qt::Key_Delete)name="Delete";
+        else if(key==Qt::Key_Slash)name="/";
+        parts.append(name);
+        HotkeySpec spec;
+        QString error;
+        if(parseHotkey(parts.join('+'),spec,error))setText(spec.text);
+        else QToolTip::showText(mapToGlobal(rect().bottomLeft()),error,this);
+        return true;
+    }
+};
+
 class TextCommandKeyField final : public QLineEdit {
 public:
     explicit TextCommandKeyField(QDialog& dialog) : QLineEdit(&dialog), dialog_(dialog)
@@ -280,7 +330,8 @@ const PageInfo pageInfo[]={
     {"增强与同步",0,"ecosystem","划词菜单、侧键/热角触发、剪贴板隐私与局域网遥控"},
     {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"},
     {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
-    {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"}};
+    {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
+    {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"}};
 }
 // The display caption can be duplicated or contain template tokens. Accepting
 // a completion inserts its stable ID so the line edit never parses a caption.
@@ -475,18 +526,6 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     ctrl_=new QCheckBox(QStringLiteral("快速单击 Ctrl 键（200 毫秒内）"));ctrl_->setObjectName("settingsCtrlTap");popup->addRow(ctrl_);
     auto* ctrlHint=new QLabel(QStringLiteral("同时按下其他按键或操作鼠标时，不按单击 Ctrl 处理。"));ctrlHint->setWordWrap(true);popup->addRow(ctrlHint);
     hotkey_=new QLineEdit;hotkey_->setObjectName("settingsHotkey");popup->addRow(QStringLiteral("全局快捷键"),hotkey_);
-    runLastHotkey_=new QLineEdit;
-    runLastHotkey_->setObjectName("settingsRunLastHotkey");
-    runLastHotkey_->setPlaceholderText(QStringLiteral("留空禁用，松开修饰键后执行"));
-    popup->addRow(QStringLiteral("运行最后使用的动作"),runLastHotkey_);
-    dashboardHotkey_=new QLineEdit;
-    dashboardHotkey_->setObjectName("settingsDashboardHotkey");
-    dashboardHotkey_->setPlaceholderText(QStringLiteral("留空禁用，按同一快捷键关闭仪表盘"));
-    popup->addRow(QStringLiteral("仪表盘快捷键"),dashboardHotkey_);
-    textFloatHotkey_=new QLineEdit;
-    textFloatHotkey_->setObjectName("settingsTextFloatHotkey");
-    textFloatHotkey_->setPlaceholderText(QStringLiteral("留空禁用，按同一快捷键开启或关闭"));
-    popup->addRow(QStringLiteral("文本悬浮窗快捷键"),textFloatHotkey_);
     textFloatAtStartup_=new QCheckBox(QStringLiteral("启动时开启文本悬浮窗"));
     textFloatAtStartup_->setObjectName("settingsTextFloatAtStartup");
     textFloatAtStartup_->setToolTip(QStringLiteral("鼠标移入选字浮标后展开动作页。运行时可从托盘切换。"));
@@ -1384,6 +1423,41 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     searchPane->finishLayout();
     content_->addWidget(searchPane);
 
+    auto* functions=page();
+    functions->parentWidget()->setObjectName("functionHotkeysPage");
+    functions->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    functions->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    functions->setVerticalSpacing(9);
+    functions->setHorizontalSpacing(22);
+    const auto group=[&](const QString& title){
+        auto* label=new QLabel(title);
+        auto font=label->font();font.setBold(true);font.setPixelSize(16);
+        label->setFont(font);
+        functions->addRow(label);
+    };
+    group(QStringLiteral("主要"));
+    for(const auto& entry:functionHotkeys){
+        if(entry.field==&PanelSettings::settingsHotkey){
+            auto* gap=new QWidget;
+            gap->setFixedHeight(10);
+            functions->addRow(gap);
+            group(QStringLiteral("次要"));
+        }
+        auto* field=new FunctionKeyField;
+        field->setObjectName(entry.editor);
+        field->setAccessibleName(QString::fromUtf8(entry.label));
+        field->setToolTip(QStringLiteral("按下组合键，按退格键清除"));
+        functions->addRow(QString::fromUtf8(entry.label),field);
+        functionKeys_.insert(entry.id,field);
+    }
+    auto* guidance=new QLabel(QStringLiteral("点击输入框后按下组合键。按退格键或点击 × 可清除绑定。建议为停止动作指定快捷键。"));
+    guidance->setWordWrap(true);
+    guidance->setStyleSheet("color:#68788b; font-size:12px; padding-top:4px;");
+    functions->addRow(guidance);
+    auto* searchKey=functionKeys_.value("__super_search__");
+    connect(searchKey,&QLineEdit::textChanged,superSearchHotkey_,&QLineEdit::setText);
+    connect(superSearchHotkey_,&QLineEdit::textChanged,searchKey,&QLineEdit::setText);
+
     auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
     auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
     connect(help,&QPushButton::clicked,this,&SettingsWindow::showGuidePage);
@@ -1432,11 +1506,9 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     webSocketReceiveFiles_->setChecked(displayPanel.webSocketReceiveFiles);
     webSocketReceiveFolder_->setText(QDir::toNativeSeparators(displayPanel.webSocketReceiveFolder));
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
-    dashboardHotkey_->setText(displayPanel.dashboardHotkey);
-    textFloatHotkey_->setText(displayPanel.textFloatHotkey);
-    runLastHotkey_->setText(displayPanel.runLastHotkey);
+    for(const auto& entry:functionHotkeys)
+        functionKeys_.value(entry.id)->setText(displayPanel.*entry.field);
     textFloatAtStartup_->setChecked(displayPanel.textFloatAtStartup);
-    superSearchHotkey_->setText(displayPanel.superSearchHotkey);
     searchImeMode_->setCurrentIndex(searchImeMode_->findData(displayPanel.searchImeMode));
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
     extensions_->setSettings(displayPanel.searchExtensions);
@@ -1632,11 +1704,9 @@ PanelSettings SettingsWindow::pending()const
     panel.webSocketReceiveFiles = webSocketReceiveFiles_->isChecked();
     panel.webSocketReceiveFolder = QDir::fromNativeSeparators(webSocketReceiveFolder_->text().trimmed());
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
-    panel.dashboardHotkey=dashboardHotkey_->text().trimmed();
-    panel.textFloatHotkey=textFloatHotkey_->text().trimmed();
-    panel.runLastHotkey=runLastHotkey_->text().trimmed();
+    for(const auto& entry:functionHotkeys)
+        panel.*entry.field=functionKeys_.value(entry.id)->text().trimmed();
     panel.textFloatAtStartup=textFloatAtStartup_->isChecked();
-    panel.superSearchHotkey=superSearchHotkey_->text().trimmed();
     panel.searchImeMode=searchImeMode_->currentData().toString();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
     panel.searchExtensions=extensions_->settings();
@@ -1830,6 +1900,11 @@ void SettingsWindow::filterActionHotkeys()
 }
 void SettingsWindow::setHotkeyStates(const QMap<QString,QString>& states)
 {
+    for(auto it=functionKeys_.cbegin();it!=functionKeys_.cend();++it){
+        const auto state=states.value(it.key(),QStringLiteral("未设置"));
+        const auto tip=QStringLiteral("%1。按下组合键，按退格键清除。").arg(state);
+        if(it.value()->toolTip()!=tip)it.value()->setToolTip(tip);
+    }
     QSignalBlocker blocker(actionHotkeys_);
     for(int row=0;row<actionHotkeys_->rowCount();++row){
         const auto text=states.value(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString(),QStringLiteral("未设置"));
@@ -1944,12 +2019,9 @@ bool SettingsWindow::apply()
     for(const auto& color:{next.backgroundColor,next.textColor,next.buttonColor,next.emptyButtonColor,next.toolbarColor,next.iconColor,next.toolbarTextColor,next.hoverColor,next.emptyHoverColor})
         if(!QColor::isValidColorName(color)){status_->setText(QStringLiteral("请输入有效颜色，例如 #cecece 或 #80ffffff（AARRGGBB）。"));return false;}
     QMap<QString,HotkeyBinding> bindings;QMap<QString,QString> combinations{{QString(),hotkey.text}},normalized;
-    if(!next.dashboardHotkey.isEmpty() || !next.textFloatHotkey.isEmpty() || !next.runLastHotkey.isEmpty()){
-        if(!next.runLastHotkey.isEmpty())combinations.insert("__run_last__",next.runLastHotkey);
-        if(!next.dashboardHotkey.isEmpty())combinations.insert("__dashboard__",next.dashboardHotkey);
-        if(!next.textFloatHotkey.isEmpty())combinations.insert("__text_float__",next.textFloatHotkey);
-        if(!next.superSearchHotkey.isEmpty())combinations.insert("__super_search__",next.superSearchHotkey);
-    }
+    for(const auto& entry:functionHotkeys)combinations.insert(entry.id,next.*entry.field);
+    if(next.quickCaptureEnabled && !next.quickCaptureLegacyHotkey.trimmed().isEmpty())
+        combinations.insert("__quick_capture_legacy__",next.quickCaptureLegacyHotkey);
     for(int row=0;row<actionHotkeys_->rowCount();++row){
         const auto id=actionHotkeys_->item(row,0)->data(Qt::UserRole).toString();
         auto binding=rowBinding(row);binding.combination=binding.combination.trimmed();binding.whitelist=binding.whitelist.trimmed();binding.blacklist=binding.blacklist.trimmed();
@@ -1958,9 +2030,7 @@ bool SettingsWindow::apply()
         combinations.insert(id,binding.combination);bindings.insert(id,binding);
     }
     if(!normalizeHotkeyBindings(combinations,normalized,error)){status_->setText(error);return false;}
-    next.dashboardHotkey=normalized.value("__dashboard__");
-    next.textFloatHotkey=normalized.value("__text_float__");
-    next.runLastHotkey=normalized.value("__run_last__");
+    for(const auto& entry:functionHotkeys)next.*entry.field=normalized.value(entry.id);
     for(auto it=bindings.begin();it!=bindings.end();++it)it->combination=normalized.value(it.key());
     const auto gesture=gestureEditor_->settings();GestureSettings normalizedGesture;
     if(!deserializeGestureSettings(serializeGestureSettings(gesture),normalizedGesture,error)){status_->setText(error);return false;}
@@ -1984,7 +2054,10 @@ bool SettingsWindow::apply()
     if (next.searchDefaultMode=="action") searchDefault_->showAction(next.searchDefaultAction);
     savedActionHotkeys_=bindings;
     {QSignalBlocker blocker(actionHotkeys_);for(int row=0;row<actionHotkeys_->rowCount();++row)actionHotkeys_->item(row,1)->setText(bindings.value(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString()).combination);}
-    saved_=next;savedCircle_=circle;savedGesture_=normalizedGesture;savedHotkey_=hotkey.text;hotkey_->setText(hotkey.text);dashboardHotkey_->setText(next.dashboardHotkey);textFloatHotkey_->setText(next.textFloatHotkey);runLastHotkey_->setText(next.runLastHotkey);status_->setText(QStringLiteral("设置已保存并应用"));return true;
+    saved_=next;savedCircle_=circle;savedGesture_=normalizedGesture;savedHotkey_=hotkey.text;hotkey_->setText(hotkey.text);
+    for(const auto& entry:functionHotkeys)
+        functionKeys_.value(entry.id)->setText(next.*entry.field);
+    status_->setText(QStringLiteral("设置已保存并应用"));return true;
 }
 void SettingsWindow::filterPages()
 {

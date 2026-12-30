@@ -11512,6 +11512,114 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchFunctionHotkeys()
+    {
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.runLastHotkey="Ctrl+Alt+Shift+F18";
+        doc.panel.textFloatHotkey="Ctrl+Alt+Shift+F17";
+        doc.panel.dashboardHotkey="Ctrl+Alt+Shift+F16";
+        QString error;
+        {
+            ap::SettingsWindow settings;
+            settings.setSettings(doc.panel,doc.hotkey);
+            settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+            settings.show();
+            QVERIFY(settings.selectPageByIdentifier("settings-functionhotkeys"));
+            auto* page=settings.findChild<QWidget*>("functionHotkeysPage");
+            QVERIFY(page && page->isVisible());
+            auto* search=settings.findChild<QLineEdit*>("settingsSuperSearchHotkey");
+            auto* inPage=page->findChild<QLineEdit*>("settingsFunctionSearchHotkey");
+            auto* stop=page->findChild<QLineEdit*>("settingsStopActionsHotkey");
+            auto* pause=page->findChild<QLineEdit*>("settingsPauseHotkey");
+            auto* open=page->findChild<QLineEdit*>("settingsOpenSettingsHotkey");
+            auto* close=page->findChild<QLineEdit*>("settingsCloseButtonsHotkey");
+            QVERIFY(search && inPage && stop && pause && open && close);
+            QCOMPARE(page->findChildren<QLineEdit*>().size(),8);
+            for(const auto& entry:ap::functionHotkeys){
+                auto* field=page->findChild<QLineEdit*>(entry.editor);
+                QVERIFY(field && field->isClearButtonEnabled());
+                QCOMPARE(field->text(),doc.panel.*entry.field);
+            }
+            QCOMPARE(stop->text(),QString());
+            QTest::keyClick(stop,Qt::Key_Pause,Qt::ControlModifier);
+            QCOMPARE(stop->text(),QString("Ctrl+Break"));
+            QTest::keyClick(inPage,Qt::Key_Slash,Qt::ControlModifier);
+            QCOMPARE(search->text(),QString("Ctrl+/"));
+            QTest::keyClick(pause,Qt::Key_P,Qt::ControlModifier|Qt::ShiftModifier);
+            QCOMPARE(pause->text(),QString("Ctrl+Shift+P"));
+            QTest::keyClick(open,Qt::Key_P,Qt::ControlModifier|Qt::ShiftModifier);
+            QVERIFY(!settings.apply());
+            QVERIFY(doc.panel.stopActionsHotkey.isEmpty());
+            QTest::keyClick(open,Qt::Key_Backspace);
+            QVERIFY(open->text().isEmpty());
+            search->setText(doc.hotkey);
+            QCOMPARE(inPage->text(),doc.hotkey);
+            QVERIFY(!settings.apply());
+            search->setText("Ctrl+/");
+            open->setText("alt + ctrl + shift + F15");
+            close->setText("Ctrl+Alt+Shift+F14");
+            QVERIFY(settings.apply());
+            QCOMPARE(open->text(),QString("Ctrl+Alt+Shift+F15"));
+            QVERIFY(page->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-function-keys-"+QGuiApplication::platformName()+".png")));
+            ap::Document copy;
+            QVERIFY2(ap::deserialize(ap::serialize(doc),copy,error),qPrintable(error));
+            for(const auto& entry:ap::functionHotkeys){
+                QVERIFY(!(copy.panel.*entry.field).isEmpty());
+                QCOMPARE(copy.panel.*entry.field,doc.panel.*entry.field);
+            }
+            QTest::keyClick(inPage,Qt::Key_Delete);
+            QVERIFY(search->text().isEmpty());
+            QVERIFY(settings.apply());
+            QVERIFY(doc.panel.superSearchHotkey.isEmpty());
+            settings.hide();
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        doc.panel.stopActionsHotkey="Ctrl+Alt+Shift+F13";
+        doc.panel.pauseHotkey="Ctrl+Alt+Shift+F20";
+        const auto path=dir.filePath("hotkeys.json");
+        doc.actions.first().steps={{ap::StepType::Wait,"1200"},{ap::StepType::Return,"unexpected"}};
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto* bindings=ctrl.findChild<ap::HotkeyBindings*>();
+        auto* pause=ctrl.editor().findChild<QAction*>("trayPause");
+        QVERIFY(bindings && pause);
+        const auto bound=bindings->bindings();
+        for(const auto& entry:ap::functionHotkeys)QCOMPARE(bound.value(entry.id),doc.panel.*entry.field);
+        bindings->activated("__pause__");
+        QVERIFY(pause->isChecked());
+        bindings->activated("__pause__");
+        QVERIFY(!pause->isChecked());
+        bindings->activated("__settings__");
+        QVERIFY(ctrl.settingsWindow().isVisible());
+        QVERIFY(ctrl.settingsWindow().selectPageByIdentifier(QStringLiteral("功能快捷键")));
+        ctrl.settingsWindow().close();
+        QVERIFY(!ctrl.settingsWindow().isVisible());
+        ap::FloatingWidgetConfig button;
+        button.id="button";
+        button.actionId=doc.actions.first().id;
+        ctrl.settingsWindow().floatingConfigsChanged({button});
+        QCOMPARE(ctrl.floatingWindows().size(),1);
+        bindings->activated("__close_buttons__");
+        QVERIFY(ctrl.floatingWindows().isEmpty());
+        auto result=std::make_shared<ap::CommandReply>();
+        const auto accepted=ctrl.executeExternalAsync({"run",button.actionId,{},0,2500},
+            [result](const auto& value){*result=value;});
+        QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+        bindings->activated("__stop_actions__");
+        QTRY_VERIFY(result->completed);
+        QVERIFY(!result->success && result->error.contains(QStringLiteral("取消")));
+        QVERIFY(result->result.isEmpty());
+        QVERIFY(!ctrl.palette().isVisible());
+        ctrl.shutdown();
+    }
+
     void superSearchOperationRunLast()
     {
         using Type=ap::StepType;

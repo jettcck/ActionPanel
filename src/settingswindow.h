@@ -130,11 +130,12 @@ private:
     void appendHotkeyRow(const QString& key, const ActionHotkeyTarget& target);
     QTableWidget* actionHotkeys_;
     QLineEdit* actionHotkeySearch_;
+    QMap<QString,QLineEdit*> functionKeys_;
     void filterActionHotkeys();
     bool loading_=false;
     int currentPage_=-1;
     QListWidget *categories_, *pages_;
-    QLineEdit *search_, *hotkey_, *dashboardHotkey_, *textFloatHotkey_, *runLastHotkey_, *background_, *textColor_, *buttonColor_, *emptyButtonColor_, *toolbarColor_, *iconColor_, *toolbarTextColor_, *hoverColor_, *emptyHoverColor_, *backgroundImage_;
+    QLineEdit *search_, *hotkey_, *background_, *textColor_, *buttonColor_, *emptyButtonColor_, *toolbarColor_, *iconColor_, *toolbarTextColor_, *hoverColor_, *emptyHoverColor_, *backgroundImage_;
     QFontComboBox* fontFamily_;
     QFontComboBox* fontFamily2_;
     QStackedWidget* content_;

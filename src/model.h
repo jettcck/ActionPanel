@@ -285,6 +285,10 @@ struct PanelSettings {
     QString dashboardHotkey;
     QString textFloatHotkey;
     QString runLastHotkey;
+    QString stopActionsHotkey;
+    QString pauseHotkey;
+    QString settingsHotkey;
+    QString closeButtonsHotkey;
     bool textFloatAtStartup = false;
     QString searchImeMode = QStringLiteral("keep");
     int searchHintKey = 1; // F1..F12, 0 disables the hint
@@ -297,6 +301,23 @@ struct PanelSettings {
     QString updateMirrorMode = QStringLiteral("auto");
     QString updateCustomMirror;
     bool operator==(const PanelSettings&) const = default;
+};
+
+struct FunctionHotkey {
+    const char* id;
+    const char* label;
+    const char* editor;
+    QString PanelSettings::*field;
+};
+inline constexpr FunctionHotkey functionHotkeys[]={
+    {"__stop_actions__","停止运行中的动作","settingsStopActionsHotkey",&PanelSettings::stopActionsHotkey},
+    {"__pause__","暂停/恢复 ActionPanel","settingsPauseHotkey",&PanelSettings::pauseHotkey},
+    {"__super_search__","启动搜索","settingsFunctionSearchHotkey",&PanelSettings::superSearchHotkey},
+    {"__settings__","打开设置窗口","settingsOpenSettingsHotkey",&PanelSettings::settingsHotkey},
+    {"__run_last__","运行最后使用的动作","settingsRunLastHotkey",&PanelSettings::runLastHotkey},
+    {"__dashboard__","打开仪表盘窗口","settingsDashboardHotkey",&PanelSettings::dashboardHotkey},
+    {"__close_buttons__","关闭所有浮动按钮","settingsCloseButtonsHotkey",&PanelSettings::closeButtonsHotkey},
+    {"__text_float__","开启/关闭文本悬浮窗","settingsTextFloatHotkey",&PanelSettings::textFloatHotkey}
 };
 
 struct CircleSettings {
