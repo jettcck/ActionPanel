@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.143.0 应用操作支持筛选动作、场景和动作页并回填 ID
+
+- 已发布并回下载核验，提交 5c8e93a。https://github.com/jettcck/ActionPanel/releases/tag/v1.143.0 无需重做。
+- 自 v1.140.0 后按标签计 3 轮，距 80 轮检查点还有 77 轮。第 3 轮后继续核对输出变量的筛选与创建、公共子程序和其余操作。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.142.0 悬浮动作支持拖动准星选取屏幕坐标
 
 - 已发布并回下载核验，提交 9aa32cf。https://github.com/jettcck/ActionPanel/releases/tag/v1.142.0 无需重做。
