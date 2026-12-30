@@ -11539,6 +11539,112 @@ private slots:
         return seen;
     }
 
+    void superSearchVariableRowTools()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"n",ap::VariableType::Integer,"2",{},false,false,true},{"text"}};
+        action.steps={{ap::StepType::Return,"{n}"}};
+        action.subprograms={{"child",{},{{"in",ap::VariableType::Text,"",{},true,false},
+                                          {"out",ap::VariableType::Text,"",{},false,true},
+                                          {"both",ap::VariableType::Text,"",{},true,true}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* table=w.findChild<QTableWidget*>("workflowVariables");
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        QVERIFY(table && undo && scope);
+        QCOMPARE(table->columnCount(),4);
+        QVERIFY(!table->item(0,0)->icon().isNull());
+        QVERIFY(table->item(0,0)->toolTip().contains(QStringLiteral("作为状态使用")));
+        QVERIFY(table->item(1,0)->icon().isNull());
+        const auto point=[&](int row,bool erase){
+            const auto rect=table->visualItemRect(table->item(row,3));
+            return QPoint(rect.right()-(erase?14:44),rect.center().y());
+        };
+        auto* viewport=table->viewport();
+        QVERIFY(viewport->rect().contains(point(1,true)));
+        table->selectRow(1);
+        bool seen=false;
+        QObject guard;
+        QTimer::singleShot(0,&guard,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            const auto cleanup=qScopeGuard([&]{if(dialog->isVisible())dialog->reject();});
+            auto* name=dialog->findChild<QLineEdit*>("variableName");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            if(!name || name->text()!="n" || !buttons)return;
+            name->setText("count");
+            buttons->button(QDialogButtonBox::Ok)->click();
+            seen=!dialog->isVisible();
+        });
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(0,false));
+        QVERIFY(seen);
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("{count}"));
+        undo->click();
+        QVERIFY(w.document()==doc);
+        QTest::mousePress(viewport,Qt::LeftButton,Qt::NoModifier,point(0,true));
+        QTest::mouseRelease(viewport,Qt::LeftButton,Qt::NoModifier,point(1,true));
+        QVERIFY(w.document()==doc);
+        scope->setCurrentIndex(1);
+        QCOMPARE(table->rowCount(),3);
+        for(int row=0;row<3;++row)QVERIFY(!table->item(row,0)->icon().isNull());
+        QVERIFY(table->item(0,0)->toolTip().contains(QStringLiteral("子程序输入参数")));
+        QVERIFY(table->item(1,0)->toolTip().contains(QStringLiteral("子程序输出参数")));
+        QVERIFY(table->item(0,0)->icon().cacheKey()!=table->item(1,0)->icon().cacheKey());
+        const auto file=qEnvironmentVariable("ACTIONPANEL_VARIABLE_PREVIEW");
+        if(!file.isEmpty())QVERIFY(w.grab().save(file));
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(1,true));
+        auto expected=doc;
+        expected.actions[0].subprograms[0].variables.removeAt(1);
+        QVERIFY(w.document()==expected);
+        undo->click();
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    void superSearchVariableFilteredRemoval()
+    {
+        auto doc=ap::starterDocument();
+        auto& vars=doc.actions[0].variables;
+        for(int i=0;i<12;++i)vars.append({QString("entry%1").arg(i)});
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* table=w.findChild<QTableWidget*>("workflowVariables");
+        auto* filter=w.findChild<QLineEdit*>("workflowVariableSearch");
+        QVERIFY(table && filter && filter->isVisible());
+        filter->setText("entry10");
+        const auto point=[&]{
+            const auto rect=table->visualItemRect(table->item(10,3));
+            return QPoint(rect.right()-15,rect.center().y());
+        };
+        auto* viewport=table->viewport();
+        QVERIFY(viewport->rect().contains(point()));
+        w.setBusy(true);
+        QVERIFY(!table->item(10,3)->flags().testFlag(Qt::ItemIsEnabled));
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point());
+        w.setBusy(false);
+        QVERIFY(w.document()==doc);
+        QVERIFY(table->item(10,3)->flags().testFlag(Qt::ItemIsEnabled));
+        const auto original=point();
+        QTest::mousePress(viewport,Qt::LeftButton,Qt::NoModifier,original);
+        w.setRuntimeValues({{"entry10","running"}});
+        QTest::mouseRelease(viewport,Qt::LeftButton,Qt::NoModifier,original);
+        QVERIFY(w.document()==doc);
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point());
+        auto expected=doc;
+        expected.actions[0].variables.removeAt(10);
+        QVERIFY(w.document()==expected);
+        QCOMPARE(filter->text(),QString("entry10"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
     void superSearchSubprogramNavigation()
     {
         auto doc=ap::starterDocument();

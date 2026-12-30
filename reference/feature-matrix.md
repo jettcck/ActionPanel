@@ -219,6 +219,7 @@
 
 | 功能模块 | 组件 / 类型 | 关键能力与参数 | 失败 / 保护策略 | 持久化格式 | 实现文件 | 测试名称 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 变量行工具与用途 | `VariableTable` | 行内编辑删除、输入输出与状态标记、备注提示 | 运行时禁用，跨行释放或刷新不执行，删除可撤销 | 当前作用域变量 | src/workflowwindow.cpp | superSearchVariableRowTools、superSearchVariableFilteredRemoval | 部分（列布局和图标样式有差异） |
 | 动作内子程序导航 | `SubprogramList`、`StepTree` | 列表及调用行打开、筛选、选中删除与撤销 | 引用检查、删除确认、目标缺失提示、运行中禁用 | 当前动作子程序 | src/workflowwindow.cpp | superSearchSubprogramNavigation、superSearchSubprogramRemoval | 部分（公共、共享子程序待实现） |
 | 模板动作 | `newWorkflowAction` | 面板新建组合动作、动作管理新建时从 `_template_` 复制变量、步骤及其依赖 | 仅匹配已放置的动作，副本独立 | 当前动作页和动作定义 | src/workflowrefactor.cpp、src/controller.cpp、src/editorwindow.cpp | workflowTemplatesCopyOnlyPlacedDefinitions、superSearchActionTemplate | 部分（同名优先级及子程序依赖为本地规则） |
 | 步骤行操作 | `StepTree`、`StepDelegate` | 模块图标、选中蓝线、注释底色、编辑和删除 | 跨行松开不执行，运行中禁用，删除可撤销 | 当前动作步骤 | src/workflowwindow.cpp、src/moduletoolbox.cpp | superSearchStepRowTools | 部分（保留分栏与复选框） |

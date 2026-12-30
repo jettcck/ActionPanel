@@ -29,6 +29,7 @@
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QHeaderView>
+#include <QHash>
 #include <QHelpEvent>
 #include <QToolTip>
 #include <QInputDialog>
@@ -282,12 +283,129 @@ private:
         return isEnabled() && index.isValid() && openProgramRect(visualRect(index)).contains(point);
     }
 };
+constexpr int toolWidth=30;
+constexpr int variableToolsColumn=3;
+
+void drawRowTools(QPainter* painter,const QStyleOptionViewItem& option)
+{
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->translate(option.rect.right()-toolWidth*3/2+1,option.rect.center().y());
+    painter->setPen(QPen(QColor("#438fe2"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    painter->setBrush(QColor("#b0daff"));
+    painter->drawPolygon(QPolygonF{{-7,7},{-6,3},{4,-7},{7,-4},{-3,6}});
+    painter->drawLine(2,-5,5,-2);
+    painter->drawLine(-6,3,-3,6);
+    painter->translate(toolWidth,0);
+    painter->setPen(QPen(QColor("#ed493d"),1.95,Qt::SolidLine,Qt::RoundCap));
+    painter->drawLine(-5,-5,5,5);
+    painter->drawLine(-5,5,5,-5);
+    painter->restore();
+}
+
+QIcon variableRoleIcon(const Variable& variable)
+{
+    const int flags=(variable.input?1:0)|(variable.output?2:0)|(variable.state?4:0);
+    if(!flags)return {};
+    static QHash<int,QIcon> cache;
+    if(cache.contains(flags))return cache.value(flags);
+    QPixmap image(40,40);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2,2);
+    if(variable.state){
+        p.setPen(QPen(QColor("#ad7814"),1.4,Qt::SolidLine,Qt::RoundCap));
+        p.setBrush(QColor("#fff7d2"));
+        p.drawRoundedRect(QRectF(3,3,14,14),3,3);
+        p.drawEllipse(QRectF(3,3,14,5));
+        p.drawArc(QRectF(3,7,14,5),180*16,180*16);
+    }
+    const auto arrow=[&p](int y,bool input){
+        p.save();
+        p.translate(10,y);
+        if(!input)p.scale(-1,1);
+        p.setPen(QPen(QColor(input?"#198647":"#276acd"),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.drawLine(-7,0,7,0);
+        p.drawPolyline(QPolygonF{{3,-3},{7,0},{3,3}});
+        p.restore();
+    };
+    if(variable.input)arrow(variable.output?5:10,true);
+    if(variable.output)arrow(variable.input?15:10,false);
+    p.end();
+    cache.insert(flags,QIcon(image));
+    return cache.value(flags);
+}
+
+class VariableToolsDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const override
+    {
+        QStyledItemDelegate::paint(painter,option,index);
+        painter->save();
+        if(!(index.flags()&Qt::ItemIsEnabled))painter->setOpacity(0.35);
+        drawRowTools(painter,option);
+        painter->restore();
+    }
+    bool helpEvent(QHelpEvent* event,QAbstractItemView* view,const QStyleOptionViewItem& option,
+                   const QModelIndex& index)override
+    {
+        if(event->type()!=QEvent::ToolTip)
+            return QStyledItemDelegate::helpEvent(event,view,option,index);
+        if(!(index.flags()&Qt::ItemIsEnabled))return false;
+        const bool erase=event->pos().x()>option.rect.right()-toolWidth;
+        auto hit=option.rect;
+        hit.setLeft(hit.right()-toolWidth+1);
+        if(!erase)hit.translate(-toolWidth,0);
+        const auto text=erase?QStringLiteral("删除变量 %1"):QStringLiteral("编辑变量 %1");
+        QToolTip::showText(event->globalPos(),text.arg(index.siblingAtColumn(0).data().toString()),view->viewport(),hit);
+        return true;
+    }
+};
+
 class VariableTable:public QTableWidget {
 public:
     using QTableWidget::QTableWidget;
     QString actionId,scope;
     std::function<bool(const QString&,const QString&,bool)> moveVariable;
+    std::function<void(bool)> rowTool;
 protected:
+    void mousePressEvent(QMouseEvent* event)override{
+        pressedIndex_=QPersistentModelIndex();
+        const auto point=event->position().toPoint();
+        if(event->button()==Qt::LeftButton && event->modifiers()==Qt::NoModifier && onTool(point)){
+            pressedIndex_=indexAt(point);
+            erase_=point.x()>visualRect(pressedIndex_).right()-toolWidth;
+            event->accept();
+            return;
+        }
+        QTableWidget::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event)override{
+        if(pressedIndex_.isValid()){event->accept();return;}
+        if(onTool(event->position().toPoint()))viewport()->setCursor(Qt::PointingHandCursor);
+        else viewport()->unsetCursor();
+        QTableWidget::mouseMoveEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event)override{
+        if(event->button()!=Qt::LeftButton || !pressedIndex_.isValid()){
+            QTableWidget::mouseReleaseEvent(event);
+            return;
+        }
+        const auto original=pressedIndex_;
+        pressedIndex_=QPersistentModelIndex();
+        event->accept();
+        const auto point=event->position().toPoint();
+        if(event->modifiers()!=Qt::NoModifier || !onTool(point) || indexAt(point)!=original ||
+           erase_!=(point.x()>visualRect(original).right()-toolWidth))return;
+        setCurrentCell(original.row(),0);
+        if(rowTool)rowTool(erase_);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event)override{
+        if(columnAt(event->position().toPoint().x())==variableToolsColumn){event->accept();return;}
+        QTableWidget::mouseDoubleClickEvent(event);
+    }
     QStringList mimeTypes()const override{return {VariableMime};}
     QMimeData* mimeData(const QList<QTableWidgetItem*>& items)const override{
         auto* mime=new QMimeData;if(!dragEnabled()||actionId.isEmpty()||items.isEmpty())return mime;
@@ -315,6 +433,12 @@ protected:
         if(moveVariable(name,targetName,before)){event->setDropAction(Qt::MoveAction);event->accept();}else event->ignore();
     }
 private:
+    QPersistentModelIndex pressedIndex_;
+    bool erase_=false;
+    bool onTool(const QPoint& point)const{
+        const auto index=indexAt(point);
+        return index.column()==variableToolsColumn && index.flags().testFlag(Qt::ItemIsEnabled);
+    }
     bool acceptsMove(const QMimeData* mime,QString* name=nullptr)const{
         if(!dragEnabled()||!mime->hasFormat(VariableMime))return false;
         const auto bytes=mime->data(VariableMime);if(bytes.size()>4096)return false;
@@ -359,7 +483,6 @@ protected:
 };
 enum class StepTool { None, Open, Edit, Delete };
 constexpr int toolColumn=2;
-constexpr int toolWidth=30;
 
 QRect stepOpenRect(const QRect& cell)
 {
@@ -403,16 +526,7 @@ public:
         painter->setRenderHint(QPainter::Antialiasing);
         if(!referencedSubprogram(index.siblingAtColumn(0).data(StepRole).value<Step>()).isEmpty())
             drawOpenProgram(painter,stepOpenRect(option.rect),true);
-        painter->translate(option.rect.right()-toolWidth*3/2+1,option.rect.center().y());
-        painter->setPen(QPen(QColor("#438fe2"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        painter->setBrush(QColor("#b0daff"));
-        painter->drawPolygon(QPolygonF{{-7,7},{-6,3},{4,-7},{7,-4},{-3,6}});
-        painter->drawLine(2,-5,5,-2);
-        painter->drawLine(-6,3,-3,6);
-        painter->translate(toolWidth,0);
-        painter->setPen(QPen(QColor("#ed493d"),1.95,Qt::SolidLine,Qt::RoundCap));
-        painter->drawLine(-5,-5,5,5);
-        painter->drawLine(-5,5,5,-5);
+        drawRowTools(painter,option);
         painter->restore();
     }
     bool helpEvent(QHelpEvent* event,QAbstractItemView* view,const QStyleOptionViewItem& option,
@@ -2629,7 +2743,31 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     auto* editVariableButton=button(QStringLiteral("编辑"),"editVariable",varsBar);auto* deleteVariable=button(QStringLiteral("删除"),"deleteVariable",varsBar);side->addLayout(varsBar);
     variableSearch_=new QLineEdit;variableSearch_->setObjectName("workflowVariableSearch");variableSearch_->setPlaceholderText(QStringLiteral("筛选变量名称或说明…"));variableSearch_->setClearButtonEnabled(true);variableSearch_->hide();side->addWidget(variableSearch_);
     auto* variableTools=new QHBoxLayout;sortVariables_=button(QStringLiteral("按名称排序"),"workflowSortVariables",variableTools);cleanVariables_=button(QStringLiteral("清理未使用"),"workflowCleanVariables",variableTools);variableTools->addStretch();side->addLayout(variableTools);
-    variables_=new VariableTable;variables_->setObjectName("workflowVariables");variables_->setColumnCount(3);variables_->setHorizontalHeaderLabels({QStringLiteral("变量"),QStringLiteral("类型"),QStringLiteral("当前值 / 默认值")});variables_->horizontalHeader()->setStretchLastSection(true);variables_->setColumnWidth(0,80);variables_->setColumnWidth(1,55);variables_->setSelectionBehavior(QAbstractItemView::SelectRows);variables_->setSelectionMode(QAbstractItemView::SingleSelection);variables_->setEditTriggers(QAbstractItemView::NoEditTriggers);variables_->setDragDropMode(QAbstractItemView::DragOnly);variables_->setDragEnabled(true);variables_->setToolTip(QStringLiteral("拖入步骤创建赋值；按 Ctrl 拖入列表变量创建“每个”循环。"));side->addWidget(variables_,1);
+    auto* variableList=new VariableTable;
+    variables_=variableList;
+    variables_->setObjectName("workflowVariables");
+    variables_->setColumnCount(4);
+    variables_->setHorizontalHeaderLabels({QStringLiteral("变量"),QStringLiteral("类型"),QStringLiteral("值"),QStringLiteral("操作")});
+    variables_->horizontalHeaderItem(2)->setToolTip(QStringLiteral("运行时显示当前值，其他时候显示默认值"));
+    auto* header=variables_->horizontalHeader();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(2,QHeaderView::Stretch);
+    header->setSectionResizeMode(variableToolsColumn,QHeaderView::Fixed);
+    variables_->setColumnWidth(0,92);
+    variables_->setColumnWidth(1,55);
+    variables_->setColumnWidth(variableToolsColumn,2*toolWidth+1);
+    variables_->setMouseTracking(true);
+    variables_->setIconSize(QSize(18,18));
+    variables_->setItemDelegateForColumn(variableToolsColumn,new VariableToolsDelegate(variables_));
+    variables_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    variables_->setSelectionMode(QAbstractItemView::SingleSelection);
+    variables_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    variables_->setDragEnabled(true);
+    variables_->setToolTip(QStringLiteral("拖入步骤创建赋值，按 Ctrl 拖入列表变量创建“每个”循环。"));
+    variableList->rowTool=[editVariableButton,deleteVariable](bool erase){
+        (erase?deleteVariable:editVariableButton)->click();
+    };
+    side->addWidget(variables_,1);
     variables_->setDragDropMode(QAbstractItemView::DragDrop);variables_->setAcceptDrops(true);variables_->setDropIndicatorShown(true);
     connect(variableSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::filterVariables);connect(sortVariables_,&QPushButton::clicked,this,&WorkflowWindow::sortVariables);
     connect(cleanVariables_,&QPushButton::clicked,this,&WorkflowWindow::cleanVariables);
@@ -2728,7 +2866,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         for(int row=0;row<subprograms_->count();++row)if(subprograms_->item(row)->data(Qt::UserRole)==scope_->currentData()){subprograms_->setCurrentRow(row);break;}}});
     connect(addSub,&QPushButton::clicked,this,&WorkflowWindow::addSubprogram);
     connect(addVariable,&QPushButton::clicked,this,[this]{editVariable(true);});connect(editVariableButton,&QPushButton::clicked,this,[this]{editVariable(false);});
-    connect(variables_,&QTableWidget::cellDoubleClicked,this,[this]{editVariable(false);});
+    connect(variables_,&QTableWidget::cellDoubleClicked,this,[this](int,int column){if(column!=variableToolsColumn)editVariable(false);});
     connect(deleteVariable,&QPushButton::clicked,this,[this]{if(busy_)return;if(auto* vars=activeVariables()){const int row=variables_->currentRow();if(row>=0&&row<vars->size()){vars->removeAt(row);refreshVariables();commit();}}});
     const auto metadata=[this]{if(!loading_&&!busy_)if(auto* a=action()){a->title=title_->text();a->icon=icon_->symbol();a->iconFile=icon_->file();a->description=description_->text();commit();}};
     connect(title_,&QLineEdit::textEdited,this,metadata);connect(icon_,&IconEditor::changed,this,metadata);connect(description_,&QLineEdit::textEdited,this,metadata);
@@ -3392,6 +3530,10 @@ void WorkflowWindow::refreshVariables()
     variables_->setRowCount(0);const auto* vars=activeVariables();addVariable_->setEnabled(!busy_&&vars);cleanVariables_->setEnabled(!busy_&&vars&&!vars->isEmpty());if(!vars){filterVariables();sortVariables_->setEnabled(false);return;}
     for(const auto& variable:*vars){const int row=variables_->rowCount();variables_->insertRow(row);variables_->setItem(row,0,new QTableWidgetItem(variable.name));variables_->setItem(row,1,new QTableWidgetItem(variableTypeLabel(variable.type)));
         variables_->item(row,0)->setData(Qt::UserRole,variable.name);
+        variables_->item(row,0)->setIcon(variableRoleIcon(variable));
+        auto* tools=new QTableWidgetItem;
+        tools->setFlags(busy_?Qt::NoItemFlags:Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+        variables_->setItem(row,variableToolsColumn,tools);
         QStringList details;if(!variable.description.isEmpty())details.append(variable.description);if(variable.input)details.append(QStringLiteral("子程序输入参数"));if(variable.output)details.append(QStringLiteral("子程序输出参数"));if(variable.state)details.append(QStringLiteral("作为状态使用"));variables_->item(row,0)->setToolTip(details.join('\n'));
         variables_->setItem(row,2,new QTableWidgetItem(runtimeValues_.contains(variable.name)?ExecutionContext::text(runtimeValues_.value(variable.name)):variable.initial));
         for(int column=0;column<variables_->columnCount();++column)variables_->item(row,column)->setFlags(variables_->item(row,column)->flags()&~Qt::ItemIsEditable);}
@@ -3640,6 +3782,10 @@ void WorkflowWindow::setBusy(bool busy)
     tree_->setEnabled(!busy);toolbox_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
     realtimeSearch_->setEnabled(!busy && action());
     variables_->setDragEnabled(!busy);
+    for(int row=0;row<variables_->rowCount();++row){
+        auto* tools=variables_->item(row,variableToolsColumn);
+        tools->setFlags(busy?Qt::NoItemFlags:Qt::ItemIsEnabled|Qt::ItemIsSelectable);
+    }
     sortVariables_->setEnabled(!busy&&activeVariables()&&activeVariables()->size()>1);
     addVariable_->setEnabled(!busy&&activeVariables());cleanVariables_->setEnabled(!busy&&activeVariables()&&!activeVariables()->isEmpty());
     actionHotkey_->setReadOnly(busy);applyActionHotkey_->setEnabled(!busy);
