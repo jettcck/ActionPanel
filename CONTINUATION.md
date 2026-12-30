@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.141.0 操作类型支持变量、表达式和就地创建变量
+
+- 已发布并回下载核验，提交 d8cd586。https://github.com/jettcck/ActionPanel/releases/tag/v1.141.0 无需重做。
+- 自 v1.140.0 后按标签计 1 轮，距 80 轮检查点还有 79 轮。新周期第 1 轮后核对操作类型的剩余条目、公共子程序和屏幕取点。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.140.0 操作类型列表调整顺序并支持键盘翻页
 
 - 已发布并回下载核验，提交 afb2ffa。https://github.com/jettcck/ActionPanel/releases/tag/v1.140.0 无需重做。
