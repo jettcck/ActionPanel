@@ -420,20 +420,27 @@ public:
 
 class OperationCombo final : public QComboBox {
 public:
-    explicit OperationCombo(bool output=false) : output_(output)
+    explicit OperationCombo(bool output=false,QLineEdit* editor=nullptr)
+        : output_(output || editor), editor_(editor)
     {
+        if(editor_){
+            setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            setFixedSize(25,26);
+            setStyleSheet("QComboBox { background:white; border:0; padding:0; } QComboBox:hover { background:#eef6ff; }");
+            editor_->installEventFilter(this);
+        }
         popup_=new QFrame(this,Qt::Popup);
         popup_->setObjectName(output_ ? "outputPopup" : "operationPopup");
         popup_->setStyleSheet(QStringLiteral(R"(
-            QFrame#operationPopup, QFrame#outputPopup { background:white; border:1px solid #3976ff; border-radius:4px; }
+            QFrame#operationPopup, QFrame#outputPopup, QFrame#inputVariablePopup { background:white; border:1px solid #3976ff; border-radius:4px; }
             QFrame#operationChoices { background:white; border:1px solid #dedede; border-radius:4px; }
             QListWidget { background:white; border:none; padding:2px; }
             QPushButton#operationInput { text-align:left; color:#92979e; background:white; border:none; }
-            QPushButton#operationCreate, QPushButton#outputCreate { background:white; color:#222629; }
-            QPushButton#operationInput:hover, QPushButton#operationCreate:hover, QPushButton#outputCreate:hover { background:#f2f4f7; }
+            QPushButton#operationCreate, QPushButton#outputCreate, QPushButton#inputVariableCreate { background:white; color:#222629; }
+            QPushButton#operationInput:hover, QPushButton#operationCreate:hover, QPushButton#outputCreate:hover, QPushButton#inputVariableCreate:hover { background:#f2f4f7; }
             QLabel#operationInvalid { color:#b42318; }
-            QPushButton#operationHelp, QPushButton#outputHelp { color:#356bfa; background:white; border:none; }
-            QLineEdit#operationFilter:focus, QLineEdit#outputFilter:focus { border:1px solid #356bfa; }
+            QPushButton#operationHelp, QPushButton#outputHelp, QPushButton#inputVariableHelp { color:#356bfa; background:white; border:none; }
+            QLineEdit#operationFilter:focus, QLineEdit#outputFilter:focus, QLineEdit#inputVariableFilter:focus { border:1px solid #356bfa; }
         )"));
         auto* layout=new QGridLayout(popup_);
         layout->setContentsMargins(10,10,10,10);
@@ -539,6 +546,17 @@ public:
         help->setObjectName(output_ ? "outputHelp" : "operationHelp");
         help->setAutoDefault(false);
         layout->addWidget(help,1,1);
+        if(editor_){
+            popup_->setObjectName("inputVariablePopup");
+            list_->setObjectName("inputVariableList");
+            list_->setAccessibleName(QStringLiteral("输入变量"));
+            filter_->setObjectName("inputVariableFilter");
+            filter_->setAccessibleName(QStringLiteral("筛选输入变量"));
+            find->setObjectName("inputVariableFind");
+            find->setToolTip(QStringLiteral("筛选输入变量 (Ctrl+F)"));
+            create_->setObjectName("inputVariableCreate");
+            help->setObjectName("inputVariableHelp");
+        }
         connect(input_,&QPushButton::clicked,this,[this]{
             input_->hide();
             value_->setText(currentData().toString());
@@ -552,7 +570,8 @@ public:
             if(!createVariable)return;
             const auto name=createVariable();
             if(name.isEmpty())return;
-            if(output_)setCurrentIndex(findData(name));
+            if(editor_)bindInput(name);
+            else if(output_)setCurrentIndex(findData(name));
             else setOperation("{"+name+"}");
         });
         connect(vars_,&QListWidget::itemClicked,this,[this](QListWidgetItem* item){chooseVariable(item);});
@@ -590,6 +609,18 @@ public:
         }
     }
 
+    void setInputVariables(const QVector<Variable>& variables,bool includeParameter)
+    {
+        clear();
+        setOutputVariables(variables);
+        if(includeParameter){
+            addItem("quicker_in_param","quicker_in_param");
+            setItemData(count()-1,variableTypeLabel(VariableType::Text),Qt::UserRole+1);
+            setItemData(count()-1,QStringLiteral("动作输入参数"),Qt::UserRole+2);
+        }
+        setCurrentIndex(-1);
+    }
+
     void setOperation(const QString& value)
     {
         const auto key=applicationOperationKey(value);
@@ -608,19 +639,27 @@ public:
     {
         if(popup_->isVisible())return;
         const QSignalBlocker blocker(filter_);
+        if(editor_){
+            const auto text=editor_->text();
+            start_=editor_->hasSelectedText() ? editor_->selectionStart() : editor_->cursorPosition();
+            length_=int(editor_->selectedText().size());
+            const auto token=editor_->hasSelectedText() ? editor_->selectedText() : text;
+            setCurrentIndex(findData(token.startsWith('{') && token.endsWith('}') ? token.mid(1,token.size()-2) : token));
+        }
         input_->setVisible(!output_);
         value_->hide();
         invalid_->hide();
         filter_->clear();
         populate(true);
         const auto area=screen()->availableGeometry().adjusted(4,4,-4,-4);
-        const auto anchor=mapToGlobal(QPoint(0,height()));
+        const auto left=editor_ ? editor_->mapToGlobal(QPoint()).x() : mapToGlobal(QPoint()).x();
+        const QPoint anchor(left,mapToGlobal(QPoint(0,height())).y());
         const int above=anchor.y()-height()-area.top();
         const int below=area.bottom()-anchor.y()+1;
         const int ideal=std::clamp(68+count()*std::max(28,fontMetrics().height()+8),190,400);
         const bool up=below<ideal && above>below;
         const int h=std::min(area.height(),std::max(190,std::min(ideal,up ? above : below)));
-        const int w=std::min(area.width(),std::max(width(),420));
+        const int w=std::min(area.width(),std::max(mapToGlobal(QPoint(width(),0)).x()-left,420));
         const int x=std::clamp(anchor.x(),area.left(),area.right()-w+1);
         const int y=std::clamp(up ? anchor.y()-height()-h : anchor.y(),area.top(),area.bottom()-h+1);
         popup_->setGeometry(x,y,w,h);
@@ -644,6 +683,15 @@ protected:
         initStyleOption(&option);
         option.currentText.clear();
         QPainter painter(this);
+        if(editor_){
+            if(underMouse() || hasFocus() || popup_->isVisible())painter.fillRect(rect(),QColor("#eef6ff"));
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(QPen(QColor("#68717c"),1.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            const auto c=rect().center();
+            painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
+            painter.drawLine(c+QPoint(0,2),c+QPoint(4,-2));
+            return;
+        }
         style()->drawComplexControl(QStyle::CC_ComboBox,&option,&painter,this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
@@ -660,6 +708,12 @@ protected:
 
     void keyPressEvent(QKeyEvent* event) override
     {
+        if(editor_ && (event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter ||
+                       event->key()==Qt::Key_Space || event->key()==Qt::Key_Down)){
+            showPopup();
+            return;
+        }
+        if(editor_ && !event->matches(QKeySequence::Find)){QWidget::keyPressEvent(event);return;}
         if(event->matches(QKeySequence::Find)){
             showPopup();
             return;
@@ -669,6 +723,13 @@ protected:
 
     bool eventFilter(QObject* watched,QEvent* event) override
     {
+        if(editor_ && watched==editor_ && event->type()==QEvent::KeyPress){
+            auto* key=static_cast<QKeyEvent*>(event);
+            if(key->matches(QKeySequence::Find) || (key->key()==Qt::Key_Down && key->modifiers()==Qt::AltModifier)){
+                showPopup();
+                return true;
+            }
+        }
         if(event->type()!=QEvent::KeyPress || !popup_->isVisible())
             return QComboBox::eventFilter(watched,event);
         auto* key=static_cast<QKeyEvent*>(event);
@@ -782,10 +843,33 @@ private:
         const int index=item->data(Qt::UserRole).toInt();
         hidePopup();
         setCurrentIndex(index);
+        if(editor_)bindInput(itemData(index).toString());
         emit activated(index);
     }
 
+    void bindInput(const QString& name)
+    {
+        if(name.isEmpty())return;
+        const auto text=editor_->text();
+        if(start_>=2 && (text.startsWith("$=") || text.startsWith("$$"))){
+            editor_->setSelection(start_,length_);
+        }else editor_->selectAll();
+        editor_->insert("{"+name+"}");
+        editor_->setFocus();
+    }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if(editor_ && event->button()==Qt::LeftButton){showPopup();event->accept();return;}
+        QComboBox::mousePressEvent(event);
+    }
+    void wheelEvent(QWheelEvent* event) override
+    {
+        if(editor_){event->ignore();return;}
+        QComboBox::wheelEvent(event);
+    }
     const bool output_;
+    QLineEdit* editor_=nullptr;
+    int start_=0, length_=0;
     QStringList names_;
     int custom_=-1;
     QPushButton* input_=nullptr;
@@ -834,7 +918,7 @@ QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& tit
         QComboBox::down-arrow { image:none; }
         QToolButton#wsPick, QToolButton#wsExpand { color:#2487ed; font-weight:600; padding:1px; }
         QToolButton#wsPick:hover, QToolButton#wsExpand:hover { background:#eef6ff; }
-        QToolButton#wsPick::menu-indicator, QToolButton[operationMenu="true"]::menu-indicator { image:none; }
+        QToolButton#wsPick::menu-indicator { image:none; }
         QToolButton[operationTool="true"] { color:#338ceb; padding:1px; }
         QToolButton[operationTool="true"]:hover { background:#eef6ff; }
         QCheckBox { spacing:6px; }
@@ -1419,11 +1503,9 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             auto* widget=fields.value(field.key);
             if(field.kind==ModuleFieldKind::Output){
                 static_cast<OperationCombo*>(widget)->setOutputVariables(*variables);
-            }else if(auto* edit=qobject_cast<QLineEdit*>(widget)){
-                auto* menu=dialog->findChild<QToolButton*>("operationPick_"+field.key)->menu();
-                menu->clear();
-                for(const auto& name:names)
-                    menu->addAction(name,edit,[edit,name]{edit->setText("{"+name+"}");});
+            }else if(qobject_cast<QLineEdit*>(widget)){
+                auto* picker=dialog->findChild<QComboBox*>("operationPick_"+field.key);
+                static_cast<OperationCombo*>(picker)->setInputVariables(*variables,addInput);
             }
         }
     };
@@ -1512,14 +1594,11 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             };
             tool(false);
             if(key=="selector" || key=="profile" || key=="pageId")tool(true);
-            auto* picker=new QToolButton;
-            picker->setProperty("operationMenu",true);
-            picker->setFixedSize(25,26);
+            auto* picker=new OperationCombo(false,edit);
             picker->setObjectName("operationPick_"+key);
-            picker->setToolTip(QStringLiteral("选择变量"));
-            picker->setArrowType(Qt::DownArrow);
-            picker->setMenu(new QMenu(picker));
-            picker->setPopupMode(QToolButton::InstantPopup);
+            picker->setToolTip(QStringLiteral("选择或创建变量 (Ctrl+F)"));
+            picker->setAccessibleName(field.label+QStringLiteral("，选择变量"));
+            picker->createVariable=[createVariable]{return createVariable(VariableType::Text);};
             line->addWidget(picker);
             if(key=="selector")box->addWidget(selectorHint);
             if(key=="position"){

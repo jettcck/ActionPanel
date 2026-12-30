@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.148.0 参考[变量手册](https://getquicker.net/KC/Help/Doc/variables)的输入与就地创建行为。五个文本输入框复用变量筛选、类型显示、键盘导航和帮助。主程序列出 quicker_in_param，子程序使用自己的变量。表达式中的光标插入和按说明筛选为本项目交互。
+
 v1.147.0 依据[应用操作](https://getquicker.net/KC/Help/Doc/quickeroperations)及 reference/settings-functionhotkeys.md 接入 runLastAction。按本项目约定，只记本次启动后成功运行的普通动作，在工作流内部同步等待，拦截自身及嵌套重放。快捷键共用修饰键释放等待。原版历史更新时机和物理键盘待核。
 
 v1.146.0 根据[文本悬浮窗](https://getquicker.net/KC/Manual/Doc/text-select-float-panel)与[应用操作](https://getquicker.net/KC/Help/Doc/quickeroperations)接入 toggleTextFloatWindow、托盘、快捷键、拖动和动作页。触发依赖文本光标与鼠标事件，不提取选区。命中时浮标优先于划词菜单。默认页、停留时间和失焦处理采用本项目实现。实际外部应用光标识别和混合缩放多屏待实测。

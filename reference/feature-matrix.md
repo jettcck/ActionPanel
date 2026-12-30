@@ -136,6 +136,7 @@
 | 文本悬浮窗 | 托盘、快捷键、应用操作、启动选项 | 文本光标和抬起位置 | 三种模式、拖动浮标、悬停展开、右键添加页、删除与翻页 | 本机可用页、暂停、关闭、位置复位、快捷键冲突 | text-float.json、toggleTextFloatWindow | src/textfloatwindow.cpp、src/paneltrigger.cpp、src/controller.cpp | superSearchOperationTextFloat | 真实外部选区、多屏待核 |
 | 运行最后使用的动作 | 设置、应用操作、轮盘 | 本次成功运行的动作及参数 | 等待完成、禁止自身或嵌套重复、取消传递 | 无记录、动作删除、失败回传、重复运行 | panel.runLastHotkey、runLastAction，历史只在内存 | src/actionrunner.cpp、src/controller.cpp、src/datamodules.cpp | superSearchOperationRunLast | 实体键盘和原版历史行为待核 |
 | 桌面仪表盘 | 仪表盘快捷键、应用操作 | 当前或指定场景 | 全局页与场景页、按本机筛选、执行与关闭 | Esc、空白、重复快捷键、滚动、快捷键冲突 | panel.dashboardHotkey、showDashboardWindow | src/palettewindow.cpp、src/controller.cpp、src/settingswindow.cpp | superSearchOperationDashboard | 触屏及多屏待核 |
+| 应用操作输入变量 | 五个文本框、Ctrl+F、下拉箭头 | 当前作用域、名称、类型、说明 | 选择和创建、表达式内插入、取消与撤销 | 空结果、跳转、子程序隔离、参数执行 | searchControl 文本字段 | src/workflowwindow.cpp | superSearchOperationInputs | 光标位置插入为本地适配 |
 | 应用操作列表导航 | 操作类型下拉、筛选框 | 24 个操作，面板在前，旧默认值保留 | Page Up、Page Down、Ctrl+Home、Ctrl+End | 空结果不能误选，筛选后仍按操作键提交 | searchControl | src/datamodules.cpp、src/workflowwindow.cpp | superSearchOperationNavigation | 变量与表达式见下一行 |
 | 操作类型变量 | 类型下拉、输入内容、创建变量 | 变量、表达式、插值和代码 | Ctrl+F 同时筛选操作和变量 | 子程序范围、取消与撤销、变量改名、清理、失败与输出 | searchControl.operation | src/datamodules.cpp、src/workflowwindow.cpp、src/workflowrefactor.cpp | superSearchOperationVariables | 动态参数区沿用本地表单 |
 | 托盘与工作流键盘复位 | 键盘状态、重置键盘状态 | 检测窗口或直接复位 | 清除快捷键等待和按键序列，桌面模式复查后抬键 | 未全部接受时报告失败 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationKeyboard | 实体键盘、自动复位待核 |

@@ -11975,6 +11975,128 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationInputs()
+    {
+        using Var=ap::VariableType;
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        action.variables={{"phrase",Var::Text,"world","sample caption"},{"number",Var::Integer,"7"}};
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","show"},{"input","original"}};
+        action.steps={step};
+        action.subprograms={{"local",{step},{{"child",Var::Text,"single"}}}};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        auto* undo=designer.findChild<QPushButton*>("workflowUndo");
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        QVERIFY(tree && edit && undo && scope);
+        for(int pass=0;pass<3;++pass){
+            if(pass==2)scope->setCurrentIndex(scope->findData("local"));
+            QVERIFY(tree->topLevelItem(0));
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool done=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!dialog)return;
+                QTimer::singleShot(5000,dialog,&QDialog::reject);
+                auto* input=dialog->findChild<QLineEdit*>("parameter_input");
+                auto* picker=dialog->findChild<QComboBox*>("operationPick_input");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                QVERIFY(input && picker && buttons && picker->isVisibleTo(dialog));
+                auto* popup=picker->findChild<QWidget*>("inputVariablePopup");
+                auto* filter=picker->findChild<QLineEdit*>("inputVariableFilter");
+                auto* list=picker->findChild<QListWidget*>("inputVariableList");
+                auto* create=picker->findChild<QPushButton*>("inputVariableCreate");
+                QVERIFY(popup && filter && list && create);
+                for(const auto key:{"input","position","profile","selector","pageId"}){
+                    auto* b=dialog->findChild<QComboBox*>(QString("operationPick_")+key);
+                    QVERIFY(b);
+                    QCOMPARE(b->count(),pass==2 ? 1 : 3);
+                    QCOMPARE(b->findData("quicker_in_param")>=0,pass!=2);
+                }
+                QTest::keyClick(input,Qt::Key_F,Qt::ControlModifier);
+                QVERIFY(popup->isVisible());
+                QVERIFY(popup->screen()->availableGeometry().contains(popup->geometry()));
+                if(pass==2){
+                    QCOMPARE(list->count(),1);
+                    QCOMPARE(list->item(0)->text(),QString("child"));
+                    QTest::keyClick(filter,Qt::Key_Return);
+                    QCOMPARE(input->text(),QString("{child}"));
+                    buttons->button(QDialogButtonBox::Cancel)->click();
+                    done=!dialog->isVisible();
+                    return;
+                }
+                QCOMPARE(list->count(),3);
+                QVERIFY(popup->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-input-variables-"+QGuiApplication::platformName()+".png")));
+                filter->setText("missing-variable");
+                QTest::keyClick(filter,Qt::Key_Return);
+                QVERIFY(popup->isVisible());
+                QTest::keyClick(filter,Qt::Key_Escape);
+                QCOMPARE(input->text(),QString("original"));
+                QTest::mouseClick(picker,Qt::LeftButton);
+                QVERIFY(popup->isVisible());
+                filter->setText("CAPTION");
+                QCOMPARE(list->count(),1);
+                QCOMPARE(list->item(0)->text(),QString("phrase"));
+                QTest::keyClick(filter,Qt::Key_Return);
+                QCOMPARE(input->text(),QString("{phrase}"));
+                input->setText("$= 2 + old");
+                input->setSelection(7,3);
+                QTest::keyClick(input,Qt::Key_Down,Qt::AltModifier);
+                QVERIFY(popup->isVisible());
+                filter->setText(ap::variableTypeLabel(Var::Integer));
+                QCOMPARE(list->count(),1);
+                QTest::keyClick(filter,Qt::Key_Return);
+                QCOMPARE(input->text(),QString("$= 2 + {number}"));
+                input->setText("$$hello !");
+                input->setCursorPosition(8);
+                picker->showPopup();
+                QTimer::singleShot(0,dialog,[&]{
+                    auto* form=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!form || form==dialog)return;
+                    QTimer::singleShot(2000,form,&QDialog::reject);
+                    auto* type=form->findChild<QComboBox*>("variableType");
+                    auto* name=form->findChild<QLineEdit*>("variableName");
+                    auto* initial=form->findChild<QPlainTextEdit*>("variableInitial");
+                    auto* controls=form->findChild<QDialogButtonBox*>();
+                    QVERIFY(type && name && initial && controls);
+                    QCOMPARE(type->currentData().toInt(),int(Var::Text));
+                    name->setText("subject");
+                    initial->setPlainText("world");
+                    controls->button(QDialogButtonBox::Ok)->click();
+                });
+                create->click();
+                QCOMPARE(input->text(),QString("$$hello {subject}!"));
+                auto* output=dialog->findChild<QComboBox*>("parameter_errorMessage");
+                auto* other=dialog->findChild<QComboBox*>("operationPick_profile");
+                QVERIFY(output && other && output->findData("subject")>0 && other->findData("subject")>=0);
+                QVERIFY(designer.document()==doc);
+                buttons->button(pass ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                done=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(done);
+            if(pass==1){
+                const auto saved=designer.document().actions.first();
+                QCOMPARE(saved.variables.size(),3);
+                QString error;
+                ap::ExecutionContext context;
+                QVERIFY(context.initialize(saved.variables,error));
+                ap::ModuleServices services;
+                QString query;
+                services.controlApplication=[&](const auto& request,auto&,QString&){query=request.query;return true;};
+                QVERIFY2(ap::executeDataModule(saved.steps.first(),context,error,services),qPrintable(error));
+                QCOMPARE(query,QString("hello world!"));
+                undo->click();
+            }
+            QVERIFY(designer.document()==doc);
+        }
+    }
+
     void superSearchOperationBindings()
     {
         using Var=ap::VariableType;
@@ -12188,7 +12310,7 @@ private slots:
                 auto* create=dialog->findChild<QPushButton*>("operationCreate");
                 auto* value=dialog->findChild<QLineEdit*>("operationValue");
                 auto* title=dialog->findChild<QComboBox*>("parameter_actionTitle");
-                auto* pick=dialog->findChild<QToolButton*>("operationPick_position");
+                auto* pick=dialog->findChild<QComboBox*>("operationPick_position");
                 auto* buttons=dialog->findChild<QDialogButtonBox*>();
                 QVERIFY(mode && filter && vars && input && create && value && buttons && title && pick);
                 QCOMPARE(mode->currentData().toString(),QString("{method}"));
@@ -12234,8 +12356,8 @@ private slots:
                 create->click();
                 QCOMPARE(mode->currentData().toString(),QString("{newMode}"));
                 QVERIFY(title->findData("newMode")>0);
-                const auto choices=pick->menu()->actions();
-                QVERIFY(std::any_of(choices.cbegin(),choices.cend(),[](auto* a){return a->text()=="newMode";}));
+                QVERIFY(pick->findData("newMode")>=0);
+                QCOMPARE(pick->findData("quicker_in_param")>=0,pass!=2);
                 QVERIFY(designer.document()==doc);
                 buttons->button(pass ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
                 done=!dialog->isVisible();
@@ -12588,7 +12710,7 @@ private slots:
             auto* ok=dialog->findChild<QComboBox*>("parameter_isSuccess");
             auto* error=dialog->findChild<QComboBox*>("parameter_errorMessage");
             auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
-            auto* pick=dialog->findChild<QToolButton*>("operationPick_profile");
+            auto* pick=dialog->findChild<QComboBox*>("operationPick_profile");
             auto* profile=dialog->findChild<QLineEdit*>("parameter_profile");
             auto* buttons=dialog->findChild<QDialogButtonBox*>();
             QVERIFY(general && outputs && other && note && delay && stop && cursor && activate);
@@ -12600,7 +12722,11 @@ private slots:
                 "../artifacts/ws-application-operation-"+QGuiApplication::platformName()+".png")));
             mode->setCurrentIndex(mode->findData("manager"));
             QVERIFY(profile->isVisibleTo(dialog) && !cursor->isVisibleTo(dialog));
-            pick->menu()->actions().last()->trigger();
+            pick->showPopup();
+            auto* variableFilter=pick->findChild<QLineEdit*>("inputVariableFilter");
+            QVERIFY(variableFilter);
+            variableFilter->setText("quicker_in_param");
+            QTest::keyClick(variableFilter,Qt::Key_Return);
             QCOMPARE(profile->text(),QString("{quicker_in_param}"));
             stop->setChecked(false);
             ok->setCurrentIndex(ok->findData("ok"));
@@ -14241,7 +14367,7 @@ private slots:
             auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
             auto* pos=dialog->findChild<QLineEdit*>("parameter_position");
             auto* selector=dialog->findChild<QLineEdit*>("parameter_selector");
-            auto* variables=dialog->findChild<QToolButton*>("operationPick_position");
+            auto* variables=dialog->findChild<QComboBox*>("operationPick_position");
             auto* buttons=dialog->findChild<QDialogButtonBox*>();
             QVERIFY(mode && pos && selector && variables && buttons);
             QVERIFY(pos->isVisibleTo(dialog) && selector->isVisibleTo(dialog));
@@ -14252,7 +14378,11 @@ private slots:
             pos->setText("x,y");
             buttons->button(QDialogButtonBox::Ok)->click();
             QVERIFY(dialog->isVisible());
-            variables->menu()->actions().last()->trigger();
+            variables->showPopup();
+            auto* variableFilter=variables->findChild<QLineEdit*>("inputVariableFilter");
+            QVERIFY(variableFilter);
+            variableFilter->setText("quicker_in_param");
+            QTest::keyClick(variableFilter,Qt::Key_Return);
             buttons->button(QDialogButtonBox::Ok)->click();
             saved=!dialog->isVisible();
         });
