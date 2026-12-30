@@ -45,6 +45,9 @@ struct ModuleField {
     QVector<QPair<QString,QString>> choices;
     bool required=false;
 };
+QString applicationOperationCode(const QString& key);
+QString applicationOperationKey(const QString& code);
+bool isDynamicOperation(const QString& value);
 bool isDataModule(StepType type);
 QVector<ModuleField> dataModuleFields(StepType type);
 QString validateDataModule(const Step& step);

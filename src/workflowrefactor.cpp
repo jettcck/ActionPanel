@@ -61,6 +61,8 @@ void renameSteps(QVector<Step>& steps,bool local,const QString& targetScope,cons
                 for(const auto& field:dataModuleFields(step.type)){
                     auto value=step.parameters.find(field.key);if(value==step.parameters.end())continue;
                     if(field.kind==ModuleFieldKind::Variable||field.kind==ModuleFieldKind::Output)renameExact(value.value(),oldName,newName);
+                    else if(step.type==StepType::SearchControl && field.key=="operation" && isDynamicOperation(value.value()))
+                        reference(value.value());
                     else if(field.kind!=ModuleFieldKind::Choice && field.kind!=ModuleFieldKind::Subprogram)reference(value.value());
                 }
             }else if(step.type==StepType::CallSubprogram){

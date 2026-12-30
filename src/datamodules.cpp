@@ -678,7 +678,34 @@ bool parseFloatPosition(const QString& value,QPoint& point)
     point=QPoint(x,y);
     return true;
 }
+
+const QMap<QString,QString>& operationAliases()
+{
+    static const QMap<QString,QString> aliases{
+        {"panel","showPanel"},{"show","showSearch"},{"close","closeSearch"},
+        {"circle","showCircleMenu"},{"manager","showExeSettingWindow"},
+        {"specified","SearchWithCertainAction"},{"lockedScene","loadExeProfiles"}
+    };
+    return aliases;
 }
+}
+
+QString applicationOperationCode(const QString& key)
+{
+    return operationAliases().value(key,key);
+}
+
+QString applicationOperationKey(const QString& code)
+{
+    return operationAliases().key(code,code);
+}
+
+bool isDynamicOperation(const QString& value)
+{
+    return (value.size()>2 && (value.startsWith("$=") || value.startsWith("$$") ||
+           (value.startsWith('{') && value.endsWith('}') && !value.mid(1,value.size()-2).contains('{'))));
+}
+
 bool isDataModule(StepType type)
 {
     switch(type){
@@ -1011,7 +1038,8 @@ QString validateDataModule(const Step& step)
         }
     }
     if(step.type==StepType::SearchControl){
-        const auto mode=step.parameters.value("operation");
+        const auto mode=applicationOperationKey(step.parameters.value("operation","show"));
+        const bool dynamic=isDynamicOperation(mode);
         if(mode=="FloatAction"){
             const auto pos=step.parameters.value("position").trimmed();
             QPoint point;
@@ -1028,10 +1056,10 @@ QString validateDataModule(const Step& step)
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
             return QStringLiteral("失败后停止选项无效。");
         QStringList bindings{step.parameters.value("isSuccess"),step.parameters.value("errorMessage")};
-        if(mode=="GetActionInfo")bindings << step.parameters.value("actionTitle") << step.parameters.value("actionIcon");
+        if(dynamic || mode=="GetActionInfo")bindings << step.parameters.value("actionTitle") << step.parameters.value("actionIcon");
         bindings.removeAll(QString());
         if(bindings.removeDuplicates())return QStringLiteral("每个输出需要使用不同的变量。");
-        if(mode=="panel") for(const auto* key:{"atCursor","activateWindow"})
+        if(dynamic || mode=="panel") for(const auto* key:{"atCursor","activateWindow"})
             if(step.parameters.contains(key) && !QStringList{"true","false"}.contains(step.parameters.value(key)))
                 return QStringLiteral("显示面板选项无效。");
     }
@@ -1246,7 +1274,14 @@ QString validateDataModule(const Step& step)
         const auto value=step.parameters.value(f.key,f.initial);
         if(f.required&&value.isEmpty())return QStringLiteral("请填写%1。").arg(f.label);
         if(f.kind==Kind::Variable||f.kind==Kind::Output){if(!value.isEmpty()&&!validVariableName(value))return QStringLiteral("变量名称无效：%1").arg(value);}
-        if(f.kind==Kind::Choice){bool valid=false;for(const auto& choice:f.choices)if(choice.second==value)valid=true;if(!valid)return QStringLiteral("选项无效：%1").arg(f.label);}
+        if(f.kind==Kind::Choice){
+            const bool operation=step.type==StepType::SearchControl && f.key=="operation";
+            if(operation && isDynamicOperation(value))continue;
+            const auto key=operation ? applicationOperationKey(value) : value;
+            bool valid=false;
+            for(const auto& choice:f.choices)if(choice.second==key){valid=true;break;}
+            if(!valid)return QStringLiteral("选项无效：%1").arg(f.label);
+        }
     }return {};
 }
 bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services)
@@ -1324,6 +1359,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         if(!validation.isEmpty())return op.fail(validation);
         if(services.cancelled && services.cancelled())return op.fail(QStringLiteral("已取消。"));
         ApplicationControlResult details;
+        auto operation=op.raw("operation");
         const auto invoke=[&]() -> bool {
             if(!services.controlApplication) return op.fail(QStringLiteral("当前执行环境不支持控制应用，请在普通动作或结果回调中使用。"));
             using Mode=ApplicationControlRequest::Mode;
@@ -1336,7 +1372,13 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"togglePause",Mode::TogglePause},{"stopAllActions",Mode::StopAllActions},{"clipboardMenu",Mode::ClipboardMenu},
                 {"ResetKeyboard",Mode::ResetKeyboard}
             };
-            const auto found=modes.constFind(op.raw("operation"));
+            // A literal key always wins over a workflow variable of the same name.
+            if(isDynamicOperation(operation)){
+                operation=op.text("operation").trimmed();
+                if(!op.ok)return false;
+            }
+            operation=applicationOperationKey(operation);
+            const auto found=modes.constFind(operation);
             if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
             ApplicationControlRequest request;
             request.target=services.targetWindow;
@@ -1396,7 +1438,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         auto next=context;
         Operation outputs(step,next,error);
         if(!outputs.output("isSuccess",success) || !outputs.output("errorMessage",message))return false;
-        if(op.raw("operation")=="GetActionInfo" &&
+        if(operation=="GetActionInfo" &&
            (!outputs.output("actionTitle",success ? details.actionTitle : QString()) ||
             !outputs.output("actionIcon",success ? details.actionIcon : QString())))return false;
         context=std::move(next);

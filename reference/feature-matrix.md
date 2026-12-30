@@ -133,7 +133,8 @@
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
-| 应用操作列表导航 | 操作类型下拉、筛选框 | 21 个操作，面板在前，旧默认值保留 | Page Up、Page Down、Ctrl+Home、Ctrl+End | 空结果不能误选，筛选后仍按操作键提交 | searchControl | src/datamodules.cpp、src/workflowwindow.cpp | superSearchOperationNavigation | 变量、表达式与创建入口待补 |
+| 应用操作列表导航 | 操作类型下拉、筛选框 | 21 个操作，面板在前，旧默认值保留 | Page Up、Page Down、Ctrl+Home、Ctrl+End | 空结果不能误选，筛选后仍按操作键提交 | searchControl | src/datamodules.cpp、src/workflowwindow.cpp | superSearchOperationNavigation | 变量与表达式见下一行 |
+| 操作类型变量 | 类型下拉、输入内容、创建变量 | 变量、表达式、插值和代码 | Ctrl+F 同时筛选操作和变量 | 子程序范围、取消与撤销、变量改名、清理、失败与输出 | searchControl.operation | src/datamodules.cpp、src/workflowwindow.cpp、src/workflowrefactor.cpp | superSearchOperationVariables | 动态参数区沿用本地表单 |
 | 托盘与工作流键盘复位 | 键盘状态、重置键盘状态 | 检测窗口或直接复位 | 清除快捷键等待和按键序列，桌面模式复查后抬键 | 未全部接受时报告失败 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationKeyboard | 实体键盘、自动复位待核 |
 | 工作流剪贴板上下文菜单 | ActionPanel 操作 | 已有文本、图像、文件或混合内容 | 按内容生成菜单，重复调用替换 | 空剪贴板支持失败继续及输出 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationClipboard | 真实桌面待核 |
 | 暂停恢复与停止动作 | 托盘与 ActionPanel 操作 | 禁用/启用、停止运行中的动作 | 共用面板触发器与中止命令 | 停止即取消，后续步骤不执行 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationPauseStop | 后台忽略选项与功能快捷键待核 |

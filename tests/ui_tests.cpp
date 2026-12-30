@@ -11512,6 +11512,189 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationVariables()
+    {
+        using Mode=ap::ApplicationControlRequest::Mode;
+        using Var=ap::VariableType;
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        action.variables={{"command",Var::Text,"showSearch"},{"show",Var::Text,"close"},
+                          {"ok",Var::Boolean,"false"},{"error",Var::Text},{"title",Var::Text,"old"}};
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","{command}"},{"input","words"},{"position","{missing}"},
+                         {"selector","id"},{"isSuccess","ok"},{"errorMessage","error"},{"actionTitle","title"}};
+        ap::ExecutionContext context;
+        QString error;
+        QVERIFY(context.initialize(action.variables,error));
+        int calls=0;
+        ap::ApplicationControlRequest last;
+        ap::ModuleServices services;
+        services.controlApplication=[&](const auto& request,auto& result,QString&){
+            ++calls;
+            last=request;
+            result.actionTitle="resolved";
+            return true;
+        };
+        const auto run=[&]{return ap::executeDataModule(step,context,error,services);};
+        QVERIFY2(run(),qPrintable(error));
+        QCOMPARE(last.mode,Mode::Show);
+        QCOMPARE(last.query,QString("words"));
+        QCOMPARE(context.values().value("title").toString(),QString("old"));
+        step.parameters["operation"]="show";
+        QVERIFY(run());
+        QCOMPARE(last.mode,Mode::Show);
+        QVERIFY(!ap::stepUsesVariable(step,"show"));
+        step.parameters["operation"]="showPanel";
+        QVERIFY(run());
+        QCOMPARE(last.mode,Mode::Panel);
+        QVERIFY(last.atCursor);
+        step.parameters["operation"]="$=command";
+        QVERIFY(context.assign("command","GetActionInfo",error));
+        QVERIFY2(run(),qPrintable(error));
+        QCOMPARE(last.mode,Mode::GetActionInfo);
+        QCOMPARE(last.selector,QString("id"));
+        QCOMPARE(context.values().value("title").toString(),QString("resolved"));
+        step.parameters["actionIcon"]="unknownOutput";
+        const auto before=context.values();
+        QVERIFY(!run());
+        QCOMPARE(context.values(),before);
+        step.parameters["actionIcon"]="title";
+        QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters.remove("actionIcon");
+        step.parameters["operation"]="$${command}";
+        QVERIFY(context.assign("command","closeSearch",error));
+        QVERIFY(run());
+        QCOMPARE(last.mode,Mode::Close);
+        const int count=calls;
+        QVERIFY(context.assign("command","unavailable",error));
+        QVERIFY(!run());
+        QVERIFY(!error.isEmpty());
+        step.parameters["stopIfFail"]="false";
+        QVERIFY(run());
+        QVERIFY(!context.values().value("ok").toBool());
+        QVERIFY(!context.values().value("error").toString().isEmpty());
+        QVERIFY(context.assign("command","FloatAction",error));
+        QVERIFY(run());
+        QVERIFY(!context.values().value("ok").toBool());
+        QCOMPARE(calls,count);
+        step.parameters["visibility"]="{command}";
+        QVERIFY(!ap::validateDataModule(step).isEmpty());
+        step.parameters.remove("visibility");
+        action.steps.clear();
+        for(const auto& value:QStringList{"{command}","$=command","$${command}","show"}){
+            step.parameters["operation"]=value;
+            action.steps.append(step);
+        }
+        QVERIFY(!ap::unusedWorkflowVariables(action,{}).contains("command"));
+        QVERIFY(ap::renameWorkflowVariable(action,{},"command","method",error));
+        QCOMPARE(action.steps[0].parameters["operation"],QString("{method}"));
+        QCOMPARE(action.steps[1].parameters["operation"],QString("$=method"));
+        QCOMPARE(action.steps[2].parameters["operation"],QString("$${method}"));
+        QCOMPARE(action.steps[3].parameters["operation"],QString("show"));
+
+        step.parameters={{"operation","{method}"},{"input","words"}};
+        action.steps={step};
+        action.subprograms={{"child",{step},{{"method",Var::Text,"close"}}}};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        auto* undo=designer.findChild<QPushButton*>("workflowUndo");
+        auto* scope=designer.findChild<QComboBox*>("workflowScope");
+        QVERIFY(tree && edit && undo && scope);
+        QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
+        for(int pass=0;pass<3;++pass){
+            if(pass==2)scope->setCurrentIndex(scope->findData("child"));
+            QVERIFY(tree->topLevelItem(0));
+            tree->setCurrentItem(tree->topLevelItem(0));
+            QVERIFY(tree->currentItem()->text(1).contains("{method}"));
+            bool done=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!dialog)return;
+                QTimer::singleShot(5000,dialog,&QDialog::reject);
+                auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+                auto* filter=dialog->findChild<QLineEdit*>("operationFilter");
+                auto* vars=dialog->findChild<QListWidget*>("operationVariables");
+                auto* input=dialog->findChild<QPushButton*>("operationInput");
+                auto* create=dialog->findChild<QPushButton*>("operationCreate");
+                auto* value=dialog->findChild<QLineEdit*>("operationValue");
+                auto* title=dialog->findChild<QComboBox*>("parameter_actionTitle");
+                auto* pick=dialog->findChild<QToolButton*>("operationPick_position");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                QVERIFY(mode && filter && vars && input && create && value && buttons && title && pick);
+                QCOMPARE(mode->currentData().toString(),QString("{method}"));
+                QVERIFY(title->isVisibleTo(dialog) && pick->isVisibleTo(dialog));
+                mode->showPopup();
+                QCOMPARE(vars->count(),pass==2 ? 1 : 6);
+                input->click();
+                value->setText("badValue");
+                QTest::keyClick(value,Qt::Key_Return);
+                QVERIFY(value->isVisible());
+                value->setText("showPanel");
+                QTest::keyClick(value,Qt::Key_Return);
+                QCOMPARE(mode->currentData().toString(),QString("panel"));
+                QVERIFY(!title->isVisibleTo(dialog));
+                mode->showPopup();
+                input->click();
+                value->setText("$=method");
+                QTest::keyClick(value,Qt::Key_Return);
+                QCOMPARE(mode->currentData().toString(),QString("$=method"));
+                mode->showPopup();
+                filter->setText("mEthOd");
+                QCOMPARE(vars->count(),1);
+                QTest::keyClick(filter,Qt::Key_Return);
+                QCOMPARE(mode->currentData().toString(),QString("{method}"));
+                mode->showPopup();
+                QTimer::singleShot(0,dialog,[&]{
+                    auto* form=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!form || form==dialog)return;
+                    QTimer::singleShot(2500,form,&QDialog::reject);
+                    auto* name=form->findChild<QLineEdit*>("variableName");
+                    auto* initial=form->findChild<QPlainTextEdit*>("variableInitial");
+                    auto* param=form->findChild<QCheckBox*>("variableInput");
+                    auto* ok=form->findChild<QDialogButtonBox*>();
+                    QVERIFY(name && initial && param && ok);
+                    QCOMPARE(param->isVisibleTo(form),pass==2);
+                    name->setText("method");
+                    ok->button(QDialogButtonBox::Ok)->click();
+                    QVERIFY(form->isVisible());
+                    name->setText("newMode");
+                    initial->setPlainText("showSearch");
+                    ok->button(QDialogButtonBox::Ok)->click();
+                });
+                create->click();
+                QCOMPARE(mode->currentData().toString(),QString("{newMode}"));
+                QVERIFY(title->findData("newMode")>0);
+                const auto choices=pick->menu()->actions();
+                QVERIFY(std::any_of(choices.cbegin(),choices.cend(),[](auto* a){return a->text()=="newMode";}));
+                QVERIFY(designer.document()==doc);
+                buttons->button(pass ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                done=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(done);
+            QCOMPARE(edited.count(),pass ? 1 : 0);
+            if(pass){
+                const auto saved=designer.document();
+                const auto& updated=saved.actions.first();
+                const auto& sub=updated.subprograms.first();
+                QCOMPARE(updated.variables.size(),action.variables.size()+(pass==1));
+                QCOMPARE(sub.variables.size(),pass==2 ? 2 : 1);
+                const auto& current=pass==1 ? updated.steps.first() : sub.steps.first();
+                QCOMPARE(current.parameters.value("operation"),QString("{newMode}"));
+                QCOMPARE(current.parameters.value("input"),QString("words"));
+                ap::Document restored;
+                QVERIFY2(ap::deserialize(ap::serialize(saved),restored,error),qPrintable(error));
+                QVERIFY(restored==saved);
+                undo->click();
+                edited.clear();
+            }
+            QVERIFY(designer.document()==doc);
+        }
+    }
+
     void superSearchOperationNavigation()
     {
         auto doc=ap::starterDocument();
