@@ -798,7 +798,7 @@ QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& tit
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
         QLabel { color:#151a22; }
-        QLabel#wsHint { color:#767e89; font-size:12px; }
+        QLabel#wsHint, QLabel#operationPointHint { color:#767e89; font-size:12px; }
         QLabel#wsHeading { color:#525b66; }
         QLabel#wsError { color:#b42318; }
         QLineEdit, QComboBox, QPlainTextEdit, QSpinBox {
@@ -1107,6 +1107,148 @@ void setupWebSocketDialog(QDialog* dialog, QVBoxLayout* layout, QSpinBox* delay,
     dialog->resize(std::min(838,available.width()-40),std::min(905,available.height()-75));
 }
 
+// Use Qt global coordinates, just like Controller::floatAction. A normal mouse press
+// keeps receiving drag events outside the button without a screen capture or a hook.
+class OperationPointButton final : public QToolButton {
+public:
+    OperationPointButton(QLineEdit* edit,QLabel* hint)
+        : edit_(edit),hint_(hint),originalHint_(hint->text())
+    {
+        setObjectName("operationPoint");
+        setAccessibleName(QStringLiteral("选取屏幕坐标"));
+        setToolTip(QStringLiteral("拖到目标位置后松开，或用方向键微调，回车确认。Esc 取消。"));
+        setFixedSize(26,26);
+        setFocusPolicy(Qt::StrongFocus);
+        QPixmap icon(40,40);
+        icon.setDevicePixelRatio(2);
+        icon.fill(Qt::transparent);
+        QPainter p(&icon);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor("#338ceb"),1.25,Qt::SolidLine,Qt::RoundCap));
+        p.drawEllipse(QPointF(10,10),6,6);
+        p.drawEllipse(QPointF(10,10),2,2);
+        p.drawLine(10,1,10,5);
+        p.drawLine(10,15,10,19);
+        p.drawLine(1,10,5,10);
+        p.drawLine(15,10,19,10);
+        p.end();
+        setIcon(QIcon(icon));
+        setIconSize(QSize(18,18));
+        connect(this,&QToolButton::clicked,this,[this]{beginKeyboard();});
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if(event->button()!=Qt::LeftButton){cancel();return;}
+        setFocus(Qt::MouseFocusReason);
+        start_=event->globalPosition().toPoint();
+        dragging_=true;
+        setDown(true);
+        setCursor(Qt::CrossCursor);
+        preview(start_);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if(!dragging_)return;
+        if(!event->buttons().testFlag(Qt::LeftButton)){cancel();return;}
+        preview(event->globalPosition().toPoint());
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if(!dragging_ || event->button()!=Qt::LeftButton)return;
+        const auto end=event->globalPosition().toPoint();
+        if((end-start_).manhattanLength()<QApplication::startDragDistance()){
+            cancel();
+            beginKeyboard();
+            return;
+        }
+        commitPoint(end);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        const auto key=event->key();
+        if(key==Qt::Key_Escape && picking_){cancel();return;}
+        if(dragging_)return;
+        if(key==Qt::Key_Return || key==Qt::Key_Enter || key==Qt::Key_Space){
+            if(picking_)commitPoint(point_);
+            else beginKeyboard();
+            return;
+        }
+        QPoint delta;
+        switch(key){
+        case Qt::Key_Left: delta.setX(-1);break;
+        case Qt::Key_Right: delta.setX(1);break;
+        case Qt::Key_Up: delta.setY(-1);break;
+        case Qt::Key_Down: delta.setY(1);break;
+        default: QToolButton::keyPressEvent(event);return;
+        }
+        if(!picking_)beginKeyboard();
+        const auto next=point_+delta*(event->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1);
+        if(QGuiApplication::screenAt(next))preview(next);
+    }
+
+    bool event(QEvent* event) override
+    {
+        if(picking_ && (event->type()==QEvent::Hide || event->type()==QEvent::FocusOut ||
+                        event->type()==QEvent::WindowDeactivate || event->type()==QEvent::UngrabMouse))
+            cancel();
+        return QToolButton::event(event);
+    }
+
+private:
+    static QString coordinates(QPoint p)
+    {
+        return QString::number(p.x())+","+QString::number(p.y());
+    }
+
+    void beginKeyboard()
+    {
+        setFocus(Qt::OtherFocusReason);
+        const auto parts=edit_->text().split(',');
+        bool xOk=false,yOk=false;
+        const QPoint saved(parts.value(0).toInt(&xOk),parts.value(1).toInt(&yOk));
+        preview(parts.size()==2 && xOk && yOk && QGuiApplication::screenAt(saved)
+                ? saved : screen()->availableGeometry().center());
+    }
+
+    void preview(QPoint p)
+    {
+        point_=p;
+        picking_=true;
+        hint_->setText(!QGuiApplication::screenAt(p) ? QStringLiteral("位置不在屏幕内，松开取消") :
+                       dragging_ ? QStringLiteral("%1 · 松开确认，Esc 取消").arg(coordinates(p)) :
+                       QStringLiteral("%1 · 方向键微调，Shift 加速，回车确认，Esc 取消").arg(coordinates(p)));
+    }
+
+    void commitPoint(QPoint p)
+    {
+        cancel();
+        if(!QGuiApplication::screenAt(p))return;
+        edit_->setText(coordinates(p));
+        edit_->setFocus();
+    }
+
+    void cancel()
+    {
+        dragging_=false;
+        picking_=false;
+        setDown(false);
+        unsetCursor();
+        hint_->setText(originalHint_);
+    }
+
+    QLineEdit* edit_;
+    QLabel* hint_;
+    QString originalHint_;
+    QPoint point_,start_;
+    bool picking_=false;
+    bool dragging_=false;
+};
+
 void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                             const QMap<QString,QWidget*>& fields,Action& action,const QString& scope,Step& result)
 {
@@ -1194,7 +1336,10 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             if(key=="selector")box->addWidget(selectorHint);
             if(key=="position"){
                 edit->setPlaceholderText("200,200");
-                box->addWidget(hint(QStringLiteral("坐标，格式为：left,top")));
+                auto* guide=hint(QStringLiteral("坐标，格式为：left,top"));
+                guide->setObjectName("operationPointHint");
+                line->insertWidget(1,new OperationPointButton(edit,guide));
+                box->addWidget(guide);
             }
             QObject::connect(edit,&QLineEdit::textChanged,footer.error,&QLabel::hide);
         } else if(key=="visibility")widget->setMaximumWidth(250);

@@ -139,7 +139,7 @@
 | 工作流剪贴板上下文菜单 | ActionPanel 操作 | 已有文本、图像、文件或混合内容 | 按内容生成菜单，重复调用替换 | 空剪贴板支持失败继续及输出 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationClipboard | 真实桌面待核 |
 | 暂停恢复与停止动作 | 托盘与 ActionPanel 操作 | 禁用/启用、停止运行中的动作 | 共用面板触发器与中止命令 | 停止即取消，后续步骤不执行 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationPauseStop | 后台忽略选项与功能快捷键待核 |
 | 关闭所有悬浮按钮 | 托盘、ActionPanel 操作 | 包含已隐藏的动作按钮与网格 | 持久移除按钮，保留原动作、便签和触发球 | 保存失败不改变状态，不覆盖其余未保存编辑 | searchControl | src/controller.cpp、src/settingswindow.cpp、src/datamodules.cpp | superSearchCloseFloatButtons | 实机托盘待核 |
-| 按坐标悬浮动作 | ActionPanel 操作 → 悬浮动作 | 唯一名称或 ID、左上角坐标 | 创建独立按钮，持久化并遵从显隐模式 | 拒绝重名、格式错误与屏幕外坐标，按钮边缘约束 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchFloatAction | 取点工具、多屏待核 |
+| 按坐标悬浮动作 | ActionPanel 操作 → 悬浮动作 | 唯一名称或 ID、左上角坐标 | 创建独立按钮，持久化并遵从显隐模式 | 拒绝重名、格式错误与屏幕外坐标，按钮边缘约束 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchFloatAction、superSearchOperationPoint | 支持拖动准星取点和键盘微调，真实多屏待核 |
 | 切换所有悬浮按钮显示 | ActionPanel 操作 → 显示状态 | 默认自动，支持隐藏、自动、显示和切换 | 动作按钮与网格遵从临时模式 | 保留进程绑定、便签和触发球，重启复位 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchFloatVisibility | 真实进程切换待核 |
 | 应用操作类型检索 | 类型下拉框、Ctrl+F | 中文名称、代码或配置键 | 上下键、回车、鼠标选择，Esc 取消 | 空结果不可提交，重新展开复位 | searchControl | src/workflowwindow.cpp | superSearchOperationPicker | 类型变量与表达式待实现 |
 | 编辑动作与动作信息 | ActionPanel 操作 → 编辑动作、根据ID获取动作信息 | 编辑可用唯一名称，读取只用 ID | 打开对应编辑器或输出标题与图标 | 重名拒绝，失败继续清空结果，输出冲突拒绝保存 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchWorkflowActions | 公共子程序待实现 |

@@ -13441,6 +13441,90 @@ private slots:
         restored.shutdown();
     }
 
+    void superSearchOperationPoint()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","FloatAction"},{"selector","demo"},{"position","{quicker_in_param}"}};
+        action.steps={step};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        const auto text=[](QPoint p){return QString::number(p.x())+","+QString::number(p.y());};
+        const auto target=designer.screen()->availableGeometry().topLeft()+QPoint(61,52);
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(5000,dialog,&QDialog::reject);
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* pick=dialog->findChild<QToolButton*>("operationPoint");
+            auto* hint=dialog->findChild<QLabel*>("operationPointHint");
+            auto* pos=dialog->findChild<QLineEdit*>("parameter_position");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(mode && pick && hint && pos && buttons);
+            QVERIFY(!pick->icon().isNull() && pick->isVisibleTo(dialog));
+            const auto original=pos->text();
+            const auto guide=hint->text();
+            const auto send=[&](QEvent::Type type,QPoint point){
+                QMouseEvent event(type,QPointF(pick->mapFromGlobal(point)),QPointF(point),
+                                  type==QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                                  type==QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,Qt::NoModifier);
+                QCoreApplication::sendEvent(pick,&event);
+            };
+            const auto start=[&]{send(QEvent::MouseButtonPress,pick->mapToGlobal(pick->rect().center()));};
+            start();
+            send(QEvent::MouseMove,target);
+            QVERIFY(hint->text().contains(text(target)));
+            QCOMPARE(pos->text(),original);
+            QTest::keyClick(pick,Qt::Key_Escape);
+            send(QEvent::MouseButtonRelease,target);
+            QCOMPARE(pos->text(),original);
+            QCOMPARE(hint->text(),guide);
+            QVERIFY(dialog->isVisible() && !pick->isDown());
+            start();
+            send(QEvent::MouseButtonRelease,QPoint(-900000,-900000));
+            QCOMPARE(pos->text(),original);
+            QTest::mouseClick(pick,Qt::LeftButton);
+            QVERIFY(hint->text().contains(text(pick->screen()->availableGeometry().center())));
+            QTest::keyClick(pick,Qt::Key_Escape);
+            QCOMPARE(pos->text(),original);
+            start();
+            send(QEvent::MouseMove,target);
+            send(QEvent::MouseButtonRelease,target);
+            QCOMPARE(pos->text(),text(target));
+            QCOMPARE(hint->text(),guide);
+            pick->click();
+            QTest::keyClick(pick,Qt::Key_Left);
+            QTest::keyClick(pick,Qt::Key_Down,Qt::ShiftModifier);
+            QVERIFY(hint->text().contains(text(target+QPoint(-1,10))));
+            QCOMPARE(pos->text(),text(target));
+            QTest::keyClick(pick,Qt::Key_Return);
+            QVERIFY(dialog->isVisible());
+            QCOMPARE(pos->text(),text(target+QPoint(-1,10)));
+            mode->setCurrentIndex(mode->findData("show"));
+            QVERIFY(!pick->isVisibleTo(dialog));
+            mode->setCurrentIndex(mode->findData("FloatAction"));
+            QVERIFY(pick->isVisibleTo(dialog));
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-operation-point-"+QGuiApplication::platformName()+".png")));
+            buttons->button(QDialogButtonBox::Ok)->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        const auto updated=designer.document().actions.first().steps.first();
+        QCOMPARE(updated.parameters.value("position"),text(target+QPoint(-1,10)));
+        QVERIFY(ap::validateStep(updated).isEmpty());
+        designer.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(designer.document()==doc);
+    }
+
     void superSearchFloatAction()
     {
         auto doc=ap::starterDocument();

@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.142.0 对照[悬浮动作的坐标栏](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116307958-e4908a15-226e-4a27-834f-f2ade34697a5.png)补准星按钮。沿用 Qt 全局逻辑坐标，拖放与键盘微调为本项目实现，不抓取屏幕内容。实际多屏混合缩放待核。
+
 v1.141.0 对照[操作类型下拉框](https://getquicker.net/KC/Help/Doc/quickeroperations)和本地 reference/variables.md，接入左侧输入、右侧创建变量和当前范围变量、底部筛选。动态类型显示可选参数，在运行时按实际操作解析。采用现有表达式语法，只接受已实现操作的代码和已登记别名。
 
 v1.140.0 对照[操作列表截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116555935-64d78e17-27f3-4e2c-b81f-be266df5b92e.png)与[说明顺序](https://getquicker.net/KC/Help/Doc/quickeroperations)调整已接入选项的排列，补底部放大镜和帮助标识。翻页与首尾快捷键为本项目交互。未接入的操作、变量和创建入口不放置占位按钮。
