@@ -11517,6 +11517,192 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchFloatingGroups()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        const auto path=dir.filePath("group.json");
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        const auto area=QGuiApplication::primaryScreen()->availableGeometry();
+        const auto start=area.topLeft()+QPoint(35,36);
+        const auto delta=QPoint(50,38);
+        const auto right=QPoint(62,0),down=QPoint(0,62);
+        ap::FloatingWidgetConfig anchor;
+        anchor.id="first";
+        anchor.size=QSize(62,62);
+        anchor.position=start;
+        anchor.actionId=doc.actions.first().id;
+        anchor.panelButton=true;
+        QString middle;
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            auto& settings=ctrl.settingsWindow();
+            settings.floatingConfigsChanged({anchor});
+            auto* table=settings.findChild<QTableWidget*>("settingsFloatingWidgets");
+            QVERIFY(table);
+            table->item(0,0)->setText("draft");
+            const auto add=[&](int index,QPoint top){
+                ctrl.palette().floatActionRequested(doc.actions.at(index).id,top+QPoint(31,31),{});
+            };
+            add(1,start+down+QPoint(6,-7));
+            add(2,start+2*down+QPoint(-4,8));
+            add(3,start+right+QPoint(5,-8));
+            QCOMPARE(ctrl.floatingWindows().size(),4);
+            const auto& windows=ctrl.floatingWindows();
+            auto* first=windows.at(0).data();
+            auto* second=windows.at(1).data();
+            auto* third=windows.at(2).data();
+            auto* fourth=windows.at(3).data();
+            middle=second->config().id;
+            QCOMPARE(second->size(),anchor.size);
+            QCOMPARE(second->config().attachedTo,anchor.id);
+            QCOMPARE(third->config().attachedTo,middle);
+            QCOMPARE(fourth->config().attachedTo,anchor.id);
+            QCOMPARE(second->pos(),start+down);
+            QCOMPARE(third->pos(),start+2*down);
+            QCOMPARE(fourth->pos(),start+right);
+            auto* tile=first->findChild<QPushButton*>("floatingAction");
+            QVERIFY(tile);
+            const auto local=tile->rect().center();
+            QTest::mousePress(tile,Qt::LeftButton,{},local);
+            QMouseEvent move(QEvent::MouseMove,local+delta,tile->mapToGlobal(local+delta),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(tile,&move);
+            QCOMPARE(first->pos(),start+delta);
+            QCOMPARE(third->pos(),start+delta+2*down);
+            QCOMPARE(third->config().position,start+2*down);
+            first->hide();
+            QCOMPARE(first->pos(),start);
+            QCOMPARE(third->pos(),start+2*down);
+            first->show();
+            QTest::mousePress(tile,Qt::LeftButton,{},local);
+            QApplication::sendEvent(tile,&move);
+            QTest::mouseRelease(tile,Qt::LeftButton,{},local);
+            QCOMPARE(third->config().position,start+delta+2*down);
+            QCOMPARE(settings.pendingFloatingConfigs().at(3).position,start+delta+right);
+            QCOMPARE(table->item(0,0)->text(),QString("draft"));
+            const auto save=dir.filePath("floating-widgets.json");
+            const auto backup=dir.filePath("previous.json");
+            QVERIFY(QFile::rename(save,backup));
+            QVERIFY(QDir().mkdir(save));
+            first->moveToPosition(start);
+            QCOMPARE(first->pos(),start+delta);
+            QCOMPARE(third->pos(),start+delta+2*down);
+            QCOMPARE(third->config().position,third->pos());
+            QVERIFY(QDir().rmdir(save));
+            QVERIFY(QFile::rename(backup,save));
+            ctrl.shutdown();
+        }
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        const auto& windows=ctrl.floatingWindows();
+        QCOMPARE(windows.size(),4);
+        auto* first=windows.at(0).data();
+        auto* second=windows.at(1).data();
+        auto* third=windows.at(2).data();
+        auto* fourth=windows.at(3).data();
+        QCOMPARE(third->config().attachedTo,middle);
+        first->moveToPosition(start);
+        QCOMPARE(third->pos(),start+2*down);
+        QCOMPARE(fourth->pos(),start+right);
+        const auto apart=start+3*right;
+        second->moveToPosition(apart);
+        QVERIFY(second->config().attachedTo.isEmpty());
+        QCOMPARE(first->pos(),start);
+        QCOMPARE(third->pos(),apart+down);
+        QCOMPARE(fourth->pos(),start+right);
+        second->moveToPosition(start+down+QPoint(2,-3));
+        QCOMPARE(second->config().attachedTo,first->config().id);
+        QCOMPARE(third->pos(),start+2*down);
+        first->moveToPosition(area.bottomRight());
+        for(const auto& window:windows)QVERIFY(area.contains(window->geometry()));
+        QCOMPARE(third->pos(),first->pos()+2*down);
+        QTest::mouseClick(second,Qt::MiddleButton);
+        QCOMPARE(windows.size(),3);
+        QVERIFY(third->config().attachedTo.isEmpty());
+        const auto last=third->pos();
+        first->moveToPosition(start);
+        QCOMPARE(third->pos(),last);
+        auto configs=ctrl.settingsWindow().pendingFloatingConfigs();
+        QCOMPARE(configs.size(),3);
+        QVERIFY(configs[1].attachedTo.isEmpty());
+        configs[2].position+=QPoint(30,0);
+        ctrl.settingsWindow().floatingConfigsChanged(configs);
+        QVERIFY(ctrl.floatingWindows().last()->config().attachedTo.isEmpty());
+        ctrl.shutdown();
+    }
+
+    void superSearchFloatingPresentation()
+    {
+        ap::FloatingWidgetConfig cfg;
+        cfg.id="page";
+        cfg.kind=ap::FloatingKind::ActionGrid;
+        cfg.pageId="linked";
+        cfg.pinned=true;
+        cfg.size=QSize(260,224);
+        cfg.parameters="demo";
+        ap::FloatingWindow window(cfg);
+        window.setPanelContent("Page",{"button","","",""},[](QWidget* parent,const QString& id){
+            auto* tile=new QPushButton(parent);
+            tile->setProperty("actionId",id);
+            return tile;
+        });
+        QImage image(10,16,QImage::Format_ARGB32);
+        image.fill(QColor("#b02030"));
+        window.setPanelBackground(Qt::transparent,image,100);
+        window.show();
+        const auto background=[&]{
+            const auto painted=window.grab().toImage();
+            return painted.pixelColor(painted.width()*3/4,painted.height()/2);
+        };
+        QCOMPARE(background(),QColor("#b02030"));
+        window.setPanelBackground(QColor("#506070"),image,75);
+        QCOMPARE(background(),QColor("#506070"));
+        auto* tile=window.findChild<QPushButton*>("floatingAction");
+        QVERIFY(tile);
+        QSignalSpy debug(&window,&ap::FloatingWindow::debugRequested);
+        QSignalSpy edit(&window,&ap::FloatingWindow::editRequested);
+        QSignalSpy run(&window,&ap::FloatingWindow::actionTriggered);
+        ScopedShiftState shift;
+        QVERIFY(shift.set(false,true));
+        QTest::mouseClick(tile,Qt::LeftButton,Qt::ShiftModifier);
+        QVERIFY(shift.set(true,false));
+        QTest::mouseClick(tile,Qt::LeftButton,Qt::ShiftModifier);
+        QVERIFY(shift.set(false,false));
+        QCOMPARE(debug.size(),1);
+        QCOMPARE(debug.first().first().toString(),QString("button"));
+        QCOMPARE(debug.first().last().toString(),QString("demo"));
+        QCOMPARE(edit.size(),1);
+        QVERIFY(run.isEmpty());
+
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::PaletteWindow panel;
+        panel.setDocument(doc);
+        panel.present();
+        auto* source=slotWidget(panel,global,0);
+        QVERIFY(source);
+        QSignalSpy requested(&panel,&ap::PaletteWindow::floatActionRequested);
+        const auto outside=panel.frameGeometry().bottomRight()+QPoint(10,10);
+        const auto local=source->mapFromGlobal(outside);
+        QTest::mousePress(source,Qt::RightButton,{},QPoint(8,8));
+        QMouseEvent move(QEvent::MouseMove,local,outside,Qt::NoButton,Qt::RightButton,Qt::NoModifier);
+        QApplication::sendEvent(source,&move);
+        auto* preview=panel.findChild<QLabel*>("panelFloatPreview");
+        QVERIFY(preview && preview->isVisible() && !preview->pixmap().isNull());
+        QVERIFY(preview->windowFlags().testFlag(Qt::WindowTransparentForInput));
+        QTest::keyClick(&panel,Qt::Key_Escape);
+        QVERIFY(!preview->isVisible() && panel.isVisible());
+        QMouseEvent release(QEvent::MouseButtonRelease,local,outside,Qt::RightButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(source,&release);
+        QVERIFY(requested.isEmpty());
+    }
+
     void superSearchFloatPanelGestures()
     {
         auto doc=ap::starterDocument();

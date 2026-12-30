@@ -1015,7 +1015,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     cancel_=new QPushButton(QStringLiteral("取消运行")); cancel_->setObjectName("cancelRun"); cancel_->hide(); root->addWidget(cancel_);
     connect(cancel_,&QPushButton::clicked,this,&PaletteWindow::cancelRequested);
     auto shortcut=[this](QKeyCombination key,auto function){ auto* s=new QShortcut(QKeySequence(key),this); connect(s,&QShortcut::activated,this,function); };
-    shortcut(Qt::Key_Escape,[this]{ if(search_->isVisible()){ search_->clear(); search_->hide(); rebuild(); } else hide(); });
+    shortcut(Qt::Key_Escape,[this]{ if(floatSource_){cancelFloatDrag();return;} if(search_->isVisible()){ search_->clear(); search_->hide(); rebuild(); } else hide(); });
     shortcut(Qt::Key_Up,[this]{ if(!search_->isVisible()) turnPage(true,-1); });
     shortcut(Qt::Key_Down,[this]{ if(!search_->isVisible()) turnPage(true,1); });
     shortcut(Qt::Key_Left,[this]{ if(!search_->isVisible()) turnPage(false,-1); });
@@ -1106,9 +1106,16 @@ void PaletteWindow::showEvent(QShowEvent* event)
 {
     QDialog::showEvent(event);applyGlass();QTimer::singleShot(0,this,[this]{applyGlass();});
 }
-void PaletteWindow::hideEvent(QHideEvent* event){
+void PaletteWindow::cancelFloatDrag()
+{
     if(floatSource_)floatSource_->unsetCursor();
+    if(floatPreview_)floatPreview_->hide();
+    if(floatSource_ && floatButton_==Qt::RightButton)suppressFloatMenu_=true;
     floatSource_.clear();
+}
+
+void PaletteWindow::hideEvent(QHideEvent* event){
+    cancelFloatDrag();
     pendingPanelPress_=0;
     if(toolbox_)toolbox_->hide();
     if(applications_)applications_->hide();
@@ -1782,8 +1789,8 @@ bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
         }
         if(event->type()==QEvent::MouseButtonPress){
             auto* e=static_cast<QMouseEvent*>(event);
+            cancelFloatDrag();
             suppressFloatMenu_=false;
-            floatSource_.clear();
             const bool right=e->button()==Qt::RightButton;
             const bool page=right && e->modifiers().testFlag(Qt::ControlModifier);
             const bool drag=right || (e->button()==Qt::LeftButton && e->modifiers().testFlag(Qt::AltModifier));
@@ -1798,14 +1805,28 @@ bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
                 return true;
             }
         }else if(floatSource_==source && event->type()==QEvent::MouseMove){
-            if(!floatPageGesture_ && (static_cast<QMouseEvent*>(event)->globalPosition().toPoint()-floatStart_).manhattanLength()>=QApplication::startDragDistance())
+            const auto point=static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            if(!floatPageGesture_ && (point-floatStart_).manhattanLength()>=QApplication::startDragDistance()){
                 source->setCursor(Qt::DragCopyCursor);
+                if(!floatPreview_){
+                    floatPreview_=new QLabel(this,Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
+                    floatPreview_->setObjectName("panelFloatPreview");
+                    floatPreview_->setAttribute(Qt::WA_ShowWithoutActivating);
+                    floatPreview_->setScaledContents(true);
+                    floatPreview_->setStyleSheet("background:white; border:1px solid #ababab;");
+                }
+                if(!floatPreview_->isVisible()){
+                    floatPreview_->setPixmap(source->grab());
+                    floatPreview_->resize(source->size()+QSize(2,2));
+                }
+                floatPreview_->move(point-floatPreview_->rect().center());
+                floatPreview_->show();
+            }
             return true;
         }else if(floatSource_==source && event->type()==QEvent::MouseButtonRelease){
             auto* e=static_cast<QMouseEvent*>(event);
             if(e->button()==floatButton_){
-                source->unsetCursor();
-                floatSource_.clear();
+                cancelFloatDrag();
                 const auto point=e->globalPosition().toPoint();
                 const bool dragged=(point-floatStart_).manhattanLength()>=QApplication::startDragDistance();
                 suppressFloatMenu_=e->button()==Qt::RightButton && (floatPageGesture_ || dragged);
@@ -1818,8 +1839,7 @@ bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
                 return true;
             }
         }else if(floatSource_==source && (event->type()==QEvent::Hide || event->type()==QEvent::EnabledChange)){
-            source->unsetCursor();
-            floatSource_.clear();
+            cancelFloatDrag();
         }
     }
     if(event->type()==QEvent::MouseButtonPress&&static_cast<QMouseEvent*>(event)->button()==Qt::MiddleButton){

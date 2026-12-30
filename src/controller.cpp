@@ -57,6 +57,7 @@
 #include <QRegularExpression>
 #include <QUuid>
 #include <functional>
+#include <limits>
 #include <utility>
 #include <windows.h>
 #include <shlobj.h>
@@ -166,6 +167,7 @@ private:
 };
 
 namespace {
+void pruneFloatingLinks(QVector<FloatingWidgetConfig>& configs);
 QMap<QString, QString> globalHotkeys(const Document& document)
 {
     QMap<QString, QString> result{{QString(), document.hotkey}};
@@ -939,10 +941,12 @@ Controller::Controller(QString configPath, QObject* parent)
         status(QStringLiteral("自动化触发规则已更新"));
     });
     connect(&settings_, &SettingsWindow::floatingConfigsChanged, this, [this](const QVector<FloatingWidgetConfig>& cfgs) {
-        if (!saveFloatingConfigs(cfgs)) return;
+        auto next=cfgs;
+        pruneFloatingLinks(next);
+        if (!saveFloatingConfigs(next)) return;
         dormantFloatingIds_.clear();
-        floatingConfigs_ = cfgs;
-        settings_.setFloatingConfigs(cfgs);
+        floatingConfigs_ = next;
+        settings_.setFloatingConfigs(next);
         rebuildFloatingWindows();
         settings_.setMaintenanceStatus(QStringLiteral("悬浮窗配置已保存并生效"));
         status(QStringLiteral("悬浮窗配置已更新"));
@@ -2183,6 +2187,7 @@ void Controller::loadSidecarConfigs()
                     list.append(item);
             }
         }
+        pruneFloatingLinks(list);
         floatingConfigs_ = list;
         dormantFloatingIds_.clear();
         if(!document_.panel.restoreFloatingActions){
@@ -2465,6 +2470,132 @@ void Controller::resetTextNotes()
     status(message);
 }
 
+namespace {
+// Persist the parent ID, but derive the side from the saved rectangles.
+// A manual position edit, removal or a missing parent breaks the link.
+void pruneFloatingLinks(QVector<FloatingWidgetConfig>& configs)
+{
+    QHash<QString,int> buttons;
+    for(int i=0;i<configs.size();++i)
+        if(configs.at(i).kind==FloatingKind::ActionButton)buttons.insert(configs.at(i).id,i);
+    for(auto& cfg:configs){
+        if(cfg.attachedTo.isEmpty())continue;
+        const int index=buttons.value(cfg.attachedTo,-1);
+        if(index>=0 && cfg.kind==FloatingKind::ActionButton && cfg.id!=cfg.attachedTo){
+            const auto& parent=configs.at(index);
+            if(cfg.position==parent.position+QPoint(parent.size.width(),0) ||
+               cfg.position==parent.position+QPoint(0,parent.size.height()))continue;
+        }
+        cfg.attachedTo.clear();
+    }
+}
+
+struct FloatingPlacement {
+    QPoint position;
+    QString attachedTo;
+    QSet<QString> moving;
+};
+
+FloatingPlacement floatingPlacement(const FloatingWidgetConfig& source,const QPoint& desired,
+                                    const QVector<FloatingWidgetConfig>& configs,const QSet<QString>& visible,
+                                    const QRect& available)
+{
+    FloatingPlacement placement{desired,{}, {source.id}};
+    QMultiHash<QString,int> children;
+    for(int i=0;i<configs.size();++i)
+        if(!configs[i].attachedTo.isEmpty())children.insert(configs[i].attachedTo,i);
+    QList<QString> queue{source.id};
+    QRect group(source.position,source.size);
+    while(!queue.isEmpty()){
+        const auto parent=queue.takeFirst();
+        for(int i:children.values(parent)){
+            const auto& cfg=configs.at(i);
+            if(placement.moving.contains(cfg.id))continue;
+            placement.moving.insert(cfg.id);
+            queue.append(cfg.id);
+            group=group.united(QRect(cfg.position,cfg.size));
+        }
+    }
+    placement.position=platform::clampWindowToScreen(desired,group.size(),available);
+    int best=std::numeric_limits<int>::max();
+    for(const auto& anchor:configs){
+        if(anchor.kind!=FloatingKind::ActionButton || !visible.contains(anchor.id) ||
+           placement.moving.contains(anchor.id))continue;
+        const int range=std::clamp(qMin(anchor.size.width(),anchor.size.height())/3,8,28);
+        for(const auto& offset:{QPoint(anchor.size.width(),0),QPoint(0,anchor.size.height())}){
+            const auto target=anchor.position+offset;
+            const auto delta=desired-target;
+            if(qAbs(delta.x())>range || qAbs(delta.y())>range ||
+               !available.contains(QRect(target,group.size())))continue;
+            const int distance=delta.x()*delta.x()+delta.y()*delta.y();
+            if(distance>=best)continue;
+            const auto shift=target-source.position;
+            const auto occupied=[&](const FloatingWidgetConfig& other){
+                if(other.kind!=FloatingKind::ActionButton || !visible.contains(other.id) ||
+                   placement.moving.contains(other.id))return false;
+                const QRect area(other.position,other.size);
+                if(area.intersects(QRect(target,source.size)))return true;
+                for(const auto& member:configs)
+                    if(placement.moving.contains(member.id) && member.id!=source.id &&
+                       area.intersects(QRect(member.position+shift,member.size)))return true;
+                return false;
+            };
+            if(std::any_of(configs.cbegin(),configs.cend(),occupied))continue;
+            placement.position=target;
+            placement.attachedTo=anchor.id;
+            best=distance;
+        }
+    }
+    return placement;
+}
+}
+
+QSet<QString> Controller::visibleFloatingButtons() const
+{
+    QSet<QString> ids;
+    for(const auto& window:floatingWindows_)
+        if(window && window->isVisible() && window->config().kind==FloatingKind::ActionButton)
+            ids.insert(window->config().id);
+    return ids;
+}
+
+void Controller::moveFloatingGroup(const QString& id,const QPoint& desired,bool preview)
+{
+    const auto it=std::find_if(floatingConfigs_.cbegin(),floatingConfigs_.cend(),
+        [&](const auto& cfg){return cfg.id==id;});
+    if(it==floatingConfigs_.cend())return;
+    const auto& root=*it;
+    auto* screen=QGuiApplication::screenAt(desired+QPoint(root.size.width()/2,root.size.height()/2));
+    if(!screen)screen=QGuiApplication::screenAt(desired);
+    if(!screen)screen=QGuiApplication::primaryScreen();
+    const auto placement=floatingPlacement(root,desired,floatingConfigs_,visibleFloatingButtons(),screen->availableGeometry());
+    const auto delta=placement.position-root.position;
+    auto next=floatingConfigs_;
+    QHash<QString,int> affected;
+    for(int i=0;i<next.size();++i){
+        auto& cfg=next[i];
+        if(!placement.moving.contains(cfg.id))continue;
+        affected.insert(cfg.id,i);
+        cfg.position+=delta;
+        if(cfg.id==id)cfg.attachedTo=placement.attachedTo;
+    }
+    if(!preview){
+        if(next!=floatingConfigs_ && saveFloatingConfigs(next)){
+            floatingConfigs_=next;
+            for(int i:affected)settings_.updateFloatingConfig(next.at(i));
+        }
+        // Restore every member, including the initiating button, on save failure.
+        next=floatingConfigs_;
+    }
+    for(const auto& window:std::as_const(floatingWindows_)){
+        if(!window)continue;
+        const int i=affected.value(window->config().id,-1);
+        if(i<0)continue;
+        if(preview)window->move(next.at(i).position);
+        else window->setPlacement(next.at(i).position,next.at(i).attachedTo);
+    }
+}
+
 bool Controller::floatAction(const QString& id,const QPoint& point,bool center,QString& error,
                              const QString& process,bool fromPanel)
 {
@@ -2480,10 +2611,24 @@ bool Controller::floatAction(const QString& id,const QPoint& point,bool center,Q
     cfg.panelButton=fromPanel;
     if(fromPanel){
         cfg.size=QSize(document_.panel.tileWidth+2,document_.panel.tileHeight+2);
+        int nearest=std::numeric_limits<int>::max();
+        for(const auto& window:std::as_const(floatingWindows_)){
+            if(!window || !window->isVisible() || !window->config().panelButton)continue;
+            const int distance=(window->geometry().center()-point).manhattanLength();
+            if(distance<nearest){
+                nearest=distance;
+                cfg.size=window->size();
+            }
+        }
         cfg.opacity=100;
     }else cfg.size.setWidth(std::clamp(superSearch_.fontMetrics().horizontalAdvance(cfg.title)+28,96,280));
     const auto topLeft=center ? point-QPoint(cfg.size.width()/2,cfg.size.height()/2) : point;
     cfg.position=platform::clampWindowToScreen(topLeft,cfg.size,screen->availableGeometry());
+    if(fromPanel){
+        const auto placement=floatingPlacement(cfg,cfg.position,floatingConfigs_,visibleFloatingButtons(),screen->availableGeometry());
+        cfg.position=placement.position;
+        cfg.attachedTo=placement.attachedTo;
+    }
     return addFloating(cfg,process,error);
 }
 
@@ -2551,6 +2696,7 @@ void Controller::refreshFloatingContent(FloatingWindow* window)
     window->setPanelContent(title,ids,[this](QWidget* parent,const QString& id){
         return palette_.createTextFloatButton(parent,id);
     });
+    window->setPanelBackground(QColor(document_.panel.backgroundColor),palette_.backgroundImage(),document_.panel.backgroundImageOpacity);
     window->setActionsEnabled(!busy());
 }
 
@@ -2598,17 +2744,35 @@ void Controller::rebuildFloatingWindows()
         connect(win,&FloatingWindow::editRequested,this,[this](const QString& id){
             if(!quitting_ && !busy() && findAction(document_,id))editAction(id);
         });
-        connect(win, &FloatingWindow::actionTriggered, this, [this](const QString& actionId, const QString& params) {
+        connect(win,&FloatingWindow::movePreview,this,[this](const QString& id,const QPoint& point){
+            moveFloatingGroup(id,point,true);
+        });
+        connect(win,&FloatingWindow::moveCancelled,this,[this]{
+            for(const auto& member:std::as_const(floatingWindows_))
+                if(member && member->config().kind==FloatingKind::ActionButton)
+                    member->move(member->config().position);
+        });
+        const auto runFloating=[this](const QString& actionId,const QString& params,bool debug){
             if(quitting_ || busy() || !findAction(document_,actionId))return;
             const auto foreground=platform::foregroundWindow();
             if(platform::isExternalWindow(foreground))target_=foreground;
-            runWithParameters(actionId,params,false,false);
+            runWithParameters(actionId,params,debug,false);
+        };
+        connect(win,&FloatingWindow::actionTriggered,this,[runFloating](const QString& id,const QString& params){
+            runFloating(id,params,false);
+        });
+        connect(win,&FloatingWindow::debugRequested,this,[runFloating](const QString& id,const QString& params){
+            runFloating(id,params,true);
         });
         connect(win, &FloatingWindow::configChanged, this, [this,win](const FloatingWidgetConfig& updated) {
             auto next = floatingConfigs_;
             for (auto& existing : next) {
                 if (existing.id != updated.id) continue;
                 const auto original = existing;
+                if(updated.kind==FloatingKind::ActionButton && original.position!=updated.position){
+                    moveFloatingGroup(updated.id,updated.position,false);
+                    return;
+                }
                 existing = updated;
                 if (!saveFloatingConfigs(next)) {
                     const QSignalBlocker block(win);
@@ -2625,6 +2789,7 @@ void Controller::rebuildFloatingWindows()
         connect(win, &FloatingWindow::closeRequested, this, [this](const QString& id) {
             auto next = floatingConfigs_;
             next.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
+            pruneFloatingLinks(next);
             if (!saveFloatingConfigs(next)) {
                 updateFloatingVisibility(floatingProcess());
                 return;
@@ -2638,6 +2803,11 @@ void Controller::rebuildFloatingWindows()
                     }
                     floatingWindows_.removeAt(i);
                 }
+            }
+            for(const auto& window:std::as_const(floatingWindows_)){
+                if(!window || window->config().attachedTo!=id)continue;
+                window->setPlacement(window->config().position,{});
+                settings_.updateFloatingConfig(window->config());
             }
             settings_.removeFloatingConfigs({id});
         });

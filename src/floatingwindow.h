@@ -25,6 +25,7 @@ struct FloatingWidgetConfig {
     QString pageId; // linked page, resolved against the current document
     bool pinned = false;
     bool panelButton = false;
+    QString attachedTo;
     int columns = 3;
     QString parameters;
     QString boundProcess;
@@ -52,6 +53,8 @@ public:
     void setPanelContent(const QString& title, const QStringList& ids, const TileFactory& createTile);
     void setActiveProcess(const QString& process);
     void setActionsEnabled(bool enabled);
+    void setPlacement(const QPoint& position,const QString& attachedTo);
+    void setPanelBackground(const QColor& color,const QImage& image,int opacity);
     bool isCollapsed() const { return !config_.pageId.isEmpty() && !expanded_; }
     bool matchesProcess(const QString& processName) const;
     void moveToPosition(const QPoint& pos);
@@ -60,6 +63,9 @@ public:
 signals:
     void actionTriggered(const QString& actionId, const QString& parameters);
     void editRequested(const QString& actionId);
+    void debugRequested(const QString& actionId,const QString& parameters);
+    void movePreview(const QString& id,const QPoint& position);
+    void moveCancelled();
     void configChanged(const FloatingWidgetConfig& config);
     void closeRequested(const QString& id);
 
@@ -88,6 +94,9 @@ private:
     FloatingWidgetConfig config_;
     QMap<QString, QString> actionTitles_;
     QString activeProcess_;
+    QColor panelColor_{"#cecece"};
+    QImage panelImage_;
+    int imageOpacity_=100;
     QWidget* content_ = nullptr;
     QPushButton *binding_ = nullptr, *pin_ = nullptr;
     QTimer collapseTimer_;

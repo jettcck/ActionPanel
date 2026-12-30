@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.162.0 对照[悬浮按钮粘连演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/gif/272392/1585793971162-4160a2cb-2298-4ead-95e7-b61badfacc15.gif)、[悬浮动作页](https://getquicker.net/KC/Manual/Doc/floating-page)和 [快捷操作](reference/quick-operations.md)。按钮可吸附到已有按钮的右侧或下方，带动下游按钮一起移动。面板拖出显示预览，可用 Esc 取消，落下时采用最近的可见面板按钮尺寸。吸附范围按目标短边的三分之一取值，限制在 8 到 28 个逻辑像素，原版阈值未确认。左 Shift 编辑，右 Shift 调试。悬浮页共用面板背景和色层。尚未实测真实鼠标、多屏混合缩放和原版的吸附边界。
+
 v1.161.0 对照[悬浮动作按钮](https://getquicker.net/KC/Manual/Doc/floating-button)、[悬浮动作页](https://getquicker.net/KC/Manual/Doc/floating-page)和[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)。面板右键、右键拖动、Alt 加左键拖动与 Ctrl 加右键支持创建悬浮项。悬浮页引用原页，沿用面板的图标、名称和空位，保留 4×3 和 4×4 布局。圆标移入展开，移出延迟收起，支持钉住、关联进程、移动和中键关闭。关闭启动恢复时保留配置，可手动重新加载。单个按钮的自动粘连、联动移动、右 Shift 调试和页面自定义背景尚未实现。真实 Windows 鼠标与混合缩放多屏下的焦点、显隐和边缘定位待核。
 
 v1.160.0 对照[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)、[腰栏图标截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616738027915-ab87bbba-df71-43f6-af79-18b14ae64491.png)和[托盘图标和菜单](https://getquicker.net/KC/Manual/Doc/tray-icon)。用前台应用可执行文件的图标显示当前目标，即使锁定场景仍随目标变化。文件不可读时省略图标。托盘图形按三种样式独立绘制。启动通知默认关闭，与手册示例截图的勾选状态有差异。未实测系统通知策略、真实托盘渲染、不同应用封装和多屏切换。

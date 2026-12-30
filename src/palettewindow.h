@@ -31,6 +31,7 @@ public:
                     const QString& executable = {});
     QString contextProfile() const { return contextId_; }
     bool pinned() const { return pinned_; }
+    const QImage& backgroundImage() const { return backgroundImage_; }
     bool contextLocked() const { return locked_; }
     QString blockableApplication() const;
     void selectContext(const QString& id, bool firstPage = false);
@@ -172,6 +173,8 @@ private:
     QHash<QString, QString> currentPageIds_;
     QPoint dragOffset_;
     QPointer<QWidget> floatSource_;
+    QLabel* floatPreview_=nullptr;
+    void cancelFloatDrag();
     QPoint floatStart_;
     Qt::MouseButton floatButton_ = Qt::NoButton;
     bool floatPageGesture_ = false;

@@ -136,6 +136,8 @@ private:
     bool addFloating(FloatingWidgetConfig cfg,const QString& process,QString& error);
     void refreshFloatingContent(FloatingWindow* window);
     QString floatingProcess() const;
+    QSet<QString> visibleFloatingButtons() const;
+    void moveFloatingGroup(const QString& id,const QPoint& desired,bool preview);
     bool closeFloatButtons(QString& error);
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);

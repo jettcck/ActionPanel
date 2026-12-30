@@ -54,6 +54,7 @@ QJsonObject serializeFloatingConfig(const FloatingWidgetConfig& c)
         {"pageId", c.pageId},
         {"pinned", c.pinned},
         {"panelButton", c.panelButton},
+        {"attachedTo", c.attachedTo},
         {"columns", c.columns},
         {"parameters", c.parameters},
         {"boundProcess", c.boundProcess},
@@ -89,6 +90,7 @@ bool deserializeFloatingConfig(const QJsonObject& obj, FloatingWidgetConfig& c, 
     if(next.kind==FloatingKind::ActionGrid)next.pageId=obj.value("pageId").toString();
     next.pinned=!next.pageId.isEmpty() && obj.value("pinned").toBool();
     next.panelButton=next.kind==FloatingKind::ActionButton && obj.value("panelButton").toBool();
+    if(next.kind==FloatingKind::ActionButton)next.attachedTo=obj.value("attachedTo").toString();
     next.columns = std::clamp(obj.value("columns").toInt(3), 1, 6);
     next.parameters = obj.value("parameters").toString();
     next.boundProcess = obj.value("boundProcess").toString();
@@ -286,7 +288,6 @@ void FloatingWindow::toggleBinding()
 
 void FloatingWindow::requestClose()
 {
-    dragging_=false;
     hide();
     emit closeRequested(config_.id);
 }
@@ -320,6 +321,8 @@ void FloatingWindow::leaveEvent(QEvent* event)
 
 void FloatingWindow::hideEvent(QHideEvent* event)
 {
+    if(dragging_ && moved_ && config_.kind==FloatingKind::ActionButton)emit moveCancelled();
+    if(dragging_ && content_)for(auto* tile:content_->findChildren<QPushButton*>("floatingAction"))tile->setDown(false);
     dragging_=false;
     collapseTimer_.stop();
     if(expanded_ && !config_.pinned)expandPage(false);
@@ -329,7 +332,9 @@ void FloatingWindow::hideEvent(QHideEvent* event)
 void FloatingWindow::activate(const QString& id,Qt::KeyboardModifiers modifiers)
 {
     if(id.isEmpty())return;
-    if(modifiers & Qt::ShiftModifier)emit editRequested(id);
+    if((config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid) &&
+       platform::rightShiftPressed())emit debugRequested(id,config_.parameters);
+    else if(modifiers & Qt::ShiftModifier)emit editRequested(id);
     else emit actionTriggered(id,config_.parameters);
 }
 
@@ -349,6 +354,7 @@ void FloatingWindow::dragTo(const QPoint& global)
         if(auto* screen=QGuiApplication::screenAt(global))
             desired=platform::clampWindowToScreen(desired,size(),screen->availableGeometry());
         move(desired);
+        if(config_.kind==FloatingKind::ActionButton)emit movePreview(config_.id,desired);
     }
 }
 
@@ -444,6 +450,21 @@ QPoint FloatingWindow::defaultNotePosition(const QRect& available, const QSize& 
                                         offset(start.y(), available.height() - size.height()));
 }
 
+void FloatingWindow::setPlacement(const QPoint& position,const QString& attachedTo)
+{
+    config_.position=position;
+    config_.attachedTo=attachedTo;
+    move(position);
+}
+
+void FloatingWindow::setPanelBackground(const QColor& color,const QImage& image,int opacity)
+{
+    panelColor_=color;
+    panelImage_=image;
+    imageOpacity_=opacity;
+    update();
+}
+
 void FloatingWindow::moveToPosition(const QPoint& pos)
 {
     move(pos);
@@ -473,7 +494,15 @@ void FloatingWindow::paintEvent(QPaintEvent*)
         return;
     }
     if(content_){
-        p.fillRect(rect(),QColor("#cecece"));
+        if(!panelImage_.isNull() && imageOpacity_>0){
+            p.save();
+            const auto scaled=panelImage_.size().scaled(size(),Qt::KeepAspectRatioByExpanding);
+            p.setOpacity(imageOpacity_/100.0);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.drawImage(QRect(QPoint((width()-scaled.width())/2,(height()-scaled.height())/2),scaled),panelImage_);
+            p.restore();
+        }
+        p.fillRect(rect(),panelColor_);
         p.setPen(QColor("#adadad"));
         p.drawRect(rect().adjusted(0,0,-1,-1));
         return;
