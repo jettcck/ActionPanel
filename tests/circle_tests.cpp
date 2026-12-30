@@ -34,6 +34,77 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void freeCircleRecognizesOneLoop()
+    {
+        const auto sample=[](int i,int rx,int ry){
+            const double a=i*std::numbers::pi/32;
+            return QPoint(-1200+qRound(rx*std::cos(a)),-700+qRound(ry*std::sin(a)));
+        };
+        const auto draw=[&](int rx,int ry,int direction){
+            ap::PanelTrigger::FreeCircle detector;
+            int count=0;
+            for(int i=0;i<=128;++i){
+                if(detector.move(sample(direction*i,rx,ry),1000+8*i))++count;
+            }
+            return count;
+        };
+        QCOMPARE(draw(25,25,1),1);
+        QCOMPARE(draw(200,200,-1),1);
+        QCOMPARE(draw(85,74,1),1);
+        QCOMPARE(draw(10,10,1),0);
+        QCOMPARE(draw(250,250,-1),0);
+        QCOMPARE(draw(150,40,1),0);
+        ap::PanelTrigger::FreeCircle interrupted,reverse,straight,rectangle;
+        for(int i=0;i<=64;++i){
+            QVERIFY(!interrupted.move(sample(i,80,80),1000+8*i+(i>=32?200:0)));
+            QVERIFY(!reverse.move(sample(i>32?64-i:i,80,80),1000+8*i));
+            QVERIFY(!straight.move({i*4,i*3},1000+8*i));
+            const QPoint box=i<16?QPoint(i*8,0):i<32?QPoint(128,(i-16)*8):
+                i<48?QPoint((48-i)*8,128):QPoint(0,(64-i)*8);
+            QVERIFY(!rectangle.move(box,1000+8*i));
+        }
+        ap::PanelTrigger trigger;
+        QSignalSpy opened(&trigger,&ap::PanelTrigger::activated);
+        const auto loop=[&](DWORD flags=0){
+            for(int i=0;i<=64;++i){
+                auto p=sample(i,80,80);
+                MSLLHOOKSTRUCT mouse{};
+                mouse.pt={p.x(),p.y()};
+                mouse.flags=flags;
+                ap::PanelTrigger::mouseProc(HC_ACTION,WM_MOUSEMOVE,reinterpret_cast<LPARAM>(&mouse));
+            }
+            QCoreApplication::processEvents();
+        };
+        loop();
+        QVERIFY(opened.isEmpty());
+        trigger.settings_.freeCirclePanel=true;
+        loop(LLMHF_INJECTED);
+        QVERIFY(opened.isEmpty());
+        loop();
+        QCOMPARE(opened.size(),1);
+        QVERIFY(opened[0][0].toBool());
+        QCOMPARE(opened[0][3].toULongLong(),quint64(0));
+        loop();
+        QCOMPARE(opened.size(),1);
+        trigger.freeCircle_.last=GetTickCount64()-300;
+        loop();
+        QCOMPARE(opened.size(),2);
+        trigger.setPaused(true);
+        loop();
+        trigger.setPaused(false);
+        trigger.setApplicationBlocked(true);
+        loop();
+        trigger.setApplicationBlocked(false);
+        trigger.leftDragTracking_=true;
+        trigger.freeCircle_.last=GetTickCount64()-300;
+        loop();
+        trigger.leftDragTracking_=false;
+        trigger.setMouseTestArea([](POINT){return true;});
+        trigger.freeCircle_.last=GetTickCount64()-300;
+        loop();
+        QCOMPARE(opened.size(),2);
+    }
+
     Q_SLOT void panelHoldAndDragRespectThresholds()
     {
         ap::PanelTrigger trigger;

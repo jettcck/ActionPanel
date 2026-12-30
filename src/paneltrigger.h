@@ -74,6 +74,16 @@ private:
     static int leftButtonAssistVirtualKey(const QString& key);
     void activate(bool mouse, POINT point = {}, quint64 releaseKey = 0);
     void releasePanelButton(quint64 releaseKey, POINT point);
+    struct FreeCircle {
+        bool move(QPoint point,ULONGLONG now);
+        void interrupt(ULONGLONG now);
+        QVector<QPoint> points;
+        QPoint low,high;
+        ULONGLONG first=0,last=0;
+        double length=0;
+        bool waitForPause=false;
+    } freeCircle_;
+    bool nativeInput_=false;
     bool startPanelPress(WPARAM message,POINT point);
     bool trackPanelPress(WPARAM message,POINT point);
     void resolvePanelPress(bool open,bool released);

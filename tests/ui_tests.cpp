@@ -11517,6 +11517,48 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelFreeCircle()
+    {
+        ap::SettingsWindow settings;
+        auto doc=ap::starterDocument();
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.resize(900,690);
+        settings.show();
+        QVERIFY(settings.selectPageByIdentifier("settings-panelpopupsettings"));
+        auto* free=settings.findChild<QCheckBox*>("settingsFreeCircle");
+        auto* move=settings.findChild<QCheckBox*>("settingsDragRight");
+        auto* wheel=settings.findChild<QCheckBox*>("settingsPanelWheelLeft");
+        QVERIFY(free && move && wheel && free->isVisible() && !free->isChecked());
+        QCoreApplication::processEvents();
+        QVERIFY(move->geometry().bottom()<free->geometry().top());
+        QVERIFY(free->geometry().bottom()<wheel->geometry().top());
+        QTest::mouseClick(free,Qt::LeftButton,{},QPoint(8,8));
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.freeCirclePanel && !doc.panel.dragRightPanel);
+        QString error;
+        auto json=ap::serialize(doc);
+        ap::Document copy;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(copy.panel==doc.panel);
+        auto panel=json["panel"].toObject();
+        panel["freeCirclePanel"]=1;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel.freeCirclePanel);
+        panel.remove("freeCirclePanel");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(!copy.panel.freeCirclePanel);
+        settings.refreshSettings(copy.panel,copy.hotkey);
+        QVERIFY(!free->isChecked());
+        settings.refreshSettings(doc.panel,doc.hotkey);
+        QVERIFY(free->isChecked());
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-free-circle-"+QGuiApplication::platformName()+".png")));
+    }
+
     void superSearchPanelHold()
     {
         auto doc=ap::starterDocument();

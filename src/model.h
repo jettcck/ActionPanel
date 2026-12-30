@@ -272,6 +272,7 @@ struct PanelSettings {
     bool holdMiddlePanel = false;
     bool holdRightPanel = false;
     bool dragRightPanel = false;
+    bool freeCirclePanel = false;
     int triggerDistance = 7;
     int triggerHoldMs = 400;
     bool wheelLeftPanelTrigger = false;

@@ -478,7 +478,7 @@ public:
 };
 
 const PageInfo pageInfo[]={
-    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键、长按、按右键移动或滚轮左击呼出面板。可在按键测试区查看鼠标键名。"},
+    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键、长按、按右键移动、画圈或滚轮左击呼出面板。可在按键测试区查看鼠标键名。"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
     {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
     {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 76 类组合工作流引擎"},
@@ -818,6 +818,8 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         field->setToolTip(QStringLiteral("在“常规 → 操作触发参数”中设置滑动距离和长按时间。已匹配的轮盘和手势优先。"));
     connect(middle_,&QCheckBox::toggled,this,[this](bool on){if(on)holdMiddle_->setChecked(false);});
     connect(holdMiddle_,&QCheckBox::toggled,this,[this](bool on){if(on)middle_->setChecked(false);});
+    freeCircle_=option("settingsFreeCircle",QStringLiteral("画圈（不按键）"));
+    freeCircle_->setToolTip(QStringLiteral("先停顿片刻，然后不按鼠标键，连续画一个直径约 50～400 像素的圆。"));
     wheelLeftPanel_=option("settingsPanelWheelLeft",QStringLiteral("滚轮左击（需鼠标支持）"));
     top->addLayout(buttons,1);
     top->addWidget(new MouseTestArea,0,Qt::AlignTop);
@@ -2046,6 +2048,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     holdMiddle_->setChecked(displayPanel.holdMiddlePanel);
     holdRight_->setChecked(displayPanel.holdRightPanel);
     dragRight_->setChecked(displayPanel.dragRightPanel);
+    freeCircle_->setChecked(displayPanel.freeCirclePanel);
     triggerDistance_->setValue(displayPanel.triggerDistance);
     triggerHoldMs_->setValue(displayPanel.triggerHoldMs);
     wheelLeftPanel_->setChecked(displayPanel.wheelLeftPanelTrigger);
@@ -2263,6 +2266,7 @@ PanelSettings SettingsWindow::pending()const
     panel.holdMiddlePanel=holdMiddle_->isChecked();
     panel.holdRightPanel=holdRight_->isChecked();
     panel.dragRightPanel=dragRight_->isChecked();
+    panel.freeCirclePanel=freeCircle_->isChecked();
     panel.triggerDistance=triggerDistance_->value();
     panel.triggerHoldMs=triggerHoldMs_->value();
     panel.wheelLeftPanelTrigger=wheelLeftPanel_->isChecked();

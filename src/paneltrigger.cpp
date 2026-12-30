@@ -9,6 +9,8 @@
 #include <QScopedValueRollback>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
+#include <utility>
 namespace ap {
 namespace {
 bool textCursorVisible()
@@ -188,6 +190,7 @@ PanelTrigger* PanelTrigger::instance_ = nullptr;
 PanelTrigger::PanelTrigger(QObject* parent):QObject(parent)
 {
     instance_=this;
+    nativeInput_=QGuiApplication::platformName()=="windows";
     replayPanelMouse_=[](bool middle,bool released){
         if(QGuiApplication::platformName()!="windows")return false;
         INPUT events[2]{};
@@ -255,6 +258,7 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     if(circle.mouseButton!="none" && circle.mouseButton==gesture.mouseButton){
         error=QStringLiteral("轮盘菜单和鼠标手势不能使用同一个触发键。");return false;
     }
+    freeCircle_={};
     cancelCircle(circleSequence_);finishGesture();circleSettings_=circle;gestureSettings_=gesture;
     if(settings!=settings_ || deferredRelease_){
         cancelPanelPress();
@@ -270,7 +274,7 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
     const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||(textFloatEnabled_ && QGuiApplication::platformName()=="windows")||
         settings.x1PanelTrigger||settings.x2PanelTrigger||settings.ctrlMiddlePanelTrigger||
-        settings.holdMiddlePanel||settings.holdRightPanel||settings.dragRightPanel||
+        settings.holdMiddlePanel||settings.holdRightPanel||settings.dragRightPanel||settings.freeCirclePanel||
         settings.ctrlRightPanelTrigger||settings.wheelLeftPanelTrigger||edgeTriggerEnabled_||bool(textCommandHandler_);
     const bool needsKeyboard=settings.holdMiddlePanel||settings.holdRightPanel||settings.dragRightPanel||settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_||bool(textCommandHandler_)||selectionAssistEnabled_;
     if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
@@ -391,6 +395,7 @@ void PanelTrigger::setApplicationBlocked(bool blocked)
 {
     if(applicationBlocked_==blocked)return;
     applicationBlocked_=blocked;
+    freeCircle_.interrupt(GetTickCount64());
     cancelPanelPress();
     panelReleaseKey_=0;
     ctrlCandidate_=false;
@@ -404,7 +409,7 @@ void PanelTrigger::setApplicationBlocked(bool blocked)
 
 void PanelTrigger::setPaused(bool paused)
 {
-    if(paused){cancelPanelPress();panelReleaseKey_=0;}
+    if(paused){freeCircle_.interrupt(GetTickCount64());cancelPanelPress();panelReleaseKey_=0;}
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
     if (paused) {
         previousTextWindow_=0;
@@ -418,6 +423,68 @@ void PanelTrigger::setPaused(bool paused)
     if (textCommandHandler_) textCommandHandler_({}, {}, 0, 0);
     if(paused)cancelCircle(circleSequence_);
 }
+void PanelTrigger::FreeCircle::interrupt(ULONGLONG now)
+{
+    points.clear();
+    last=now;
+    waitForPause=true;
+}
+
+bool PanelTrigger::FreeCircle::move(QPoint point,ULONGLONG now)
+{
+    if(now-last>=180){
+        points.clear();
+        waitForPause=false;
+    }
+    last=now;
+    if(waitForPause)return false;
+    if(points.isEmpty()){
+        low=high=point;
+        first=now;
+        length=0;
+        points.append(point);
+        return false;
+    }
+    const auto delta=point-points.constLast();
+    const double step=std::hypot(delta.x(),delta.y());
+    if(step<3)return false;
+    length+=step;
+    low=QPoint(std::min(low.x(),point.x()),std::min(low.y(),point.y()));
+    high=QPoint(std::max(high.x(),point.x()),std::max(high.y(),point.y()));
+    const int width=high.x()-low.x(),height=high.y()-low.y();
+    const int diameter=std::max(width,height);
+    if(now-first>1800 || diameter>400 || points.size()>=512 || length>1520){
+        interrupt(now);
+        return false;
+    }
+    points.append(point);
+    // Avoid the angular pass on open paths and linear motion.
+    const auto gap=point-points.constFirst();
+    if(diameter<50 || std::min(width,height)<diameter*0.70 || points.size()<12 ||
+       length<2.4*diameter || length>3.8*diameter || std::hypot(gap.x(),gap.y())>diameter*0.18)return false;
+    const QPointF center=(QPointF(low)+QPointF(high))*0.5;
+    const double radius=(width+height)*0.25;
+    double rotation=0,travel=0,squaredError=0;
+    QPointF prior;
+    for(const auto& sample:std::as_const(points)){
+        const auto vector=QPointF(sample)-center;
+        const auto error=std::hypot(vector.x(),vector.y())/radius-1.0;
+        if(std::abs(error)>0.38)return false;
+        squaredError+=error*error;
+        if(!prior.isNull()){
+            const double turn=std::atan2(prior.x()*vector.y()-prior.y()*vector.x(),QPointF::dotProduct(prior,vector));
+            if(std::abs(turn)>0.95)return false;
+            rotation+=turn;
+            travel+=std::abs(turn);
+        }
+        prior=vector;
+    }
+    if(std::abs(rotation)<1.87*std::numbers::pi || travel>std::abs(rotation)*1.18 ||
+       squaredError>0.025*points.size())return false;
+    interrupt(now);
+    return true;
+}
+
 bool PanelTrigger::startPanelPress(WPARAM message,POINT point)
 {
     const bool middle=message==WM_MBUTTONDOWN && settings_.holdMiddlePanel;
@@ -515,6 +582,7 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
     auto* self=instance_;const auto* data=reinterpret_cast<MSLLHOOKSTRUCT*>(raw);
     if(code==HC_ACTION && self && !(data->flags&LLMHF_INJECTED)){
         self->ctrlCandidate_=false;
+        if(self->settings_.freeCirclePanel && message!=WM_MOUSEMOVE)self->freeCircle_.interrupt(GetTickCount64());
         if (self->textCommandHandler_ && (message == WM_LBUTTONDOWN || message == WM_MBUTTONDOWN
             || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN))
             self->textCommandHandler_({}, {}, 0, 0);
@@ -819,12 +887,30 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
                 return 1;
             }
         }
+        if(message==WM_MOUSEMOVE && self->settings_.freeCirclePanel){
+            const auto now=GetTickCount64();
+            bool held=self->paused_ || self->applicationBlocked_ || self->circleCaptured_ ||
+                self->gestureCaptured_ || self->advancedCaptured_ || self->quickCaptureCaptured_ ||
+                self->middleCaptured_ || !self->consumedMouseUps_.isEmpty() || self->leftDragTracking_;
+            if(!held && self->nativeInput_){
+                for(int vk:{VK_LBUTTON,VK_RBUTTON,VK_MBUTTON,VK_XBUTTON1,VK_XBUTTON2})
+                    if(GetAsyncKeyState(vk)&0x8000){held=true;break;}
+            }
+            if(held)self->freeCircle_.interrupt(now);
+            else if(self->freeCircle_.move(QPoint(data->pt.x,data->pt.y),now)){
+                const auto panel=self->panelWindow_?self->panelWindow_():0;
+                if(!(panel && panel==reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT))) && !(self->mouseTestArea_ && self->mouseTestArea_(data->pt)))
+                    self->activate(true,data->pt);
+                return CallNextHookEx(nullptr,code,message,raw);
+            }
+        }
         // Left-edge hot-corner trigger (x <= virtualLeft + 1) with 900ms cooldown
         if(!self->paused_ && !self->applicationBlocked_ && self->edgeTriggerEnabled_ && message==WM_MOUSEMOVE) {
             const int vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
             const ULONGLONG now = GetTickCount64();
             if (data->pt.x <= vLeft + 1 && now - self->lastEdgeTriggerMs_ > 900) {
                 self->lastEdgeTriggerMs_ = now;
+                self->freeCircle_.interrupt(now);
                 self->activate(true, data->pt);
             }
         }
