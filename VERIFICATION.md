@@ -3108,3 +3108,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 023adc4，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.163.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.163.0-remote-verification.json。
+
+## v1.164.0 组合动作工具箱与模块收藏夹
+
+- 完整 CTest 7/7 通过，耗时 199.35 秒。离屏搜索专项 160 项通过，含初始化与清理。日志见 artifacts/v1.164.0-ctest-final.log、artifacts/v1.164.0-package.log 和 artifacts/v1.164.0-search-offscreen.txt。首次搜索专项中悬浮按钮右 Shift 调试信号未触发，见 artifacts/v1.164.0-search-initial.txt。改为同步投递按下和释放事件后，首次完整复测在释放前检查到线程模拟键状态未就绪，见 artifacts/v1.164.0-ui-shift.txt。独立重复 40 次通过。最终在发出唯一一次释放前最多尝试 5 次建立测试键状态，信号次数与参数断言保持不变。产品逻辑不变，重新构建 UI 测试并重跑完整 CTest、三档缩放、焦点及搜索专项。
+- 完整 UI 测试 410 项通过、3 项跳过，见 artifacts/v1.164.0-full-ui.txt。新增 superSearchModuleCategories、superSearchModuleFavorites、superSearchModuleUsage、superSearchModuleAppend，分别以 100%、125%、150% 的缩放比例离屏验证。数据模块测试捕获 Explorer 参数并验证启动成功、失败以及运行时目标消失，不启动真实资源管理器。见 artifacts/v1.164.0-explorer-quiet.txt。工具箱离屏验证 80 个模块的分类、拼音查询、收藏偏好保存与失败回滚、子程序和分支的次数统计、双击追加和撤销。离屏截图使用 Windows 字体目录。帮助链接用测试拦截器验证等待模块的 URL，未实际打开外部网页。未执行真实 Windows 搜索窗口、输入法切换和浏览器前台联测。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.164.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.164.0-scale-*.txt。词库与目录重新校验，见 artifacts/v1.164.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。为避免切换用户桌面，本轮未执行会呼出真实搜索窗口的 Chrome 和 Edge 联测。见 artifacts/v1.164.0-browser-host.txt 和 artifacts/v1.164.0-browser-node.txt。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.164.0-win-x64.zip 共 32,728,805 字节，SHA-256 为 b538ba07de75b730b3fe29e4caaf183d948be615d00bd8e107db7eff90509304。EXE SHA-256 为 166422835da52a3c393b28dc01086a8a67845a402b50b6492ee88bbe619ffe54。

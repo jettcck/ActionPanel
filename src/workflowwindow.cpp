@@ -1,4 +1,5 @@
 #include "workflowwindow.h"
+#include "moduletoolbox.h"
 #include "definitionhistory.h"
 #include "actionstore.h"
 #include <QDateTime>
@@ -172,15 +173,6 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
         }
     }
 }
-class ModuleList:public QListWidget {
-public:
-    using QListWidget::QListWidget;
-protected:
-    void startDrag(Qt::DropActions)override{
-        if(!currentItem())return;auto* drag=new QDrag(this);auto* mime=new QMimeData;
-        mime->setData(ModuleMime,currentItem()->data(Qt::UserRole).toByteArray());drag->setMimeData(mime);drag->exec(Qt::CopyAction);
-    }
-};
 class SubprogramList:public QListWidget {
 public:
     using QListWidget::QListWidget;
@@ -2125,7 +2117,7 @@ public:
 WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("ActionPanel · 组合动作"));resize(1220,800);setMinimumSize(980,650);setObjectName("workflowDesigner");
-    setStyleSheet(QStringLiteral("QMainWindow#workflowDesigner { background:#f3f3f3; } QTreeWidget#workflowTree { background:white; border:1px solid #d6d6d6; } QTreeWidget#workflowTree::item { padding:9px 4px; } QListWidget#moduleList::item { padding:7px; }"));
+    setStyleSheet(QStringLiteral("QMainWindow#workflowDesigner { background:#f3f3f3; } QTreeWidget#workflowTree { background:white; border:1px solid #d6d6d6; } QTreeWidget#workflowTree::item { padding:9px 4px; }"));
     auto* root=new QWidget;setCentralWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(8,8,8,5);layout->setSpacing(7);
     auto* toolbar=new QHBoxLayout;
     run_=button(QStringLiteral("▶ 运行"),"workflowRun",toolbar);debug_=button(QStringLiteral("调试"),"workflowDebug",toolbar);resume_=button(QStringLiteral("继续"),"workflowContinue",toolbar);step_=button(QStringLiteral("单步"),"workflowStep",toolbar);
@@ -2140,13 +2132,18 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(undo_,&QPushButton::clicked,this,&WorkflowWindow::historyBack);connect(redo_,&QPushButton::clicked,this,&WorkflowWindow::historyForward);
     toolbar->addStretch();auto* expand=button(QStringLiteral("全部展开"),"expandWorkflow",toolbar);auto* collapse=button(QStringLiteral("全部折叠"),"collapseWorkflow",toolbar);layout->addLayout(toolbar);
     auto* split=new QSplitter;layout->addWidget(split,1);
-    auto* toolbox=new QWidget;auto* tools=new QVBoxLayout(toolbox);tools->setContentsMargins(0,0,5,0);tools->addWidget(new QLabel(QStringLiteral("模块工具箱")));
-    moduleSearch_=new QLineEdit;moduleSearch_->setObjectName("moduleSearch");moduleSearch_->setPlaceholderText(QStringLiteral("搜索模块…"));moduleSearch_->setClearButtonEnabled(true);tools->addWidget(moduleSearch_);
-    category_=new QComboBox;category_->setObjectName("moduleCategory");category_->addItem(QStringLiteral("全部模块"),QString());
-    for(const auto& category:{QStringLiteral("常用模块"),QStringLiteral("程序流控制"),QStringLiteral("计算与变量"),QStringLiteral("文本与剪贴板"),QStringLiteral("文件操作")})category_->addItem(category,category);tools->addWidget(category_);
-    modules_=new ModuleList;modules_->setObjectName("moduleList");modules_->setDragEnabled(true);tools->addWidget(modules_,1);
-    auto* toolHint=new QLabel(QStringLiteral("双击添加；拖动到分支中插入。"));toolHint->setWordWrap(true);tools->addWidget(toolHint);
-    auto* tabs=new QTabWidget;tabs->setObjectName("workflowToolTabs");tabs->addTab(toolbox,QStringLiteral("模块"));
+    toolbox_=new ModuleToolbox;
+    auto* tabs=new QTabWidget;tabs->setObjectName("workflowToolTabs");
+    tabs->addTab(toolbox_,QStringLiteral("模块"));
+    connect(toolbox_,&ModuleToolbox::moduleActivated,this,[this](StepType type){
+        // Rebuilding the list during its double-click signal would invalidate the clicked item.
+        QTimer::singleShot(0,this,[this,type,id=actionId_,scope=scope_->currentData()]{
+            if(isVisible() && !busy_ && actionId_==id && action() && scope_->currentData()==scope)addModule(type);
+        });
+    });
+    connect(toolbox_,&ModuleToolbox::preferencesError,this,[this](const QString& error){
+        statusBar()->showMessage(error);
+    });
     auto* subprogramPane=new QWidget;auto* subprogramLayout=new QVBoxLayout(subprogramPane);subprogramLayout->setContentsMargins(4,5,4,0);
     subprogramLayout->addWidget(new QLabel(QStringLiteral("动作内子程序")));
     subprogramSearch_=new QLineEdit;subprogramSearch_->setObjectName("workflowSubprogramSearch");subprogramSearch_->setPlaceholderText(QStringLiteral("筛选子程序…"));subprogramSearch_->setClearButtonEnabled(true);subprogramLayout->addWidget(subprogramSearch_);
@@ -2304,7 +2301,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     debugStatus_=new QLabel(QStringLiteral("准备就绪"));debugStatus_->setWordWrap(true);debugStatus_->setObjectName("workflowDebugStatus");side->addWidget(debugStatus_);
     side->addWidget(new QLabel(QStringLiteral("调试调用栈")));
     callStack_=new QListWidget;callStack_->setObjectName("workflowCallStack");callStack_->setMaximumHeight(92);side->addWidget(callStack_);
-    split->addWidget(right);split->setSizes({225,660,310});
+    split->addWidget(right);split->setSizes({265,620,310});
     tree->insert=[this](QVector<Step> steps,QTreeWidgetItem* target,bool before){insertSteps(steps,target,before);};
     tree->acceptsSubprogram=[this](const QString& id,const QString& name){const auto* a=action();return !busy_&&a&&a->id==id&&std::any_of(a->subprograms.cbegin(),a->subprograms.cend(),[&](const auto& sub){return sub.name==name;});};
     tree->createVariableStep=[this](const QString& id,const QString& scope,const QString& name,bool loop,Step& step){
@@ -2343,8 +2340,6 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         menu.addSeparator();menu.addAction(QStringLiteral("删除"),this,&WorkflowWindow::deleteStep)->setEnabled(selected);
         menu.exec(tree_->viewport()->mapToGlobal(point));
     });
-    connect(moduleSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshModules);connect(category_,&QComboBox::currentIndexChanged,this,&WorkflowWindow::refreshModules);
-    connect(modules_,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem* item){for(auto type:stepTypes())if(stepTypeKey(type)==item->data(Qt::UserRole).toString()){addModule(type);return;}});
     connect(tree_,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem* item){if(!item->data(0,BranchRole).isValid())editStep();});
     connect(tree_,&QTreeWidget::itemChanged,this,[this]{if(!loading_){readTree();commit();}});
     connect(scope_,&QComboBox::currentIndexChanged,this,[this]{if(!loading_){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();variableSearch_->clear();runtimeValues_.clear();refreshTree();refreshVariables();refreshSubprograms();
@@ -2386,7 +2381,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(breakpointBtn_,&QPushButton::clicked,this,&WorkflowWindow::toggleBreakpoint);
     connect(stop_,&QPushButton::clicked,this,&WorkflowWindow::stopRun);
     connect(expand,&QPushButton::clicked,tree_,&QTreeWidget::expandAll);connect(collapse,&QPushButton::clicked,tree_,&QTreeWidget::collapseAll);
-    auto* search=new QShortcut(QKeySequence::Find,this);connect(search,&QShortcut::activated,this,[this,tabs]{tabs->setCurrentIndex(0);moduleSearch_->setFocus();});
+    auto* search=new QShortcut(QKeySequence::Find,this);connect(search,&QShortcut::activated,this,[this,tabs]{tabs->setCurrentIndex(0);toolbox_->focusSearch();});
     for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){auto* subprogramOpen=new QShortcut(QKeySequence(key),subprograms_);subprogramOpen->setContext(Qt::WidgetWithChildrenShortcut);connect(subprogramOpen,&QShortcut::activated,this,&WorkflowWindow::openListedSubprogram);}
     auto* save=new QShortcut(QKeySequence::Save,this);connect(save,&QShortcut::activated,this,&WorkflowWindow::backupDefinition);
     auto* remove=new QShortcut(QKeySequence::Delete,tree_);remove->setContext(Qt::WidgetWithChildrenShortcut);connect(remove,&QShortcut::activated,this,&WorkflowWindow::deleteStep);
@@ -2409,7 +2404,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     auto* runKey=new QShortcut(QKeySequence("Ctrl+F6"),this);connect(runKey,&QShortcut::activated,this,[this]{if(!busy_&&action())emit runRequested(actionId_,false);});
     auto* undoKey=new QShortcut(QKeySequence::Undo,this);connect(undoKey,&QShortcut::activated,this,&WorkflowWindow::historyBack);
     auto* redoKey=new QShortcut(QKeySequence::Redo,this);connect(redoKey,&QShortcut::activated,this,&WorkflowWindow::historyForward);
-    refreshModules();setBusy(false);
+    setBusy(false);
 }
 Action* WorkflowWindow::action(){for(auto& a:document_.actions)if(a.id==actionId_)return &a;return nullptr;}
 QVector<Step>* WorkflowWindow::activeSteps(){auto* a=action();if(!a)return nullptr;const auto scope=scope_->currentData().toString();if(scope.isEmpty())return &a->steps;for(auto& sub:a->subprograms)if(sub.name==scope)return &sub.steps;return nullptr;}
@@ -2431,6 +2426,7 @@ void WorkflowWindow::setDefinitionDirectories(const QString& history,const QStri
 void WorkflowWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
+    if(!event->spontaneous())toolbox_->resetFilter();
     beginDefinitionSession();
 }
 
@@ -2606,6 +2602,7 @@ void WorkflowWindow::setDocument(const Document& document,const QString& id){
     if(preparingRun_&&(changedAction||!(document==document_)))stopRun();
     if(changedAction||!(document==document_)){undoHistory_.clear();redoHistory_.clear();}
     document_=document;committed_=document;
+    toolbox_->setActions(document_.actions,changedAction);
     if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();breakpoints_.clear();pausedLocation_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);emit breakpointsChanged(breakpoints_);}refresh();updateHistoryButtons();
     if(isVisible())beginDefinitionSession();
 }
@@ -2640,12 +2637,9 @@ void WorkflowWindow::openListedSubprogram()
     const auto* item=subprograms_->currentItem();if(!item)return;const int index=scope_->findData(item->data(Qt::UserRole));
     if(index>0){scope_->setCurrentIndex(index);tree_->setFocus();}
 }
-void WorkflowWindow::refreshModules()
+void WorkflowWindow::setModulePreferencesPath(const QString& path)
 {
-    modules_->clear();const auto query=moduleSearch_->text().trimmed();const auto category=category_->currentData().toString();
-    for(auto type:stepTypes())if((category.isEmpty()||stepTypeCategory(type)==category)&&(stepTypeLabel(type)+stepTypeKey(type)).contains(query,Qt::CaseInsensitive)){
-        auto* item=new QListWidgetItem(stepTypeLabel(type),modules_);item->setData(Qt::UserRole,stepTypeKey(type));item->setToolTip(stepTypeCategory(type)+" · "+stepTypeLabel(type));
-    }
+    toolbox_->setPreferencesPath(path);
 }
 void WorkflowWindow::refreshTree(){loading_=true;tree_->clear();if(const auto* steps=activeSteps())appendItems(tree_->invisibleRootItem(),*steps);tree_->expandAll();loading_=false;updateHighlights();refreshBreakpointMarkers();}
 void WorkflowWindow::readTree(){if(auto* steps=activeSteps())*steps=readItems(tree_->invisibleRootItem());updateHighlights();}
@@ -2662,7 +2656,7 @@ void WorkflowWindow::insertSteps(const QVector<Step>& steps,QTreeWidgetItem* tar
 void WorkflowWindow::addModule(StepType type,bool edit)
 {
     Step step;step.type=type;if(type==StepType::If)step.value="true";if(type==StepType::Repeat)step.value="3";if(type==StepType::RunScript)step.arguments="powershell";
-    insertStep(step,tree_->currentItem());if(edit)editStep();
+    insertStep(step,nullptr);if(edit)editStep();
 }
 void WorkflowWindow::editStep()
 {
@@ -2824,6 +2818,7 @@ void WorkflowWindow::historyForward()
 }
 void WorkflowWindow::updateHistoryButtons()
 {
+    toolbox_->setActions(document_.actions);
     undo_->setEnabled(!busy_&&!undoHistory_.isEmpty());
     redo_->setEnabled(!busy_&&!redoHistory_.isEmpty());
     const bool editable=!busy_ && action();
@@ -3051,7 +3046,7 @@ void WorkflowWindow::setBusy(bool busy)
     // A runner starting elsewhere or completing supersedes a pending editor run.
     if(preparingRun_){preparingRun_=false;preparationTimer_.stop();}
     const bool wasBusy=busy_;if(busy&&!wasBusy)restoreTreeFocus_=tree_->hasFocus();
-    busy_=busy;tree_->setEnabled(!busy);modules_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
+    busy_=busy;tree_->setEnabled(!busy);toolbox_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
     realtimeSearch_->setEnabled(!busy && action());
     variables_->setDragEnabled(!busy);
     sortVariables_->setEnabled(!busy&&activeVariables()&&activeVariables()->size()>1);

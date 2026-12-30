@@ -219,6 +219,7 @@
 
 | 功能模块 | 组件 / 类型 | 关键能力与参数 | 失败 / 保护策略 | 持久化格式 | 实现文件 | 测试名称 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 组合动作模块工具箱 | `ModuleToolbox` | 全部、收藏、分类、拼音、按名称或使用次数排序、自动添加常用模块、帮助与双击追加 | 写入失败保留原偏好，未知标识忽略 | `.toolbox.json` | src/moduletoolbox.cpp、src/workflowwindow.cpp | superSearchModuleCategories、superSearchModuleFavorites、superSearchModuleUsage、superSearchModuleAppend | 部分（自动收藏前 20 种为本地取值，原版分类和图标存在差异） |
 | 组合动作历史与本地备份 | `DefinitionHistory`、`WorkflowWindow` | Ctrl+S、备注、恢复、撤销、导入导出、定时及关闭备份 | 按动作隔离，写入前校验结构及 8 MB 限制，忽略损坏记录 | `.version.json`、`.apdef.json` | src/definitionhistory.cpp、src/workflowwindow.cpp、src/controller.cpp、src/settingswindow.cpp | superSearchDefinitionVersions、superSearchDefinitionFiles、superSearchDefinitionRetention、superSearchDefinitionSession、superSearchDefinitionAutosave | 部分（本地实现，原版格式、云备份未实现） |
 | 拼音首字母与多维度搜索排序 | `pinyinsearch` | 支持 GB2312/CP936 中文拼音首字母提取（含常用二级字）、精确标题 > 前缀 > 标题包含 > 拼音首字母 > 说明 > 步骤 URL/路径相关性排序，并接入主面板搜索框 | 空查询返回全部动作，非匹配项得分为 0 过滤 | 运行时索引 | `src/pinyinsearch.h/.cpp`, `src/palettewindow.cpp` | `CoreTests::pinyinSearchScoresExactPrefixInitialsDescriptionAndStepTargets`, `UiTests::paletteSearchMatchesChinesePinyinInitialsAndRanksResults` | 已测（核心 + 主面板 UI） |
 | 悬浮动作按钮/便签/触发浮标 | `FloatingWindow` | 无边框半透明置顶窗口（`ActionButton`/`TextNote`/`TriggerOrb`）、拖动定位、点击触发动作、进程绑定过滤、右键置顶/关闭菜单及 JSON 配置往返 | 尺寸/透明度范围钳制；缺少 `id` 或无效类型拒绝反序列化 | JSON (`FloatingWidgetConfig`) | `src/floatingwindow.h/.cpp` | `UiTests::floatingWindowSupportsDragClickProcessFilterAndConfigRoundTrip` | 已测（窗口交互 + 序列化） |

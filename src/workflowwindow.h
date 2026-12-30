@@ -17,6 +17,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 namespace ap {
 class IconEditor;
+class ModuleToolbox;
 class WorkflowWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -25,6 +26,7 @@ public:
     const Document& document() const { return document_; }
     void setDefinitionDirectories(const QString& history,const QString& backups);
     void finishDefinitionSession();
+    void setModulePreferencesPath(const QString& path);
     void setBusy(bool busy);
     void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {}, const QStringList& callStack = {});
     void setRuntimeValues(const QVariantMap& values, const QString& scope = {});
@@ -62,7 +64,6 @@ private:
     void sortVariables();
     void cleanVariables();
     void duplicateVariable(const QString& name);
-    void refreshModules();
     void refreshSubprograms();
     void openListedSubprogram();
     void addModule(StepType type, bool edit = true);
@@ -130,9 +131,7 @@ private:
     QTimer preparationTimer_;
     bool preparingRun_ = false;
     QTreeWidget* tree_;
-    QListWidget* modules_;
-    QLineEdit* moduleSearch_;
-    QComboBox* category_;
+    ModuleToolbox* toolbox_;
     QComboBox* scope_;
     QListWidget* subprograms_;
     QLineEdit* subprogramSearch_;

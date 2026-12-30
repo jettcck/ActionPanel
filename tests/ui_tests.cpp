@@ -13,6 +13,8 @@
 #include <QRadioButton>
 #include "profilemanager.h"
 #include "workflowwindow.h"
+#include "moduletoolbox.h"
+#include <QCollator>
 #include "actionrunner.h"
 #include "datamodules.h"
 #include "launchactivation.h"
@@ -11519,6 +11521,213 @@ private slots:
         ctrl.shutdown();
     }
 
+    static bool chooseModuleTool(QWidget* widget,const QString& label,const std::function<void()>& open)
+    {
+        bool seen=false;
+        QTimer::singleShot(0,widget,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if(!menu)return;
+            for(auto* entry:menu->actions()){
+                if(entry->text()!=label || !entry->isEnabled())continue;
+                seen=true;
+                QTest::mouseClick(menu,Qt::LeftButton,Qt::NoModifier,menu->actionGeometry(entry).center());
+                return;
+            }
+            menu->close();
+        });
+        open();
+        return seen;
+    }
+
+    void superSearchModuleCategories()
+    {
+        auto doc=ap::starterDocument();
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        auto* search=w.findChild<QLineEdit*>("moduleSearch");
+        auto* common=w.findChild<QToolButton*>("moduleCategory2");
+        QVERIFY(list && list->dragEnabled() && search && common && common->isChecked());
+        QVERIFY(!list->findItems(QStringLiteral("重复"),Qt::MatchExactly).isEmpty());
+        const auto screenshot=qEnvironmentVariable("ACTIONPANEL_TOOLBOX_PREVIEW");
+        if(!screenshot.isEmpty())QVERIFY(w.grab().save(screenshot));
+        QSet<QString> keys;
+        for(int i=2;i<=9;++i){
+            auto* button=w.findChild<QToolButton*>(QString("moduleCategory%1").arg(i));
+            QVERIFY(button && button->isVisible() && !button->icon().isNull());
+            button->click();
+            QVERIFY(list->count()>0);
+            for(int row=0;row<list->count();++row){
+                auto* item=list->item(row);
+                const auto key=item->data(Qt::UserRole).toString();
+                ap::StepType type;
+                QVERIFY(ap::stepTypeFromKey(key,type));
+                if(i!=2)QCOMPARE(ap::stepTypeCategory(type),button->accessibleName());
+                QVERIFY(item->toolTip().contains(QStringLiteral("。")));
+                QVERIFY(!item->icon().isNull() && !item->data(Qt::UserRole+1).toString().isEmpty());
+                keys.insert(key);
+            }
+        }
+        QCOMPARE(keys.size(),ap::stepTypes().size());
+        w.findChild<QToolButton*>("moduleCategory0")->click();
+        QCOMPARE(list->count(),keys.size());
+        common->click();
+        for(const QString query:{QString("pmjt"),QString("pingmujietu"),QStringLiteral("屏幕 jt"),QString("screenCapture")}){
+            search->setText(query);
+            QCOMPARE(list->count(),1);
+            QCOMPARE(list->item(0)->text(),QStringLiteral("屏幕截图"));
+        }
+        search->setText("no-such-module");
+        QCOMPARE(list->count(),0);
+        search->clear();
+        QVERIFY(common->isChecked() && list->count()>0);
+        LibraryUrlCapture urls;
+        search->setText("wait");
+        const auto found=list->findItems(QStringLiteral("等待"),Qt::MatchExactly);
+        QCOMPARE(found.size(),1);
+        const auto row=list->visualItemRect(found.front());
+        const auto info=QPoint(row.right()-12,row.center().y());
+        QTest::mouseMove(list->viewport(),info);
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,info);
+        QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls.front(),QUrl("https://getquicker.net/KC/Help/Doc/delay"));
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    void superSearchModuleFavorites()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file=dir.filePath("prefs.json");
+        auto doc=ap::starterDocument();
+        ap::WorkflowWindow w;
+        w.setModulePreferencesPath(file);
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        auto* favorites=w.findChild<QToolButton*>("moduleCategory1");
+        auto* common=w.findChild<QToolButton*>("moduleCategory2");
+        QVERIFY(list && favorites && common);
+        const auto toggle=[&](const QString& label){
+            auto point=list->visualItemRect(list->item(0)).center();
+            return chooseModuleTool(list,label,[&]{list->customContextMenuRequested(point);});
+        };
+        const auto key=list->item(0)->data(Qt::UserRole);
+        QVERIFY(toggle(QStringLiteral("添加到收藏夹")));
+        QVERIFY(QFileInfo::exists(file));
+        w.close();
+        w.show();
+        QVERIFY(favorites->isChecked());
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->item(0)->data(Qt::UserRole),key);
+        ap::ModuleToolbox fresh;
+        fresh.setPreferencesPath(file);
+        QVERIFY(fresh.findChild<QToolButton*>("moduleCategory1")->isChecked());
+        QCOMPARE(fresh.findChild<QListWidget*>("moduleList")->count(),1);
+        QVERIFY(toggle(QStringLiteral("取消收藏")));
+        QVERIFY(common->isChecked());
+        favorites->click();
+        QCOMPARE(list->count(),0);
+        common->click();
+        w.setModulePreferencesPath(dir.filePath("missing/sub.json"));
+        auto* toolbox=w.findChild<ap::ModuleToolbox*>();
+        QSignalSpy error(toolbox,&ap::ModuleToolbox::preferencesError);
+        QVERIFY(toggle(QStringLiteral("添加到收藏夹")));
+        QCOMPARE(error.size(),1);
+        favorites->click();
+        QCOMPARE(list->count(),0);
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    void superSearchModuleUsage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();
+        doc.actions.resize(1);
+        auto& target=doc.actions[0];
+        ap::Step pause{ap::StepType::Wait,"50"};
+        ap::Step group{ap::StepType::If,"true"};
+        group.children={pause};
+        group.otherwise={pause};
+        target.steps={group,{ap::StepType::Comment,"a"},{ap::StepType::Comment,"b"}};
+        target.subprograms={{"sub",{pause,pause},{}}};
+        ap::WorkflowWindow w;
+        const auto file=dir.filePath("prefs.json");
+        w.setModulePreferencesPath(file);
+        w.setDocument(doc,target.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        auto* tools=w.findChild<QToolButton*>("moduleTools");
+        auto* favorites=w.findChild<QToolButton*>("moduleCategory1");
+        QVERIFY(tools && list && favorites);
+        const auto choose=[&](const QString& text){return chooseModuleTool(tools,text,[&]{tools->click();});};
+        QVERIFY(choose(QStringLiteral("添加常用模块到收藏夹")));
+        favorites->click();
+        QCOMPARE(list->count(),3);
+        QCOMPARE(list->item(0)->text(),QStringLiteral("等待"));
+        QVERIFY(list->item(0)->toolTip().contains("4"));
+        QVERIFY(choose(QStringLiteral("按名称排序")));
+        QCollator collator(QLocale(QLocale::Chinese,QLocale::China));
+        for(int i=1;i<list->count();++i)QVERIFY(collator.compare(list->item(i-1)->text(),list->item(i)->text())<=0);
+        QFile prefs(file);
+        QVERIFY(prefs.open(QIODevice::ReadOnly));
+        QVERIFY(!QJsonDocument::fromJson(prefs.readAll()).object().value("byUse").toBool(true));
+        prefs.close();
+        QVERIFY(choose(QStringLiteral("按使用次数排序")));
+        QCOMPARE(list->item(0)->text(),QStringLiteral("等待"));
+        QVERIFY(choose(QStringLiteral("清空收藏夹")));
+        favorites->click();
+        QCOMPARE(list->count(),0);
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    void superSearchModuleAppend()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::Comment,"1"},{ap::StepType::Comment,"2"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        auto* search=w.findChild<QLineEdit*>("moduleSearch");
+        QVERIFY(tree && search && list);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        search->setText(QStringLiteral("注释"));
+        QCOMPARE(list->count(),1);
+        const auto pos=list->visualItemRect(list->item(0)).center();
+        bool seen=false;
+        QTimer reject;
+        reject.setInterval(20);
+        connect(&reject,&QTimer::timeout,&w,[&]{
+            if(auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())){
+                seen=dialog->windowTitle()==QStringLiteral("注释");
+                dialog->reject();
+            }
+        });
+        reject.start();
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
+        QTest::mouseDClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
+        QTRY_VERIFY(seen);
+        reject.stop();
+        const auto& steps=w.document().actions[0].steps;
+        QCOMPARE(steps.size(),3);
+        QCOMPARE(steps[1].value,QString("2"));
+        QVERIFY(steps[2].value.isEmpty());
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
     void superSearchDefinitionVersions()
     {
         QTemporaryDir dir;
@@ -11952,11 +12161,30 @@ private slots:
         QSignalSpy edit(&window,&ap::FloatingWindow::editRequested);
         QSignalSpy run(&window,&ap::FloatingWindow::actionTriggered);
         ScopedShiftState shift;
-        QVERIFY(shift.set(false,true));
-        QTest::mouseClick(tile,Qt::LeftButton,Qt::ShiftModifier);
-        QVERIFY(shift.set(true,false));
-        QTest::mouseClick(tile,Qt::LeftButton,Qt::ShiftModifier);
-        QVERIFY(shift.set(false,false));
+        // Deliver the release synchronously with the thread's synthetic Shift state.
+        // Processing unrelated window events between them can reset GetKeyState.
+        const auto clickShift=[&](bool right){
+            const auto pos=tile->rect().center();
+            const auto global=tile->mapToGlobal(pos);
+            QMouseEvent press(QEvent::MouseButtonPress,pos,global,Qt::LeftButton,Qt::LeftButton,Qt::ShiftModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease,pos,global,Qt::LeftButton,Qt::NoButton,Qt::ShiftModifier);
+            if(!shift.set(!right,right))return false;
+            QApplication::sendEvent(tile,&press);
+            // Windows may replace a synthetic key state with a queued input update.
+            // Establish the precondition before dispatching a single release.
+            for(int attempt=0;attempt<5;++attempt){
+                if(!shift.set(!right,right))return false;
+                if(ap::platform::rightShiftPressed()==right)break;
+                if(attempt==4)return false;
+                QTest::qWait(10);
+            }
+            QApplication::sendEvent(tile,&release);
+            return shift.set(false,false);
+        };
+        QVERIFY(clickShift(true));
+        QCOMPARE(debug.size(),1);
+        QVERIFY(edit.isEmpty());
+        QVERIFY(clickShift(false));
         QCOMPARE(debug.size(),1);
         QCOMPARE(debug.first().first().toString(),QString("button"));
         QCOMPARE(debug.first().last().toString(),QString("demo"));

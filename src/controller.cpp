@@ -1417,6 +1417,7 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
         }
     }
     savedActions_=document_.actions;
+    workflow_.setModulePreferencesPath(store_.filePath()+".toolbox.json");
     workflow_.setDefinitionDirectories(store_.filePath()+".versions",
         QFileInfo(store_.filePath()).absolutePath()+"/_actionBackups");
     syncHistory_ = FolderSyncManager::history(store_.filePath(), syncHistoryError_);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.163.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.164.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -98,6 +98,7 @@ qt_add_executable(ActionPanel WIN32
     src/controller.cpp src/controller.h
     src/editorwindow.cpp src/editorwindow.h
     src/workflowwindow.cpp src/workflowwindow.h
+    src/moduletoolbox.cpp src/moduletoolbox.h
     src/settingswindow.cpp src/settingswindow.h src/textcommandtransfer.cpp
     src/palettewindow.cpp src/palettewindow.h src/textfloatwindow.cpp src/textfloatwindow.h
     src/profilemanager.cpp src/profilemanager.h
@@ -166,6 +167,7 @@ if(BUILD_TESTING)
         src/controller.cpp src/controller.h
         src/settingswindow.cpp src/settingswindow.h src/textcommandtransfer.cpp
         src/workflowwindow.cpp src/workflowwindow.h
+        src/moduletoolbox.cpp src/moduletoolbox.h
         src/profilemanager.cpp src/profilemanager.h
         src/editorwindow.cpp src/editorwindow.h
         src/palettewindow.cpp src/palettewindow.h src/textfloatwindow.cpp src/textfloatwindow.h
