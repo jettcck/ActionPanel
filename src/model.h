@@ -271,6 +271,10 @@ struct PanelSettings {
     bool wheelLeftPanelTrigger = false;
     bool keyboardActivateAtCursor = false;
     bool runOnPanelRelease = false;
+    QString blockedApplications;
+    bool blockFullscreen = false;
+    QString fullscreenExceptions;
+    bool blockExtendedHotkeys = false;
     bool edgeHotCorner = false;
     QString syncFolder;
     bool remoteDashboardEnabled = false;
@@ -308,6 +312,9 @@ struct PanelSettings {
     QString updateCustomMirror;
     bool operator==(const PanelSettings&) const = default;
 };
+
+QStringList triggerProcessNames(const QString& text);
+bool triggerBlocked(const PanelSettings& settings,const QString& process,bool fullscreen,bool extended=false);
 
 struct FunctionHotkey {
     const char* id;

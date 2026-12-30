@@ -34,6 +34,43 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void blockedAppSuppressesNewPanelPressOnly()
+    {
+        ap::PanelTrigger trigger;
+        trigger.settings_.middleButton=true;
+        trigger.settings_.x1PanelTrigger=true;
+        trigger.settings_.ctrlRightPanelTrigger=true;
+        trigger.settings_.wheelLeftPanelTrigger=true;
+        trigger.settings_.runOnPanelRelease=true;
+        trigger.settings_.blockExtendedHotkeys=true;
+        QSignalSpy opened(&trigger,&ap::PanelTrigger::activated);
+        QSignalSpy released(&trigger,&ap::PanelTrigger::panelButtonReleased);
+        auto send=[&](WPARAM msg,int data=0){
+            MSLLHOOKSTRUCT event{};
+            event.pt=POINT{-32000,-32000};
+            event.mouseData=static_cast<DWORD>(static_cast<WORD>(data))<<16;
+            const auto result=ap::PanelTrigger::mouseProc(HC_ACTION,msg,reinterpret_cast<LPARAM>(&event));
+            QCoreApplication::processEvents();
+            return result;
+        };
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QCOMPARE(opened.size(),1);
+        trigger.setApplicationBlocked(true);
+        QVERIFY(!trigger.isPaused() && trigger.applicationBlocked());
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QVERIFY(!trigger.middleCaptured_ && released.isEmpty());
+        send(WM_MBUTTONDOWN);
+        send(WM_RBUTTONDOWN);
+        send(WM_XBUTTONDOWN,XBUTTON1);
+        send(WM_MOUSEHWHEEL,-120);
+        QVERIFY(!trigger.middleCaptured_ && trigger.consumedMouseUps_.isEmpty());
+        QCOMPARE(opened.size(),1);
+        trigger.setApplicationBlocked(false);
+        QCOMPARE(send(WM_XBUTTONDOWN,XBUTTON1),LRESULT(1));
+        QCOMPARE(send(WM_XBUTTONUP,XBUTTON1),LRESULT(1));
+        QCOMPARE(opened.size(),2);
+    }
+
     Q_SLOT void panelButtonReleaseMatchesItsOpeningPress()
     {
         ap::PanelTrigger trigger;

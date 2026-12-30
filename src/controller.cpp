@@ -187,9 +187,17 @@ QMap<QString,QString> documentHotkeys(const Document& document)
         if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
     return result;
 }
-QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& process)
+bool applicationBlocked(const PanelSettings& panel,platform::Window target,bool extended=false)
+{
+    if((extended && !panel.blockExtendedHotkeys) || (panel.blockedApplications.isEmpty() && !panel.blockFullscreen))return false;
+    return triggerBlocked(panel,platform::processName(target),
+        panel.blockFullscreen && platform::fullscreenApplication(target),extended);
+}
+
+QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& process,bool blocked)
 {
     auto result=globalHotkeys(document);
+    if(blocked)result.remove(QString());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
@@ -495,7 +503,7 @@ Controller::Controller(QString configPath, QObject* parent)
         QMap<QString,QString> normalized;if(!normalizeHotkeyBindings(documentHotkeys(next),normalized,error))return false;
         if(!trigger_.apply(panel,circle,next.gestureSettings,error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
         const auto previousBindings=hotkeys_.bindings();
-        if(!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow())),error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
+        if(!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow()),applicationBlocked(next.panel,platform::foregroundWindow())),error)){trigger_.apply(previous.panel,previous.circle,previous.gestureSettings,ignored);return false;}
         // Selecting a folder alone must not make an older local document win over a newer remote one.
         auto previousAtNewPath = previous;
         previousAtNewPath.panel.syncFolder = next.panel.syncFolder;
@@ -992,12 +1000,12 @@ Controller::Controller(QString configPath, QObject* parent)
         }
     });
     connect(&trigger_, &PanelTrigger::globalKeyTapped, this, [this](const QString& key, qint64 ts, quintptr target) {
-        if (quitting_) return;
+        if (quitting_ || applicationBlocked(document_.panel,target,true))return;
         ExtendedHotkeyRule rule;
         automation_.feedKeyTap(key, ts, platform::processName(target), rule);
     });
     connect(&trigger_, &PanelTrigger::globalKeyHeld, this, [this](const QString& key, int heldMs, quintptr target) {
-        if (quitting_) return;
+        if (quitting_ || applicationBlocked(document_.panel,target,true))return;
         ExtendedHotkeyRule rule;
         automation_.feedKeyHold(key, heldMs, platform::processName(target), rule);
     });
@@ -1503,6 +1511,7 @@ void Controller::manageActionData(const QString& id,bool openFile)
 void Controller::triggerPanel(bool mouse, platform::Window target, const QString& surface, quint64 press)
 {
     if (palette_.isVisible() && palette_.isActiveWindow()) { palette_.hide(); return; }
+    if(applicationBlocked(document_.panel,target))return;
     target=platform::panelTriggerTarget(target,mouse,document_.panel.keyboardActivateAtCursor,
         platform::pointedApplicationWindow,platform::restoreWindow);
     if (platform::isExternalWindow(target)) target_ = target;
@@ -1517,7 +1526,7 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
     if(bindingsChanged&&!persisted){
         QString error,ignored;const auto previousBindings=hotkeys_.bindings();
         QMap<QString,QString> normalized;
-        if(!normalizeHotkeyBindings(documentHotkeys(next),normalized,error)||!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow())),error)||!store_.save(next,error)){
+        if(!normalizeHotkeyBindings(documentHotkeys(next),normalized,error)||!hotkeys_.apply(eligibleHotkeys(next,platform::processName(platform::foregroundWindow()),applicationBlocked(next.panel,platform::foregroundWindow())),error)||!store_.save(next,error)){
             hotkeys_.apply(previousBindings,ignored);
             // Restore the emitting editor after its current signal handler returns.
             QTimer::singleShot(0,this,[this,error]{editor_.setDocument(document_);palette_.setDocument(document_);manager_.setDocument(document_);workflow_.setDocument(document_);circle_.setDocument(document_);gesture_.setDocument(document_);circleManager_.setDocument(document_);gestureManager_.setDocument(document_);settings_.refreshCircleSettings(document_.circle);settings_.refreshGestureSettings(document_.gestureSettings);status(error);});
@@ -1601,14 +1610,19 @@ void Controller::showGestureManager()
 void Controller::refreshHotkeys()
 {
     if(pendingHotkeyTarget_&&platform::foregroundWindow()!=pendingHotkeyTarget_){hotkeyRelease_.cancel();pendingHotkeyTarget_=0;}
-    const auto process=platform::processName(platform::foregroundWindow());
+    const auto foreground=platform::foregroundWindow();
+    const auto process=platform::processName(foreground);
+    const bool blocked=triggerBlocked(document_.panel,process,
+        document_.panel.blockFullscreen && platform::fullscreenApplication(foreground));
+    if(blocked!=trigger_.applicationBlocked() && document_.panel.blockExtendedHotkeys)automation_.resetKeySequence();
+    trigger_.setApplicationBlocked(blocked);
     if (process.compare(lastActiveProcess_, Qt::CaseInsensitive) != 0) {
         lastActiveProcess_ = process;
         updateFloatingVisibility(process);
         if (!automation_.config().autoTriggers.isEmpty())
             automation_.evaluateWindowActivated(process, {});
     }
-    const auto desired=eligibleHotkeys(document_,process);auto active=hotkeys_.bindings();QString error;
+    const auto desired=eligibleHotkeys(document_,process,blocked);auto active=hotkeys_.bindings();QString error;
     // Release out-of-scope keys before trying additions, so a conflict cannot keep them captured.
     for(auto it=active.begin();it!=active.end();)if(desired.value(it.key())!=it.value())it=active.erase(it);else ++it;
     hotkeys_.apply(active,error);

@@ -22,6 +22,28 @@
 
 namespace ap {
 
+QStringList triggerProcessNames(const QString& text)
+{
+    static const QRegularExpression separator(QStringLiteral("[;,；，\\r\\n]+"));
+    QStringList names;
+    for(auto part:text.split(separator,Qt::SkipEmptyParts)){
+        auto name=QFileInfo(QDir::fromNativeSeparators(part.trimmed())).fileName().trimmed().toCaseFolded();
+        if(name.endsWith(".exe"))name.chop(4);
+        if(!name.isEmpty() && name!="." && name!=".." && !names.contains(name))names.append(name);
+    }
+    return names;
+}
+
+bool triggerBlocked(const PanelSettings& settings,const QString& process,bool fullscreen,bool extended)
+{
+    if(extended && !settings.blockExtendedHotkeys)return false;
+    if(settings.blockedApplications.isEmpty() && !(settings.blockFullscreen && fullscreen))return false;
+    auto name=process.trimmed().toCaseFolded();
+    if(name.endsWith(".exe"))name.chop(4);
+    if(!name.isEmpty() && triggerProcessNames(settings.blockedApplications).contains(name))return true;
+    return settings.blockFullscreen && fullscreen && !triggerProcessNames(settings.fullscreenExceptions).contains(name);
+}
+
 QString normalizeLeftButtonAssistKey(const QString& key)
 {
     const auto value = key.trimmed();
@@ -756,6 +778,10 @@ QJsonObject serialize(const Document& document)
             {"keyboardAtCursor", document.panel.keyboardAtCursor},
             {"keyboardActivateAtCursor", document.panel.keyboardActivateAtCursor},
             {"runOnPanelRelease", document.panel.runOnPanelRelease},
+            {"blockedApplications",document.panel.blockedApplications},
+            {"blockFullscreen",document.panel.blockFullscreen},
+            {"fullscreenExceptions",document.panel.fullscreenExceptions},
+            {"blockExtendedHotkeys",document.panel.blockExtendedHotkeys},
             {"tileWidth",document.panel.tileWidth},{"tileHeight",document.panel.tileHeight},{"fontSize",document.panel.fontSize},
             {"opacity",document.panel.opacity},{"backgroundColor",document.panel.backgroundColor},{"textColor",document.panel.textColor},
             {"shrinkText",document.panel.shrinkText},{"hideNames",document.panel.hideNames},
@@ -1033,6 +1059,8 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                                   std::pair{"ctrlRightPanelTrigger",&PanelSettings::ctrlRightPanelTrigger},
                                   std::pair{"keyboardActivateAtCursor",&PanelSettings::keyboardActivateAtCursor},
                                   std::pair{"runOnPanelRelease",&PanelSettings::runOnPanelRelease},
+                                  std::pair{"blockFullscreen",&PanelSettings::blockFullscreen},
+                                  std::pair{"blockExtendedHotkeys",&PanelSettings::blockExtendedHotkeys},
                                   std::pair{"wheelLeftPanelTrigger",&PanelSettings::wheelLeftPanelTrigger}}) {
             if(!panel.contains(field.first))continue;
             const auto value=panel.value(field.first);
@@ -1047,6 +1075,14 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             next.panel.leftButtonAssistRulesConfigured = panel.value("leftButtonAssistRulesConfigured").toBool(true);
         } else {
             next.panel.leftButtonAssistRulesConfigured = false;
+        }
+        for(const auto& item:{std::pair{"blockedApplications",&PanelSettings::blockedApplications},
+                              std::pair{"fullscreenExceptions",&PanelSettings::fullscreenExceptions}}){
+            if(!panel.contains(item.first))continue;
+            const auto value=panel.value(item.first);
+            if(!value.isString() || value.toString().size()>4096)
+                return fail(QStringLiteral("应用触发列表必须是 4096 字符以内的字符串。"));
+            next.panel.*item.second=triggerProcessNames(value.toString()).join(';');
         }
         if (panel.contains("leftButtonAssistExcludedProcesses")) {
             const auto value = panel.value("leftButtonAssistExcludedProcesses");

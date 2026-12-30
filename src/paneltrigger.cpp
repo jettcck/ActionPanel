@@ -368,6 +368,20 @@ void PanelTrigger::resetKeyboardState()
     if (textCommandHandler_) textCommandHandler_({}, {}, 0, 0);
 }
 
+void PanelTrigger::setApplicationBlocked(bool blocked)
+{
+    if(applicationBlocked_==blocked)return;
+    applicationBlocked_=blocked;
+    panelReleaseKey_=0;
+    ctrlCandidate_=false;
+    ctrlKey_=0;
+    if(settings_.blockExtendedHotkeys){
+        trackedKeyVk_=0;
+        trackedKeyClean_=false;
+        ++keyboardGeneration_;
+    }
+}
+
 void PanelTrigger::setPaused(bool paused)
 {
     if(paused)panelReleaseKey_=0;
@@ -393,7 +407,7 @@ void PanelTrigger::activate(bool mouse,POINT point,quint64 releaseKey)
     QString surface;
     if(mouse){const auto window=GetAncestor(WindowFromPoint(point),GA_ROOT);surface=platform::windowSurface(reinterpret_cast<quintptr>(window));}
     QMetaObject::invokeMethod(this,[this,mouse,target,surface,press]{
-        if(!paused_)emit activated(mouse,target,surface,press);
+        if(!paused_ && !applicationBlocked_)emit activated(mouse,target,surface,press);
     },Qt::QueuedConnection);
 }
 
@@ -406,7 +420,7 @@ void PanelTrigger::releasePanelButton(quint64 releaseKey,POINT point)
     if(std::hypot(point.x-panelOrigin_.x,point.y-panelOrigin_.y)<4)return;
     const auto press=panelPress_;
     QMetaObject::invokeMethod(this,[this,press,point]{
-        if(!paused_ && settings_.runOnPanelRelease && press==panelPress_)
+        if(!paused_ && !applicationBlocked_ && settings_.runOnPanelRelease && press==panelPress_)
             emit panelButtonReleased(press,QPoint(point.x,point.y));
     },Qt::QueuedConnection);
 }
@@ -635,6 +649,10 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
                 self->queueCircleEvent([self,point,target,surface]{emit self->gestureStarted(point,target,surface);});
             }
         }
+        // Existing presses must keep their release even after the foreground application changes.
+        if(self->applicationBlocked_ && (message==WM_MBUTTONDOWN || message==WM_XBUTTONDOWN ||
+            message==WM_RBUTTONDOWN || message==WM_MOUSEHWHEEL))
+            return CallNextHookEx(nullptr,code,message,raw);
         const bool messageButtonDown = message == WM_MBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN;
         if(!self->paused_ && !self->circleCaptured_ && !self->gestureCaptured_ && !self->advancedCaptured_){
             const bool wheelLeft=self->settings_.wheelLeftPanelTrigger && message==WM_MOUSEHWHEEL
@@ -709,7 +727,7 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
             }
         }
         // Left-edge hot-corner trigger (x <= virtualLeft + 1) with 900ms cooldown
-        if(!self->paused_ && self->edgeTriggerEnabled_ && message==WM_MOUSEMOVE) {
+        if(!self->paused_ && !self->applicationBlocked_ && self->edgeTriggerEnabled_ && message==WM_MOUSEMOVE) {
             const int vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
             const ULONGLONG now = GetTickCount64();
             if (data->pt.x <= vLeft + 1 && now - self->lastEdgeTriggerMs_ > 900) {
@@ -864,7 +882,7 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
             }
         }
         // Extended hotkeys observe taps and holds independently of text matching.
-        if(!self->paused_ && self->globalKbEnabled_) {
+        if(!self->paused_ && self->globalKbEnabled_ && !(self->applicationBlocked_ && self->settings_.blockExtendedHotkeys)) {
             const auto target = platform::foregroundWindow();
             const ULONGLONG now = GetTickCount64();
             if (down) {
@@ -900,7 +918,7 @@ LRESULT CALLBACK PanelTrigger::keyboardProc(int code,WPARAM message,LPARAM raw)
                 }
             }
         }
-        if(self->paused_||!self->settings_.ctrlTap)return CallNextHookEx(nullptr,code,message,raw);
+        if(self->paused_||self->applicationBlocked_||!self->settings_.ctrlTap)return CallNextHookEx(nullptr,code,message,raw);
         const bool control=data->vkCode==VK_LCONTROL || data->vkCode==VK_RCONTROL;
         if(control && down){
             if(!self->ctrlKey_){

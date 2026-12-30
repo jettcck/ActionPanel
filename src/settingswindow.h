@@ -92,6 +92,7 @@ protected:
     void reject() override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
+    void appendBlockedApplication(const QString& process);
     void filterPages();
     void selectPage(int row);
     void displayPage(int page);
@@ -147,6 +148,9 @@ private:
     QTextBrowser* guideBrowser_;
     QLineEdit* guideSearch_;
     QString dataFolderPath_;
+    QListWidget* blockedApps_;
+    QLineEdit* fullscreenExceptions_;
+    QCheckBox *blockFullscreen_, *blockExtended_;
     QCheckBox *x1Panel_, *x2Panel_, *ctrlMiddlePanel_, *ctrlRightPanel_, *wheelLeftPanel_, *runOnPanelRelease_;
     QCheckBox *middle_, *ctrl_, *cursor_, *activateAtCursor_, *shrink_, *hideNames_, *showPinButton_, *iconShadow_, *hoverZoom_, *glass_;
     QCheckBox *quickCaptureEnabled_, *quickCaptureAutoCopy_, *quickCaptureAutoSave_, *quickCapturePinImage_, *quickCaptureAutoShowMenu_, *quickCaptureAutoRunAction_;

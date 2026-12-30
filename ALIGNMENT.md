@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.154.0 对照[黑名单](https://getquicker.net/KC/Manual/Doc/settings-blacklistsettings)、[截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616819163264-3c84d315-db01-43ed-9bee-723eceecb782.png)、轮盘和扩展热键手册。按前台应用客户端区域是否覆盖所在屏幕判定全屏，直接禁用优先于全屏例外。默认关闭全屏与扩展热键联动。沿用 50 毫秒前台轮询，切换时可能有短暂延迟。独立动作快捷键、快速截图、划词和文本指令等沿用各自规则，未接面板底部快捷添加。拖动取窗、真实全屏与多屏仍待实测。
+
 v1.153.0 按[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)增加松开执行。通过按下与松开的按键、序号和面板命中位置匹配，沿用按钮点击的动作路由。默认关闭，移动至少 4 个物理像素为本项目防误触规则。滚轮左击和热角没有对应的按键释放。真实硬件、混合缩放和长按仍待核。
 
 v1.152.0 对照[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)，加入独立的自动激活鼠标位置窗口选项，键盘触发采用 Windows 屏幕坐标，鼠标触发保留原目标。全局快捷键沿用必填规则。离屏只验证目标选择、回退和选项读写，实际焦点切换与混合缩放多屏仍待核验。

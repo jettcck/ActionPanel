@@ -11512,6 +11512,86 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchApplicationBlacklist()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.resize(900,620);
+        settings.show();
+        QVERIFY(settings.selectPageByIdentifier("settings-blacklistsettings"));
+        auto* list=settings.findChild<QListWidget*>("settingsBlockedApps");
+        auto* input=settings.findChild<QLineEdit*>("settingsBlockedProcessInput");
+        auto* exceptions=settings.findChild<QLineEdit*>("settingsFullscreenExceptions");
+        auto* fullscreen=settings.findChild<QCheckBox*>("settingsBlockFullscreen");
+        auto* extended=settings.findChild<QCheckBox*>("settingsBlockExtendedHotkeys");
+        auto* picker=settings.findChild<QPushButton*>("settingsPickBlockedApp");
+        QVERIFY(list && input && exceptions && fullscreen && extended && picker);
+        QCoreApplication::processEvents();
+        QCOMPARE(list->count(),0);
+        QVERIFY(!fullscreen->isChecked() && !extended->isChecked());
+        QVERIFY(!ap::triggerBlocked(doc.panel,"app",true));
+        input->setFocus();
+        input->setText(QStringLiteral("Editor.exe;editor;C:/Tools/Demo.EXE；Viewer"));
+        QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(list->count(),3);
+        QVERIFY(input->text().isEmpty() && settings.isVisible());
+        auto* remove=list->itemWidget(list->item(1))->findChild<QToolButton*>("removeBlockedApp");
+        QVERIFY(remove);
+        remove->click();
+        QCOMPARE(list->count(),2);
+        exceptions->setText("Browser.exe; editor;BROWSER");
+        fullscreen->setChecked(true);
+        QVERIFY(settings.apply());
+        QCOMPARE(doc.panel.blockedApplications,QString("editor;viewer"));
+        QCOMPARE(doc.panel.fullscreenExceptions,QString("browser;editor"));
+        QVERIFY(ap::triggerBlocked(doc.panel,"Editor.EXE",false));
+        QVERIFY(ap::triggerBlocked(doc.panel,"editor",true));
+        QVERIFY(!ap::triggerBlocked(doc.panel,"editor",true,true));
+        QVERIFY(!ap::triggerBlocked(doc.panel,"browser",true));
+        QVERIFY(ap::triggerBlocked(doc.panel,"demo",true));
+        QVERIFY(!ap::triggerBlocked(doc.panel,"demo",false));
+        extended->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(ap::triggerBlocked(doc.panel,"VIEWER",false,true));
+        QVERIFY(!ap::triggerBlocked(doc.panel,"browser",true,true));
+        QString error;
+        auto json=ap::serialize(doc);
+        ap::Document copy;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(copy.panel==doc.panel);
+        auto panel=json["panel"].toObject();
+        panel["blockedApplications"]=QString(4097,'a');
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel==doc.panel);
+        panel.remove("blockedApplications");
+        panel.remove("blockFullscreen");
+        panel.remove("blockExtendedHotkeys");
+        panel.remove("fullscreenExceptions");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(!ap::triggerBlocked(copy.panel,"editor",true));
+        settings.refreshSettings(doc.panel,doc.hotkey);
+        QCOMPARE(list->count(),2);
+        QCOMPARE(exceptions->text(),QString("browser;editor"));
+        QTest::mousePress(picker,Qt::LeftButton);
+        QTest::keyClick(picker,Qt::Key_Escape);
+        QTest::mouseRelease(picker,Qt::LeftButton);
+        QVERIFY(settings.isVisible() && !picker->isDown());
+        QCOMPARE(list->count(),2);
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-blacklist-"+QGuiApplication::platformName()+".png")));
+        list->setCurrentRow(0);
+        list->setFocus();
+        QTest::keyClick(list,Qt::Key_Delete);
+        QCOMPARE(list->count(),1);
+        QVERIFY(settings.selectPageByIdentifier("settings-functionhotkeys"));
+        QCOMPARE(doc.panel.blockedApplications,QString("viewer"));
+    }
+
     void superSearchPanelRelease()
     {
         auto doc=ap::starterDocument();

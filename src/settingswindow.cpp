@@ -1,5 +1,6 @@
 #include "settingswindow.h"
 #include "actionicon.h"
+#include "platform.h"
 #include "searchextensioneditor.h"
 #include "websocketidentity.h"
 #include "websocketservice.h"
@@ -170,6 +171,50 @@ protected:
     }
 private:
     QBoxLayout* columns_;
+};
+
+class ApplicationPicker final : public QPushButton {
+public:
+    ApplicationPicker(const QString& title,std::function<void(const QString&)> picked)
+        : QPushButton(title),picked_(std::move(picked))
+    {
+        setAutoDefault(false);
+        setToolTip(QStringLiteral("按住左键拖到目标窗口后松开，按 Esc 取消。"));
+    }
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if(event->button()!=Qt::LeftButton)return;
+        picking_=true;
+        setFocus(Qt::MouseFocusReason);
+        setDown(true);
+        grabMouse(QCursor(Qt::CrossCursor));
+        event->accept();
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if(!picking_ || event->button()!=Qt::LeftButton)return;
+        const auto process=platform::processFileName(platform::pointedApplicationWindow());
+        finish();
+        if(!process.isEmpty())picked_(process);
+        event->accept();
+    }
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if(picking_ && event->key()==Qt::Key_Escape){finish();event->accept();return;}
+        QPushButton::keyPressEvent(event);
+    }
+    void hideEvent(QHideEvent* event) override {finish();QPushButton::hideEvent(event);}
+private:
+    void finish()
+    {
+        if(!picking_)return;
+        picking_=false;
+        setDown(false);
+        if(QWidget::mouseGrabber()==this)releaseMouse();
+    }
+    bool picking_=false;
+    std::function<void(const QString&)> picked_;
 };
 
 class PanelOption final : public QCheckBox {
@@ -448,17 +493,19 @@ const PageInfo pageInfo[]={
     {"手机APP/WebSocket",0,"websocketservice","App 连接与 WebSocket 服务"},
     {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
-    {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"}};
+    {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
+    {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
 constexpr auto keyboardPath="M2 5h20v14H2Z M5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8";
 constexpr NavigationRow navigationRows[]={
     {0,"M5 2h14v20H5Z M10 19h4"},
-    {1,"M8 3a4 4 0 0 0 8 0l6 3-2 5-3-1v11H7V10l-3 1-2-5Z"},
-    {2,"M3 7V4h7l2 2h9v14H3Z M3 9h18"},
     {16,keyboardPath},
+    {2,"M3 7V4h7l2 2h9v14H3Z M3 9h18"},
+    {17,"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M5 5l14 14"},
     {4,keyboardPath},
+    {1,"M8 3a4 4 0 0 0 8 0l6 3-2 5-3-1v11H7V10l-3 1-2-5Z"},
     {5,"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M12 2v6m0 8v6M2 12h6m8 0h6"},
     {6,"M5 14V9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 2v7M5 10h14"},
     {7,"M3 7V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5 M7 8h10v8H7Z"},
@@ -1733,6 +1780,82 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(searchKey,&QLineEdit::textChanged,superSearchHotkey_,&QLineEdit::setText);
     connect(superSearchHotkey_,&QLineEdit::textChanged,searchKey,&QLineEdit::setText);
 
+    auto* blacklist=page();
+    blacklist->parentWidget()->setObjectName("settingsBlacklistPage");
+    blacklist->setVerticalSpacing(8);
+    blacklist->setFormAlignment(Qt::AlignLeft|Qt::AlignTop);
+    blacklist->addRow(heading(QStringLiteral("禁用 ActionPanel 的应用程序")));
+    blockedApps_=new QListWidget;
+    blockedApps_->setObjectName("settingsBlockedApps");
+    blockedApps_->setAccessibleName(QStringLiteral("禁用面板的应用"));
+    blockedApps_->setFixedHeight(158);
+    blockedApps_->setMaximumWidth(580);
+    blockedApps_->setStyleSheet("QListWidget{background:white;border:1px solid #c6cbd0;}"
+        "QListWidget::item{margin:0;padding:0;border:0;border-radius:0;}"
+        "QListWidget::item:selected{background:#e9f3ff;}");
+    blacklist->addRow(blockedApps_);
+    auto* appButtons=new QHBoxLayout;
+    auto* pickApp=new ApplicationPicker(QStringLiteral("拖动到要禁用的窗口上"),[this](const QString& name){appendBlockedApplication(name);});
+    pickApp->setObjectName("settingsPickBlockedApp");
+    pickApp->setIcon(navigationIcon("M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M12 1v7m0 8v7M1 12h7m8 0h7"));
+    appButtons->addWidget(pickApp);
+    auto* addApp=new QPushButton(QStringLiteral("添加..."));
+    addApp->setObjectName("settingsAddBlockedApp");
+    connect(addApp,&QPushButton::clicked,this,[this]{
+        const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("选择应用程序"),{},QStringLiteral("应用程序 (*.exe)"));
+        if(!path.isEmpty())appendBlockedApplication(QFileInfo(path).fileName());
+    });
+    appButtons->addWidget(addApp);
+    appButtons->addStretch();
+    blacklist->addRow(appButtons);
+    auto* entry=new QLineEdit;
+    entry->setObjectName("settingsBlockedProcessInput");
+    entry->setPlaceholderText(QStringLiteral("也可输入进程名，按回车添加"));
+    entry->setMaximumWidth(340);
+    entry->setMaxLength(255);
+    entry->setClearButtonEnabled(true);
+    entry->setAccessibleName(QStringLiteral("添加黑名单进程"));
+    for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){
+        auto* addShortcut=new QShortcut(QKeySequence(key),entry);
+        addShortcut->setContext(Qt::WidgetShortcut);
+        connect(addShortcut,&QShortcut::activated,this,[this,entry]{
+            appendBlockedApplication(entry->text());
+            entry->clear();
+        });
+    }
+    blacklist->addRow(entry);
+    auto* removeShortcut=new QShortcut(QKeySequence(Qt::Key_Delete),blockedApps_);
+    removeShortcut->setContext(Qt::WidgetShortcut);
+    connect(removeShortcut,&QShortcut::activated,this,[this]{
+        if(blockedApps_->currentRow()>=0)delete blockedApps_->takeItem(blockedApps_->currentRow());
+    });
+    blacklist->addRow(heading(QStringLiteral("全屏状态禁用 ActionPanel")));
+    blockFullscreen_=new PanelOption(QStringLiteral("开启全屏禁用功能"));
+    blockFullscreen_->setObjectName("settingsBlockFullscreen");
+    blacklist->addRow(blockFullscreen_);
+    blacklist->addRow(new QLabel(QStringLiteral("这些进程即使全屏也启用 ActionPanel")));
+    auto* exceptions=new QHBoxLayout;
+    fullscreenExceptions_=new QLineEdit;
+    fullscreenExceptions_->setObjectName("settingsFullscreenExceptions");
+    fullscreenExceptions_->setMaxLength(4096);
+    fullscreenExceptions_->setMaximumWidth(470);
+    fullscreenExceptions_->setPlaceholderText(QStringLiteral("进程名用分号分隔"));
+    exceptions->addWidget(fullscreenExceptions_,1);
+    auto* pickException=new ApplicationPicker(QStringLiteral("选择窗口"),[this](const QString& process){
+        auto names=triggerProcessNames(fullscreenExceptions_->text()+";"+process);
+        const auto text=names.join(';');
+        if(text.size()<=fullscreenExceptions_->maxLength())fullscreenExceptions_->setText(text);
+        else status_->setText(QStringLiteral("全屏例外最多 4096 字符。"));
+    });
+    pickException->setObjectName("settingsPickFullscreenException");
+    exceptions->addWidget(pickException);
+    exceptions->addSpacing(4);
+    blacklist->addRow(exceptions);
+    blacklist->addRow(heading(QStringLiteral("选项")));
+    blockExtended_=new PanelOption(QStringLiteral("将黑名单与全屏禁用设置应用于扩展热键功能"));
+    blockExtended_->setObjectName("settingsBlockExtendedHotkeys");
+    blacklist->addRow(blockExtended_);
+
     auto* footer=new QHBoxLayout;
     footer->setContentsMargins(14,6,12,8);
     footer->setSpacing(8);
@@ -1764,6 +1887,45 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     });
     connect(pages_,&QListWidget::currentRowChanged,this,&SettingsWindow::selectPage);setSettings({},"Ctrl+Shift+Space");
 }
+void SettingsWindow::appendBlockedApplication(const QString& process)
+{
+    for(const auto& name:triggerProcessNames(process)){
+        bool exists=false;
+        qsizetype length=name.size();
+        for(int i=0;i<blockedApps_->count();++i){
+            const auto current=blockedApps_->item(i)->data(Qt::UserRole).toString();
+            length+=current.size()+1;
+            if(current==name){exists=true;break;}
+        }
+        if(exists)continue;
+        if(length>4096){
+            status_->setText(QStringLiteral("黑名单最多 4096 字符。"));
+            break;
+        }
+        auto* item=new QListWidgetItem(blockedApps_);
+        item->setData(Qt::UserRole,name);
+        item->setData(Qt::AccessibleTextRole,name+".exe");
+        item->setSizeHint({0,25});
+        auto* row=new QWidget;
+        auto* line=new QHBoxLayout(row);
+        line->setContentsMargins(6,0,4,0);
+        auto* label=new QLabel(name+".exe");
+        label->setTextFormat(Qt::PlainText);
+        label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        label->setToolTip(name+".exe");
+        line->addWidget(label,1);
+        auto* remove=new QToolButton;
+        remove->setObjectName("removeBlockedApp");
+        remove->setText(QStringLiteral("×"));
+        remove->setAccessibleName(QStringLiteral("移除 ")+name);
+        remove->setStyleSheet("QToolButton{border:none;color:#d83434;font-size:19px;}QToolButton:hover{background:#ffe9e9;}");
+        line->addWidget(remove);
+        const QPersistentModelIndex index=blockedApps_->indexFromItem(item);
+        connect(remove,&QToolButton::clicked,this,[this,index]{if(index.isValid())delete blockedApps_->takeItem(index.row());});
+        blockedApps_->setItemWidget(item,row);
+    }
+}
+
 void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& hotkey)
 {
     auto displayPanel=panel;
@@ -1795,6 +1957,11 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     wheelLeftPanel_->setChecked(displayPanel.wheelLeftPanelTrigger);
     activateAtCursor_->setChecked(displayPanel.keyboardActivateAtCursor);
     runOnPanelRelease_->setChecked(displayPanel.runOnPanelRelease);
+    blockedApps_->clear();
+    appendBlockedApplication(displayPanel.blockedApplications);
+    blockFullscreen_->setChecked(displayPanel.blockFullscreen);
+    fullscreenExceptions_->setText(displayPanel.fullscreenExceptions);
+    blockExtended_->setChecked(displayPanel.blockExtendedHotkeys);
     edgeHotCorner_->setChecked(displayPanel.edgeHotCorner);
     syncFolder_->setText(displayPanel.syncFolder);
     remoteDashboardEnabled_->setChecked(displayPanel.remoteDashboardEnabled);
@@ -2001,6 +2168,12 @@ PanelSettings SettingsWindow::pending()const
     panel.wheelLeftPanelTrigger=wheelLeftPanel_->isChecked();
     panel.keyboardActivateAtCursor=activateAtCursor_->isChecked();
     panel.runOnPanelRelease=runOnPanelRelease_->isChecked();
+    QStringList blocked;
+    for(int i=0;i<blockedApps_->count();++i)blocked.append(blockedApps_->item(i)->data(Qt::UserRole).toString());
+    panel.blockedApplications=blocked.join(';');
+    panel.blockFullscreen=blockFullscreen_->isChecked();
+    panel.fullscreenExceptions=triggerProcessNames(fullscreenExceptions_->text()).join(';');
+    panel.blockExtendedHotkeys=blockExtended_->isChecked();
     panel.edgeHotCorner=edgeHotCorner_->isChecked();
     panel.syncFolder=syncFolder_->text().trimmed();
     panel.remoteDashboardEnabled=remoteDashboardEnabled_->isChecked();

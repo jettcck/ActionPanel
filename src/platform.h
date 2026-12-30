@@ -21,6 +21,7 @@ Window foregroundWindow();
 Window panelTriggerTarget(Window original, bool mouse, bool activateAtCursor,
                           const std::function<Window()>& pointed, const std::function<bool(Window)>& activate);
 Window pointedApplicationWindow();
+bool fullscreenApplication(Window window);
 bool isExternalWindow(Window window);
 QString processName(Window window);
 QString processFileName(Window window);

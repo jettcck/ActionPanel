@@ -179,6 +179,22 @@ Window panelTriggerTarget(Window original,bool mouse,bool activateAtCursor,
     return candidate;
 }
 
+bool fullscreenApplication(Window window)
+{
+    if(!isExternalWindow(window) || !windowSurface(window).isEmpty())return false;
+    const auto hwnd=reinterpret_cast<HWND>(window);
+    if(!IsWindowVisible(hwnd) || IsIconic(hwnd))return false;
+    MONITORINFO info{};
+    info.cbSize=sizeof(info);
+    RECT rect{};
+    if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONULL),&info) || !GetClientRect(hwnd,&rect))return false;
+    POINT origin{0,0};
+    if(!ClientToScreen(hwnd,&origin))return false;
+    const auto& screen=info.rcMonitor;
+    return origin.x<=screen.left && origin.y<=screen.top &&
+        origin.x+rect.right>=screen.right && origin.y+rect.bottom>=screen.bottom;
+}
+
 Window pointedApplicationWindow()
 {
     // Use Win32 screen coordinates on both sides, including monitors with different scaling.

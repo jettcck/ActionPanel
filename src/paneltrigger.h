@@ -21,6 +21,8 @@ public:
     void setGlobalKeyboardTriggersEnabled(bool enabled);
     void setTextCommandHandler(std::function<bool(QChar, const QString&, quintptr, quintptr)> handler);
     bool isPaused() const { return paused_; }
+    void setApplicationBlocked(bool blocked);
+    bool applicationBlocked() const { return applicationBlocked_; }
     void setSelectionAssistEnabled(bool enabled);
     bool setTextFloatEnabled(bool enabled, QString& error);
     void setTextFloatMode(TextFloatMode mode) { textFloatMode_=mode; }
@@ -128,6 +130,7 @@ private:
     QSet<quint64> consumedMouseUps_;
     QTimer advancedTimer_;
     bool paused_ = false;
+    bool applicationBlocked_ = false;
     bool middleCaptured_ = false;
     bool quickCaptureCaptured_ = false;
     QString quickCaptureButton_;
