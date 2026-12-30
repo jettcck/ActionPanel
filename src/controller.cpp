@@ -1297,6 +1297,10 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     menu->addAction(QStringLiteral("设置"), this, &Controller::showSettings);
     auto* pause = menu->addAction(QStringLiteral("暂停鼠标与轻按 Ctrl 触发")); pause->setCheckable(true);pauseAction_=pause;
     connect(pause, &QAction::toggled, &trigger_, &PanelTrigger::setPaused);
+    menu->addAction(QStringLiteral("关闭所有悬浮按钮"),this,[this]{
+        QString error;
+        if(!closeFloatButtons(error))status(error);
+    })->setObjectName("trayCloseFloatButtons");
     menu->addAction(QStringLiteral("中止正在运行的动作"), this, &Controller::cancelExecution);
     menu->addSeparator();
     menu->addAction(QStringLiteral("退出 ActionPanel"), this, &Controller::shutdown);
@@ -2232,6 +2236,32 @@ bool Controller::floatAction(const QString& id,const QPoint& point,bool center,Q
     return true;
 }
 
+bool Controller::closeFloatButtons(QString& error)
+{
+    QSet<QString> removed;
+    auto next=floatingConfigs_;
+    next.removeIf([&](const FloatingWidgetConfig& cfg){
+        if(cfg.kind!=FloatingKind::ActionButton && cfg.kind!=FloatingKind::ActionGrid)return false;
+        removed.insert(cfg.id);
+        return true;
+    });
+    if(removed.isEmpty())return true;
+    if(!saveFloatingConfigs(next)){
+        error=QStringLiteral("悬浮窗配置保存失败，未关闭悬浮按钮。");
+        return false;
+    }
+    floatingConfigs_=std::move(next);
+    floatingWindows_.removeIf([&](const QPointer<FloatingWindow>& win){
+        if(!win)return true;
+        if(!removed.contains(win->config().id))return false;
+        win->hide();
+        win->deleteLater();
+        return true;
+    });
+    settings_.removeFloatingConfigs(removed);
+    return true;
+}
+
 void Controller::rebuildFloatingWindows()
 {
     for (auto& fw : floatingWindows_) {
@@ -2379,6 +2409,7 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::CloseFloatButtons)return closeFloatButtons(error);
     if (request.mode==Mode::FloatAction) {
         const auto id=resolveActionSelector(document_,request.selector,error);
         return !id.isEmpty() && floatAction(id,request.position,false,error);

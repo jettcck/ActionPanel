@@ -2681,6 +2681,16 @@ void SettingsWindow::appendFloatingConfig(const FloatingWidgetConfig& f)
     auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(f.topmost?Qt::Checked:Qt::Unchecked);floatingTable_->setItem(r,7,top);
     floatingTable_->item(r,0)->setData(Qt::UserRole,id);
 }
+void SettingsWindow::removeFloatingConfigs(const QSet<QString>& ids)
+{
+    const QSignalBlocker block(floatingTable_);
+    for(const auto& id:ids)savedFloatingConfigs_.remove(id);
+    for(int row=floatingTable_->rowCount()-1;row>=0;--row){
+        const auto* item=floatingTable_->item(row,0);
+        if(item && ids.contains(item->data(Qt::UserRole).toString()))floatingTable_->removeRow(row);
+    }
+}
+
 void SettingsWindow::refreshNotePositions(const QVector<FloatingWidgetConfig>& configs)
 {
     QSignalBlocker block(floatingTable_);

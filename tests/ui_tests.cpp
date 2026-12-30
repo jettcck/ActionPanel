@@ -11907,7 +11907,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),16);
+            QCOMPARE(op->count(),17);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
@@ -12931,6 +12931,90 @@ private slots:
         QVERIFY(sample.remove());
         mime.reset(data());
         QVERIFY(!mime || !mime->hasUrls());
+    }
+
+    void superSearchCloseFloatButtons()
+    {
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters["operation"]="closeFloatButtons";
+        const ap::Action close{ap::newId(),"zzCloseButtons",{},"C",{step}};
+        doc.actions.append(close);
+        QString error;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("close-buttons.json");
+        const auto file=temp.filePath("floating-widgets.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::FloatingWidgetConfig button,grid,note,orb;
+        button.id="link";
+        button.actionId=doc.actions.first().id;
+        grid.id="grid";
+        grid.kind=ap::FloatingKind::ActionGrid;
+        grid.actionIds={button.actionId};
+        grid.boundProcess="zzMissingFloatProgram.exe";
+        note.id="notes";
+        note.kind=ap::FloatingKind::TextNote;
+        note.title="saved";
+        orb.id="orb";
+        orb.kind=ap::FloatingKind::TriggerOrb;
+        const QVector<ap::FloatingWidgetConfig> config{button,note,grid,orb};
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            auto* tray=ctrl.editor().findChild<QAction*>("trayCloseFloatButtons");
+            auto* table=ctrl.settingsWindow().findChild<QTableWidget*>("settingsFloatingWidgets");
+            QVERIFY(tray && table);
+            const auto run=[&](bool expected){
+                auto reply=std::make_shared<ap::CommandReply>();
+                const auto accepted=ctrl.executeExternalAsync({"run",close.id,{},0,2000},
+                    [reply](const auto& result){*reply=result;});
+                QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+                QTRY_VERIFY(reply->completed);
+                QVERIFY2(reply->success==expected,qPrintable(reply->error));
+                if(!expected)QVERIFY(!reply->error.isEmpty());
+            };
+            run(true);
+            ctrl.settingsWindow().floatingConfigsChanged(config);
+            QCOMPARE(table->rowCount(),4);
+            QCOMPARE(ctrl.floatingWindows().size(),4);
+            auto* kept=ctrl.floatingWindows().at(1).data();
+            QVERIFY(!ctrl.floatingWindows().at(2)->isVisible());
+            table->item(1,0)->setText("unsaved");
+            const auto original=temp.filePath("before.json");
+            QVERIFY(QFile::rename(file,original));
+            QVERIFY(QDir().mkdir(file));
+            run(false);
+            QCOMPARE(ctrl.floatingWindows().size(),4);
+            QCOMPARE(table->rowCount(),4);
+            QVERIFY(ctrl.floatingWindows().first()->isVisible());
+            QVERIFY(QDir().rmdir(file));
+            QVERIFY(QFile::rename(original,file));
+            run(true);
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            QCOMPARE(ctrl.floatingWindows().first().data(),kept);
+            QCOMPARE(ctrl.floatingWindows().last()->config().id,orb.id);
+            QCOMPARE(table->rowCount(),2);
+            QCOMPARE(table->item(0,0)->text(),QString("unsaved"));
+            run(true);
+            QCOMPARE(table->rowCount(),2);
+            ctrl.settingsWindow().floatingConfigsChanged(config);
+            tray->trigger();
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            QCOMPARE(table->rowCount(),2);
+            ctrl.shutdown();
+        }
+        ap::Controller restored(path);
+        QVERIFY(restored.initialize(false,true));
+        QCOMPARE(restored.floatingWindows().size(),2);
+        QCOMPARE(restored.floatingWindows().first()->config().title,QString("saved"));
+        QCOMPARE(restored.floatingWindows().last()->config().id,orb.id);
+        QVERIFY(ap::findAction(restored.editor().document(),button.actionId));
+        restored.shutdown();
     }
 
     void superSearchFloatAction()

@@ -7,6 +7,7 @@
 #include "maintenance.h"
 #include <QDialog>
 #include <QPersistentModelIndex>
+#include <QSet>
 #include <functional>
 class QCheckBox;
 class QCloseEvent;
@@ -50,6 +51,7 @@ public:
     AutomationTriggerConfig pendingAutomationConfig() const;
     void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     void appendFloatingConfig(const FloatingWidgetConfig& config);
+    void removeFloatingConfigs(const QSet<QString>& ids);
     void refreshNotePositions(const QVector<FloatingWidgetConfig>& configs);
     QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
     void setAutoStartChecked(bool enabled);

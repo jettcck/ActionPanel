@@ -11,7 +11,7 @@ namespace ap {
 struct ApplicationControlRequest {
     enum class Mode {
         Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
-        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons, FloatAction
+        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons, FloatAction, CloseFloatButtons
     };
     enum class FloatVisibility { Auto, Hidden, Shown, Toggle };
     Mode mode=Mode::Show;

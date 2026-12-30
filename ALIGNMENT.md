@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.136.0 按[托盘菜单](https://getquicker.net/KC/Manual/Doc/tray-icon)和[动作操作](https://getquicker.net/KC/Help/Doc/quickeroperations)接入“关闭所有悬浮按钮”。沿用单个悬浮窗的关闭语义，批量只移除动作和网格，先保存再更新窗口及设置。closeFloatButtons 为本项目配置键。
+
 v1.135.0 参考[悬浮动作截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116307958-e4908a15-226e-4a27-834f-f2ade34697a5.png)支持 FloatAction、动作标识和 left,top。复用搜索拖出按钮的保存路径，搜索拖出仍按中心定位。重复运行创建独立按钮、越界报错和边缘约束为项目约定，取点工具及真实多屏待核。
 
 v1.134.0 依据[显示状态截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116334622-b4eb4b65-8b7f-4484-b44c-a71291f949fd.png)增加 ToggleFloatButtons 四个选项，默认自动。状态在进程切换和重建窗口时保留，不写入悬浮配置。显示全部后首次切换为隐藏、仅处理动作按钮和网格是本项目约定。

@@ -124,6 +124,7 @@ private:
     void resetTextNotes();
     void showKeyboardStatus();
     bool floatAction(const QString& id,const QPoint& point,bool center,QString& error);
+    bool closeFloatButtons(QString& error);
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
     void applyEnhancedSettings();
