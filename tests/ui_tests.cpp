@@ -11512,6 +11512,110 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationBindings()
+    {
+        using Var=ap::VariableType;
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        action.variables={{"name",Var::Text,"old","caption"},{"flag",Var::Boolean,"false"}};
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","GetActionInfo"},{"selector","id"},{"actionTitle","name"}};
+        action.steps={step};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        for(const bool save:{false,true}){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool done=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!dialog)return;
+                QTimer::singleShot(5000,dialog,&QDialog::reject);
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                auto* title=dialog->findChild<QComboBox*>("parameter_actionTitle");
+                auto* icon=dialog->findChild<QComboBox*>("parameter_actionIcon");
+                auto* ok=dialog->findChild<QComboBox*>("parameter_isSuccess");
+                auto* error=dialog->findChild<QComboBox*>("parameter_errorMessage");
+                QVERIFY(buttons && title && icon && ok && error);
+                auto* popup=title->findChild<QWidget*>("outputPopup");
+                auto* list=title->findChild<QListWidget*>("outputList");
+                auto* filter=title->findChild<QLineEdit*>("outputFilter");
+                QVERIFY(popup && filter && list);
+                QTest::keyClick(title,Qt::Key_F,Qt::ControlModifier);
+                QVERIFY(popup->isVisible());
+                QCOMPARE(list->count(),3);
+                QVERIFY(popup->screen()->availableGeometry().contains(popup->geometry()));
+                QVERIFY(popup->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                    "../artifacts/ws-operation-bindings-"+QGuiApplication::platformName()+".png")));
+                QCOMPARE(list->currentItem()->text(),QString("name"));
+                filter->setText(QStringLiteral("布尔"));
+                QCOMPARE(list->count(),1);
+                QCOMPARE(list->item(0)->text(),QString("flag"));
+                QTest::keyClick(filter,Qt::Key_Escape);
+                QCOMPARE(title->currentData().toString(),QString("name"));
+                title->showPopup();
+                filter->setText("noSuchBinding");
+                QTest::keyClick(filter,Qt::Key_Return);
+                QVERIFY(popup->isVisible());
+                filter->clear();
+                QTest::keyClick(filter,Qt::Key_Return);
+                QVERIFY(title->currentData().toString().isEmpty());
+                title->showPopup();
+                filter->setText("CAPTION");
+                QTest::keyClick(filter,Qt::Key_Return);
+                QCOMPARE(title->currentData().toString(),QString("name"));
+                const auto create=[&](QComboBox* output,QString name,Var expected){
+                    output->showPopup();
+                    auto* add=output->findChild<QPushButton*>("outputCreate");
+                    QVERIFY(add && add->isVisible());
+                    QTimer::singleShot(0,dialog,[&]{
+                        auto* form=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                        if(!form || form==dialog)return;
+                        QTimer::singleShot(2000,form,&QDialog::reject);
+                        auto* type=form->findChild<QComboBox*>("variableType");
+                        auto* field=form->findChild<QLineEdit*>("variableName");
+                        auto* controls=form->findChild<QDialogButtonBox*>();
+                        QVERIFY(type && field && controls);
+                        QCOMPARE(type->currentData().toInt(),static_cast<int>(expected));
+                        field->setText(name);
+                        controls->button(QDialogButtonBox::Ok)->click();
+                    });
+                    add->click();
+                    QCOMPARE(output->currentData().toString(),name);
+                };
+                create(ok,"success",Var::Boolean);
+                create(error,"reason",Var::Text);
+                QVERIFY(icon->findData("reason")>0 && title->findData("success")>0);
+                QCOMPARE(title->currentData().toString(),QString("name"));
+                QVERIFY(designer.document()==doc);
+                buttons->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                done=!dialog->isVisible();
+            });
+            edit->click();
+            QVERIFY(done);
+            if(!save)QVERIFY(designer.document()==doc);
+        }
+        const auto current=designer.document().actions.first();
+        QCOMPARE(current.variables.size(),4);
+        const auto saved=current.steps.first();
+        QCOMPARE(saved.parameters.value("isSuccess"),QString("success"));
+        QCOMPARE(saved.parameters.value("errorMessage"),QString("reason"));
+        QVERIFY(!saved.parameters.contains("actionIcon"));
+        ap::ExecutionContext context;
+        ap::ModuleServices services;
+        services.controlApplication=[](const auto&,auto& result,QString&){result.actionTitle="changed";return true;};
+        QString issue;
+        QVERIFY(context.initialize(current.variables,issue));
+        QVERIFY(ap::executeDataModule(saved,context,issue,services));
+        QVERIFY(context.values().value("success").toBool());
+        QCOMPARE(context.values().value("name").toString(),QString("changed"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(designer.document()==doc);
+    }
+
     void superSearchOperationVariables()
     {
         using Mode=ap::ApplicationControlRequest::Mode;

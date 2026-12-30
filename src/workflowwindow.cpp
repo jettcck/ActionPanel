@@ -420,20 +420,20 @@ public:
 
 class OperationCombo final : public QComboBox {
 public:
-    OperationCombo()
+    explicit OperationCombo(bool output=false) : output_(output)
     {
         popup_=new QFrame(this,Qt::Popup);
-        popup_->setObjectName("operationPopup");
+        popup_->setObjectName(output_ ? "outputPopup" : "operationPopup");
         popup_->setStyleSheet(QStringLiteral(R"(
-            QFrame#operationPopup { background:white; border:1px solid #3976ff; border-radius:4px; }
+            QFrame#operationPopup, QFrame#outputPopup { background:white; border:1px solid #3976ff; border-radius:4px; }
             QFrame#operationChoices { background:white; border:1px solid #dedede; border-radius:4px; }
             QListWidget { background:white; border:none; padding:2px; }
             QPushButton#operationInput { text-align:left; color:#92979e; background:white; border:none; }
-            QPushButton#operationCreate { background:white; color:#222629; }
-            QPushButton#operationInput:hover, QPushButton#operationCreate:hover { background:#f2f4f7; }
+            QPushButton#operationCreate, QPushButton#outputCreate { background:white; color:#222629; }
+            QPushButton#operationInput:hover, QPushButton#operationCreate:hover, QPushButton#outputCreate:hover { background:#f2f4f7; }
             QLabel#operationInvalid { color:#b42318; }
-            QPushButton#operationHelp { color:#356bfa; background:white; border:none; }
-            QLineEdit#operationFilter:focus { border:1px solid #356bfa; }
+            QPushButton#operationHelp, QPushButton#outputHelp { color:#356bfa; background:white; border:none; }
+            QLineEdit#operationFilter:focus, QLineEdit#outputFilter:focus { border:1px solid #356bfa; }
         )"));
         auto* layout=new QGridLayout(popup_);
         layout->setContentsMargins(10,10,10,10);
@@ -444,22 +444,22 @@ public:
         stack->setContentsMargins(2,2,2,2);
         stack->setSpacing(0);
         input_=new QPushButton(QStringLiteral("↦  --输入内容(值或表达式)--"));
-        input_->setObjectName("operationInput");
+        input_->setObjectName(output_ ? "outputInput" : "operationInput");
         input_->setAutoDefault(false);
         input_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         stack->addWidget(input_);
         value_=new QLineEdit;
-        value_->setObjectName("operationValue");
+        value_->setObjectName(output_ ? "outputValue" : "operationValue");
         value_->setPlaceholderText(QStringLiteral("操作代码、{变量}、$= 表达式或 $$ 插值"));
         value_->setAccessibleName(QStringLiteral("输入内容(值或表达式)"));
         stack->addWidget(value_);
         invalid_=new QLabel(QStringLiteral("请填写列表中的代码、变量或表达式。"));
-        invalid_->setObjectName("operationInvalid");
+        invalid_->setObjectName(output_ ? "outputInvalid" : "operationInvalid");
         invalid_->setWordWrap(true);
         stack->addWidget(invalid_);
         list_=new QListWidget;
-        list_->setObjectName("operationList");
-        list_->setAccessibleName(QStringLiteral("操作类型"));
+        list_->setObjectName(output_ ? "outputList" : "operationList");
+        list_->setAccessibleName(output_ ? QStringLiteral("输出到变量") : QStringLiteral("操作类型"));
         list_->setItemDelegate(new OperationRow(list_));
         list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -468,7 +468,7 @@ public:
         layout->addWidget(left,0,0);
         auto* side=new QVBoxLayout;
         create_=new QPushButton(QStringLiteral("创建变量(C)"));
-        create_->setObjectName("operationCreate");
+        create_->setObjectName(output_ ? "outputCreate" : "operationCreate");
         create_->setAutoDefault(false);
         create_->setShortcut(QKeySequence("Alt+C"));
         QPixmap plus(32,32);
@@ -483,20 +483,24 @@ public:
         create_->setIcon(QIcon(plus));
         side->addWidget(create_);
         vars_=new QListWidget;
-        vars_->setObjectName("operationVariables");
+        vars_->setObjectName(output_ ? "outputVariables" : "operationVariables");
         vars_->setAccessibleName(QStringLiteral("当前范围变量"));
         vars_->setItemDelegate(new OperationRow(vars_));
         vars_->setMouseTracking(true);
         vars_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         side->addWidget(vars_,1);
+        if(output_){
+            vars_->hide();
+            side->addStretch();
+        }
         layout->addLayout(side,0,1);
         layout->setColumnStretch(0,10);
         layout->setColumnStretch(1,3);
         layout->setRowStretch(0,1);
         filter_=new QLineEdit;
-        filter_->setObjectName("operationFilter");
+        filter_->setObjectName(output_ ? "outputFilter" : "operationFilter");
         filter_->setPlaceholderText(QStringLiteral("筛选变量(Ctrl+F)"));
-        filter_->setAccessibleName(QStringLiteral("筛选操作和变量"));
+        filter_->setAccessibleName(output_ ? QStringLiteral("筛选输出变量") : QStringLiteral("筛选操作和变量"));
         filter_->setClearButtonEnabled(true);
         QPixmap lens(36,36);
         lens.setDevicePixelRatio(2);
@@ -509,8 +513,8 @@ public:
             painter.drawLine(QPointF(11,11),QPointF(15.5,15.5));
         }
         auto* find=filter_->addAction(QIcon(lens),QLineEdit::TrailingPosition);
-        find->setObjectName("operationFind");
-        find->setToolTip(QStringLiteral("筛选操作和变量 (Ctrl+F)"));
+        find->setObjectName(output_ ? "outputFind" : "operationFind");
+        find->setToolTip(filter_->accessibleName()+" (Ctrl+F)");
         connect(find,&QAction::triggered,this,[this]{filter_->setFocus();filter_->selectAll();});
         layout->addWidget(filter_,1,0);
         auto* help=new QPushButton(QStringLiteral("帮助"));
@@ -532,7 +536,7 @@ public:
             painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,"?");
         }
         help->setIcon(QIcon(badge));
-        help->setObjectName("operationHelp");
+        help->setObjectName(output_ ? "outputHelp" : "operationHelp");
         help->setAutoDefault(false);
         layout->addWidget(help,1,1);
         connect(input_,&QPushButton::clicked,this,[this]{
@@ -547,12 +551,15 @@ public:
             hidePopup();
             if(!createVariable)return;
             const auto name=createVariable();
-            if(!name.isEmpty())setOperation("{"+name+"}");
+            if(name.isEmpty())return;
+            if(output_)setCurrentIndex(findData(name));
+            else setOperation("{"+name+"}");
         });
         connect(vars_,&QListWidget::itemClicked,this,[this](QListWidgetItem* item){chooseVariable(item);});
         connect(help,&QPushButton::clicked,this,[this]{
             hidePopup();
-            QDesktopServices::openUrl(QUrl("https://getquicker.net/KC/Help/Doc/quickeroperations"));
+            QDesktopServices::openUrl(QUrl(output_ ? "https://getquicker.net/KC/Help/Doc/variables" :
+                                                   "https://getquicker.net/KC/Help/Doc/quickeroperations"));
         });
         connect(list_,&QListWidget::itemClicked,this,[this](QListWidgetItem* item){choose(item);});
         connect(filter_,&QLineEdit::textChanged,this,[this]{populate(false);});
@@ -567,6 +574,20 @@ public:
         names_=names;
         create_->setEnabled(canCreate);
         if(!canCreate)create_->setToolTip(QStringLiteral("最多可创建 500 个变量。"));
+    }
+
+    void setOutputVariables(const QVector<Variable>& variables)
+    {
+        setVariables({},variables.size()<500);
+        for(const auto& v:variables){
+            int index=findData(v.name);
+            if(index<0){
+                index=count();
+                addItem(v.name,v.name);
+            }
+            setItemData(index,variableTypeLabel(v.type),Qt::UserRole+1);
+            setItemData(index,v.description,Qt::UserRole+2);
+        }
     }
 
     void setOperation(const QString& value)
@@ -587,7 +608,7 @@ public:
     {
         if(popup_->isVisible())return;
         const QSignalBlocker blocker(filter_);
-        input_->show();
+        input_->setVisible(!output_);
         value_->hide();
         invalid_->hide();
         filter_->clear();
@@ -596,7 +617,7 @@ public:
         const auto anchor=mapToGlobal(QPoint(0,height()));
         const int above=anchor.y()-height()-area.top();
         const int below=area.bottom()-anchor.y()+1;
-        const int ideal=std::min(400,68+count()*std::max(28,fontMetrics().height()+8));
+        const int ideal=std::clamp(68+count()*std::max(28,fontMetrics().height()+8),190,400);
         const bool up=below<ideal && above>below;
         const int h=std::min(area.height(),std::max(190,std::min(ideal,up ? above : below)));
         const int w=std::min(area.width(),std::max(width(),420));
@@ -627,8 +648,10 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor("#686868"));
-        painter.drawEllipse(QPoint(14,height()/2),4,4);
-        paintOperation(painter,rect().adjusted(25,0,-28,0),currentText(),currentIndex()==custom_ ? QString() : applicationOperationCode(currentData().toString()));
+        if(!output_)painter.drawEllipse(QPoint(14,height()/2),4,4);
+        const auto code=output_ ? currentData(Qt::UserRole+1).toString()
+            : currentIndex()==custom_ ? QString() : applicationOperationCode(currentData().toString());
+        paintOperation(painter,rect().adjusted(output_ ? 10 : 25,0,-28,0),currentText(),code);
         painter.setPen(QPen(QColor("#68717c"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         const QPoint c(width()-14,height()/2);
         painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
@@ -725,19 +748,20 @@ private:
         for(int i=0;i<count();++i){
             if(i==custom_)continue;
             const auto key=itemData(i).toString();
-            const auto code=applicationOperationCode(key);
+            const auto code=output_ ? itemData(i,Qt::UserRole+1).toString() : applicationOperationCode(key);
+            const auto note=itemData(i,Qt::UserRole+2).toString();
             const auto name=itemText(i);
             if(!name.contains(text,Qt::CaseInsensitive) && !code.contains(text,Qt::CaseInsensitive) &&
-               !key.contains(text,Qt::CaseInsensitive))continue;
+               !key.contains(text,Qt::CaseInsensitive) && !note.contains(text,Qt::CaseInsensitive))continue;
             if(restore && i==currentIndex())selected=list_->count();
             auto* row=new QListWidgetItem(name,list_);
             row->setData(Qt::UserRole,i);
             row->setData(Qt::UserRole+1,code);
-            row->setToolTip(name+"  "+code);
+            row->setToolTip((name+"  "+code+"\n"+note).trimmed());
         }
         if(list_->count())list_->setCurrentRow(selected);
         else {
-            auto* empty=new QListWidgetItem(QStringLiteral("没有匹配的操作"),list_);
+            auto* empty=new QListWidgetItem(output_ ? QStringLiteral("没有匹配的变量") : QStringLiteral("没有匹配的操作"),list_);
             empty->setFlags(Qt::NoItemFlags);
             if(vars_->count())vars_->setCurrentRow(0);
         }
@@ -761,6 +785,7 @@ private:
         emit activated(index);
     }
 
+    const bool output_;
     QStringList names_;
     int custom_=-1;
     QPushButton* input_=nullptr;
@@ -1393,8 +1418,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         for(const auto& field:dataModuleFields(StepType::SearchControl)){
             auto* widget=fields.value(field.key);
             if(field.kind==ModuleFieldKind::Output){
-                auto* choice=qobject_cast<QComboBox*>(widget);
-                for(const auto& v:*variables)if(choice->findData(v.name)<0)choice->addItem(v.name,v.name);
+                static_cast<OperationCombo*>(widget)->setOutputVariables(*variables);
             }else if(auto* edit=qobject_cast<QLineEdit*>(widget)){
                 auto* menu=dialog->findChild<QToolButton*>("operationPick_"+field.key)->menu();
                 menu->clear();
@@ -1403,11 +1427,14 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             }
         }
     };
-    mode->createVariable=[=,&action]() -> QString {
-        if(!editVariableDialog(dialog,action,scope,-1))return {};
+    const auto createVariable=[=,&action](VariableType type) -> QString {
+        Variable prototype;
+        prototype.type=type;
+        if(!editVariableDialog(dialog,action,scope,-1,&prototype))return {};
         syncVariables();
         return variablesInScope(action,scope)->last().name;
     };
+    mode->createVariable=[createVariable]{return createVariable(VariableType::Text);};
     const auto hint=[](const QString& text) {
         auto* label=new QLabel(text);
         label->setObjectName("wsHint");
@@ -1435,6 +1462,9 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         box->addLayout(line);
         if(field.kind==ModuleFieldKind::Output){
             widget->setMaximumWidth(260);
+            static_cast<OperationCombo*>(widget)->createVariable=[createVariable,key]{
+                return createVariable(key=="isSuccess" ? VariableType::Boolean : VariableType::Text);
+            };
             const auto description=key=="isSuccess" ? QStringLiteral("步骤是否成功完成") :
                                    key=="actionTitle" ? QStringLiteral("指定动作的标题") :
                                    key=="actionIcon" ? QStringLiteral("图标文件路径或图标文本") :
@@ -1597,11 +1627,12 @@ public:
                     widget=choice;
                 }else if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
                     QComboBox* choice=nullptr;
-                    if(source.type==StepType::SearchControl && f.key=="operation")choice=new OperationCombo;
+                    if(source.type==StepType::SearchControl && (f.key=="operation" || f.kind==ModuleFieldKind::Output))
+                        choice=new OperationCombo(f.kind==ModuleFieldKind::Output);
                     else choice=grouped ? new ModuleCombo : new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
                     else {
-                        choice->addItem(QStringLiteral("不选择"),QString());
+                        choice->addItem(source.type==StepType::SearchControl ? QStringLiteral("-") : QStringLiteral("不选择"),QString());
                         for (const auto& v : action.variables) {
                             if (source.type==StepType::HttpRequest && f.key=="imageOutput" && v.type!=VariableType::Object)
                                 continue;

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ActionPanel 浏览器搜索",
   "description": "在 ActionPanel 搜索框查找并切换打开的标签页，可选搜索历史记录和书签。",
-  "version": "1.143.0",
+  "version": "1.144.0",
   "minimum_chrome_version": "105",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtx+6my1Q/8HrfZCxtgY62dT7PFvoOV56IzK2iMDlIs0nSx20oEl8eTdqNaLjqz84RL0kOPr5MIMu5Jk5DRKJq3pRS0VV5j0pDNpPqu9AbyMk/ROoR5QPlRaIUern4Y2mqCy4mX0/N1jSAFXd+9nUjG8QVGwXrZZLxzCpDxqftacMzykC0XG8VF3wKI24wfJrKZf7muHOecHPEIvUXgw/S5UrypHFzmxr7zZoRhgDs+3wYGHYLxP1N2sUEr2z3lEwIMMFBDy1FxESWqwlYQmuf3RfzjurlZxPks4W8ydtXDmtMmms4SgW7AnAR5Ni8pw/plMpGDRHWw8RG4BdMANUxwIDAQAB",
   "permissions": [

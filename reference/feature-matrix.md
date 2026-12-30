@@ -144,6 +144,7 @@
 | 应用操作类型检索 | 类型下拉框、Ctrl+F | 中文名称、代码或配置键 | 上下键、回车、鼠标选择，Esc 取消 | 空结果不可提交，重新展开复位 | searchControl | src/workflowwindow.cpp | superSearchOperationPicker | 已接入动态操作类型 |
 | 操作目标选择 | 动作、场景、动作页和参数展开编辑 | 名称、ID、实时搜索和本机范围 | 按 ID 保存，取消保留原值 | 重名、无结果、精确回填、撤销 | searchControl | src/workflowwindow.cpp | superSearchOperationTargets | 公共子程序选择未接入 |
 | 编辑动作与动作信息 | ActionPanel 操作 → 编辑动作、根据ID获取动作信息 | 编辑可用唯一名称，读取只用 ID | 打开对应编辑器或输出标题与图标 | 重名拒绝，失败继续清空结果，输出冲突拒绝保存 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchWorkflowActions | 公共子程序待实现 |
+| 操作输出变量选择 | 输出到变量 | 变量名、类型、说明和创建 | Ctrl+F、清除绑定、默认输出类型 | 取消、单次撤销、同一步骤可用、输出赋值 | searchControl | src/workflowwindow.cpp | superSearchOperationBindings | 其他模块的变量选择器待补 |
 | 应用操作分组与输出 | 失败后停止、状态、错误、注释 | 默认失败停止、输出留空 | 成功清空错误，允许继续时失败输出 false 和原因 | 输出变量冲突拒绝保存，赋值失败回滚，取消时停止 | searchControl | src/datamodules.cpp、src/workflowwindow.cpp | superSearchWorkflowOutputs | 输出类型校验待细化 |
 | 工作流控制面板和窗口 | 常用模块 → ActionPanel 操作 | 面板定位和激活、场景标识、页 ID | 显示面板、轮盘、设置、管理器，载入页、切换场景或锁定 | 无效场景或页、禁用轮盘返回失败 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchWorkflowWindows | 实机激活与扩展圈待核 |
 | 工作流控制搜索 | 常用模块 → ActionPanel 操作 | 显示、关闭、当前动作或指定动作，搜索词可插值 | 搜索框切换提供结果的动作，清除过期结果 | 拒绝未开启实时搜索、重名、未找到或递归触发 | searchControl | src/datamodules.cpp、src/actionrunner.cpp、src/controller.cpp、src/supersearch.cpp、src/workflowwindow.cpp | superSearchWorkflowControl | 离屏验证，实际全局热键待核对 |
