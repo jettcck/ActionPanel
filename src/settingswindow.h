@@ -152,7 +152,7 @@ private:
     QStackedWidget *content_, *popupPages_;
     QTabBar* popupTabs_;
     PanelTriggerEditor* triggerEditor_;
-    QCheckBox *rememberSettingsPage_, *showStartupNotice_, *hideContextProcessIcon_;
+    QCheckBox *rememberSettingsPage_, *showStartupNotice_, *timedDefinitionBackup_, *hideContextProcessIcon_;
     QComboBox* trayIconColor_;
     QCheckBox *restoreFloatingActions_, *bindFloatingToProcess_;
     QLabel *heading_, *headingSub_, *status_;

@@ -1,4 +1,6 @@
 #include "controller.h"
+#include "definitionhistory.h"
+#include <QStatusBar>
 #include "phoneconnection.h"
 #include "keyboardstatus.h"
 #include "visionmodules.h"
@@ -529,6 +531,9 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&gestureManager_, &GestureManager::documentEdited, this, [this](const Document& doc) { updateDocument(doc,&gestureManager_); });
     connect(&circleManager_, &CircleManager::manageProfilesRequested, this, [this](const QString& id){showManager();manager_.selectProfile(id);});
     connect(&manager_, &ProfileManager::manageCircleRequested, this, [this](const QString& id){showCircleManager();if(circleManager_.isVisible())circleManager_.selectProfile(id);});
+    connect(&workflow_,&WorkflowWindow::definitionBackupFailed,this,[this](const QString& message){
+        log("DEFINITION_BACKUP_ERROR "+message);
+    });
     connect(&workflow_, &WorkflowWindow::documentEdited, this, [this](const Document& doc) { updateDocument(doc, &workflow_); });
     connect(&editor_, &EditorWindow::workflowRequested, this, &Controller::showWorkflow);
     connect(&workflow_, &WorkflowWindow::runRequested, this, &Controller::runWorkflow);
@@ -1411,6 +1416,9 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
             return false;
         }
     }
+    savedActions_=document_.actions;
+    workflow_.setDefinitionDirectories(store_.filePath()+".versions",
+        QFileInfo(store_.filePath()).absolutePath()+"/_actionBackups");
     syncHistory_ = FolderSyncManager::history(store_.filePath(), syncHistoryError_);
     refreshSyncHistory();
     editor_.setDocument(document_); palette_.setDocument(document_); manager_.setDocument(document_); gesture_.setDocument(document_);
@@ -1625,7 +1633,7 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
     if(document_.panel.trayIconColor!=next.panel.trayIconColor)
         tray_.setIcon(trayIcon(next.panel.trayIconColor));
     document_ = next; dirty_ = !bindingsChanged&&!persisted;
-    if (!dirty_) saveActionHistory();
+    if (!dirty_) { recordDefinitionChanges(); saveActionHistory(); }
     syncPending_ = !document_.panel.syncFolder.trimmed().isEmpty();
     refreshSyncStatus();
     if(!findAction(document_,autoDebugActionId_)){autoDebugActionId_.clear();palette_.setAutoDebugAction({});workflow_.setAutoDebugAction({});}
@@ -2052,9 +2060,30 @@ bool Controller::save()
         return false;
     }
     dirty_ = false;
+    recordDefinitionChanges();
     saveActionHistory();
     editor_.setStatus(QStringLiteral("已保存 · %1").arg(store_.filePath()));
     return true;
+}
+
+void Controller::recordDefinitionChanges()
+{
+    // Use the last successful save as the baseline, including debounced edits.
+    if(savedActions_==document_.actions)return;
+    QHash<QString,const Action*> previous;
+    for(const auto& action:std::as_const(savedActions_))previous.insert(action.id,&action);
+    DefinitionHistory history(store_.filePath()+".versions");
+    for(const auto& action:std::as_const(document_.actions)){
+        const auto* old=previous.value(action.id);
+        if(!old || (old->steps==action.steps && old->variables==action.variables &&
+                    old->subprograms==action.subprograms))continue;
+        QString error;
+        if(!history.save(action.id,actionDefinition(*old),false,{},true,error)){
+            log("DEFINITION_HISTORY_ERROR "+error);
+            workflow_.statusBar()->showMessage(QStringLiteral("自动历史版本保存失败：%1").arg(error));
+        }
+    }
+    savedActions_=document_.actions;
 }
 
 void Controller::loadActionHistory()
@@ -2148,6 +2177,7 @@ void Controller::shutdown()
     if (dirty_ && !save()) { showEditor(); return; }
     superSearch_.hide();
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
+    workflow_.finishDefinitionSession();
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     palette_.dismissDashboard();
     textFloat_.hide();

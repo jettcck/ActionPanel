@@ -105,6 +105,8 @@ private:
     void loadActionHistory();
     void updateActionHistory(const Document& next);
     void saveActionHistory();
+    void recordDefinitionChanges();
+    QVector<Action> savedActions_;
     QStringList recentEdits_;
     QStringList recentAdditions_;
     bool historyDirty_ = false;

@@ -1,4 +1,10 @@
 #include "workflowwindow.h"
+#include "definitionhistory.h"
+#include "actionstore.h"
+#include <QDateTime>
+#include <QDir>
+#include <QRegularExpression>
+#include <QShowEvent>
 #include "launchoptions.h"
 #include "hotkey.h"
 #include "iconeditor.h"
@@ -2168,6 +2174,74 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     auto* subMenu=button(QStringLiteral("⋯"),"workflowSubprogramMenu",scopeBar);subMenu->setToolTip(QStringLiteral("子程序操作"));
     connect(subMenu,&QPushButton::clicked,this,[this]{showSubprogramMenu();});
     scope_->setContextMenuPolicy(Qt::CustomContextMenu);connect(scope_,&QWidget::customContextMenuRequested,this,[this]{showSubprogramMenu();});center->addLayout(scopeBar);
+    auto* versions=new QHBoxLayout;
+    versions->setSpacing(2);
+    versions->addWidget(new QLabel(QStringLiteral("步骤定义")));
+    versions->addStretch();
+    const auto control=[this,versions](const char* name,const QString& tip,int kind){
+        auto* b=new QPushButton;
+        b->setObjectName(name);
+        b->setToolTip(tip);
+        b->setAccessibleName(tip);
+        b->setFixedSize(29,27);
+        b->setStyleSheet("QPushButton { border:none; background:transparent; padding:0; }"
+                         "QPushButton:hover { background:#e5f1ff; }");
+        QPixmap image(48,48);
+        image.fill(Qt::transparent);
+        QPainter p(&image);
+        p.scale(2.,2.);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor("#4a80ee"),1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        if(kind==0){
+            p.drawPolyline(QPolygonF{{3,3},{17,3},{21,7},{21,21},{3,21},{3,3}});
+            p.drawRect(QRectF(7,3,9,6));
+            p.drawEllipse(QPointF(12,15),3,3);
+        }else if(kind==1){
+            p.drawArc(QRectF(3,3,18,18),176*16,315*16);
+            p.drawPolyline(QPolygonF{{3,5},{3,12},{9,12}});
+            p.drawPolyline(QPolygonF{{12,7},{12,12},{16,14}});
+        }else{
+            p.drawPolyline(QPolygonF{{5,2},{14,2},{20,8},{20,22},{5,22},{5,2}});
+            p.drawPolyline(QPolygonF{{14,2},{14,8},{20,8}});
+            p.drawLine(12,10,12,19);
+            const int head=kind==2?19:10;
+            const int tail=kind==2?15:14;
+            p.drawLine(8,tail,12,head);
+            p.drawLine(16,tail,12,head);
+        }
+        p.end();
+        b->setIcon(QIcon(image));
+        b->setIconSize(QSize(21,21));
+        versions->addWidget(b);
+        definitionButtons_.append(b);
+        return b;
+    };
+    connect(control("workflowBackup",QStringLiteral("保存历史版本 (Ctrl+S)"),0),&QPushButton::clicked,this,&WorkflowWindow::backupDefinition);
+    connect(control("workflowVersions",QStringLiteral("动作历史版本"),1),&QPushButton::clicked,this,&WorkflowWindow::showDefinitionHistory);
+    connect(control("workflowExportDefinition",QStringLiteral("导出动作定义"),2),&QPushButton::clicked,this,[this]{
+        if(busy_ || !action())return;
+        const auto id=actionId_;
+        const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出动作定义"),"action.apdef.json",QStringLiteral("ActionPanel 动作定义 (*.apdef.json)"));
+        if(path.isEmpty() || busy_ || actionId_!=id || !action())return;
+        QString error;
+        statusBar()->showMessage(DefinitionHistory::writeFile(path,actionDefinition(*action()),error)
+            ? QStringLiteral("已导出动作定义到 %1").arg(path):error);
+    });
+    connect(control("workflowImportDefinition",QStringLiteral("导入动作定义"),3),&QPushButton::clicked,this,[this]{
+        if(busy_ || !action())return;
+        const auto id=actionId_;
+        const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("导入动作定义"),{},QStringLiteral("ActionPanel 动作定义 (*.apdef.json);;JSON 文件 (*.json)"));
+        if(path.isEmpty() || busy_ || actionId_!=id || !action())return;
+        QString error;
+        QJsonObject definition;
+        if(!DefinitionHistory::readFile(path,definition,error)){statusBar()->showMessage(error);return;}
+        loadDefinition(definition);
+    });
+    center->addLayout(versions);
+    definitionTimer_.setObjectName("workflowDefinitionTimer");
+    definitionTimer_.setParent(this);
+    definitionTimer_.setInterval(60000);
+    connect(&definitionTimer_,&QTimer::timeout,this,[this]{saveSessionDefinition(false);});
     auto* tree=new StepTree;tree_=tree;tree_->setObjectName("workflowTree");tree_->setHeaderLabels({QStringLiteral("动作步骤"),QStringLiteral("输入 / 说明")});tree_->setColumnWidth(0,210);tree_->setDragEnabled(true);tree_->setAcceptDrops(true);tree_->setDropIndicatorShown(true);tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);center->addWidget(tree_,1);
     auto* stepTools=new QHBoxLayout;
     connect(button(QStringLiteral("编辑"),"editWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::editStep);
@@ -2314,7 +2388,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(expand,&QPushButton::clicked,tree_,&QTreeWidget::expandAll);connect(collapse,&QPushButton::clicked,tree_,&QTreeWidget::collapseAll);
     auto* search=new QShortcut(QKeySequence::Find,this);connect(search,&QShortcut::activated,this,[this,tabs]{tabs->setCurrentIndex(0);moduleSearch_->setFocus();});
     for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){auto* subprogramOpen=new QShortcut(QKeySequence(key),subprograms_);subprogramOpen->setContext(Qt::WidgetWithChildrenShortcut);connect(subprogramOpen,&QShortcut::activated,this,&WorkflowWindow::openListedSubprogram);}
-    auto* save=new QShortcut(QKeySequence::Save,this);connect(save,&QShortcut::activated,this,&WorkflowWindow::commit);
+    auto* save=new QShortcut(QKeySequence::Save,this);connect(save,&QShortcut::activated,this,&WorkflowWindow::backupDefinition);
     auto* remove=new QShortcut(QKeySequence::Delete,tree_);remove->setContext(Qt::WidgetWithChildrenShortcut);connect(remove,&QShortcut::activated,this,&WorkflowWindow::deleteStep);
     const auto shortcut=[this](const QKeySequence& keys,const std::function<void()>& callback){auto* action=new QShortcut(keys,tree_);action->setContext(Qt::WidgetWithChildrenShortcut);connect(action,&QShortcut::activated,this,callback);};
     shortcut(QKeySequence::Copy,[this]{copyStep();});shortcut(QKeySequence::Cut,[this]{cutSteps();});shortcut(QKeySequence::Paste,[this]{pasteStep();});
@@ -2344,12 +2418,196 @@ QVector<Variable>* WorkflowWindow::activeVariables()
     auto* target=action();
     return target ? variablesInScope(*target,scope_->currentData().toString()) : nullptr;
 }
+void WorkflowWindow::setDefinitionDirectories(const QString& history,const QString& backups)
+{
+    finishDefinitionSession();
+    historyRoot_=history;
+    backupRoot_=backups;
+    DefinitionHistory(historyRoot_).removeExpired();
+    if(isVisible())beginDefinitionSession();
+    updateHistoryButtons();
+}
+
+void WorkflowWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    beginDefinitionSession();
+}
+
+void WorkflowWindow::beginDefinitionSession()
+{
+    if(!action() || backupRoot_.isEmpty())return;
+    if(sessionDirectory_.isEmpty()){
+        auto title=action()->title.simplified().left(40);
+        title.replace(QRegularExpression(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f])")),"_");
+        if(title.isEmpty())title=QStringLiteral("未命名动作");
+        const auto now=QDateTime::currentDateTime();
+        sessionDirectory_=QDir(backupRoot_).filePath(now.toString("yyyy/MM/dd/")+title+"_"+now.toString("HHmmss_zzz")+"_"+newId().left(8));
+        lastSnapshot_=actionDefinition(*action());
+    }
+    if(document_.panel.timedDefinitionBackup){
+        if(!definitionTimer_.isActive())definitionTimer_.start();
+    }else definitionTimer_.stop();
+}
+
+void WorkflowWindow::saveSessionDefinition(bool closing)
+{
+    if(sessionDirectory_.isEmpty() || !action() || (!closing && !document_.panel.timedDefinitionBackup))return;
+    const auto definition=actionDefinition(*action());
+    if(!closing && definition==lastSnapshot_)return;
+    const auto name=QDateTime::currentDateTime().toString("HHmmss_zzz")+(closing?"-close":"-timer")+".apdef.json";
+    QString error;
+    if(!QDir().mkpath(sessionDirectory_))error=QStringLiteral("无法创建备份目录。");
+    else if(DefinitionHistory::writeFile(QDir(sessionDirectory_).filePath(name),definition,error)){
+        lastSnapshot_=definition;
+        return;
+    }
+    statusBar()->showMessage(QStringLiteral("动作定义备份失败：%1").arg(error));
+    emit definitionBackupFailed(error);
+}
+
+void WorkflowWindow::finishDefinitionSession()
+{
+    definitionTimer_.stop();
+    saveSessionDefinition(true);
+    sessionDirectory_.clear();
+    lastSnapshot_={};
+}
+
+void WorkflowWindow::backupDefinition()
+{
+    if(busy_ || !action() || historyRoot_.isEmpty())return;
+    const auto id=actionId_;
+    const auto definition=actionDefinition(*action());
+    QDialog dialog(this);
+    dialog.setObjectName("workflowBackupDialog");
+    dialog.setWindowTitle(QStringLiteral("备份动作"));
+    dialog.setMinimumWidth(440);
+    auto* layout=new QFormLayout(&dialog);
+    layout->setContentsMargins(20,20,20,16);
+    layout->setVerticalSpacing(14);
+    auto* note=new QLineEdit;
+    note->setObjectName("workflowBackupNote");
+    note->setMaxLength(500);
+    layout->addRow(QStringLiteral("备注"),note);
+    auto* expires=new QCheckBox(QStringLiteral("30天后自动清理备份"));
+    expires->setObjectName("workflowBackupExpires");
+    layout->addRow(QStringLiteral("自动清理"),expires);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
+    buttons->setCenterButtons(true);
+    buttons->button(QDialogButtonBox::Save)->setText(QStringLiteral("保存(&S)"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消(&C)"));
+    layout->addRow(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted || busy_ || id!=actionId_ || !action())return;
+    QString error;
+    if(!DefinitionHistory(historyRoot_).save(id,definition,true,note->text(),expires->isChecked(),error)){
+        statusBar()->showMessage(QStringLiteral("历史版本保存失败：%1").arg(error));
+        emit definitionBackupFailed(error);
+        return;
+    }
+    statusBar()->showMessage(QStringLiteral("已保存动作历史版本。"));
+}
+
+void WorkflowWindow::showDefinitionHistory()
+{
+    if(busy_ || !action() || historyRoot_.isEmpty())return;
+    const auto id=actionId_;
+    DefinitionHistory history(historyRoot_);
+    const auto versions=history.entries(id);
+    QDialog dialog(this);
+    dialog.setObjectName("workflowVersionsDialog");
+    dialog.setWindowTitle(QStringLiteral("动作历史版本"));
+    dialog.resize(710,500);
+    auto* layout=new QVBoxLayout(&dialog);
+    layout->setContentsMargins(18,18,18,16);
+    layout->addWidget(new QLabel(QStringLiteral("共有 %1 个历史版本").arg(versions.size())));
+    auto* table=new QTableWidget(int(versions.size()),3);
+    table->setObjectName("workflowVersionsTable");
+    table->setHorizontalHeaderLabels({QStringLiteral("保存时间"),QStringLiteral("类型"),QStringLiteral("备注")});
+    table->setColumnWidth(0,180);
+    table->setColumnWidth(1,145);
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(25);
+    table->setShowGrid(false);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setStyleSheet("QTableWidget { background:white; border:1px solid #a9c5dd; selection-background-color:#d7efff; selection-color:#124060; }");
+    for(int row=0;row<versions.size();++row){
+        const auto& v=versions.at(row);
+        const auto local=v.time.toLocalTime();
+        const auto stamp=local.date()==QDate::currentDate()?QStringLiteral("今天 ")+local.toString("HH:mm:ss"):local.toString("yyyy-MM-dd HH:mm:ss");
+        table->setItem(row,0,new QTableWidgetItem(stamp));
+        table->setItem(row,1,new QTableWidgetItem(v.manual?QStringLiteral("手动"):QStringLiteral("自动(编辑动作)")));
+        table->setItem(row,2,new QTableWidgetItem(v.note));
+        table->item(row,1)->setToolTip(v.expires?QStringLiteral("自动清理日期 %1").arg(local.addDays(v.manual?30:3).date().toString(Qt::ISODate)):QStringLiteral("永久保留"));
+    }
+    layout->addWidget(table,1);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    buttons->setCenterButtons(true);
+    auto* load=buttons->button(QDialogButtonBox::Ok);
+    load->setObjectName("workflowLoadVersion");
+    load->setText(QStringLiteral("加载此版本(&S)"));
+    load->setMinimumWidth(150);
+    load->setEnabled(!versions.isEmpty());
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消(&C)"));
+    layout->addWidget(buttons);
+    if(!versions.isEmpty())table->setCurrentCell(0,0);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(table,&QTableWidget::cellDoubleClicked,&dialog,&QDialog::accept);
+    if(dialog.exec()!=QDialog::Accepted || busy_ || id!=actionId_ || !action())return;
+    const int row=table->currentRow();
+    if(row<0 || row>=versions.size())return;
+    QString error;
+    QJsonObject definition;
+    if(!history.load(id,versions.at(row),definition,error)){statusBar()->showMessage(error);return;}
+    loadDefinition(definition);
+}
+
+void WorkflowWindow::loadDefinition(const QJsonObject& definition)
+{
+    if(!action() || busy_)return;
+    auto next=document_;
+    QString error;
+    for(auto& item:next.actions){
+        if(item.id!=actionId_)continue;
+        if(!applyActionDefinition(item,definition,error)){
+            statusBar()->showMessage(error);
+            return;
+        }
+        break;
+    }
+    if(next==document_){statusBar()->showMessage(QStringLiteral("当前动作已是该版本。"));return;}
+    if(QJsonDocument(serialize(next)).toJson(QJsonDocument::Indented).size()>ActionStore::MaxBytes){
+        statusBar()->showMessage(QStringLiteral("加载后配置将超过 8 MB，未修改当前动作。"));
+        return;
+    }
+    document_=std::move(next);
+    breakpoints_.clear();
+    emit breakpointsChanged(breakpoints_);
+    runtimeValues_.clear();
+    pausedLocation_.clear();
+    highlightedModule_.clear();
+    highlightedVariable_.clear();
+    highlightedSubprogram_.clear();
+    scope_->setCurrentIndex(0);
+    refresh();
+    commit();
+    statusBar()->showMessage(QStringLiteral("已加载动作定义，可以按 Ctrl+Z 撤销。"));
+}
+
 void WorkflowWindow::setDocument(const Document& document,const QString& id){
     const bool changedAction=!id.isEmpty()&&actionId_!=id;
+    if(changedAction || !findAction(document,actionId_))finishDefinitionSession();
     if(preparingRun_&&(changedAction||!(document==document_)))stopRun();
     if(changedAction||!(document==document_)){undoHistory_.clear();redoHistory_.clear();}
     document_=document;committed_=document;
     if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();breakpoints_.clear();pausedLocation_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);emit breakpointsChanged(breakpoints_);}refresh();updateHistoryButtons();
+    if(isVisible())beginDefinitionSession();
 }
 void WorkflowWindow::refresh()
 {
@@ -2564,7 +2822,14 @@ void WorkflowWindow::historyForward()
     if(busy_||redoHistory_.isEmpty())return;undoHistory_.append(committed_);document_=redoHistory_.takeLast();committed_=document_;
     runtimeValues_.clear();refresh();updateHistoryButtons();emit documentEdited(document_);
 }
-void WorkflowWindow::updateHistoryButtons(){undo_->setEnabled(!busy_&&!undoHistory_.isEmpty());redo_->setEnabled(!busy_&&!redoHistory_.isEmpty());}
+void WorkflowWindow::updateHistoryButtons()
+{
+    undo_->setEnabled(!busy_&&!undoHistory_.isEmpty());
+    redo_->setEnabled(!busy_&&!redoHistory_.isEmpty());
+    const bool editable=!busy_ && action();
+    for(int i=0;i<definitionButtons_.size();++i)
+        definitionButtons_.at(i)->setEnabled(editable && (i>=2 || !historyRoot_.isEmpty()));
+}
 void WorkflowWindow::refreshVariables()
 {
     const auto selected=variables_->currentRow()>=0&&variables_->item(variables_->currentRow(),0)?variables_->item(variables_->currentRow(),0)->data(Qt::UserRole).toString():QString();
@@ -2886,5 +3151,5 @@ void WorkflowWindow::refreshBreakpointMarkers()
 }
 void WorkflowWindow::setRuntimeValues(const QVariantMap& values,const QString& scope){const int index=scope_->findData(scope);if(index>=0&&index!=scope_->currentIndex())scope_->setCurrentIndex(index);runtimeValues_=values;refreshVariables();}
 void WorkflowWindow::setDebugLogPath(const QString& path){debugLogPath_=path;debugLogButton_->setEnabled(!path.isEmpty());debugLogButton_->setToolTip(path);}
-void WorkflowWindow::closeEvent(QCloseEvent* event){if(preparingRun_)stopRun();event->ignore();hide();}
+void WorkflowWindow::closeEvent(QCloseEvent* event){if(preparingRun_)stopRun();finishDefinitionSession();event->ignore();hide();}
 } // namespace ap

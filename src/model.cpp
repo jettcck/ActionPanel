@@ -759,6 +759,31 @@ bool deserializeSubprograms(const QJsonArray& array,QVector<Subprogram>& subprog
     }
     subprograms=next;return true;
 }
+QJsonObject actionDefinition(const Action& action)
+{
+    return {{"format","ActionPanel.Definition.1"},{"variables",variablesJson(action.variables)},
+            {"steps",serializeSteps(action.steps)},{"subprograms",serializeSubprograms(action.subprograms)}};
+}
+
+bool applyActionDefinition(Action& action,const QJsonObject& definition,QString& error)
+{
+    if(definition.value("format").toString()!="ActionPanel.Definition.1" ||
+       !definition.value("steps").isArray() || !definition.value("variables").isArray() ||
+       !definition.value("subprograms").isArray()){
+        error=QStringLiteral("文件不是有效的 ActionPanel 动作定义。");
+        return false;
+    }
+    Action next;
+    if(!parseVariables(definition.value("variables"),next.variables,error) ||
+       !deserializeSteps(definition.value("steps").toArray(),next.steps,error) ||
+       !deserializeSubprograms(definition.value("subprograms").toArray(),next.subprograms,error))return false;
+    action.steps=std::move(next.steps);
+    action.variables=std::move(next.variables);
+    action.subprograms=std::move(next.subprograms);
+    error.clear();
+    return true;
+}
+
 QJsonObject serialize(const Document& document)
 {
     QJsonObject words;
@@ -811,6 +836,7 @@ QJsonObject serialize(const Document& document)
             {"showSceneHint",document.panel.showSceneHint},
             {"hideContextProcessIcon",document.panel.hideContextProcessIcon},
             {"showStartupNotice",document.panel.showStartupNotice},
+            {"timedDefinitionBackup",document.panel.timedDefinitionBackup},
             {"restoreFloatingActions",document.panel.restoreFloatingActions},
             {"bindFloatingToProcess",document.panel.bindFloatingToProcess},
             {"trayIconColor",document.panel.trayIconColor},
@@ -1123,6 +1149,7 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             next.panel.*field.second=value.toBool();
         }
         for(const auto& field:{std::pair{"hideContextProcessIcon",&PanelSettings::hideContextProcessIcon},
+                               std::pair{"timedDefinitionBackup",&PanelSettings::timedDefinitionBackup},
                                std::pair{"restoreFloatingActions",&PanelSettings::restoreFloatingActions},
                                std::pair{"bindFloatingToProcess",&PanelSettings::bindFloatingToProcess},
                                std::pair{"showStartupNotice",&PanelSettings::showStartupNotice}}){

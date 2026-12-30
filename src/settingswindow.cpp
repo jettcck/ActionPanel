@@ -500,7 +500,7 @@ const PageInfo pageInfo[]={
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
     {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
-    {"常规",0,"settings-basicinfo","开机启动、显示启动完成提示、循环翻页、创建场景提示、空白按钮菜单、隐藏上下文进程图标、滑动触发距离、长按触发时间、自动恢复悬浮按钮和动作页、悬浮动作和动作页默认绑定到当前进程、文本悬浮窗、托盘图标颜色、记住设置窗口最后打开的页面与软件更新"}};
+    {"常规",0,"settings-basicinfo","开机启动、显示启动完成提示、网络和数据、编辑组合动作时定时自动备份动作定义、循环翻页、创建场景提示、空白按钮菜单、隐藏上下文进程图标、滑动触发距离、长按触发时间、自动恢复悬浮按钮和动作页、悬浮动作和动作页默认绑定到当前进程、文本悬浮窗、托盘图标颜色、记住设置窗口最后打开的页面与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
@@ -2112,6 +2112,22 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     showStartupNotice_->setToolTip(QStringLiteral("下次启动完成后通过系统托盘发出通知，不会打开面板。"));
     options->addWidget(showStartupNotice_);
     options->addSpacing(18);
+    options->addWidget(heading(QStringLiteral("网络和数据")));
+    timedDefinitionBackup_=new PanelOption(QStringLiteral("编辑组合动作时，定时自动备份动作定义"));
+    timedDefinitionBackup_->setObjectName("settingsTimedDefinitionBackup");
+    timedDefinitionBackup_->setToolTip(QStringLiteral("每分钟检查一次，有变化才备份。关闭编辑窗口时始终另存一份。"));
+    options->addWidget(timedDefinitionBackup_);
+    auto* backups=new QPushButton(QStringLiteral("打开备份文件夹"));
+    backups->setObjectName("settingsOpenDefinitionBackups");
+    options->addWidget(backups,0,Qt::AlignLeft);
+    connect(backups,&QPushButton::clicked,this,[this,backups]{
+        if(dataFolderPath_.isEmpty())return;
+        const auto folder=QDir(dataFolderPath_).filePath("_actionBackups");
+        if(!QDir().mkpath(folder) || !QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
+            backups->setText(QStringLiteral("打开失败，点击重试"));
+        else backups->setText(QStringLiteral("打开备份文件夹"));
+    });
+    options->addSpacing(18);
     options->addWidget(heading(QStringLiteral("面板窗口")));
     wrapPanelPages_=new PanelOption(QStringLiteral("翻页使用循环模式"));
     wrapPanelPages_->setObjectName("settingsWrapPanelPages");
@@ -2305,6 +2321,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     showPinButton_->setChecked(displayPanel.showPinButton);
     showSceneHint_->setChecked(displayPanel.showSceneHint);
     showStartupNotice_->setChecked(displayPanel.showStartupNotice);
+    timedDefinitionBackup_->setChecked(displayPanel.timedDefinitionBackup);
     hideContextProcessIcon_->setChecked(displayPanel.hideContextProcessIcon);
     trayIconColor_->setCurrentIndex(qMax(0,trayIconColor_->findData(displayPanel.trayIconColor)));
     wrapPanelPages_->setChecked(displayPanel.wrapPanelPages);
@@ -2533,6 +2550,7 @@ PanelSettings SettingsWindow::pending()const
     panel.showPinButton=showPinButton_->isChecked();
     panel.showSceneHint=showSceneHint_->isChecked();
     panel.showStartupNotice=showStartupNotice_->isChecked();
+    panel.timedDefinitionBackup=timedDefinitionBackup_->isChecked();
     panel.hideContextProcessIcon=hideContextProcessIcon_->isChecked();
     panel.trayIconColor=trayIconColor_->currentData().toString();
     panel.wrapPanelPages=wrapPanelPages_->isChecked();

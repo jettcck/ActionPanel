@@ -239,6 +239,7 @@ struct PanelSettings {
     bool showSceneHint = true;
     bool hideContextProcessIcon = false;
     bool showStartupNotice = false;
+    bool timedDefinitionBackup = false;
     bool restoreFloatingActions = true;
     bool bindFloatingToProcess = false;
     QString trayIconColor = QStringLiteral("blue");
@@ -419,6 +420,8 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error);
 QString validateStep(const Step& step, bool allowDynamic = true);
 QString validateAction(const Action& action);
 bool validVariableName(const QString& name);
+QJsonObject actionDefinition(const Action& action);
+bool applyActionDefinition(Action& action,const QJsonObject& definition,QString& error);
 QJsonArray serializeSteps(const QVector<Step>& steps);
 bool deserializeSteps(const QJsonArray& array, QVector<Step>& steps, QString& error);
 QJsonArray serializeSubprograms(const QVector<Subprogram>& subprograms);

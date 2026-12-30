@@ -23,6 +23,8 @@ public:
     explicit WorkflowWindow(QWidget* parent = nullptr);
     void setDocument(const Document& document, const QString& actionId = {});
     const Document& document() const { return document_; }
+    void setDefinitionDirectories(const QString& history,const QString& backups);
+    void finishDefinitionSession();
     void setBusy(bool busy);
     void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {}, const QStringList& callStack = {});
     void setRuntimeValues(const QVariantMap& values, const QString& scope = {});
@@ -30,6 +32,7 @@ public:
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     const QSet<QString>& breakpoints() const { return breakpoints_; }
 signals:
+    void definitionBackupFailed(const QString& error);
     void documentEdited(const ap::Document& document);
     void runRequested(const QString& id, bool debug);
     void autoDebugRequested(const QString& id);
@@ -46,6 +49,7 @@ signals:
     void breakpointsChanged(const QSet<QString>& breakpoints);
     void cancelRequested();
 protected:
+    void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 private:
     Action* action();
@@ -96,6 +100,15 @@ private:
     void historyBack();
     void historyForward();
     void updateHistoryButtons();
+    void beginDefinitionSession();
+    void saveSessionDefinition(bool closing);
+    void backupDefinition();
+    void showDefinitionHistory();
+    void loadDefinition(const QJsonObject& definition);
+    QString historyRoot_,backupRoot_,sessionDirectory_;
+    QJsonObject lastSnapshot_;
+    QTimer definitionTimer_;
+    QVector<QPushButton*> definitionButtons_;
     void highlightModule();
     void highlightVariable();
     void updateHighlights();

@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.163.0 对照[动作历史版本](https://getquicker.net/KC/Manual/Doc/action-history)、[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)和[组合动作编辑器](reference/xaction-editor.md)。手动备份可填备注，自动历史保留 3 天，手动历史可选 30 天或永久。编辑窗口可从三列历史表加载旧定义、撤销还原、导入和导出。每分钟备份默认关闭，编辑结束会单独保存文件。ActionPanel 使用配置目录下的 `_actionBackups` 和独立格式，未实现账号退出清理、云端备份或原版文件互通。真实 Windows 文件对话框和原版窗口像素未核对。
+
 v1.162.0 对照[悬浮按钮粘连演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/gif/272392/1585793971162-4160a2cb-2298-4ead-95e7-b61badfacc15.gif)、[悬浮动作页](https://getquicker.net/KC/Manual/Doc/floating-page)和 [快捷操作](reference/quick-operations.md)。按钮可吸附到已有按钮的右侧或下方，带动下游按钮一起移动。面板拖出显示预览，可用 Esc 取消，落下时采用最近的可见面板按钮尺寸。吸附范围按目标短边的三分之一取值，限制在 8 到 28 个逻辑像素，原版阈值未确认。左 Shift 编辑，右 Shift 调试。悬浮页共用面板背景和色层。尚未实测真实鼠标、多屏混合缩放和原版的吸附边界。
 
 v1.161.0 对照[悬浮动作按钮](https://getquicker.net/KC/Manual/Doc/floating-button)、[悬浮动作页](https://getquicker.net/KC/Manual/Doc/floating-page)和[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)。面板右键、右键拖动、Alt 加左键拖动与 Ctrl 加右键支持创建悬浮项。悬浮页引用原页，沿用面板的图标、名称和空位，保留 4×3 和 4×4 布局。圆标移入展开，移出延迟收起，支持钉住、关联进程、移动和中键关闭。关闭启动恢复时保留配置，可手动重新加载。单个按钮的自动粘连、联动移动、右 Shift 调试和页面自定义背景尚未实现。真实 Windows 鼠标与混合缩放多屏下的焦点、显隐和边缘定位待核。

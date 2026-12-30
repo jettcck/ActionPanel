@@ -23,6 +23,8 @@
 #include "keyboardstatus.h"
 #include "visionmodules.h"
 #include "actionstore.h"
+#include "definitionhistory.h"
+#include <QDirIterator>
 #include "hotkey.h"
 #include "panelappearance.h"
 #include "actionicon.h"
@@ -11515,6 +11517,287 @@ private slots:
         QCOMPARE(changes.size(),4);
         QVERIFY(!pause->isChecked());
         ctrl.shutdown();
+    }
+
+    void superSearchDefinitionVersions()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto root=dir.filePath("history");
+        ap::DefinitionHistory versions(root);
+        auto doc=ap::starterDocument();
+        const auto id=doc.actions[0].id;
+        doc.actions[0].steps={{ap::StepType::Comment,"original"}};
+        doc.actions[0].variables={{"before"}};
+        doc.actions[0].subprograms={{"example",{}, {}}};
+        ap::WorkflowWindow w;
+        w.setDefinitionDirectories(root,dir.filePath("backups"));
+        w.setDocument(doc,id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        auto* save=w.findChild<QPushButton*>("workflowBackup");
+        auto* history=w.findChild<QPushButton*>("workflowVersions");
+        QVERIFY(save && history);
+        w.setBusy(true);
+        QVERIFY(!save->isEnabled() && !history->isEnabled());
+        w.setBusy(false);
+        bool seen=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto* d=w.findChild<QDialog*>("workflowBackupDialog");
+            if(!d)return;
+            const auto close=qScopeGuard([d]{d->accept();});
+            auto* note=d->findChild<QLineEdit*>("workflowBackupNote");
+            auto* expires=d->findChild<QCheckBox*>("workflowBackupExpires");
+            if(!note || !expires || expires->isChecked())return;
+            note->setText(QStringLiteral("修改前"));
+            expires->setChecked(true);
+            seen=true;
+        });
+        QTest::keyClick(&w,Qt::Key_S,Qt::ControlModifier);
+        QVERIFY(seen);
+        const auto list=versions.entries(id);
+        QCOMPARE(list.size(),1);
+        QVERIFY(list.front().manual && list.front().expires);
+        QCOMPARE(list.front().note,QStringLiteral("修改前"));
+        QVERIFY(versions.entries(doc.actions[1].id).isEmpty());
+        auto changed=doc;
+        changed.actions[0].title="renamed";
+        changed.actions[0].icon="X";
+        changed.actions[0].hotkey="Alt+F12";
+        changed.actions[0].variables.clear();
+        changed.actions[0].steps.clear();
+        changed.actions[0].subprograms.clear();
+        w.setDocument(changed,id);
+        seen=false;
+        QTimer::singleShot(0,&w,[&]{
+            auto* d=w.findChild<QDialog*>("workflowVersionsDialog");
+            if(!d)return;
+            const auto close=qScopeGuard([d]{if(d->isVisible())d->reject();});
+            auto* table=d->findChild<QTableWidget*>("workflowVersionsTable");
+            auto* load=d->findChild<QPushButton*>("workflowLoadVersion");
+            if(!load || !table || table->rowCount()!=1 || table->columnCount()!=3)return;
+            seen=table->item(0,1)->text()==QStringLiteral("手动") && table->item(0,2)->text()==list.front().note;
+            if(seen)load->click();
+        });
+        history->click();
+        QVERIFY(seen);
+        auto expected=changed;
+        expected.actions[0].variables=doc.actions[0].variables;
+        expected.actions[0].steps=doc.actions[0].steps;
+        expected.actions[0].subprograms=doc.actions[0].subprograms;
+        QVERIFY(w.document()==expected);
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==changed);
+        w.close();
+    }
+
+    void superSearchDefinitionFiles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::Comment,"roundtrip"}};
+        doc.actions[0].variables={{"var1"}};
+        doc.actions[0].subprograms={{"example",doc.actions[0].steps,{}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        const auto choose=[&](const char* name,const QString& path){
+            bool seen=false;
+            auto* button=w.findChild<QPushButton*>(name);
+            if(!button || !button->isEnabled())return false;
+            QTimer::singleShot(0,&w,[&]{
+                auto* picker=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                if(!picker)return;
+                picker->selectFile(path);
+                seen=QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection);
+                if(picker->isVisible())picker->reject();
+            });
+            button->click();
+            return seen;
+        };
+        const auto path=dir.filePath("example.apdef.json");
+        QVERIFY(choose("workflowExportDefinition",path));
+        QString error;
+        QJsonObject def;
+        QVERIFY2(ap::DefinitionHistory::readFile(path,def,error),qPrintable(error));
+        QVERIFY(def==ap::actionDefinition(doc.actions[0]));
+        QVERIFY(!def.contains("title") && !def.contains("id") && !def.contains("hotkey"));
+        w.setDocument(doc,doc.actions[1].id);
+        QVERIFY(choose("workflowImportDefinition",path));
+        const auto imported=w.document();
+        QVERIFY(ap::actionDefinition(imported.actions[1])==def);
+        QCOMPARE(imported.actions[1].title,doc.actions[1].title);
+        auto bad=def;
+        bad["subprograms"]=QJsonArray{QJsonObject{{"name",""}}};
+        auto target=doc.actions[1];
+        QVERIFY(!ap::applyActionDefinition(target,bad,error));
+        QVERIFY(target==doc.actions[1]);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(bad).toJson());
+        file.close();
+        QVERIFY(choose("workflowImportDefinition",path));
+        QVERIFY(w.document()==imported);
+        QVERIFY(!ap::DefinitionHistory::readFile(path,def,error));
+        QVERIFY(def==ap::actionDefinition(doc.actions[0]));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.resize(ap::ActionStore::MaxBytes+1));
+        file.close();
+        QVERIFY(!ap::DefinitionHistory::readFile(path,def,error));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    void superSearchDefinitionRetention()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::DefinitionHistory h(dir.path());
+        const auto now=QDateTime::currentDateTimeUtc();
+        const auto def=ap::actionDefinition(ap::starterDocument().actions[0]);
+        QString error;
+        QVERIFY(h.save("a",def,true,"keep",false,error,now.addDays(-40)));
+        QVERIFY(h.save("a",def,true,"old",true,error,now.addDays(-30)));
+        QVERIFY(h.save("a",def,true,"recent",true,error,now.addDays(-29)));
+        QVERIFY(h.save("a",def,false,{},false,error,now.addDays(-3)));
+        QVERIFY(h.save("a",def,false,{},true,error,now.addDays(-2)));
+        QVERIFY(h.save("b",def,false,{},true,error,now.addDays(-5)));
+        const auto a=h.entries("a");
+        QCOMPARE(a.size(),5);
+        const auto b=h.entries("b");
+        QCOMPARE(b.size(),1);
+        QJsonObject loaded;
+        QVERIFY(!h.load("b",a.front(),loaded,error));
+        QFile corrupt(b.front().path);
+        QVERIFY(corrupt.open(QIODevice::WriteOnly));
+        corrupt.write("{}");
+        corrupt.close();
+        h.removeExpired(now);
+        QVERIFY(corrupt.exists());
+        QVERIFY(h.entries("b").isEmpty());
+        const auto left=h.entries("a");
+        QCOMPARE(left.size(),3);
+        QVERIFY(!left[0].manual && left[0].expires);
+        QCOMPARE(left[1].note,QString("recent"));
+        QCOMPARE(left[2].note,QString("keep"));
+        QVERIFY(h.load("a",left[2],loaded,error));
+        QVERIFY(loaded==def);
+        QVERIFY(!h.load("a",a[1],loaded,error));
+        h.removeExpired(now.addDays(40));
+        QCOMPARE(h.entries("a").size(),1);
+        QVERIFY(corrupt.exists());
+    }
+
+    void superSearchDefinitionSession()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto backups=dir.filePath("backups");
+        const auto files=[&]{
+            QStringList paths;
+            QDirIterator it(backups,{"*.apdef.json"},QDir::Files,QDirIterator::Subdirectories);
+            while(it.hasNext())paths.append(it.next());
+            return paths;
+        };
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="A:/?*|";
+        ap::WorkflowWindow w;
+        w.setDefinitionDirectories(dir.filePath("history"),backups);
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        auto* timer=w.findChild<QTimer*>("workflowDefinitionTimer");
+        QVERIFY(timer && !timer->isActive());
+        doc.panel.timedDefinitionBackup=true;
+        w.setDocument(doc);
+        QCOMPARE(timer->interval(),60000);
+        QVERIFY(timer->isActive());
+        const auto tick=[&]{return QMetaObject::invokeMethod(timer,"timeout",Qt::DirectConnection);};
+        QVERIFY(tick());
+        QVERIFY(files().isEmpty());
+        doc.actions[0].steps={{ap::StepType::Comment,"snapshot"}};
+        w.setDocument(doc);
+        QVERIFY(tick());
+        QVERIFY(tick());
+        QCOMPARE(files().size(),1);
+        QVERIFY(files().front().endsWith("-timer.apdef.json"));
+        QVERIFY(files().front().startsWith(backups+"/"));
+        QJsonObject loaded;
+        QString error;
+        QVERIFY(ap::DefinitionHistory::readFile(files().front(),loaded,error));
+        QVERIFY(loaded==ap::actionDefinition(doc.actions[0]));
+        doc.panel.timedDefinitionBackup=false;
+        w.setDocument(doc,doc.actions[1].id);
+        QVERIFY(!timer->isActive());
+        QCOMPARE(files().size(),2);
+        w.close();
+        w.finishDefinitionSession();
+        QCOMPARE(files().size(),3);
+        QCOMPARE(files().filter("-close.apdef.json").size(),2);
+        QSet<QString> sessions;
+        for(const auto& file:files())sessions.insert(QFileInfo(file).absolutePath());
+        QCOMPARE(sessions.size(),2);
+    }
+
+    void superSearchDefinitionAutosave()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("config.json");
+        ap::ActionStore store(path);
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.actions[0].steps={{ap::StepType::Comment,"first"},{ap::StepType::Comment,"second"}};
+        QString error;
+        auto json=ap::serialize(doc);
+        auto panel=json.value("panel").toObject();
+        panel["timedDefinitionBackup"]="yes";
+        json["panel"]=panel;
+        ap::Document loaded;
+        QVERIFY(!ap::deserialize(json,loaded,error));
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        ctrl.palette().settingsRequested();
+        auto& settings=ctrl.settingsWindow();
+        auto* checkbox=settings.findChild<QCheckBox*>("settingsTimedDefinitionBackup");
+        QVERIFY(checkbox && !checkbox->isChecked());
+        checkbox->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(settings.close());
+        QVERIFY(store.load(loaded,error));
+        QVERIFY(loaded.panel.timedDefinitionBackup);
+        const auto id=doc.actions[0].id;
+        ap::DefinitionHistory h(path+".versions");
+        auto next=loaded;
+        next.actions[0].title="new title";
+        ctrl.editor().documentEdited(next);
+        QTRY_VERIFY(store.load(loaded,error) && loaded.actions[0].title==next.actions[0].title);
+        QVERIFY(h.entries(id).isEmpty());
+        next.actions[0].steps.removeFirst();
+        ctrl.editor().documentEdited(next);
+        next.actions[0].variables={{"newvar"}};
+        ctrl.editor().documentEdited(next);
+        QTRY_COMPARE(h.entries(id).size(),1);
+        const auto first=h.entries(id).front();
+        QVERIFY(!first.manual && first.expires);
+        QJsonObject previous;
+        QVERIFY(h.load(id,first,previous,error));
+        QVERIFY(previous==ap::actionDefinition(doc.actions[0]));
+        QVERIFY(store.load(loaded,error));
+        QVERIFY(loaded.actions[0]==next.actions[0]);
+        ctrl.palette().editActionRequested(id);
+        ctrl.shutdown();
+        QDirIterator it(dir.filePath("_actionBackups"),{"*-close.apdef.json"},QDir::Files,QDirIterator::Subdirectories);
+        QVERIFY(it.hasNext());
+        QVERIFY(ap::DefinitionHistory::readFile(it.next(),previous,error));
+        QVERIFY(previous==ap::actionDefinition(next.actions[0]));
     }
 
     void superSearchFloatingGroups()
