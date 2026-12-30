@@ -571,6 +571,29 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&palette_, &PaletteWindow::autoDebugRequested, this,&Controller::toggleAutoDebug);
     connect(&palette_, &PaletteWindow::editRequested, this, &Controller::showEditor);
     connect(&palette_, &PaletteWindow::manageRequested, this, &Controller::showManager);
+    connect(&palette_,&PaletteWindow::blockApplicationRequested,this,[this]{
+        const auto name=palette_.blockableApplication();
+        if(!palette_.isVisible() || name.isEmpty() || !document_.panel.showSceneHint)return;
+        auto names=triggerProcessNames(document_.panel.blockedApplications);
+        if(names.contains(name))return;
+        names.append(name);
+        auto next=document_;
+        next.panel.blockedApplications=names.join(';');
+        if(next.panel.blockedApplications.size()>4096 ||
+           (settings_.isVisible() && !settings_.canAppendBlockedApplication(name))){
+            status(QStringLiteral("黑名单最多 4096 字符，请先移除部分程序。"));
+            return;
+        }
+        QString error;
+        if(!store_.save(next,error)){
+            status(QStringLiteral("未能加入黑名单：%1").arg(error));
+            return;
+        }
+        if(settings_.isVisible())settings_.mergeBlockedApplication(name,next.panel.blockedApplications);
+        updateDocument(next,nullptr,true);
+        palette_.hide();
+        status(QStringLiteral("已将 %1 加入黑名单，可在设置中移除。").arg(name));
+    });
     connect(&palette_, &PaletteWindow::settingsRequested, this, &Controller::showSettings);
     connect(&palette_, &PaletteWindow::guideRequested, this, &Controller::showGuide);
     using Section=SettingsWindow::Section;
@@ -1435,7 +1458,8 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     settings_.setActions(document_.actions);refreshHotkeys();hotkeyContextTimer_.start();
     if(hotkeyErrors_.isEmpty())status(QStringLiteral("动作快捷键已按进程范围启用 · 所有修改自动保存在本机"));
     if (!trigger_.apply(document_.panel, document_.circle, document_.gestureSettings, error)) { status(error); log("TRIGGER_ERROR " + error); }
-    contextTimer_.start();
+    // A headless palette has a simulated context, independent of the desktop's foreground app.
+    if(QGuiApplication::platformName()=="windows")contextTimer_.start();
     loadSidecarConfigs();
     textFloat_.load(QFileInfo(store_.filePath()).absolutePath()+QStringLiteral("/text-float.json"));
     if(!enableTextFloat(document_.panel.textFloatAtStartup,error))status(error);

@@ -30,6 +30,7 @@ public:
     QString contextProfile() const { return contextId_; }
     bool pinned() const { return pinned_; }
     bool contextLocked() const { return locked_; }
+    QString blockableApplication() const;
     void selectContext(const QString& id, bool firstPage = false);
     bool loadPage(const QString& id, QString& error);
     void setBusy(bool busy);
@@ -66,6 +67,7 @@ signals:
     void newActionRequested(const QString& pageId, int slot);
     void newBasicActionRequested(const QString& pageId, int slot, ap::StepType type);
     void manageRequested();
+    void blockApplicationRequested();
     void settingsRequested();
     void guideRequested();
     void extendedHotkeysRequested();
@@ -146,7 +148,7 @@ private:
     QPushButton* returnToSceneButton_;
     QPushButton* lock_;
     QPushButton* cancel_;
-    QPushButton* sceneHint_;
+    QPushButton *sceneHint_, *footerSettings_, *blockApplication_;
     QString contextId_ = QStringLiteral("generic");
     QString temporaryPage_;
     QPointer<QDialog> dashboard_;

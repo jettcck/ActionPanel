@@ -55,6 +55,8 @@ public:
     void refreshNotePositions(const QVector<FloatingWidgetConfig>& configs);
     QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
     void setAutoStartChecked(bool enabled);
+    bool canAppendBlockedApplication(const QString& name) const;
+    void mergeBlockedApplication(const QString& name,const QString& savedNames);
     void setBackupEntries(const QVector<BackupEntry>& entries);
     void setRecycledEntries(const QVector<RecycledActionEntry>& entries);
     void setSyncStatus(const QString& text, bool busy);
@@ -150,7 +152,7 @@ private:
     QString dataFolderPath_;
     QListWidget* blockedApps_;
     QLineEdit* fullscreenExceptions_;
-    QCheckBox *blockFullscreen_, *blockExtended_;
+    QCheckBox *blockFullscreen_, *blockExtended_, *showSceneHint_;
     QCheckBox *x1Panel_, *x2Panel_, *ctrlMiddlePanel_, *ctrlRightPanel_, *wheelLeftPanel_, *runOnPanelRelease_;
     QCheckBox *middle_, *ctrl_, *cursor_, *activateAtCursor_, *shrink_, *hideNames_, *showPinButton_, *iconShadow_, *hoverZoom_, *glass_;
     QCheckBox *quickCaptureEnabled_, *quickCaptureAutoCopy_, *quickCaptureAutoSave_, *quickCapturePinImage_, *quickCaptureAutoShowMenu_, *quickCaptureAutoRunAction_;
@@ -171,7 +173,7 @@ private:
     QMap<QString, ExtendedHotkeyRule> savedExtendedHotkeys_;
     QMap<QString, AutoTriggerRule> savedAutoTriggers_;
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
-    QCheckBox *autoStart_;
+    QCheckBox *autoStart_, *generalStartup_;
     QListWidget *backupList_, *recycleList_;
     QCheckBox *selectionAssistEnabled_, *textFloatAtStartup_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
     QPlainTextEdit* syncHistory_;

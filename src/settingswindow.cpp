@@ -1,4 +1,5 @@
 #include "settingswindow.h"
+#include "appversion.h"
 #include "actionicon.h"
 #include "platform.h"
 #include "searchextensioneditor.h"
@@ -494,15 +495,17 @@ const PageInfo pageInfo[]={
     {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
-    {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"}};
+    {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
+    {"常规",0,"settings-basicinfo","开机启动、面板窗口的创建场景提示、文本悬浮窗与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
 constexpr auto keyboardPath="M2 5h20v14H2Z M5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8";
 constexpr NavigationRow navigationRows[]={
+    {18,"M2 6h4m3 0h13M6 3h3v6H6Z M2 12h13m3 0h4M15 9h3v6h-3Z M2 18h6m3 0h11M8 15h3v6H8Z"},
     {0,"M5 2h14v20H5Z M10 19h4"},
-    {16,keyboardPath},
     {2,"M3 7V4h7l2 2h9v14H3Z M3 9h18"},
+    {16,keyboardPath},
     {17,"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M5 5l14 14"},
     {4,keyboardPath},
     {1,"M8 3a4 4 0 0 0 8 0l6 3-2 5-3-1v11H7V10l-3 1-2-5Z"},
@@ -850,7 +853,6 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     textFloatAtStartup_=new PanelOption(QStringLiteral("启动时开启文本悬浮窗"));
     textFloatAtStartup_->setObjectName("settingsTextFloatAtStartup");
     textFloatAtStartup_->setToolTip(QStringLiteral("鼠标移入选字浮标后展开动作页。运行时可从托盘切换。"));
-    popup->addRow(textFloatAtStartup_);
     auto* appearance=page();
     showPinButton_=new QCheckBox(QStringLiteral("在标题栏显示“钉住面板”按钮"));
     showPinButton_->setObjectName("settingsShowPinButton");
@@ -1856,6 +1858,49 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     blockExtended_->setObjectName("settingsBlockExtendedHotkeys");
     blacklist->addRow(blockExtended_);
 
+    auto* general=page();
+    auto* columns=new QHBoxLayout;
+    columns->setSpacing(24);
+    auto* options=new QVBoxLayout;
+    auto* updates=new QVBoxLayout;
+    for(auto* column:{options,updates})column->setSpacing(10);
+    options->addWidget(heading(QStringLiteral("启动")));
+    generalStartup_=new PanelOption(QStringLiteral("开机自动启动 ActionPanel"));
+    generalStartup_->setObjectName("settingsGeneralStartup");
+    generalStartup_->setToolTip(autoStart_->text());
+    connect(generalStartup_,&QCheckBox::toggled,autoStart_,&QCheckBox::setChecked);
+    connect(autoStart_,&QCheckBox::toggled,generalStartup_,[this]{
+        QSignalBlocker guard(generalStartup_);
+        generalStartup_->setChecked(autoStart_->isChecked());
+    });
+    options->addWidget(generalStartup_);
+    options->addSpacing(18);
+    options->addWidget(heading(QStringLiteral("面板窗口")));
+    showSceneHint_=new PanelOption(QStringLiteral("显示创建场景提示"));
+    showSceneHint_->setObjectName("settingsShowSceneHint");
+    showSceneHint_->setToolTip(QStringLiteral("为没有匹配动作页的应用显示底部提示条，可创建场景或加入黑名单。"));
+    options->addWidget(showSceneHint_);
+    options->addSpacing(18);
+    options->addWidget(heading(QStringLiteral("悬浮功能")));
+    options->addWidget(textFloatAtStartup_);
+    options->addStretch();
+    updates->addWidget(heading(QStringLiteral("软件更新")));
+    updates->addWidget(new QLabel(QStringLiteral("当前版本：%1").arg(QStringLiteral(ACTIONPANEL_VERSION_STRING))));
+    auto* check=new QPushButton(QStringLiteral("检查是否有更新"));
+    check->setObjectName("settingsGeneralCheckUpdates");
+    check->setAutoDefault(false);
+    connect(check,&QPushButton::clicked,this,&SettingsWindow::checkUpdatesRequested);
+    updates->addWidget(check,0,Qt::AlignLeft);
+    auto* automatic=new PanelOption(QStringLiteral("启动时自动检查更新"));
+    automatic->setObjectName("settingsGeneralAutoUpdate");
+    connect(automatic,&QCheckBox::toggled,autoCheckUpdates_,&QCheckBox::setChecked);
+    connect(autoCheckUpdates_,&QCheckBox::toggled,automatic,&QCheckBox::setChecked);
+    updates->addWidget(automatic);
+    updates->addStretch();
+    columns->addLayout(options,2);
+    columns->addLayout(updates,1);
+    general->addRow(columns);
+
     auto* footer=new QHBoxLayout;
     footer->setContentsMargins(14,6,12,8);
     footer->setSpacing(8);
@@ -1887,18 +1932,32 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     });
     connect(pages_,&QListWidget::currentRowChanged,this,&SettingsWindow::selectPage);setSettings({},"Ctrl+Shift+Space");
 }
+bool SettingsWindow::canAppendBlockedApplication(const QString& name) const
+{
+    qsizetype length=name.size();
+    for(int i=0;i<blockedApps_->count();++i){
+        const auto current=blockedApps_->item(i)->data(Qt::UserRole).toString();
+        if(current==name)return true;
+        length+=current.size()+1;
+    }
+    return length<=4096;
+}
+
+void SettingsWindow::mergeBlockedApplication(const QString& name,const QString& savedNames)
+{
+    saved_.blockedApplications=savedNames;
+    appendBlockedApplication(name);
+}
+
 void SettingsWindow::appendBlockedApplication(const QString& process)
 {
     for(const auto& name:triggerProcessNames(process)){
         bool exists=false;
-        qsizetype length=name.size();
         for(int i=0;i<blockedApps_->count();++i){
-            const auto current=blockedApps_->item(i)->data(Qt::UserRole).toString();
-            length+=current.size()+1;
-            if(current==name){exists=true;break;}
+            if(blockedApps_->item(i)->data(Qt::UserRole).toString()==name){exists=true;break;}
         }
         if(exists)continue;
-        if(length>4096){
+        if(!canAppendBlockedApplication(name)){
             status_->setText(QStringLiteral("黑名单最多 4096 字符。"));
             break;
         }
@@ -1937,6 +1996,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     tileWidth_->setValue(panel.tileWidth);tileHeight_->setValue(panel.tileHeight);fontSize_->setValue(panel.fontSize);opacity_->setValue(panel.opacity);
     background_->setText(displayPanel.backgroundColor);textColor_->setText(displayPanel.textColor);shrink_->setChecked(displayPanel.shrinkText);hideNames_->setChecked(displayPanel.hideNames);
     showPinButton_->setChecked(displayPanel.showPinButton);
+    showSceneHint_->setChecked(displayPanel.showSceneHint);
     buttonColor_->setText(displayPanel.buttonColor);emptyButtonColor_->setText(displayPanel.emptyButtonColor);toolbarColor_->setText(displayPanel.toolbarColor);
     buttonSpacing_->setValue(displayPanel.buttonSpacing);frameWidth_->setValue(displayPanel.frameWidth);cornerRadius_->setValue(displayPanel.cornerRadius);fontFamily_->setCurrentFont(QFont(displayPanel.fontFamily));fontFamily_->setEditText(displayPanel.fontFamily);fontWeight_->setValue(displayPanel.fontWeight);
     iconColor_->setText(displayPanel.iconColor);toolbarTextColor_->setText(displayPanel.toolbarTextColor);hoverColor_->setText(displayPanel.hoverColor);emptyHoverColor_->setText(displayPanel.emptyHoverColor);
@@ -2001,7 +2061,7 @@ void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotke
 {
     loading_=true;populateSettings(panel,hotkey);
     updatePageList(0,{});
-    displayPage(0);
+    displayPage(18);
     loading_=false;
 }
 
@@ -2147,6 +2207,7 @@ PanelSettings SettingsWindow::pending()const
     panel.tileWidth=tileWidth_->value();panel.tileHeight=tileHeight_->value();panel.fontSize=fontSize_->value();panel.opacity=opacity_->value();
     panel.backgroundColor=background_->text().trimmed();panel.textColor=textColor_->text().trimmed();panel.shrinkText=shrink_->isChecked();panel.hideNames=hideNames_->isChecked();
     panel.showPinButton=showPinButton_->isChecked();
+    panel.showSceneHint=showSceneHint_->isChecked();
     panel.buttonColor=buttonColor_->text().trimmed();panel.emptyButtonColor=emptyButtonColor_->text().trimmed();panel.toolbarColor=toolbarColor_->text().trimmed();
     panel.buttonSpacing=buttonSpacing_->value();panel.frameWidth=frameWidth_->value();panel.cornerRadius=cornerRadius_->value();panel.fontFamily=fontFamily_->currentText().trimmed();panel.fontWeight=fontWeight_->value();
     panel.iconColor=iconColor_->text().trimmed();panel.toolbarTextColor=toolbarTextColor_->text().trimmed();panel.hoverColor=hoverColor_->text().trimmed();panel.emptyHoverColor=emptyHoverColor_->text().trimmed();
@@ -3386,8 +3447,9 @@ QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
 }
 void SettingsWindow::setAutoStartChecked(bool enabled)
 {
-    QSignalBlocker b(autoStart_);
+    QSignalBlocker b(autoStart_),guard(generalStartup_);
     autoStart_->setChecked(enabled);
+    generalStartup_->setChecked(enabled);
 }
 void SettingsWindow::setBackupEntries(const QVector<BackupEntry>& entries)
 {

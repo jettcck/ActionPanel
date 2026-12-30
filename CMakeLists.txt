@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.154.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.155.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -170,6 +170,7 @@ if(BUILD_TESTING)
         src/palettewindow.cpp src/palettewindow.h src/textfloatwindow.cpp src/textfloatwindow.h
         src/theme.cpp src/theme.h)
     add_dependencies(ActionPanelUiTests ActionPanelSearchData)
+    target_include_directories(ActionPanelUiTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(ActionPanelUiTests PRIVATE actionpanel_core Qt6::Test)
     if(MSVC)
         target_compile_options(ActionPanelUiTests PRIVATE /bigobj)

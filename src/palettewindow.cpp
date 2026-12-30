@@ -404,7 +404,7 @@ private:
     QSize cell_;
 };
 
-enum class PanelSymbol { Settings, Phone, Guide, Menu, Sync, User, Pin, Close, Search, Lock, Tools, Back, Editor };
+enum class PanelSymbol { Settings, Phone, Guide, Menu, Sync, User, Pin, Close, Search, Lock, Tools, Back, Editor, Block };
 
 enum class UserGlyph { Home, Phone, Connect, Disconnect, Send, State, Unknown };
 
@@ -701,11 +701,16 @@ protected:
             painter.drawPath(path);
             break;
         case PanelSymbol::Editor:
-            path.moveTo(12,3);path.lineTo(3,3);path.lineTo(3,17);
-            path.lineTo(17,17);path.lineTo(17,10);
-            path.moveTo(7,13);path.lineTo(8,9.5);path.lineTo(15.5,2);
-            path.lineTo(18,4.5);path.lineTo(10.5,12);path.closeSubpath();
+            path.moveTo(2,16);path.lineTo(2,5);path.lineTo(8,5);path.lineTo(10,7);
+            path.lineTo(17,7);path.lineTo(17,10);
+            path.moveTo(2,16);path.lineTo(5,10);path.lineTo(19,10);
+            path.lineTo(16,16);path.closeSubpath();
             painter.drawPath(path);
+            break;
+        case PanelSymbol::Block:
+            painter.setPen(QPen(QColor(isEnabled()?"#ed626a":"#999999"),1.5,Qt::SolidLine,Qt::RoundCap));
+            painter.drawEllipse(QPointF(10,10),8.2,8.2);
+            painter.drawLine(QPointF(4.3,4.3),QPointF(15.7,15.7));
             break;
         }
     }
@@ -918,6 +923,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         lock_->setToolTip(on?QStringLiteral("解锁当前场景，右键选择场景"):QStringLiteral("锁定当前场景，右键选择场景"));
         lock_->setAccessibleName(lock_->toolTip());
         if(!on)setContext(process_,surface_,browserUrl_);
+        else rebuild();
     });
     lock_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(lock_,&QPushButton::customContextMenuRequested,this,[this](const QPoint& point) {
@@ -957,7 +963,14 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     sceneHint_=tool({},QStringLiteral("场景与动作管理"),"sceneHint",footer);sceneHint_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);sceneHint_->setMinimumWidth(0);sceneHint_->setMaximumWidth(QWIDGETSIZE_MAX);footer->setStretch(0,1);
     connect(sceneHint_,&QPushButton::clicked,this,&PaletteWindow::manageRequested);
     connect(iconTool(PanelSymbol::Editor,QStringLiteral("场景与动作管理"),"footerManage",footer),&QPushButton::clicked,this,&PaletteWindow::manageRequested);
-    connect(iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"footerSettings",footer),&QPushButton::clicked,this,&PaletteWindow::settingsRequested);root->addWidget(footer_);
+    footerSettings_=iconTool(PanelSymbol::Settings,QStringLiteral("设置"),"footerSettings",footer);
+    connect(footerSettings_,&QPushButton::clicked,this,&PaletteWindow::settingsRequested);
+    blockApplication_=iconTool(PanelSymbol::Block,QStringLiteral("加入黑名单"),"footerBlockApplication",footer);
+    blockApplication_->hide();
+    connect(blockApplication_,&QPushButton::clicked,this,[this]{
+        if(isVisible() && !busy_ && !blockableApplication().isEmpty())emit blockApplicationRequested();
+    });
+    root->addWidget(footer_);
     pageIndicators->installEventFilter(this);
     footer_->installEventFilter(this);
     for(auto* button:findChildren<QPushButton*>())
@@ -1022,7 +1035,9 @@ void PaletteWindow::applyAppearance()
 {
     const auto& settings=document_.panel;
     const int gap=settings.buttonSpacing,frame=settings.frameWidth;
-    setFixedSize(settings.tileWidth*4+gap*3+frame*2,settings.tileHeight*7+gap*5+84+frame*2+(busy_?36:0));
+    footer_->setVisible(settings.showSceneHint);
+    const int footerHeight=settings.showSceneHint?footer_->height():0;
+    setFixedSize(settings.tileWidth*4+gap*3+frame*2,settings.tileHeight*7+gap*5+60+footerHeight+frame*2+(busy_?36:0));
     layout()->setContentsMargins(frame,frame,frame,frame);globalGrid_->setSpacing(gap);contextGrid_->setSpacing(gap);searchGrid_->setSpacing(gap);
     contextTitle_->setFixedWidth(std::max(30,(width()-110)/3));setWindowOpacity(settings.opacity/100.0);
     globalRegion_->setFixedHeight(settings.tileHeight*3+gap*2);contextRegion_->setMinimumHeight(settings.tileHeight*4+gap*3);
@@ -1157,6 +1172,19 @@ void PaletteWindow::buildRegion(bool global)
     }
     dots->addStretch();
 }
+QString PaletteWindow::blockableApplication() const
+{
+    if(!document_.panel.showSceneHint || contextId_!="generic" || locked_ ||
+       !temporaryPage_.isEmpty() || !search_->isHidden() || !surface_.isEmpty())return {};
+    const auto file=QFileInfo(QDir::fromNativeSeparators(process_)).fileName().trimmed();
+    const auto names=triggerProcessNames(file);
+    if(names.size()!=1 || (file.compare(names.first(),Qt::CaseInsensitive)!=0 &&
+        file.compare(names.first()+".exe",Qt::CaseInsensitive)!=0))return {};
+    if(triggerBlocked(document_.panel,names.first(),false) ||
+       profileForContext(document_,file,{},browserUrl_,hostName_)!="generic")return {};
+    return names.first();
+}
+
 void PaletteWindow::rebuild()
 {
     pendingPanelPress_=0;
@@ -1169,10 +1197,24 @@ void PaletteWindow::rebuild()
         contextTitle_->setText(QString(title).replace("&","&&"));
         contextTitle_->setAccessibleName(title);
         contextTitle_->setToolTip(title+QStringLiteral("\n单击管理场景，右键切换动作页"));
-        const auto name=process_.isEmpty()?QStringLiteral("当前程序"):process_;
-        const bool offerScene=contextId_=="generic"&&!process_.isEmpty();
-        const auto hint=offerScene?QStringLiteral("为“%1”添加场景设置？").arg(name):profile->title;
-        sceneHint_->setText(QFontMetrics(sceneHint_->font()).elidedText(hint,Qt::ElideRight,width()-64));sceneHint_->setToolTip(hint);
+        const auto target=blockableApplication();
+        const bool offerScene=!target.isEmpty();
+        const auto name=QFileInfo(QDir::fromNativeSeparators(process_)).fileName();
+        const auto tip=offerScene?QStringLiteral("将 %1 加入黑名单").arg(name):QStringLiteral("加入黑名单");
+        if(blockApplication_->isDown() && blockApplication_->toolTip()!=tip)blockApplication_->setDown(false);
+        blockApplication_->setToolTip(tip);
+        blockApplication_->setAccessibleName(tip);
+        blockApplication_->setVisible(offerScene);
+        footerSettings_->setVisible(!offerScene);
+        const auto hint=offerScene?QStringLiteral("为“%1”设置面板？").arg(name):profile->title;
+        const auto metrics=QFontMetrics(sceneHint_->font());
+        const int space=width()-2*document_.panel.frameWidth-60;
+        const auto label=offerScene?QStringLiteral("为“%1”设置面板？").arg(
+            metrics.elidedText(name,Qt::ElideRight,std::max(0,space-metrics.horizontalAdvance(QStringLiteral("为“”设置面板？")))))
+            :metrics.elidedText(hint,Qt::ElideRight,space);
+        sceneHint_->setText(QString(label).replace("&","&&"));
+        sceneHint_->setToolTip(hint);
+        sceneHint_->setAccessibleName(hint);
     }
     const bool searching=!search_->isHidden();
     globalRegion_->setVisible(!searching); contextRegion_->setVisible(!searching); searchScroll_->setVisible(searching);
@@ -1341,7 +1383,7 @@ void PaletteWindow::commit(){emit textPagesChanged();refreshTools();rebuild();em
 void PaletteWindow::setBusy(bool busy)
 {
     if(busy)pendingPanelPress_=0;
-    busy_=busy; cancel_->setVisible(busy); applyAppearance();
+    busy_=busy; blockApplication_->setEnabled(!busy); cancel_->setVisible(busy); applyAppearance();
     if(dashboard_)static_cast<PageDashboard*>(dashboard_.data())->setRunning(busy);
     if(toolbox_)toolbox_->setBusy(busy);
     if(applications_)applications_->setBusy(busy);

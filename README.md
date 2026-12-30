@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.154.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.155.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.155.0 面板底部快捷添加黑名单与常规设置页
+
+在没有匹配动作页的程序中呼出面板，点击底部红色禁止图标即可把当前程序加入黑名单。保存成功后面板收起。要恢复使用，可从托盘打开设置，在“黑名单”中移除该程序。
+
+设置窗口默认打开“常规”页。取消勾选“显示创建场景提示”可隐藏底部提示条。常规页还可设置开机启动、启动时开启文本悬浮窗和检查更新。
 
 ### v1.154.0 应用黑名单与全屏禁用选项
 
@@ -897,7 +903,7 @@ python -B examples/push_relay.py
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.154.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.155.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；在“设置 → 搜索框”中指定快捷键（如 `Ctrl+Alt+Space`）呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -990,7 +996,7 @@ python -B examples/push_relay.py
 .\scripts\build.ps1 -Package -PackageDirectory "$env:TEMP\ActionPanelBuild\app" -ArchiveDirectory "$env:TEMP\ActionPanelBuild\dist"
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.154.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.155.0-win-x64.zip`。
 
 ---
 
