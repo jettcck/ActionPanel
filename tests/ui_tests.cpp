@@ -11339,6 +11339,59 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchOperationPauseStop()
+    {
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        ap::Step toggle{ap::StepType::SearchControl};
+        toggle.parameters["operation"]="togglePause";
+        const ap::Action change{ap::newId(),"zzPauseTest",{},"T",{toggle}};
+        doc.actions.append(change);
+        ap::Step stop{ap::StepType::SearchControl};
+        stop.parameters={{"operation","stopAllActions"},{"stopIfFail","false"}};
+        const ap::Action cancel{ap::newId(),"zzStopTest",{},"X",{stop,toggle,{ap::StepType::Return,"unexpected"}}};
+        doc.actions.append(cancel);
+        QString error;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("pause-stop.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        auto* pause=ctrl.editor().findChild<QAction*>("trayPause");
+        QVERIFY(pause && pause->isCheckable() && !pause->isChecked());
+        QSignalSpy changes(pause,&QAction::toggled);
+        const auto run=[&](const QString& id,bool ok=true){
+            auto reply=std::make_shared<ap::CommandReply>();
+            const auto accepted=ctrl.executeExternalAsync({"run",id,{},0,2000},
+                [reply](const auto& result){*reply=result;});
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_VERIFY(reply->completed);
+            QVERIFY2(reply->success==ok,qPrintable(reply->error));
+            if(!ok){
+                QVERIFY(reply->error.contains(QStringLiteral("取消")));
+                QVERIFY(reply->result.isEmpty());
+            }
+        };
+        run(change.id);
+        QVERIFY(pause->isChecked());
+        QCOMPARE(pause->text(),QStringLiteral("恢复"));
+        pause->trigger();
+        QVERIFY(!pause->isChecked());
+        QCOMPARE(pause->text(),QStringLiteral("暂停"));
+        run(cancel.id,false);
+        QVERIFY(!ctrl.palette().isVisible());
+        QCOMPARE(changes.size(),2);
+        run(change.id);
+        run(change.id);
+        QCOMPARE(changes.size(),4);
+        QVERIFY(!pause->isChecked());
+        ctrl.shutdown();
+    }
+
     void superSearchOperationPicker()
     {
         auto doc=ap::starterDocument();
@@ -11907,7 +11960,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),17);
+            QCOMPARE(op->count(),19);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));

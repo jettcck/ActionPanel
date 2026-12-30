@@ -44,6 +44,7 @@
 #include <QSaveFile>
 #include <QScreen>
 #include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTextStream>
@@ -791,7 +792,7 @@ Controller::Controller(QString configPath, QObject* parent)
         const auto actionId=std::exchange(externalActionId_,{});
         if(completion)completion({true,actionId,success?QString():message,true,success,runner_.returnValue(),false});
         if (quitting_) return;
-        if (!success&&!external) { palette_.present(); QMessageBox::warning(&palette_, QStringLiteral("动作未完成"), message); }
+        if (!success&&!external&&!stoppingFromWorkflow_) { palette_.present(); QMessageBox::warning(&palette_, QStringLiteral("动作未完成"), message); }
         else if (success&&tray_.isVisible()) tray_.showMessage("ActionPanel", message, QSystemTrayIcon::Information, 1800);
     });
 
@@ -1295,8 +1296,17 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     menu->addAction(QStringLiteral("🔄 检查更新"), this, &Controller::checkUpdatesNow);
     menu->addAction(QStringLiteral("📖 使用与配置指南"), this, &Controller::showGuide);
     menu->addAction(QStringLiteral("设置"), this, &Controller::showSettings);
-    auto* pause = menu->addAction(QStringLiteral("暂停鼠标与轻按 Ctrl 触发")); pause->setCheckable(true);pauseAction_=pause;
+    auto* pause = menu->addAction(QStringLiteral("暂停"));
+    pause->setObjectName("trayPause");
+    pause->setCheckable(true);
+    pause->setToolTip(QStringLiteral("暂停鼠标与轻按 Ctrl 触发"));
+    pauseAction_=pause;
     connect(pause, &QAction::toggled, &trigger_, &PanelTrigger::setPaused);
+    connect(pause,&QAction::toggled,this,[pause](bool paused){
+        pause->setText(paused ? QStringLiteral("恢复") : QStringLiteral("暂停"));
+        pause->setToolTip(paused ? QStringLiteral("恢复鼠标与轻按 Ctrl 触发")
+                                 : QStringLiteral("暂停鼠标与轻按 Ctrl 触发"));
+    });
     menu->addAction(QStringLiteral("关闭所有悬浮按钮"),this,[this]{
         QString error;
         if(!closeFloatButtons(error))status(error);
@@ -2409,6 +2419,16 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::TogglePause) {
+        if(!pauseAction_) { error=QStringLiteral("暂停命令不可用。");return false; }
+        pauseAction_->toggle();
+        return trigger_.isPaused()==pauseAction_->isChecked();
+    }
+    if (request.mode==Mode::StopAllActions) {
+        const QScopedValueRollback<bool> guard(stoppingFromWorkflow_,true);
+        cancelExecution();
+        return true;
+    }
     if (request.mode==Mode::CloseFloatButtons)return closeFloatButtons(error);
     if (request.mode==Mode::FloatAction) {
         const auto id=resolveActionSelector(document_,request.selector,error);

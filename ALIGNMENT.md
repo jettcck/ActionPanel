@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.137.0 按[操作手册](https://getquicker.net/KC/Help/Doc/quickeroperations)接入 togglePause 和 stopAllActions。暂停沿用 PanelTrigger 范围，不阻止外部调用。中止复用托盘命令，主动中止当前动作时不弹失败提示。后台动作的忽略选项及完整功能快捷键待核。
+
 v1.136.0 按[托盘菜单](https://getquicker.net/KC/Manual/Doc/tray-icon)和[动作操作](https://getquicker.net/KC/Help/Doc/quickeroperations)接入“关闭所有悬浮按钮”。沿用单个悬浮窗的关闭语义，批量只移除动作和网格，先保存再更新窗口及设置。closeFloatButtons 为本项目配置键。
 
 v1.135.0 参考[悬浮动作截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116307958-e4908a15-226e-4a27-834f-f2ade34697a5.png)支持 FloatAction、动作标识和 left,top。复用搜索拖出按钮的保存路径，搜索拖出仍按中心定位。重复运行创建独立按钮、越界报错和边缘约束为项目约定，取点工具及真实多屏待核。

@@ -172,6 +172,7 @@ private:
     platform::Window quickCaptureTarget_ = 0;
     QPointer<QMenu> clipboardMenu_;
     QAction* pauseAction_ = nullptr;
+    bool stoppingFromWorkflow_ = false;
     QAction* remoteAction_ = nullptr;
     QAction* copyRemoteAction_ = nullptr;
     QPointer<PhoneConnectionDialog> phoneConnection_;
