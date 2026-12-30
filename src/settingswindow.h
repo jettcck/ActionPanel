@@ -94,6 +94,10 @@ protected:
 private:
     void filterPages();
     void selectPage(int row);
+    void displayPage(int page);
+    void updatePageList(int category, const QString& query);
+    int navigationRow(int page) const;
+    QString activeFilter_;
     void populateSettings(const PanelSettings& panel, const QString& hotkey);
     void appendTextCommand(const TextCommandRule& rule);
     void populateTextCommandRow(int row, const TextCommandRule& rule);

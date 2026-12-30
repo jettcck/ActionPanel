@@ -11512,6 +11512,88 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchSettingsSidebar()
+    {
+        ap::SettingsWindow settings;
+        const auto doc=ap::starterDocument();
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.resize(900,590);
+        settings.show();
+        auto* groups=settings.findChild<QListWidget*>("settingsCategories");
+        auto* pages=settings.findChild<QListWidget*>("settingsPages");
+        auto* stack=settings.findChild<QStackedWidget*>("settingsContent");
+        auto* filter=settings.findChild<QLineEdit*>("settingsSearch");
+        auto* title=settings.findChild<QLabel*>("heroTitle");
+        auto* hint=settings.findChild<QLabel*>("heroSubtitle");
+        auto* help=settings.findChild<QToolButton*>("settingsPageHelp");
+        auto* status=settings.findChild<QLabel*>("settingsStatus");
+        QVERIFY(groups && pages && stack && filter && title && hint && help && status);
+        QCoreApplication::processEvents();
+        QCOMPARE(groups->width(),46);
+        QCOMPARE(groups->count(),4);
+        for(int i=0;i<groups->count();++i){
+            QVERIFY(!groups->item(i)->toolTip().isEmpty());
+            QVERIFY(!groups->item(i)->icon().isNull());
+        }
+        QVERIFY(!hint->isVisible());
+        QTest::mouseClick(help,Qt::LeftButton);
+        QVERIFY(hint->isVisible() && hint->text().contains(QStringLiteral("中键")));
+        const auto entries=ap::SettingsWindow::searchablePages();
+        QCOMPARE(pages->count(),entries.size());
+        QSet<int> visited;
+        for(int row=0;row<pages->count();++row){
+            auto* item=pages->item(row);
+            const int page=item->data(Qt::UserRole).toInt();
+            QVERIFY(!item->icon().isNull());
+            QVERIFY(settings.selectPageByIdentifier(item->text()));
+            QCOMPARE(pages->currentRow(),row);
+            QVERIFY(!item->isHidden());
+            QCOMPARE(stack->currentIndex(),page);
+            QCOMPARE(item->text(),title->text());
+            QCOMPARE(item->toolTip(),hint->text());
+            QVERIFY(!hint->text().isEmpty());
+            visited.insert(page);
+        }
+        QCOMPARE(visited.size(),stack->count());
+        QVERIFY(settings.selectPageByIdentifier("settings-panelpopupsettings"));
+        QTest::mouseClick(help,Qt::LeftButton);
+        QVERIFY(!hint->isVisible());
+        QTest::keyClick(pages,Qt::Key_Down);
+        QCOMPARE(title->text(),QStringLiteral("功能快捷键"));
+        QCoreApplication::processEvents();
+        QVERIFY(pages->visualItemRect(pages->currentItem()).height()>=32);
+        QVERIFY(pages->visualItemRect(pages->currentItem()).width()>100);
+        QVERIFY(pages->horizontalScrollBar()->maximum()==0);
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-sidebar-"+QGuiApplication::platformName()+".png")));
+        filter->setText(QStringLiteral("圆角"));
+        QCOMPARE(stack->currentIndex(),1);
+        QCOMPARE(groups->currentRow(),1);
+        filter->clear();
+        QCOMPARE(stack->currentIndex(),1);
+        filter->setText("no-such-setting");
+        QVERIFY(status->text().contains(QStringLiteral("没有匹配")));
+        filter->setText(QStringLiteral("功能快捷键"));
+        QCOMPARE(groups->currentRow(),0);
+        QVERIFY(!status->text().contains(QStringLiteral("没有匹配")));
+        groups->setCurrentRow(2);
+        QVERIFY(filter->text().isEmpty());
+        QCOMPARE(stack->currentIndex(),2);
+        auto* color=settings.findChild<QLineEdit*>("settingsBackground");
+        const auto original=color->text();
+        color->setText("invalid");
+        filter->setText(QStringLiteral("轮盘"));
+        QVERIFY(filter->text().isEmpty());
+        QCOMPARE(stack->currentIndex(),2);
+        QCOMPARE(groups->currentRow(),2);
+        QVERIFY(!pages->currentItem()->isHidden());
+        color->setText(original);
+        settings.showGuidePage();
+        QCOMPARE(groups->currentRow(),3);
+        QCOMPARE(stack->currentIndex(),11);
+        QCOMPARE(pages->currentItem()->text(),title->text());
+    }
+
     void superSearchFunctionHotkeys()
     {
         auto doc=ap::starterDocument();

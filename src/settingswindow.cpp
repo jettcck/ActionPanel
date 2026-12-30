@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QPainter>
+#include <QSvgRenderer>
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QColor>
@@ -151,9 +152,9 @@ protected:
     void resizeEvent(QResizeEvent* event) override
     {
         QScrollArea::resizeEvent(event);
-        // Keep enough room for the extension toggles even with larger UI fonts.
+        // Leave room for extension names and switches before adding the basics column.
         const int needed=columns_->contentsMargins().left()+columns_->contentsMargins().right()+
-            columns_->spacing()+qMax(330,mainForm->minimumSize().width())+
+            columns_->spacing()+qMax(460,mainForm->minimumSize().width())+
             qMax(166,basics->minimumSize().width());
         const bool wide=viewport()->width()>=needed;
         const auto direction=wide ? QBoxLayout::LeftToRight : QBoxLayout::BottomToTop;
@@ -314,6 +315,47 @@ private:
     }
 };
 
+QIcon navigationIcon(const QByteArray& path)
+{
+    const auto svg=QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+        "<path stroke='#858585' fill='none' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' d='")
+        +path+"'/></svg>";
+    QSvgRenderer renderer(svg);
+    QIcon result;
+    for(const int size:{16,24,32,48}){
+        QPixmap bitmap(size,size);
+        bitmap.fill(Qt::transparent);
+        QPainter painter(&bitmap);
+        renderer.render(&painter);
+        painter.end();
+        result.addPixmap(bitmap);
+        result.addPixmap(bitmap,QIcon::Selected);
+    }
+    return result;
+}
+
+class SettingsCategoryDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem&,const QModelIndex&) const override {return {46,42};}
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override
+    {
+        painter->save();
+        if(option.state & QStyle::State_Selected)
+            painter->fillRect(option.rect,Qt::white);
+        else if(option.state & QStyle::State_MouseOver)
+            painter->fillRect(option.rect,QColor("#efefef"));
+        auto area=QRect(0,0,24,24);
+        area.moveCenter(option.rect.center());
+        qvariant_cast<QIcon>(index.data(Qt::DecorationRole)).paint(painter,area);
+        if(option.state & QStyle::State_HasFocus){
+            painter->setPen(QPen(QColor("#606060"),1,Qt::DotLine));
+            painter->drawRect(option.rect.adjusted(2,2,-3,-3));
+        }
+        painter->restore();
+    }
+};
+
 const PageInfo pageInfo[]={
     {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
@@ -332,6 +374,37 @@ const PageInfo pageInfo[]={
     {"数据同步",2,"data-sync","通过共享文件夹手动同步动作与设置。拉取新配置前会备份本机数据。"},
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"}};
+
+// Keep the content stack and external page IDs stable when changing the order in the sidebar.
+struct NavigationRow { int page; const char* path; };
+constexpr auto keyboardPath="M2 5h20v14H2Z M5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8";
+constexpr NavigationRow navigationRows[]={
+    {0,"M5 2h14v20H5Z M10 19h4"},
+    {1,"M8 3a4 4 0 0 0 8 0l6 3-2 5-3-1v11H7V10l-3 1-2-5Z"},
+    {2,"M3 7V4h7l2 2h9v14H3Z M3 9h18"},
+    {16,keyboardPath},
+    {4,keyboardPath},
+    {5,"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M12 2v6m0 8v6M2 12h6m8 0h6"},
+    {6,"M5 14V9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0Z M12 2v7M5 10h14"},
+    {7,"M3 7V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5 M7 8h10v8H7Z"},
+    {8,"M6 3l14 9-14 9Z"},
+    {9,"M2 4h14v10H2Z M9 17v3h13V10h-3"},
+    {10,"M4 7a10 10 0 1 1-1 9 M4 2v6h6 M12 7v6l4 2"},
+    {3,"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 11v6m0-10v1"},
+    {12,"M3 7h16l-4-4M21 17H5l4 4M19 7l-4 4M5 17l4-4"},
+    {13,"M6 2h12v20H6Z M10 5h4M11 19h2"},
+    {14,"M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6"},
+    {15,"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l7 7"},
+    {11,"M2 4q5-2 10 1 5-3 10-1v16q-5-2-10 1-5-3-10-1Z M12 5v16"}
+};
+static_assert([]{
+    bool seen[std::size(pageInfo)]{};
+    for(const auto& row:navigationRows){
+        if(row.page<0 || row.page>=int(std::size(pageInfo)) || seen[row.page])return false;
+        seen[row.page]=true;
+    }
+    return std::size(navigationRows)==std::size(pageInfo);
+}());
 }
 // The display caption can be duplicated or contain template tokens. Accepting
 // a completion inserts its stable ID so the line edit never parses a caption.
@@ -496,30 +569,97 @@ private:
 
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
-    setObjectName("settingsWindow");setWindowTitle(QStringLiteral("ActionPanel · 软件设置与使用指南"));resize(1020,700);setMinimumSize(860,590);
-    auto* root=new QVBoxLayout(this);root->setContentsMargins(16,14,16,12);root->setSpacing(12);
-    auto* body=new QHBoxLayout;body->setSpacing(12);root->addLayout(body,1);
-    auto* navigation=new QVBoxLayout;navigation->setSpacing(8);
-    categories_=new QListWidget;categories_->setObjectName("settingsCategories");categories_->setFixedWidth(152);
-    categories_->addItems({QStringLiteral("⚡ 常规"),QStringLiteral("🎨 外观"),QStringLiteral("🛡️ 维护"),QStringLiteral("📖 指南与关于")});categories_->installEventFilter(this);categories_->viewport()->installEventFilter(this);
-    body->addWidget(categories_);search_=new QLineEdit;search_->setObjectName("settingsSearch");search_->setPlaceholderText(QStringLiteral("🔍 搜索设置或指南…"));search_->setClearButtonEnabled(true);navigation->addWidget(search_);
-    pages_=new QListWidget;pages_->setObjectName("settingsPages");pages_->installEventFilter(this);pages_->viewport()->installEventFilter(this);navigation->addWidget(pages_,1);body->addLayout(navigation);
-    auto* detail=new QVBoxLayout;detail->setSpacing(10);
-    auto* hero=new QFrame;hero->setObjectName("settingsHero");
-    auto* heroLayout=new QVBoxLayout(hero);heroLayout->setContentsMargins(16,12,16,12);heroLayout->setSpacing(3);
-    heading_=new QLabel;heading_->setObjectName("heroTitle");heroLayout->addWidget(heading_);
-    headingSub_=new QLabel;headingSub_->setObjectName("heroSubtitle");headingSub_->setWordWrap(true);heroLayout->addWidget(headingSub_);
-    detail->addWidget(hero);
-    content_=new QStackedWidget;content_->setObjectName("settingsContent");detail->addWidget(content_,1);body->addLayout(detail,1);
-    for(int i=0;i<static_cast<int>(std::size(pageInfo));++i){auto* entry=new QListWidgetItem(QString::fromUtf8(pageInfo[i].title),pages_);entry->setData(Qt::UserRole,i);}
+    setObjectName("settingsWindow");
+    setWindowTitle(QStringLiteral("ActionPanel 设置"));
+    resize(960,660);
+    setMinimumSize(860,590);
+    auto* body=new QHBoxLayout(this);
+    body->setContentsMargins(0,0,0,0);
+    body->setSpacing(0);
+    categories_=new QListWidget;
+    categories_->setObjectName("settingsCategories");
+    categories_->setAccessibleName(QStringLiteral("设置分类"));
+    categories_->setFixedWidth(46);
+    categories_->setItemDelegate(new SettingsCategoryDelegate(categories_));
+    categories_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    categories_->setMouseTracking(true);
+    const auto addCategory=[this](const QString& label,const char* path){
+        auto* item=new QListWidgetItem(navigationIcon(path),label,categories_);
+        item->setToolTip(label);
+    };
+    addCategory(QStringLiteral("常规"),"M2 6h4m3 0h13M6 3h3v6H6Z M2 12h13m3 0h4M15 9h3v6h-3Z M2 18h6m3 0h11M8 15h3v6H8Z");
+    addCategory(QStringLiteral("外观"),"M9 3h6l7 4-3 5-3-2v11H8V10l-3 2-3-5Z M9 3a3 3 0 0 0 6 0");
+    addCategory(QStringLiteral("维护"),"M14 3a6 6 0 0 0-7 8l-5 6 5 5 6-6a6 6 0 0 0 8-7l-5 4-5-5Z");
+    addCategory(QStringLiteral("指南与关于"),"M2 4q5-2 10 1 5-3 10-1v16q-5-2-10 1-5-3-10-1Z M12 5v16");
+    body->addWidget(categories_);
+    auto* sidebar=new QFrame;
+    sidebar->setObjectName("settingsSidebar");
+    auto* navigation=new QVBoxLayout(sidebar);
+    navigation->setContentsMargins(0,14,0,0);
+    navigation->setSpacing(13);
+    search_=new QLineEdit;
+    search_->setObjectName("settingsSearch");
+    search_->setPlaceholderText(QStringLiteral("筛选..."));
+    search_->setAccessibleName(QStringLiteral("筛选设置页"));
+    search_->setClearButtonEnabled(true);
+    navigation->addWidget(search_,0,Qt::AlignHCenter);
+    pages_=new QListWidget;
+    pages_->setObjectName("settingsPages");
+    pages_->setAccessibleName(QStringLiteral("设置页"));
+    pages_->setIconSize({16,16});
+    pages_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    for(auto* list:{categories_,pages_}){
+        list->installEventFilter(this);
+        list->viewport()->installEventFilter(this);
+    }
     pages_->ensurePolished();
-    auto selectedFont = pages_->font();
+    auto selectedFont=pages_->font();
     selectedFont.setWeight(QFont::DemiBold);
-    const QFontMetrics selectedMetrics(selectedFont);
-    int pageWidth = 188;
-    for (const auto& info : pageInfo)
-        pageWidth = qMax(pageWidth,selectedMetrics.horizontalAdvance(QString::fromUtf8(info.title)) + 56);
-    pages_->setFixedWidth(pageWidth);
+    const QFontMetrics metrics(selectedFont);
+    int pageWidth=164;
+    for(const auto& row:navigationRows){
+        const auto& info=pageInfo[row.page];
+        const auto label=QString::fromUtf8(info.title);
+        auto* entry=new QListWidgetItem(navigationIcon(row.path),label,pages_);
+        entry->setData(Qt::UserRole,row.page);
+        entry->setSizeHint({0,qMax(34,metrics.height()+10)});
+        entry->setToolTip(QString::fromUtf8(info.subtitle));
+        pageWidth=qMax(pageWidth,metrics.horizontalAdvance(label)+50);
+    }
+    sidebar->setFixedWidth(pageWidth);
+    search_->setFixedWidth(pageWidth-28);
+    navigation->addWidget(pages_,1);
+    body->addWidget(sidebar);
+
+    auto* detail=new QVBoxLayout;
+    detail->setSpacing(0);
+    body->addLayout(detail,1);
+    auto* hero=new QFrame;
+    hero->setObjectName("settingsHero");
+    auto* titleBar=new QHBoxLayout(hero);
+    titleBar->setContentsMargins(13,3,10,0);
+    heading_=new QLabel;
+    heading_->setObjectName("heroTitle");
+    titleBar->addWidget(heading_);
+    titleBar->addStretch();
+    auto* pageHelp=new QToolButton;
+    pageHelp->setObjectName("settingsPageHelp");
+    pageHelp->setText("?");
+    pageHelp->setAccessibleName(QStringLiteral("当前设置页帮助"));
+    pageHelp->setToolTip(QStringLiteral("显示或收起当前页说明"));
+    pageHelp->setCheckable(true);
+    pageHelp->setFixedSize(30,30);
+    titleBar->addWidget(pageHelp);
+    detail->addWidget(hero);
+    headingSub_=new QLabel;
+    headingSub_->setObjectName("heroSubtitle");
+    headingSub_->setWordWrap(true);
+    headingSub_->hide();
+    detail->addWidget(headingSub_);
+    connect(pageHelp,&QToolButton::toggled,headingSub_,&QLabel::setVisible);
+    content_=new QStackedWidget;
+    content_->setObjectName("settingsContent");
+    detail->addWidget(content_,1);
     const auto page=[&]{auto* widget=new QWidget;auto* form=new QFormLayout(widget);form->setContentsMargins(12,14,12,14);form->setVerticalSpacing(16);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(widget);content_->addWidget(scroll);return form;};
     auto* popup=page();middle_=new QCheckBox(QStringLiteral("按下鼠标中键，在指针附近弹出面板"));middle_->setObjectName("settingsMiddle");popup->addRow(middle_);
@@ -1458,12 +1598,35 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(searchKey,&QLineEdit::textChanged,superSearchHotkey_,&QLineEdit::setText);
     connect(superSearchHotkey_,&QLineEdit::textChanged,searchKey,&QLineEdit::setText);
 
-    auto* footer=new QHBoxLayout;status_=new QLabel(QStringLiteral("✨ 切换页面或关闭窗口时自动保存"));status_->setObjectName("settingsStatus");status_->setWordWrap(true);footer->addWidget(status_,1);
-    auto* help=new QPushButton(QStringLiteral("📖 配置教程"));help->setObjectName("settingsGuideButton");help->setProperty("accentRole","accent");help->setToolTip(QStringLiteral("查看内置配置与使用指南"));footer->addWidget(help);
+    auto* footer=new QHBoxLayout;
+    footer->setContentsMargins(14,6,12,8);
+    footer->setSpacing(8);
+    status_=new QLabel(QStringLiteral("切换页面或关闭窗口时自动保存"));
+    status_->setObjectName("settingsStatus");
+    status_->setWordWrap(true);
+    footer->addWidget(status_,1);
+    auto* help=new QPushButton(QStringLiteral("配置教程"));
+    help->setObjectName("settingsGuideButton");
+    help->setToolTip(QStringLiteral("查看内置配置与使用指南"));
+    footer->addWidget(help);
     connect(help,&QPushButton::clicked,this,&SettingsWindow::showGuidePage);
-    auto* applyButton=new QPushButton(QStringLiteral("应用设置"));applyButton->setObjectName("settingsApply");applyButton->setProperty("accentRole","primary");footer->addWidget(applyButton);connect(applyButton,&QPushButton::clicked,this,[this]{apply();});
-    auto* close=new QPushButton(QStringLiteral("关闭"));close->setObjectName("settingsClose");footer->addWidget(close);connect(close,&QPushButton::clicked,this,&QWidget::close);root->addLayout(footer);
-    connect(search_,&QLineEdit::textChanged,this,&SettingsWindow::filterPages);connect(categories_,&QListWidget::currentRowChanged,this,[this]{filterPages();});
+    auto* close=new QPushButton(QStringLiteral("关闭"));
+    close->setObjectName("settingsClose");
+    footer->addWidget(close);
+    connect(close,&QPushButton::clicked,this,&QWidget::close);
+    auto* applyButton=new QPushButton(QStringLiteral("应用设置"));
+    applyButton->setObjectName("settingsApply");
+    applyButton->setIcon(navigationIcon("M3 12l6 6L21 5"));
+    footer->addWidget(applyButton);
+    connect(applyButton,&QPushButton::clicked,this,[this]{apply();});
+    detail->addLayout(footer);
+    connect(search_,&QLineEdit::textChanged,this,&SettingsWindow::filterPages);
+    connect(categories_,&QListWidget::currentRowChanged,this,[this]{
+        if(loading_)return;
+        const QSignalBlocker block(search_);
+        search_->clear();
+        filterPages();
+    });
     connect(pages_,&QListWidget::currentRowChanged,this,&SettingsWindow::selectPage);setSettings({},"Ctrl+Shift+Space");
 }
 void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& hotkey)
@@ -1529,7 +1692,9 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
 void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
 {
     loading_=true;populateSettings(panel,hotkey);
-    categories_->setCurrentRow(0);search_->clear();pages_->setCurrentRow(0);currentPage_=0;content_->setCurrentIndex(0);heading_->setText(QString::fromUtf8(pageInfo[0].title));headingSub_->setText(QString::fromUtf8(pageInfo[0].subtitle));loading_=false;filterPages();
+    updatePageList(0,{});
+    displayPage(0);
+    loading_=false;
 }
 
 void SettingsWindow::populateLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules)
@@ -1914,8 +2079,8 @@ void SettingsWindow::setHotkeyStates(const QMap<QString,QString>& states)
 }
 bool SettingsWindow::selectActionHotkey(const QString& id)
 {
-    if(!apply())return false;
-    categories_->setCurrentRow(0);search_->clear();pages_->setCurrentRow(4);actionHotkeySearch_->clear();
+    if(!selectPageByIdentifier("settings-actionhotkeyssettingpage"))return false;
+    actionHotkeySearch_->clear();
     for(int row=0;row<actionHotkeys_->rowCount();++row)if(actionHotkeys_->item(row,0)->data(Qt::UserRole).toString()==id){
         actionHotkeys_->setCurrentCell(row,1);actionHotkeys_->scrollToItem(actionHotkeys_->item(row,1));actionHotkeys_->setFocus();return true;
     }
@@ -2059,20 +2224,80 @@ bool SettingsWindow::apply()
         functionKeys_.value(entry.id)->setText(next.*entry.field);
     status_->setText(QStringLiteral("设置已保存并应用"));return true;
 }
+int SettingsWindow::navigationRow(int page) const
+{
+    for(int i=0;i<pages_->count();++i)
+        if(pages_->item(i)->data(Qt::UserRole).toInt()==page)return i;
+    return -1;
+}
+
+void SettingsWindow::displayPage(int page)
+{
+    const QSignalBlocker block(pages_);
+    const QSignalBlocker categoriesBlock(categories_);
+    const auto& info=pageInfo[page];
+    currentPage_=page;
+    categories_->setCurrentRow(info.category);
+    pages_->setCurrentRow(navigationRow(page));
+    pages_->scrollToItem(pages_->currentItem());
+    content_->setCurrentIndex(page);
+    heading_->setText(QString::fromUtf8(info.title));
+    headingSub_->setText(QString::fromUtf8(info.subtitle));
+    if(status_->text()==QStringLiteral("没有匹配的设置页"))
+        status_->setText(QStringLiteral("切换页面或关闭窗口时自动保存"));
+}
+
+void SettingsWindow::updatePageList(int category,const QString& query)
+{
+    const QSignalBlocker pagesBlock(pages_);
+    const QSignalBlocker searchBlock(search_);
+    activeFilter_=query;
+    search_->setText(query);
+    const auto text=query.trimmed();
+    for(int i=0;i<pages_->count();++i){
+        auto* item=pages_->item(i);
+        const auto& info=pageInfo[item->data(Qt::UserRole).toInt()];
+        const bool match=text.isEmpty() ? info.category==category :
+            item->text().contains(text,Qt::CaseInsensitive) || item->toolTip().contains(text,Qt::CaseInsensitive);
+        item->setHidden(!match);
+    }
+}
+
 void SettingsWindow::filterPages()
 {
-    if(loading_)return;if(!apply()){QSignalBlocker blocker(categories_);categories_->setCurrentRow(pageInfo[currentPage_].category);return;}
-    const auto query=search_->text().trimmed();int first=-1;bool currentVisible=false;
-    for(int i=0;i<static_cast<int>(std::size(pageInfo));++i){auto* item=pages_->item(i);const bool show=query.isEmpty()?pageInfo[i].category==categories_->currentRow():item->text().contains(query,Qt::CaseInsensitive);
-        item->setHidden(!show);if(show){if(first<0)first=i;if(i==currentPage_)currentVisible=true;}}
-    if(!currentVisible&&first>=0)pages_->setCurrentRow(first);
-    if(first<0)status_->setText(QStringLiteral("没有匹配的设置页"));
+    if(loading_)return;
+    if(!apply()){
+        const QSignalBlocker block(categories_);
+        const QSignalBlocker searchBlock(search_);
+        categories_->setCurrentRow(pageInfo[currentPage_].category);
+        search_->setText(activeFilter_);
+        return;
+    }
+    updatePageList(categories_->currentRow(),search_->text());
+    int next=-1;
+    for(int i=0;i<pages_->count();++i){
+        auto* item=pages_->item(i);
+        if(item->isHidden())continue;
+        const int page=item->data(Qt::UserRole).toInt();
+        if(next<0 || page==currentPage_)next=page;
+    }
+    if(next>=0)displayPage(next);
+    else status_->setText(QStringLiteral("没有匹配的设置页"));
 }
+
 void SettingsWindow::selectPage(int row)
 {
-    if(loading_||row<0||row==currentPage_)return;if(!apply()){QSignalBlocker blocker(pages_);pages_->setCurrentRow(currentPage_);return;}
-    currentPage_=row;content_->setCurrentIndex(row);heading_->setText(QString::fromUtf8(pageInfo[row].title));headingSub_->setText(QString::fromUtf8(pageInfo[row].subtitle));
+    if(loading_ || row<0)return;
+    const int page=pages_->item(row)->data(Qt::UserRole).toInt();
+    if(page==currentPage_)return;
+    if(!apply()){
+        const QSignalBlocker block(pages_);
+        pages_->setCurrentRow(navigationRow(currentPage_));
+        return;
+    }
+    displayPage(page);
 }
+
 bool SettingsWindow::selectPageByIdentifier(const QString& identifier, QString* error)
 {
     if(error)error->clear();
@@ -2093,19 +2318,8 @@ bool SettingsWindow::selectPageByIdentifier(const QString& identifier, QString* 
         if(error)*error=status_->text();
         return false;
     }
-    const QSignalBlocker categoryBlocker(categories_);
-    const QSignalBlocker pageBlocker(pages_);
-    const QSignalBlocker searchBlocker(search_);
-    search_->clear();
-    categories_->setCurrentRow(pageInfo[targetRow].category);
-    for(int row=0;row<static_cast<int>(std::size(pageInfo));++row)
-        pages_->item(row)->setHidden(pageInfo[row].category!=pageInfo[targetRow].category);
-    pages_->setCurrentRow(targetRow);
-    currentPage_=targetRow;
-    content_->setCurrentIndex(targetRow);
-    heading_->setText(QString::fromUtf8(pageInfo[targetRow].title));
-    headingSub_->setText(QString::fromUtf8(pageInfo[targetRow].subtitle));
-    pages_->scrollToItem(pages_->item(targetRow));
+    updatePageList(pageInfo[targetRow].category,{});
+    displayPage(targetRow);
     return true;
 }
 void SettingsWindow::closeEvent(QCloseEvent* event){if(apply())event->accept();else event->ignore();}
@@ -2927,9 +3141,7 @@ bool SettingsWindow::openSection(Section section)
 
 void SettingsWindow::showGuidePage()
 {
-    search_->clear();
-    categories_->setCurrentRow(3);
-    pages_->setCurrentRow(11);
+    if(!selectPageByIdentifier("guide"))return;
     if(guideBrowser_)guideBrowser_->scrollToAnchor(QStringLiteral("quickstart"));
 }
 }

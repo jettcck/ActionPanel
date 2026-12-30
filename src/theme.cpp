@@ -14,7 +14,7 @@ void applyTheme(QApplication& application)
     application.setFont(QFont("Microsoft YaHei UI", 10));
     application.setStyleSheet(QString::fromUtf8(R"(
         QWidget { color: #1E293B; }
-        QMainWindow, QDialog#settingsWindow {
+        QMainWindow {
             background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #F4F7FF, stop:0.55 #F8FAFF, stop:1 #F1F5FF);
         }
         QDialog#palette { background: #F4F7FF; }
@@ -27,13 +27,37 @@ void applyTheme(QApplication& application)
         QLabel#hint { color: #64748B; font-size: 10px; }
         QLabel#badge { background: #E0E7FF; color: #4338CA; padding: 6px 10px; border-radius: 10px; font-size: 10px; font-weight: 600; }
 
-        QFrame#settingsHero {
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4F46E5, stop:0.6 #6366F1, stop:1 #0EA5E9);
-            border: none;
-            border-radius: 14px;
+        QDialog#settingsWindow { background: white; }
+        QListWidget#settingsCategories { background: #e3e3e3; padding-top: 6px; }
+        QFrame#settingsSidebar { background: #efefef; border-right: 1px solid #e6e6e6; }
+        QLineEdit#settingsSearch {
+            border: 1px solid #c6cbd0; border-radius: 3px; padding: 4px 7px; min-height: 18px;
         }
-        QLabel#heroTitle { font-size: 17px; font-weight: 700; color: #FFFFFF; }
-        QLabel#heroSubtitle { font-size: 11.5px; color: #E0E7FF; }
+        QLineEdit#settingsSearch:focus { border-color: #477de8; }
+        QListWidget#settingsPages::item {
+            color: #252525; background: transparent; padding: 0 8px;
+            margin: 0; border: none; border-radius: 0; min-height: 34px;
+        }
+        QListWidget#settingsPages::item:hover { color: #131313; background: #e5e5e5; }
+        QListWidget#settingsPages::item:selected {
+            color: #111; font-weight: 600; background: white;
+        }
+        QListWidget#settingsPages::item:selected:focus { border: 1px dotted #888; }
+        QFrame#settingsHero { background: white; border-bottom: 1px solid #e4e4e4; }
+        QLabel#heroTitle {
+            font-size: 14px; color: #222; padding: 9px 13px 6px; border-bottom: 2px solid #346bec;
+        }
+        QLabel#heroSubtitle { color: #505962; padding: 9px 15px; background: #f2f7ff; }
+        QToolButton#settingsPageHelp {
+            background: transparent; color: #228fdc; border: none; font-weight: bold; font-size: 18px;
+        }
+        QToolButton#settingsPageHelp:hover, QToolButton#settingsPageHelp:checked { background: #e8f4ff; }
+        QPushButton#settingsGuideButton, QPushButton#settingsApply, QPushButton#settingsClose {
+            color: #212121; padding: 4px 12px; border: 1px solid #c6cbd0; border-radius: 3px;
+        }
+        QPushButton#settingsApply:hover, QPushButton#settingsClose:hover, QPushButton#settingsGuideButton:hover {
+            background: #f1f7ff; border-color: #4479ce;
+        }
 
         QFrame#surface {
             background: #FFFFFF;

@@ -141,6 +141,7 @@
 | 操作类型变量 | 类型下拉、输入内容、创建变量 | 变量、表达式、插值和代码 | Ctrl+F 同时筛选操作和变量 | 子程序范围、取消与撤销、变量改名、清理、失败与输出 | searchControl.operation | src/datamodules.cpp、src/workflowwindow.cpp、src/workflowrefactor.cpp | superSearchOperationVariables | 动态参数区沿用本地表单 |
 | 托盘与工作流键盘复位 | 键盘状态、重置键盘状态 | 检测窗口或直接复位 | 清除快捷键等待和按键序列，桌面模式复查后抬键 | 未全部接受时报告失败 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationKeyboard | 实体键盘、自动复位待核 |
 | 工作流剪贴板上下文菜单 | ActionPanel 操作 | 已有文本、图像、文件或混合内容 | 按内容生成菜单，重复调用替换 | 空剪贴板支持失败继续及输出 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationClipboard | 真实桌面待核 |
+| 设置窗口导航 | 分类图标、页面列表、筛选、页内帮助 | 滚轮、方向键、名称和说明 | 按分类或搜索切换页面，页内显示说明 | 写入失败保留页面和筛选 | settings-window | src/settingswindow.cpp、src/theme.cpp | superSearchSettingsSidebar、settingsNavigationAppliesAppearanceAndPreservesFailures | 本地说明、分类和部分二级标签与参考不同 |
 | 功能快捷键 | 常规 → 功能快捷键、超级搜索 | 主要三项、次要五项 | 录入、清空、冲突校验、与搜索页联动 | 已有绑定、取消运行、暂停恢复、关闭浮动按钮 | settings-functionhotkeys | src/settingswindow.cpp、src/hotkey.cpp、src/controller.cpp | superSearchFunctionHotkeys | 重载挂钩、实体键盘待核 |
 | 暂停恢复与停止动作 | 托盘与 ActionPanel 操作 | 禁用/启用、停止运行中的动作 | 共用面板触发器与中止命令 | 停止即取消，后续步骤不执行 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationPauseStop | 后台忽略选项待核 |
 | 关闭所有悬浮按钮 | 托盘、ActionPanel 操作 | 包含已隐藏的动作按钮与网格 | 持久移除按钮，保留原动作、便签和触发球 | 保存失败不改变状态，不覆盖其余未保存编辑 | searchControl | src/controller.cpp、src/settingswindow.cpp、src/datamodules.cpp | superSearchCloseFloatButtons | 实机托盘待核 |

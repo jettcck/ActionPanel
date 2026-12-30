@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.150.0 对照[软件设置窗口](https://getquicker.net/KC/Manual/Doc/settings-window)和[公开示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1617588426891-d80ac957-0a06-4ea7-8c28-7191fb9c88b9.png)，采用窄图标栏、灰色页面列表、蓝色标题下划线和右下角应用按钮。保留 ActionPanel 的四分类和原有页面标识。右上角问号展开本地说明，未跳转外部网页。分类内容、部分二级页签、字体和像素细节仍有差异。
+
 v1.149.0 对照[功能快捷键](https://getquicker.net/KC/Manual/Doc/settings-functionhotkeys)和[设置截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616814786792-0e4ecb9e-52b7-4c2b-a1e2-e50fec7a53f2.png)分组，支持八项功能，未添加已过时的手机语音输入和未接入的重新加载挂钩。保留现有设置导航和搜索页绑定。组合键不预设，Ctrl+Break、Ctrl+/ 已支持解析，真实键盘布局及全局触发待核。
 
 v1.148.0 参考[变量手册](https://getquicker.net/KC/Help/Doc/variables)的输入与就地创建行为。五个文本输入框复用变量筛选、类型显示、键盘导航和帮助。主程序列出 quicker_in_param，子程序使用自己的变量。表达式中的光标插入和按说明筛选为本项目交互。
