@@ -540,7 +540,7 @@ public:
 void expandFormula(QPlainTextEdit* editor)
 {
     QDialog dialog(editor);
-    dialog.setWindowTitle(QStringLiteral("编辑判断条件"));
+    dialog.setWindowTitle(QStringLiteral("编辑")+editor->accessibleName());
     auto* layout=new QVBoxLayout(&dialog);
     auto* large=new QPlainTextEdit(editor->toPlainText());
     large->setObjectName("conditionLargeEditor");
@@ -571,12 +571,24 @@ void expandFormula(QPlainTextEdit* editor)
 }
 }
 
-QWidget* conditionInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable> variables,bool mainProgram)
+QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable> variables,
+                      bool mainProgram,FormulaLayout mode)
 {
+    const bool stacked=mode!=FormulaLayout::InlineCondition;
+    const bool number=mode==FormulaLayout::StackedNumber;
     if(mainProgram && std::none_of(variables.cbegin(),variables.cend(),[](const auto& v){return v.name=="quicker_in_param";}))
         variables.append({"quicker_in_param",VariableType::Text,{},QStringLiteral("动作参数")});
     auto* row=new QWidget;
-    auto* line=new QHBoxLayout(row);
+    auto* column=new QVBoxLayout(row);
+    column->setContentsMargins(0,0,0,0);
+    column->setSpacing(4);
+    if(stacked){
+        source->setMaximumWidth(275);
+        source->setMinimumHeight(28);
+        column->addWidget(source);
+    }
+    auto* line=new QHBoxLayout;
+    column->addLayout(line);
     line->setContentsMargins(0,0,0,0);
     line->setSpacing(1);
     line->addWidget(editor,1);
@@ -607,7 +619,7 @@ QWidget* conditionInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variabl
             p.drawPolygon(QPolygonF{{2,18},{3,13},{14,2},{18,6},{7,17}});
             p.drawLine(11,5,15,9);
             p.drawLine(3,13,7,17);
-        }else if(id=="conditionExpand"){
+        }else if(id.endsWith("Expand")){
             p.drawRoundedRect(QRectF(2,2,16,16),1,1);
             p.drawLine(6,14,14,6);
             p.drawLine(9,6,14,6);
@@ -623,18 +635,20 @@ QWidget* conditionInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variabl
         bar->addWidget(button);
         return button;
     };
-    auto* pencil=tool("conditionHelper",QStringLiteral("布尔判断表达式助手"));
-    auto* expand=tool("conditionExpand",QStringLiteral("展开编辑"));
-    auto* more=tool("conditionMore",QStringLiteral("插入变量或逻辑运算符"));
+    auto* pencil=number?nullptr:tool("conditionHelper",QStringLiteral("布尔判断表达式助手"));
+    const auto prefix=number?editor->objectName():QStringLiteral("condition");
+    auto* expand=tool(prefix+"Expand",QStringLiteral("展开编辑"));
+    auto* more=tool(prefix+"More",number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
     line->addWidget(tools,0,Qt::AlignTop);
-    line->addWidget(source);
-    source->setAccessibleName(QStringLiteral("选择布尔变量或输入条件"));
+    if(!stacked)line->addWidget(source);
+    source->setAccessibleName(stacked?editor->accessibleName()+QStringLiteral("变量"):QStringLiteral("选择布尔变量或输入条件"));
     source->setToolTip(source->accessibleName());
     source->setStyleSheet("QComboBox#conditionSource { padding:0px 28px 0px 6px; } QComboBox::drop-down { border:none; }");
     const auto update=[=]{
         const bool input=source->currentIndex()==0;
         editor->setVisible(input);
         tools->setVisible(input);
+        if(stacked)return;
         source->setSizePolicy(input?QSizePolicy::Fixed:QSizePolicy::Expanding,QSizePolicy::Preferred);
         if(input)source->setFixedWidth(34);
         else{
@@ -646,7 +660,7 @@ QWidget* conditionInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variabl
     };
     QObject::connect(source,&QComboBox::currentIndexChanged,row,update);
     update();
-    QObject::connect(pencil,&QToolButton::clicked,row,[=]{
+    if(pencil)QObject::connect(pencil,&QToolButton::clicked,row,[=]{
         ConditionDialog dialog(editor,variables);
         if(dialog.exec()==QDialog::Accepted)writeFormula(editor,dialog.fragment,dialog.replaceAll);
         else editor->setFocus();
@@ -659,7 +673,8 @@ QWidget* conditionInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variabl
         QObject::connect(action,&QAction::triggered,row,[editor,name=v.name]{writeFormula(editor,"{"+name+"}");});
     }
     if(!variables.isEmpty())menu->addSeparator();
-    for(const QString& token:QStringList{" && "," || ","!","()"}){
+    const auto operators=number?QStringList{" + "," - "," * "," / ","()"}:QStringList{" && "," || ","!","()"};
+    for(const auto& token:operators){
         auto* action=menu->addAction(token.trimmed().replace("&","&&"));
         QObject::connect(action,&QAction::triggered,row,[editor,token]{writeFormula(editor,token);});
     }

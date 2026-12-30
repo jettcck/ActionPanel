@@ -71,6 +71,7 @@
 #include <QWheelEvent>
 #include <functional>
 #include <algorithm>
+#include <cmath>
 
 namespace ap {
 namespace {
@@ -1254,7 +1255,7 @@ class ModuleCheckBox final : public QCheckBox {
 QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& title,const QUrl& helpUrl)
 {
     dialog->setStyleSheet(QStringLiteral(R"(
-        QDialog#conditionDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QDialog#conditionDialog, QDialog#repeatDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
         QScrollArea { border: none; border-top: 1px solid #ededed; }
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
@@ -2043,7 +2044,7 @@ void setupConditionDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     expression->setAccessibleName(QStringLiteral("判断条件"));
     expression->setPlaceholderText(QStringLiteral("输入 true、false、{布尔变量} 或 $= {数量} > 0"));
     expression->setFixedHeight(62);
-    general->addRow(label,conditionInput(expression,source,action.variables,scope.isEmpty()));
+    general->addRow(label,formulaInput(expression,source,action.variables,scope.isEmpty()));
     auto* hint=new QLabel(QStringLiteral("是否符合指定的条件"));
     hint->setObjectName("wsHint");
     general->addRow(QString(),hint);
@@ -2072,6 +2073,144 @@ void setupConditionDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     dialog->resize(qMin(820,area.width()-36),qMin(414,area.height()-64));
 }
 
+void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
+                       const Action& action,Step& result,const QString& scope)
+{
+    dialog->setObjectName("repeatDialog");
+    auto* stack=moduleHeader(dialog,layout,QStringLiteral("循环指定的次数，或符合某个条件时中止"),
+                             QUrl("https://getquicker.net/KC/Help/Doc/repeat"));
+    auto* inputs=moduleSection(stack,QStringLiteral("参数"),"repeatInputs");
+    auto* outputs=moduleSection(stack,QStringLiteral("输出"),"repeatOutputs");
+    auto* other=moduleSection(stack,QStringLiteral("其他"),"repeatOther");
+    stack->addStretch();
+    const auto footer=moduleFooter(dialog,layout,other,delay,result);
+    const auto label=[](const QString& text,QWidget* field,bool output=false){
+        auto* caption=new QLabel(text+QStringLiteral(" &nbsp;<span style='color:#53bcf5'>")+
+                                 (output?QStringLiteral("→"):QStringLiteral("←"))+"</span>");
+        caption->setTextFormat(Qt::RichText);
+        caption->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        caption->setMinimumWidth(112);
+        caption->setBuddy(field);
+        return caption;
+    };
+    const auto hint=[](const QString& text){
+        auto* widget=new QLabel(text);
+        widget->setObjectName("wsHint");
+        widget->setWordWrap(true);
+        return widget;
+    };
+    struct Parameter {
+        QComboBox* selector;
+        QPlainTextEdit* editor;
+        QString value() const {
+            return selector->currentIndex()>0?selector->currentData().toString():editor->toPlainText().trimmed();
+        }
+    };
+    const auto parameter=[&](const QString& title,const QString& name,const QString& initial,
+                              const QString& description,bool condition=false){
+        auto* selector=new ModuleCombo;
+        selector->setObjectName(name+"Source");
+        selector->addItem(QStringLiteral("--不使用变量--"),QString());
+        for(const auto& var:action.variables){
+            if(condition?var.type!=VariableType::Boolean:
+                         (var.type!=VariableType::Number && var.type!=VariableType::Integer))continue;
+            selector->addItem(var.name+(var.description.isEmpty()?QString():"   "+var.description.simplified()),
+                              "{"+var.name+"}");
+        }
+        selector->setCurrentIndex(qMax(0,selector->findData(initial)));
+        auto* edit=new QPlainTextEdit(initial);
+        edit->setObjectName(name);
+        edit->setAccessibleName(title);
+        edit->setFixedHeight(40);
+        edit->setTabChangesFocus(true);
+        auto* row=new QWidget;
+        auto* column=new QVBoxLayout(row);
+        column->setSpacing(3);
+        column->setContentsMargins(0,0,0,4);
+        column->addWidget(formulaInput(edit,selector,action.variables,scope.isEmpty(),
+                                     condition?FormulaLayout::StackedCondition:FormulaLayout::StackedNumber));
+        column->addWidget(hint(description));
+        inputs->addRow(label(title,selector),row);
+        QObject::connect(selector,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
+        QObject::connect(edit,&QPlainTextEdit::textChanged,footer.error,&QWidget::hide);
+        return Parameter{selector,edit};
+    };
+    const auto count=parameter(QStringLiteral("次数"),"workflowValue",result.value,
+                               QStringLiteral("重复次数，除非符合条件提前中止。-1 表示无限循环。"));
+    const auto stop=parameter(QStringLiteral("中止条件"),"workflowArguments",result.arguments,
+                              QStringLiteral("选填。条件满足时停止循环（每次循环开始时检查）。"),true);
+    const auto start=parameter(QStringLiteral("计数开始值"),"workflowDirectory",result.workingDirectory,
+                               QStringLiteral("计数序号的开始值，通常为 0。"));
+    count.editor->setPlaceholderText(QStringLiteral("输入 -1、非负整数或表达式"));
+    stop.editor->setPlaceholderText(QStringLiteral("输入布尔值或 $= 表达式"));
+    start.editor->setPlaceholderText("0");
+    auto* output=new ModuleCombo;
+    output->setObjectName("workflowOutput");
+    output->setAccessibleName(QStringLiteral("计数"));
+    output->addItem(QStringLiteral("不输出"),QString());
+    for(const auto& v:action.variables){
+        if(v.type==VariableType::Integer || v.type==VariableType::Number ||
+           v.type==VariableType::Text || v.type==VariableType::Object || v.name==result.output)
+            output->addItem(v.name+"   "+variableTypeLabel(v.type),v.name);
+    }
+    // Preserve stale bindings until the user explicitly chooses a replacement.
+    if(!result.output.isEmpty() && output->findData(result.output)<0)
+        output->addItem(result.output+QStringLiteral("（未定义）"),result.output);
+    output->setCurrentIndex(qMax(0,output->findData(result.output)));
+    output->setMaximumWidth(240);
+    auto* line=new QHBoxLayout;
+    line->setSpacing(8);
+    line->addWidget(output,1);
+    line->addWidget(hint(QStringLiteral("计数序号，表示第几次循环。")),1);
+    outputs->addRow(label(QStringLiteral("计数"),output,true),line);
+    QObject::connect(output,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
+    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result,&action]{
+        auto next=result;
+        next.value=count.value();
+        next.arguments=stop.value();
+        next.workingDirectory=start.value();
+        next.output=output->currentData().toString();
+        next.enabled=!footer.disabled->isChecked();
+        next.postDelayMs=delay->value();
+        if(footer.note->text().isEmpty())next.parameters.remove("note");
+        else next.parameters["note"]=footer.note->text();
+        const auto reject=[&](QWidget* field,const QString& message){
+            footer.error->setText(message);
+            footer.error->show();
+            field->setFocus();
+        };
+        const auto dynamic=[&](const QString& text){
+            if(text.startsWith("$=") || text.startsWith("$$") ||
+               (text.startsWith('{') && text.endsWith('}')))return true;
+            if(scope.isEmpty() && text=="quicker_in_param")return true;
+            return std::any_of(action.variables.cbegin(),action.variables.cend(),
+                               [&](const Variable& v){return v.name==text;});
+        };
+        const auto integer=[&](const QString& text,double minimum){
+            if(dynamic(text))return true;
+            bool ok=false;
+            const double n=text.toDouble(&ok);
+            return ok && n>=minimum && n<=9007199254740991.0 && std::floor(n)==n;
+        };
+        if(!integer(next.value,-1))
+            return reject(count.editor,QStringLiteral("循环次数需要 -1 或非负整数。"));
+        if(!next.workingDirectory.isEmpty() && !integer(next.workingDirectory,-9007199254740991.0))
+            return reject(start.editor,QStringLiteral("计数开始值需要整数。"));
+        bool ignored=false;
+        if(!next.arguments.isEmpty() && !dynamic(next.arguments) && !ExecutionContext::boolean(next.arguments,ignored))
+            return reject(stop.editor,QStringLiteral("中止条件需要布尔值、变量或表达式。"));
+        if(!next.output.isEmpty() && std::none_of(action.variables.cbegin(),action.variables.cend(),
+                [&](const Variable& var){return var.name==next.output;}))
+            return reject(output,QStringLiteral("计数输出变量已不存在，请重新选择。"));
+        const auto message=validateStep(next);
+        if(!message.isEmpty())return reject(count.editor,message);
+        result=std::move(next);
+        dialog->accept();
+    });
+    const auto area=dialog->screen()->availableGeometry().size();
+    dialog->resize(qMin(850,area.width()-36),qMin(650,area.height()-64));
+}
+
 class StepDialog:public QDialog {
 public:
     Step result;
@@ -2084,6 +2223,11 @@ public:
         if(isConditional(source.type)){
             delete form;
             setupConditionDialog(this,layout,postDelay,action,result,scope);
+            return;
+        }
+        if(source.type==StepType::Repeat){
+            delete form;
+            setupRepeatDialog(this,layout,postDelay,action,result,scope);
             return;
         }
         const bool socketDialog = source.type == StepType::WebSocketClient;
@@ -2441,10 +2585,10 @@ public:
         for(const auto& variable:action.variables){output->addItem(variable.name,variable.name);second->addItem(variable.name,variable.name);}
         output->setCurrentIndex(output->findData(source.output));second->setCurrentIndex(second->findData(source.secondaryOutput));form->addRow(QStringLiteral("输出变量"),output);form->addRow(QStringLiteral("序号变量"),second);
         auto* choice=new QComboBox;choice->setObjectName("workflowChoice");form->addRow(QStringLiteral("选择"),choice);
-        const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard||type==StepType::Repeat||type==StepType::Each;
+        const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard||type==StepType::Each;
         output->setVisible(hasOutput);form->labelForField(output)->setVisible(hasOutput);second->setVisible(type==StepType::Each);form->labelForField(second)->setVisible(type==StepType::Each);
-        args->setVisible(type==StepType::OpenProgram||type==StepType::Repeat);form->labelForField(args)->setVisible(args->isVisibleTo(this));
-        directory->setVisible(type==StepType::OpenProgram||type==StepType::RunScript||type==StepType::Repeat);form->labelForField(directory)->setVisible(directory->isVisibleTo(this));
+        args->setVisible(type==StepType::OpenProgram);form->labelForField(args)->setVisible(args->isVisibleTo(this));
+        directory->setVisible(type==StepType::OpenProgram||type==StepType::RunScript);form->labelForField(directory)->setVisible(directory->isVisibleTo(this));
         choice->hide();form->labelForField(choice)->hide();
         if(type==StepType::RunScript){
             for(const auto& pair:{qMakePair(QString("PowerShell"),QString("powershell")),qMakePair(QString("CMD"),QString("cmd")),qMakePair(QString("Python"),QString("python")),qMakePair(QString("JavaScript"),QString("javascript")),qMakePair(QString("VBScript"),QString("vbscript"))})choice->addItem(pair.first,pair.second);
@@ -2487,7 +2631,6 @@ public:
             form->addRow(groupSkipDebugOutput);
         }
         parameterWidget->setVisible(type==StepType::CallSubprogram);form->addRow(parameterWidget);
-        if(type==StepType::Repeat){form->labelForField(value)->setProperty("text",QStringLiteral("循环次数"));qobject_cast<QLabel*>(form->labelForField(args))->setText(QStringLiteral("中止条件"));qobject_cast<QLabel*>(form->labelForField(directory))->setText(QStringLiteral("计数开始值"));}
         if(type==StepType::Each){qobject_cast<QLabel*>(form->labelForField(value))->setText(QStringLiteral("列表变量或表达式"));qobject_cast<QLabel*>(form->labelForField(output))->setText(QStringLiteral("当前项变量"));}
         QComboBox* returnOperation=nullptr;QCheckBox* returnError=nullptr;
         if(type==StepType::Return){

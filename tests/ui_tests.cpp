@@ -11994,6 +11994,177 @@ private slots:
         w.close();
     }
 
+    void superSearchRepeatParameters()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        ap::Step loop{ap::StepType::Repeat,"3"};
+        ap::Step increment{ap::StepType::Assign,"$= {n}+1"};
+        increment.output="n";
+        loop.children={increment};
+        action.steps={loop};
+        action.variables={{"n",ap::VariableType::Integer,"0"},{"i",ap::VariableType::Integer,"0"},
+                          {"stop",ap::VariableType::Boolean,"false"},{"name",ap::VariableType::Text,"test"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        LibraryUrlCapture urls;
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[](QDialog* d){
+            QCOMPARE(d->objectName(),QString("repeatDialog"));
+            d->findChild<QPushButton*>("wsHelp")->click();
+            auto* count=d->findChild<QPlainTextEdit*>("workflowValue");
+            auto* stop=d->findChild<QPlainTextEdit*>("workflowArguments");
+            auto* start=d->findChild<QPlainTextEdit*>("workflowDirectory");
+            auto* output=d->findChild<QComboBox*>("workflowOutput");
+            QVERIFY(count && stop && start && output);
+            QCOMPARE(count->toPlainText(),QString("3"));
+            count->setPlainText("-1");
+            start->setPlainText("5");
+            output->setCurrentIndex(output->findData("i"));
+            QVERIFY(output->findData("stop")==-1);
+            inspectModal(d->findChild<QToolButton*>("conditionHelper"),[](QDialog* helper){
+                auto* vars=helper->findChild<QComboBox*>("conditionVariable");
+                auto* rule=helper->findChild<QComboBox*>("conditionRule");
+                vars->setCurrentIndex(vars->findData("n"));
+                rule->setCurrentIndex(rule->findData(">="));
+                helper->findChild<QLineEdit*>("conditionLiteral")->setText("3");
+                helper->findChild<QPushButton*>("conditionGenerate")->click();
+            });
+            QCOMPARE(stop->toPlainText(),QString("$= {n} >= 3"));
+            d->findChild<QLineEdit*>("parameter_note")->setText(QStringLiteral("从五开始计数"));
+            d->findChild<QSpinBox*>("stepPostDelay")->setValue(15);
+            const auto file=qEnvironmentVariable("ACTIONPANEL_REPEAT_PREVIEW");
+            if(!file.isEmpty())d->grab().save(file);
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls.front(),QUrl("https://getquicker.net/KC/Help/Doc/repeat"));
+        const auto saved=w.document().actions[0];
+        const auto step=saved.steps[0];
+        QCOMPARE(step.value,QString("-1"));
+        QCOMPARE(step.workingDirectory,QString("5"));
+        QCOMPARE(step.output,QString("i"));
+        QCOMPARE(step.arguments,QString("$= {n} >= 3"));
+        QCOMPARE(step.postDelayMs,15);
+        QCOMPARE(step.parameters.value("note"),QStringLiteral("从五开始计数"));
+        QVERIFY(step.children==loop.children);
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(saved,0));
+        QVERIFY(done.wait(2000));
+        QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toInt(),3);
+        QCOMPARE(runner.variables().value("i").toInt(),7);
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document().actions[0].steps[0]==loop);
+        w.findChild<QPushButton*>("workflowRedo")->click();
+        QVERIFY(w.document().actions[0].steps[0]==step);
+    }
+
+    void superSearchRepeatBindings()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"outside",ap::VariableType::Integer,"3"}};
+        action.subprograms={{"local",{{ap::StepType::Repeat,"{count}","{done}","{first}","index"}},
+            {{"count",ap::VariableType::Number,"3"},{"done",ap::VariableType::Boolean,"false"},
+             {"first",ap::VariableType::Integer,"2"},{"index",ap::VariableType::Integer,"0"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QComboBox*>("workflowScope")->setCurrentIndex(1);
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* button=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(button,[](QDialog* d){
+            auto* count=d->findChild<QComboBox*>("workflowValueSource");
+            auto* stop=d->findChild<QComboBox*>("workflowArgumentsSource");
+            auto* start=d->findChild<QComboBox*>("workflowDirectorySource");
+            auto* output=d->findChild<QComboBox*>("workflowOutput");
+            QVERIFY(count && stop && start && output);
+            QCOMPARE(count->currentData().toString(),QString("{count}"));
+            QCOMPARE(stop->currentData().toString(),QString("{done}"));
+            QCOMPARE(start->currentData().toString(),QString("{first}"));
+            QCOMPARE(output->currentData().toString(),QString("index"));
+            QCOMPARE(stop->count(),2);
+            QCOMPARE(count->count(),4);
+            QVERIFY(count->findData("{outside}")==-1 && output->findData("outside")==-1);
+            QVERIFY(!d->findChild<QToolButton*>("conditionHelper")->isVisible());
+            count->setCurrentIndex(0);
+            auto* editor=d->findChild<QPlainTextEdit*>("workflowValue");
+            QVERIFY(editor->isVisible());
+            editor->clear();
+            auto* more=d->findChild<QToolButton*>("workflowValueMore");
+            QVERIFY(more && more->menu());
+            more->menu()->actions().first()->trigger();
+            QCOMPARE(editor->toPlainText(),QString("$= {count}"));
+            inspectModal(d->findChild<QToolButton*>("workflowValueExpand"),[](QDialog* large){
+                auto* field=large->findChild<QPlainTextEdit*>("conditionLargeEditor");
+                field->setPlainText("$= {count} + 1");
+                large->accept();
+            });
+            stop->setCurrentIndex(0);
+            QVERIFY(d->findChild<QToolButton*>("conditionHelper")->isVisible());
+            d->findChild<QPlainTextEdit*>("workflowArguments")->clear();
+            start->setCurrentIndex(start->findData("{count}"));
+            output->setCurrentIndex(0);
+            d->findChild<QCheckBox*>("wsDisabled")->setChecked(true);
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        const auto saved=w.document().actions[0].subprograms[0].steps[0];
+        QCOMPARE(saved.value,QString("$= {count} + 1"));
+        QVERIFY(saved.arguments.isEmpty() && saved.output.isEmpty() && !saved.enabled);
+        QCOMPARE(saved.workingDirectory,QString("{count}"));
+    }
+
+    void superSearchRepeatValidation()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::Repeat,"3"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* button=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(button,[](QDialog* d){
+            auto* count=d->findChild<QPlainTextEdit*>("workflowValue");
+            auto* start=d->findChild<QPlainTextEdit*>("workflowDirectory");
+            auto* stop=d->findChild<QPlainTextEdit*>("workflowArguments");
+            auto* save=d->findChild<QPushButton*>("wsSave");
+            auto* error=d->findChild<QLabel*>("wsError");
+            QVERIFY(count && start && stop && error && save);
+            for(const auto& invalid:QStringList{"","-2","3.14","NaN","9007199254740992"}){
+                count->setPlainText(invalid);
+                save->click();
+                QVERIFY(d->isVisible() && error->isVisible() && error->text().contains(QStringLiteral("次数")));
+            }
+            count->setPlainText("0");
+            QVERIFY(!error->isVisible());
+            start->setPlainText("1.5");
+            save->click();
+            QVERIFY(d->isVisible() && error->text().contains(QStringLiteral("开始值")));
+            start->setPlainText("-2");
+            stop->setPlainText("wrong");
+            save->click();
+            QVERIFY(d->isVisible() && error->text().contains(QStringLiteral("中止条件")));
+            d->reject();
+        });
+        QVERIFY(w.document()==doc);
+        inspectModal(button,[](QDialog* d){
+            d->findChild<QPlainTextEdit*>("workflowValue")->setPlainText("0");
+            d->findChild<QPlainTextEdit*>("workflowDirectory")->setPlainText("-2");
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("0"));
+        QCOMPARE(w.document().actions[0].steps[0].workingDirectory,QString("-2"));
+    }
+
     void superSearchConditionGenerate()
     {
         auto doc=ap::starterDocument();

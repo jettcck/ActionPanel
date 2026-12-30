@@ -20,6 +20,8 @@ bool acceptsConditionOperand(ConditionOperand kind, VariableType type);
 QString buildCondition(const Variable& variable, const QString& rule, const QString& literal,
                        const Variable* other, const QString& upper, QString& error);
 
-QWidget* conditionInput(QPlainTextEdit* editor, QComboBox* source,
-                        QVector<Variable> variables, bool mainProgram);
+enum class FormulaLayout { InlineCondition, StackedCondition, StackedNumber };
+QWidget* formulaInput(QPlainTextEdit* editor, QComboBox* source,
+                      QVector<Variable> variables, bool mainProgram,
+                      FormulaLayout mode=FormulaLayout::InlineCondition);
 } // namespace ap
