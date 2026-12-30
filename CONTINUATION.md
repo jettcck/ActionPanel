@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.134.0 组合动作可切换所有悬浮按钮的显示状态
+
+- 已发布并回下载核验，提交 853720d。https://github.com/jettcck/ActionPanel/releases/tag/v1.134.0 无需重做。
+- 自 v1.60.0 后按标签计 74 轮，距 80 轮检查点还有 6 轮。第 74 轮后优先补悬浮动作的坐标定位和动作选择，核对关闭全部、公共子程序和类型变量。真实桌面待核。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.133.0 应用操作类型可按中文名称或英文代码检索
 
 - 已发布并回下载核验，提交 ea463f3。https://github.com/jettcck/ActionPanel/releases/tag/v1.133.0 无需重做。
