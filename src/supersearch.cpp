@@ -49,6 +49,7 @@
 #include <QToolTip>
 #include <QThread>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QStyle>
 #include <QPlainTextEdit>
 #include <QSvgRenderer>
@@ -57,6 +58,10 @@
 #include <QProgressBar>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTextDocument>
+#include <QAbstractTextDocumentLayout>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -1691,6 +1696,133 @@ void pasteSearchText(QLineEdit* input)
 }
 }
 
+// Use the same wrap mode for measuring and painting. An Everything condition
+// can be one unbroken string several thousand characters long.
+class SearchHintColumn final : public QLabel {
+public:
+    SearchHintColumn(QWidget* parent,const char* name) : QLabel(parent)
+    {
+        setObjectName(name);
+        setTextFormat(Qt::PlainText);
+        setAlignment(Qt::AlignTop|Qt::AlignLeft);
+        setMargin(9);
+        layout_.setDocumentMargin(0);
+        layout_.setUndoRedoEnabled(false);
+        auto option=layout_.defaultTextOption();
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout_.setDefaultTextOption(option);
+    }
+
+    int requiredHeight(int width)
+    {
+        if (layout_.defaultFont()!=font()) layout_.setDefaultFont(font());
+        if (layout_.toPlainText()!=text()) layout_.setPlainText(text());
+        layout_.setTextWidth(width-2*margin());
+        return 2*margin()+qCeil(layout_.size().height());
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0,0,0,136));
+        painter.drawRoundedRect(rect(),5,5);
+        painter.translate(margin(),margin());
+        QAbstractTextDocumentLayout::PaintContext context;
+        context.palette.setColor(QPalette::Text,Qt::white);
+        context.clip=event->rect().translated(-margin(),-margin());
+        layout_.documentLayout()->draw(&painter,context);
+    }
+
+private:
+    QTextDocument layout_;
+};
+
+class SearchHintOverlay final : public QScrollArea {
+public:
+    explicit SearchHintOverlay(QWidget* parent) : QScrollArea(parent)
+    {
+        setObjectName("searchHintOverlay");
+        setFocusPolicy(Qt::NoFocus);
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setViewportMargins(10,54,10,10);
+        setCursor(Qt::ArrowCursor);
+        setStyleSheet(QStringLiteral(
+            "QScrollArea#searchHintOverlay {background:rgba(0,0,0,80); border-radius:6px;}"
+            "QLabel#searchHintTitle {color:white; background:rgba(0,0,0,135);"
+            " font-size:20px; padding:6px 11px; border-radius:3px;}"
+            "QScrollBar:vertical {width:8px; background:transparent;}"
+            "QScrollBar::handle:vertical {background:rgba(255,255,255,190); border-radius:4px; min-height:18px;}"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background:transparent;}"));
+        auto* body=new QWidget;
+        setWidget(body);
+        body->setAutoFillBackground(false);
+        viewport()->setAutoFillBackground(false);
+        title_=new QLabel(QStringLiteral("搜索提示"),this);
+        title_->setObjectName("searchHintTitle");
+        global_=new SearchHintColumn(body,"searchHintGlobal");
+        features_=new SearchHintColumn(body,"searchHintPanel");
+        triggers_=new SearchHintColumn(body,"searchHintTriggers");
+        hide();
+    }
+
+    void setSections(const QStringList& global,const QStringList& features,const QStringList& triggers)
+    {
+        global_->setText(global.join('\n'));
+        features_->setText(features.join('\n'));
+        triggers_->setText(triggers.join('\n'));
+        if (isVisible()) arrangeColumns();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QScrollArea::resizeEvent(event);
+        title_->adjustSize();
+        title_->move((width()-title_->width())/2,(54-title_->height())/2);
+        arrangeColumns();
+    }
+
+private:
+    void arrangeColumns()
+    {
+        const int width=viewport()->width();
+        if (width<80) return;
+        constexpr int gap=10;
+        const bool stacked=width<555;
+        auto type=font();
+        type.setFamilies({"Consolas","Segoe UI Symbol","Microsoft YaHei UI"});
+        type.setPixelSize(width>=880 ? 16 : 13);
+        const int left=stacked ? width : (width-2*gap)*28/100;
+        const int middle=stacked ? width : (width-left-2*gap)/2;
+        const int right=stacked ? width : width-left-middle-2*gap;
+        for (auto* column:{global_,features_,triggers_}) column->setFont(type);
+        const int a=global_->requiredHeight(left);
+        const int b=features_->requiredHeight(middle);
+        const int c=triggers_->requiredHeight(right);
+        if (stacked) {
+            global_->setGeometry(0,0,width,a);
+            features_->setGeometry(0,a+gap,width,b);
+            triggers_->setGeometry(0,a+b+2*gap,width,c);
+            widget()->resize(width,a+b+c+2*gap);
+        } else {
+            const int h=std::max({a,b,c,viewport()->height()});
+            global_->setGeometry(0,0,left,h);
+            features_->setGeometry(left+gap,0,middle,h);
+            triggers_->setGeometry(left+middle+2*gap,0,right,h);
+            widget()->resize(width,h);
+        }
+        verticalScrollBar()->setSingleStep(type.pixelSize()*2);
+    }
+
+    QLabel* title_;
+    SearchHintColumn *global_,*features_,*triggers_;
+};
+
 SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     : QDialog(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool)
 {
@@ -1724,14 +1856,13 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
 
     input_ = new QLineEdit;
     input_->setObjectName(QStringLiteral("superSearchInput"));
-    input_->setPlaceholderText(QStringLiteral("🔎 搜索动作（支持拼音）、计算（=2^10 / 100 c to f）、书签、文件或输入 >命令…"));
+    refreshPlaceholder();
     auto* top = new QHBoxLayout;
     top->setContentsMargins(0,0,6,0);
     top->setSpacing(0);
     input_->setMinimumHeight(46);
     input_->setMinimumWidth(0);
     input_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-    defaultPlaceholder_ = input_->placeholderText();
     parameterTag_ = new QPushButton;
     parameterTag_->setObjectName("superSearchParameters");
     parameterTag_->setAutoDefault(false);
@@ -1812,12 +1943,7 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     results_->installEventFilter(this);
     results_->viewport()->installEventFilter(this);
     layout->addWidget(results_);
-    hintPanel_=new QLabel(results_->viewport());
-    hintPanel_->setObjectName("searchHintPanel");
-    hintPanel_->setTextFormat(Qt::PlainText);
-    hintPanel_->setStyleSheet("background:white;color:#1e3a5f;font-size:13px;padding:10px 14px;");
-    hintPanel_->setCursor(Qt::ArrowCursor);
-    hintPanel_->hide();
+    hints_=new SearchHintOverlay(this);
 
     resultMenu_=new QMenu(this);
     resultMenu_->setObjectName("superSearchResultMenu");
@@ -1982,12 +2108,22 @@ SuperSearchWindow::SuperSearchWindow(QWidget* parent)
     });
 }
 
+void SuperSearchWindow::refreshPlaceholder()
+{
+    defaultPlaceholder_=hintKey()>0 ? QStringLiteral("开始搜索(F%1查看提示)...").arg(document_.panel.searchHintKey)
+                                     : QStringLiteral("开始搜索...");
+    if (parameterAction_.isEmpty()) input_->setPlaceholderText(defaultPlaceholder_);
+}
+
 void SuperSearchWindow::refreshSearchScopes()
 {
     auto* menu=windowMenu_->findChild<QMenu*>("searchWindowScopes");
     menu->clear();
     QMap<QString,QStringList> names;
-    QStringList hints{QStringLiteral("常用触发词    ⎵ 空格    首空格执行默认处理")};
+    QMap<QString,QStringList> conditions;
+    QStringList global{QStringLiteral("全局搜索"),{}};
+    QStringList features{QStringLiteral("功能"),{}};
+    QStringList triggers{QStringLiteral("触发词"),{}};
     const auto& settings=document_.panel.searchExtensions;
     const bool actions=settings.value("actions").enabled;
     windowMenu_->findChild<QAction*>("searchLastEdited")->setEnabled(actions);
@@ -2007,28 +2143,36 @@ void SuperSearchWindow::refreshSearchScopes()
         entry->setData(prefix);
         entry->setEnabled(!prefix.isEmpty());
     }
-    if (actions) hints.append(QStringLiteral("le: 最近编辑    li: 最近安装"));
-    QString line;
+    const auto withCondition=[](QString title,const QString& value) {
+        if (!value.isEmpty()) title+="["+value+"]";
+        return title;
+    };
     for (const auto& source:searchSources()) {
         const auto config=settings.value(source.key);
-        if (!config.enabled || config.triggers.isEmpty()) continue;
+        if (!config.enabled) continue;
+        if (config.global) {
+            auto label=withCondition(source.title,config.condition);
+            if (config.priority!=100) label+="("+QString::number(config.priority/100.0)+")";
+            global.append(label);
+        }
         QStringList keys;
         for (const auto& rule:config.triggers) {
             const auto key=rule.prefix.toCaseFolded();
             names[key].append(source.title);
+            conditions[key].append(withCondition(source.title,rule.condition));
             keys.append(visibleTrigger(rule.prefix));
         }
-        const auto part=source.title+"  "+keys.join(" ");
-        if (!line.isEmpty() && hintPanel_->fontMetrics().horizontalAdvance(line+"    "+part)>width()-74) {
-            hints.append(line);
-            line.clear();
-        }
-        if (!line.isEmpty()) line+="    ";
-        line+=part;
+        if (!keys.isEmpty()) features.append(source.title+QStringLiteral("：")+keys.join("  "));
     }
-    if (!line.isEmpty()) hints.append(line);
-    hintPanel_->setText(hints.join('\n'));
+    if (actions) global<<QString()<<QStringLiteral("搜索动作")<<QString()
+                       <<QStringLiteral("“le:” 最后编辑的动作")<<QStringLiteral("“li:” 最后安装的动作");
+    global<<QString()<<QStringLiteral("快捷键")<<QString()
+          <<QStringLiteral("Alt + ← 向前一条搜索历史")<<QStringLiteral("Alt + → 向后一条搜索历史")
+          <<QStringLiteral("Ctrl + Tab 切换显示的结果组")<<QStringLiteral("Ctrl + C 复制")
+          <<QStringLiteral("Ctrl + Shift + C 复制文件")<<QStringLiteral("Ctrl + G 填写路径");
+    features<<QString()<<QStringLiteral("⎵ 表示空格")<<QStringLiteral("首空格执行默认处理");
     for (auto it=names.cbegin();it!=names.cend();++it) {
+        triggers.append(visibleTrigger(it.key())+QStringLiteral("：")+conditions.value(it.key()).join("、"));
         auto* entry=menu->addAction(it->join(" / ")+"\t"+visibleTrigger(it.key()).replace("&","&&"));
         entry->setData(it.key());
         connect(entry,&QAction::triggered,this,[this,key=it.key()] {
@@ -2037,6 +2181,7 @@ void SuperSearchWindow::refreshSearchScopes()
             input_->setFocus();
         });
     }
+    hints_->setSections(global,features,triggers);
     if (!names.isEmpty()) menu->addSeparator();
     menu->addAction(windowMenu_->findChild<QAction*>("searchRefreshIndexes"));
     menu->addAction(windowMenu_->findChild<QAction*>("searchClearUsage"));
@@ -2052,7 +2197,8 @@ void SuperSearchWindow::setDocument(const Document& doc)
         ? before->steps!=after->steps || before->variables!=after->variables ||
           before->subprograms!=after->subprograms
         : *before!=*after));
-    if (doc.panel.searchHintKey!=document_.panel.searchHintKey) showHints(false);
+    const bool hintChanged=doc.panel.searchHintKey!=document_.panel.searchHintKey;
+    if (hintChanged) showHints(false);
     const bool updated=doc.panel.searchExtensions!=document_.panel.searchExtensions;
     const bool bookmarksChanged=updated && doc.panel.searchExtensions.value("bookmarks")!=
                                            document_.panel.searchExtensions.value("bookmarks");
@@ -2063,6 +2209,7 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const bool filesChanged=updated && doc.panel.searchExtensions.value("files")!=
                                        document_.panel.searchExtensions.value("files");
     document_ = doc;
+    if (hintChanged) refreshPlaceholder();
     if (updated) { cancelBrowserSearch(); cancelEverything(); refreshSearchScopes(); }
     if (indexed_ && snippetsChanged) refreshSnippets();
     if (indexed_ && filesChanged) refreshFileIndex();
@@ -3365,7 +3512,7 @@ void SuperSearchWindow::fitResultRows()
     int height=margin.top()+margin.bottom();
     for (int i=0;i<rows;++i)
         height+=std::max(1,results_->sizeHintForRow(i));
-    const int desired = showingHints_ ? std::max(height,hintPanel_->sizeHint().height()+10) : height;
+    const int desired = showingHints_ ? std::max(height,510) : height;
     const int bounded = std::min(desired,std::max(50,available));
     if (results_->minimumHeight()!=bounded || results_->maximumHeight()!=bounded)
         results_->setFixedHeight(bounded);
@@ -3374,20 +3521,30 @@ void SuperSearchWindow::fitResultRows()
         adjustSize();
         update();
     }
-    if (showingHints_) hintPanel_->setGeometry(results_->viewport()->rect());
+    if (showingHints_) hints_->setGeometry(rect().adjusted(5,5,-5,-5));
 }
 
 void SuperSearchWindow::showHints(bool show)
 {
     if (showingHints_==show) return;
     showingHints_ = show;
-    hintPanel_->setVisible(show);
-    if (show) hintPanel_->raise();
     if (show) {
+        beforeHints_=pos();
+        cancelResultPress();
         footer_->setText(QStringLiteral("Alt+← / → 历史    Ctrl+C 复制    Ctrl+Shift+C 复制文件    Ctrl+G 填写路径"));
         footer_->show();
-    } else setSearchStatus(searchStatus_.isEmpty() ? defaultFooter_ : searchStatus_);
+    } else {
+        hints_->hide();
+        setSearchStatus(searchStatus_.isEmpty() ? defaultFooter_ : searchStatus_);
+    }
     fitResultRows();
+    if (show) {
+        hints_->show();
+        hints_->raise();
+        hints_->verticalScrollBar()->setValue(0);
+    } else if (isVisible() && screen()) {
+        move(platform::clampWindowToScreen(beforeHints_,size(),screen()->availableGeometry()));
+    }
 }
 
 SuperSearchWindow::ResultGroup SuperSearchWindow::groupOf(const SearchResultItem& item)
@@ -4037,7 +4194,8 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             pendingIme_.reset();
     }
     if (watched==this && event->type()==QEvent::Resize) {
-        if (!showingHints_ && (parameterAction_.isEmpty() || realtime_) && !searchStatus_.isEmpty())
+        if (showingHints_) hints_->setGeometry(rect().adjusted(5,5,-5,-5));
+        else if ((parameterAction_.isEmpty() || realtime_) && !searchStatus_.isEmpty())
             setSearchStatus(searchStatus_);
         // Expanding a short result set near the bottom must not strand later
         // rows off screen. Only a deliberate drag persists new coordinates.
@@ -4046,8 +4204,15 @@ bool SuperSearchWindow::eventFilter(QObject* watched, QEvent* event)
             if (point!=pos()) move(point);
         }
     }
-    if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Resize)
-        hintPanel_->setGeometry(results_->viewport()->rect());
+    if (showingHints_ && event->type()==QEvent::KeyPress) {
+        const auto key=static_cast<QKeyEvent*>(event)->key();
+        auto* bar=hints_->verticalScrollBar();
+        if (key==Qt::Key_PageUp || key==Qt::Key_PageDown) {
+            bar->triggerAction(key==Qt::Key_PageUp ? QAbstractSlider::SliderPageStepSub : QAbstractSlider::SliderPageStepAdd);
+            return true;
+        }
+    }
+    if (showingHints_ && watched==this && event->type()==QEvent::WindowDeactivate) showHints(false);
     if (showingHints_ && watched==results_->viewport() && event->type()==QEvent::Wheel) return true;
     if (handleWindowDrag(watched,event)) return true;
     if (showingHints_ && (event->type()==QEvent::KeyRelease || event->type()==QEvent::FocusOut)) {

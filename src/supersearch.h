@@ -25,6 +25,7 @@ class QTabBar;
 
 namespace ap {
 class WebSuggestions;
+class SearchHintOverlay;
 
 enum class SearchResultKind {
     Action,
@@ -287,7 +288,9 @@ private:
     QString historyDraft_;
     int historyIndex_ = -1;
     bool showingHints_ = false;
-    QLabel* hintPanel_ = nullptr;
+    SearchHintOverlay* hints_ = nullptr;
+    QPoint beforeHints_;
+    void refreshPlaceholder();
     int hintKey() const;
     void fitResultRows();
     bool realtime_ = false;

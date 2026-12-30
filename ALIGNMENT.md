@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.128.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)的按住提示键示例，使用搜索窗口内的半透明三栏浮层。显示已启用的全局来源、非默认权重、触发词和条件。窄窗口纵向排列，长条件换行。离屏核验布局与按键交互，真实多屏和像素级对照待测。
+
 v1.127.0 对照[动作图标文档](https://getquicker.net/KC/Help/Doc/use-icon-in-actions)，加入文件类型图标、带索引的本机图标、环境变量路径、本地图片和缩略预览。大图预览限制为 6400 万像素和单边 16384 像素。网络图片与远程共享路径未接入。
 
 v1.126.0 按[操作模块](https://getquicker.net/KC/Help/Doc/quickeroperations)与[动作实时搜索](https://getquicker.net/KC/Help/Doc/search-adv)接入显示、关闭、当前动作和指定动作搜索。覆盖动作 ID、唯一名称、搜索词、固定窗口更新与旧查询取消。查询执行器不允许递归打开搜索。其余应用操作及物理热键尚待核对。

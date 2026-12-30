@@ -71,7 +71,7 @@
 | 超级搜索历史与复制 | Alt+←、Alt+→、Ctrl+C、Ctrl+Shift+C、F1 | 查询、选区、文件、文件夹 | 恢复草稿、复制文本或文件、快捷键提示 | 文件失效不覆盖剪贴板，排除动作参数 | 进程内 50 条 | `src/supersearch.cpp` | `superSearchHistoryAndShortcuts` | 文件对话框联动见 Ctrl+G |
 | 文件对话框 | Ctrl+G | 文件或目录 | 填写原对话框的文件名栏 | 目标或路径失效时提示，不自动确认 | 当前窗口 | src/supersearch.cpp、src/platform.cpp、src/controller.cpp | superSearchFileDialogJump | 非标准对话框待测 |
 | 预置搜索词 | quicker_show_search | 快速操作参数 | 定位到末尾，保留尾部空格 | 退出旧参数模式，不自动执行 | 快速操作参数 | src/controller.cpp、src/supersearch.cpp | superSearchPresetTriggers、circleQuickOperationsReachControllerAndShareExecutionCancellation | 多触发规则编辑界面待核验 |
-| 搜索基础设置 | settings-searchsettings | 提示键、行数、热键 | 按住显示提示，释放还原 | 非法数值拒绝，缺省 F1 和 7 行 | panel.searchHintKey、panel.searchVisibleRows | src/settingswindow.cpp、src/model.cpp、src/supersearch.cpp | superSearchBasicSettings | 输入法状态待补 |
+| 搜索基础设置 | settings-searchsettings | 提示键、行数、热键 | 按住显示全局来源、功能、触发词条件和快捷键，窄屏可翻页，释放还原 | 非法数值拒绝，缺省 F1 和 7 行 | panel.searchHintKey、panel.searchVisibleRows | src/settingswindow.cpp、src/model.cpp、src/supersearch.cpp | superSearchBasicSettings、superSearchHintOverlay | 真实多屏待核 |
 | Windows 设置 | #、后置 @# | 中文、别名、英文或拼音首字母 | 53 个固定 ms-settings 地址 | 无匹配不执行 | 内置表 | src/supersearch.cpp | superSearchWindowsSettings | 各系统版本可用性待核验 |
 | 窗口搜索 | <、后置 @< | 标题、进程名、拼音首字母 | 恢复最小化并尝试切换 | 切换前复核进程和窗口，失效后刷新 | 当次查询 | src/supersearch.cpp | superSearchOpenWindows | 多桌面和特殊窗口待核验 |
 | 动作直达词 | 直达词及空格 | 映射到动作 ID | 传参或实时搜索 | 拒绝重复与保留词，删除动作时清理 | panel.searchActionWords | src/settingswindow.cpp、src/model.cpp、src/supersearch.cpp | superSearchActionWords | 触发字符范围与布局待比对 |

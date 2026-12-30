@@ -4347,6 +4347,111 @@ private slots:
         QTest::keyRelease(input,Qt::Key_F4);
     }
 
+    void superSearchHintOverlay()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].title="zzHintAlpha";
+        doc.actions[1].title="zzHintBeta";
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* results=search.findChild<QListWidget*>("superSearchResults");
+        auto* overlay=search.findChild<QScrollArea*>("searchHintOverlay");
+        auto* global=search.findChild<QLabel*>("searchHintGlobal");
+        auto* features=search.findChild<QLabel*>("searchHintPanel");
+        auto* triggers=search.findChild<QLabel*>("searchHintTriggers");
+        QVERIFY(input && results && overlay && global && features && triggers);
+        QVERIFY(input->placeholderText().contains("F1"));
+        QVERIFY(global->text().contains(QStringLiteral("默认操作(0.2)")));
+        QVERIFY(global->text().contains("le:") && global->text().contains("li:"));
+        QVERIFY(global->text().contains("Ctrl + Tab"));
+        QVERIFY(!global->text().contains(QStringLiteral("浏览器历史")));
+        QVERIFY(features->text().contains(QStringLiteral("简易词典：w⎵")));
+        QVERIFY(triggers->text().contains(QStringLiteral("#：Windows 设置、Windows 应用程序")));
+        QVERIFY(triggers->text().contains(QStringLiteral("fd⎵：文件(Everything)[folder:]、文件（指定位置和文件类型）[folder]")));
+        QVERIFY(triggers->text().contains("[ext:docx;doc;]"));
+        search.setFixedWidth(960);
+        search.show();
+        input->setText("zzHint");
+        input->setFocus();
+        input->setSelection(2,4);
+        QCoreApplication::processEvents();
+        QVERIFY(results->count()>=2);
+        results->setCurrentRow(1);
+        const auto oldHeight=search.height();
+        const auto oldPosition=search.pos();
+        QTest::keyPress(input,Qt::Key_F1);
+        QCoreApplication::processEvents();
+        QVERIFY(overlay->isVisible() && !overlay->isWindow() && input->hasFocus());
+        if (!qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))
+            QVERIFY(features->fontMetrics().inFont(QChar(0x23B5)));
+        QVERIFY(global->geometry().right()<features->x() && features->geometry().right()<triggers->x());
+        QVERIFY(triggers->geometry().right()<overlay->viewport()->width());
+        QVERIFY(search.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/ws-search-hints-"+QGuiApplication::platformName()+".png")));
+        QTest::keyRelease(input,Qt::Key_F1);
+        QCoreApplication::processEvents();
+        QVERIFY(!overlay->isVisible());
+        QCOMPARE(input->selectedText(),QString("Hint"));
+        QCOMPARE(input->text(),QString("zzHint"));
+        QCOMPARE(results->currentRow(),1);
+        QCOMPARE(search.height(),oldHeight);
+        QCOMPARE(search.pos(),oldPosition);
+
+        search.setFixedWidth(360);
+        QTest::keyPress(input,Qt::Key_F1);
+        QCoreApplication::processEvents();
+        QVERIFY(global->geometry().bottom()<features->y() && features->geometry().bottom()<triggers->y());
+        QCOMPARE(overlay->horizontalScrollBar()->maximum(),0);
+        auto* bar=overlay->verticalScrollBar();
+        QVERIFY(bar->maximum()>0);
+        const auto point=overlay->viewport()->rect().center();
+        QWheelEvent wheel(point,overlay->viewport()->mapToGlobal(point),{},QPoint(0,-120),
+                          Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(overlay->viewport(),&wheel);
+        QVERIFY(bar->value()>0);
+        QCOMPARE(results->currentRow(),1);
+        bar->setValue(0);
+        QTest::keyClick(input,Qt::Key_PageDown);
+        QVERIFY(bar->value()>0);
+        QCOMPARE(results->currentRow(),1);
+        QTest::keyClick(input,Qt::Key_PageUp);
+        QCOMPARE(bar->value(),0);
+        auto& extensions=doc.panel.searchExtensions;
+        extensions["actions"].enabled=false;
+        extensions["dictionary"].enabled=false;
+        extensions["files"].global=false;
+        extensions["everything"].triggers.append(ap::SearchTrigger{"XYZ ",QString(2048,'k')});
+        extensions["files"].triggers.append(ap::SearchTrigger{"xyz ","ext:doc"});
+        const int before=triggers->height();
+        search.setDocument(doc);
+        QCoreApplication::processEvents();
+        QVERIFY(overlay->isVisible());
+        QVERIFY(!global->text().contains("le:") && !global->text().contains(QStringLiteral("本地动作")));
+        QVERIFY(!global->text().contains(QStringLiteral("指定位置")));
+        QVERIFY(!features->text().contains(QStringLiteral("简易词典")));
+        QVERIFY(!triggers->text().contains(QStringLiteral("简易词典")));
+        QCOMPARE(triggers->text().count(QStringLiteral("xyz⎵：")),1);
+        QVERIFY(triggers->text().contains(QStringLiteral("kkk]、文件（指定位置和文件类型）[ext:doc]")));
+        QVERIFY(triggers->height()>before);
+        QCOMPARE(overlay->horizontalScrollBar()->maximum(),0);
+        doc.panel.searchHintKey=12;
+        search.setDocument(doc);
+        QVERIFY(!overlay->isVisible());
+        QVERIFY(input->placeholderText().contains("F12"));
+        QTest::keyRelease(input,Qt::Key_F1);
+        QTest::keyPress(input,Qt::Key_F12);
+        QVERIFY(overlay->isVisible());
+        QCOMPARE(bar->value(),0);
+        QFocusEvent lost(QEvent::FocusOut);
+        QApplication::sendEvent(input,&lost);
+        QVERIFY(!overlay->isVisible());
+        QTest::keyRelease(input,Qt::Key_F12);
+        doc.panel.searchHintKey=0;
+        search.setDocument(doc);
+        QCOMPARE(input->placeholderText(),QStringLiteral("开始搜索..."));
+    }
+
     void superSearchWindowsSettings()
     {
         QTemporaryDir temp;
