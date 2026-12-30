@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.130.0 组合动作可打开面板、轮盘和管理窗口并切换场景
+
+- 已发布并回下载核验，提交 86efd47。https://github.com/jettcck/ActionPanel/releases/tag/v1.130.0 无需重做。
+- 自 v1.60.0 后按标签计 70 轮，距 80 轮检查点还有 10 轮。第 70 轮后按 Quicker 操作手册补操作编辑器的常规、输出到变量、其它、失败后停止和错误消息，再核对编辑指定动作、按 ID 读取动作信息和悬浮按钮管理等操作。文件菜单、跨卷目录待核。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.129.0 搜索框右键菜单按编辑、搜索和设置分组
 
 - 已发布并回下载核验，提交 536bbe5。https://github.com/jettcck/ActionPanel/releases/tag/v1.129.0 无需重做。
