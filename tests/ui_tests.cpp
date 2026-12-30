@@ -11339,6 +11339,121 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchWorkflowOutputs()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        action.variables={{"ok",ap::VariableType::Boolean,"true"},{"reason",ap::VariableType::Text,"previous"}};
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","panel"}};
+        action.steps={step};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            QTimer::singleShot(3000,dialog,&QDialog::reject);
+            auto* general=dialog->findChild<QToolButton*>("operationGeneral");
+            auto* outputs=dialog->findChild<QToolButton*>("operationOutputs");
+            auto* other=dialog->findChild<QToolButton*>("operationOther");
+            auto* note=dialog->findChild<QLineEdit*>("parameter_note");
+            auto* delay=dialog->findChild<QSpinBox*>("stepPostDelay");
+            auto* stop=dialog->findChild<QCheckBox*>("parameter_stopIfFail");
+            auto* cursor=dialog->findChild<QCheckBox*>("parameter_atCursor");
+            auto* activate=dialog->findChild<QCheckBox*>("parameter_activateWindow");
+            auto* ok=dialog->findChild<QComboBox*>("parameter_isSuccess");
+            auto* error=dialog->findChild<QComboBox*>("parameter_errorMessage");
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* pick=dialog->findChild<QToolButton*>("operationPick_profile");
+            auto* profile=dialog->findChild<QLineEdit*>("parameter_profile");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(general && outputs && other && note && delay && stop && cursor && activate);
+            QVERIFY(ok && error && mode && pick && profile && buttons);
+            QVERIFY(stop->isChecked() && cursor->isChecked() && !activate->isChecked());
+            QVERIFY(general->isChecked() && outputs->isChecked() && other->isChecked());
+            QVERIFY(!profile->isVisibleTo(dialog) && cursor->isVisibleTo(dialog));
+            QVERIFY(dialog->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-application-operation-"+QGuiApplication::platformName()+".png")));
+            mode->setCurrentIndex(mode->findData("manager"));
+            QVERIFY(profile->isVisibleTo(dialog) && !cursor->isVisibleTo(dialog));
+            pick->menu()->actions().last()->trigger();
+            QCOMPARE(profile->text(),QString("{quicker_in_param}"));
+            stop->setChecked(false);
+            ok->setCurrentIndex(ok->findData("ok"));
+            error->setCurrentIndex(error->findData("ok"));
+            buttons->button(QDialogButtonBox::Ok)->click();
+            QVERIFY(dialog->isVisible());
+            error->setCurrentIndex(error->findData("reason"));
+            note->setText(QStringLiteral("打开管理器"));
+            delay->setValue(125);
+            general->click();
+            outputs->click();
+            other->click();
+            QVERIFY(!profile->isVisibleTo(dialog) && !error->isVisibleTo(dialog) && !note->isVisibleTo(dialog));
+            buttons->button(QDialogButtonBox::Ok)->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        const auto stored=designer.document().actions.first().steps.first();
+        QCOMPARE(stored.parameters.value("profile"),QString("{quicker_in_param}"));
+        QCOMPARE(stored.parameters.value("stopIfFail"),QString("false"));
+        QCOMPARE(stored.parameters.value("isSuccess"),QString("ok"));
+        QCOMPARE(stored.parameters.value("errorMessage"),QString("reason"));
+        QVERIFY(!stored.parameters.contains("atCursor") && !stored.parameters.contains("input"));
+        QCOMPARE(stored.postDelayMs,125);
+        QVERIFY(tree->topLevelItem(0)->text(1).contains(QStringLiteral("打开管理器")));
+        QString issue;
+        ap::Document decoded;
+        QVERIFY2(ap::deserialize(ap::serialize(designer.document()),decoded,issue),qPrintable(issue));
+        QCOMPARE(decoded.actions.first().steps.first(),stored);
+        ap::ExecutionContext context;
+        QVERIFY(context.initialize(action.variables,issue));
+        QVERIFY(context.applyActionParameters("desktop",issue));
+        ap::ModuleServices services;
+        bool succeed=false;
+        int calls=0;
+        services.controlApplication=[&](const auto& request,QString& why) {
+            ++calls;
+            if(request.selector!="desktop"){why="wrong profile";return false;}
+            if(!succeed)why="unavailable";
+            return succeed;
+        };
+        QVERIFY2(ap::executeDataModule(stored,context,issue,services),qPrintable(issue));
+        QVERIFY(issue.isEmpty());
+        QCOMPARE(context.values().value("ok").toBool(),false);
+        QCOMPARE(context.values().value("reason").toString(),QString("unavailable"));
+        succeed=true;
+        QVERIFY(ap::executeDataModule(stored,context,issue,services));
+        QCOMPARE(context.values().value("ok").toBool(),true);
+        QVERIFY(context.values().value("reason").toString().isEmpty());
+        const auto before=context.values();
+        succeed=false;
+        auto invalid=stored;
+        invalid.parameters.remove("stopIfFail");
+        QVERIFY(!ap::executeDataModule(invalid,context,issue,services));
+        QCOMPARE(issue,QString("unavailable"));
+        QCOMPARE(context.values(),before);
+        invalid=stored;
+        invalid.parameters["errorMessage"]="undeclared";
+        QVERIFY(!ap::executeDataModule(invalid,context,issue,services));
+        QVERIFY(issue.contains("undeclared"));
+        QCOMPARE(context.values(),before);
+        QCOMPARE(calls,4);
+        invalid.parameters["stopIfFail"]="invalid";
+        QVERIFY(!ap::validateStep(invalid).isEmpty());
+        services.cancelled=[]{return true;};
+        QVERIFY(!ap::executeDataModule(stored,context,issue,services));
+        QCOMPARE(calls,4);
+        QCOMPARE(context.values(),before);
+    }
+
     void superSearchWorkflowWindows()
     {
         using Mode=ap::ApplicationControlRequest::Mode;

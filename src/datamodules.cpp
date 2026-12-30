@@ -720,10 +720,13 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("锁定/解锁动作页自动切换"),"toggleLock"}}),
         field("selector",QStringLiteral("动作 ID 或名称")),
         field("input",QStringLiteral("搜索词")),
-        field("atCursor",QStringLiteral("跟随鼠标"),Kind::Boolean,"true"),
         field("activateWindow",QStringLiteral("自动激活鼠标位置窗口"),Kind::Boolean,"false"),
+        field("atCursor",QStringLiteral("跟随鼠标位置"),Kind::Boolean,"true"),
         field("profile",QStringLiteral("场景标识")),
-        field("pageId",QStringLiteral("动作页 ID"))};
+        field("pageId",QStringLiteral("动作页 ID")),
+        field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
+        field("isSuccess",QStringLiteral("步骤是否成功"),Kind::Output),
+        field("errorMessage",QStringLiteral("错误消息"),Kind::Output)};
     if(type==StepType::SelectFileInExplorer)return {
         field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
         field("selectFile",QStringLiteral("选中文件而非打开文件夹"),Kind::Boolean,"true"),
@@ -985,6 +988,11 @@ QString validateDataModule(const Step& step)
             return QStringLiteral("请填写动作页 ID。");
         if((mode=="scene" || mode=="lockedScene") && step.parameters.value("profile").trimmed().isEmpty())
             return QStringLiteral("请填写场景标识。");
+        if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
+            return QStringLiteral("失败后停止选项无效。");
+        if(!step.parameters.value("isSuccess").isEmpty() &&
+           step.parameters.value("isSuccess")==step.parameters.value("errorMessage"))
+            return QStringLiteral("步骤是否成功和错误消息需要使用不同的变量。");
         if(mode=="panel") for(const auto* key:{"atCursor","activateWindow"})
             if(step.parameters.contains(key) && !QStringList{"true","false"}.contains(step.parameters.value(key)))
                 return QStringLiteral("显示面板选项无效。");
@@ -1274,45 +1282,61 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         context=std::move(next);return true;
     }
     if(kind==StepType::SearchControl){
-        if(!services.controlApplication) return op.fail(QStringLiteral("当前执行环境不支持控制应用，请在普通动作或结果回调中使用。"));
-        using Mode=ApplicationControlRequest::Mode;
-        static const QMap<QString,Mode> modes{
-            {"show",Mode::Show},{"close",Mode::Close},{"current",Mode::Current},{"specified",Mode::Specified},
-            {"panel",Mode::Panel},{"circle",Mode::Circle},{"settings",Mode::Settings},{"manager",Mode::Manager},
-            {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock}
-        };
-        const auto found=modes.constFind(op.raw("operation"));
-        if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
-        ApplicationControlRequest request;
-        request.target=services.targetWindow;
-        request.mode=found.value();
-        switch(request.mode){
-        case Mode::Panel:
-            request.atCursor=op.flag("atCursor");
-            request.activateWindow=op.flag("activateWindow");
-            break;
-        case Mode::Page:
-            request.selector=op.text("pageId").trimmed();
-            if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写动作页 ID。"));
-            break;
-        case Mode::Scene: case Mode::LockedScene: case Mode::Manager: case Mode::Circle:
-            request.selector=op.text("profile").trimmed();
-            if(request.selector.isEmpty() && (request.mode==Mode::Scene || request.mode==Mode::LockedScene))
-                return op.fail(QStringLiteral("请填写场景标识。"));
-            break;
-        case Mode::Current: case Mode::Specified: case Mode::Show:
-            if(request.mode==Mode::Current) request.selector=services.actionId;
-            if(request.mode==Mode::Specified){
-                request.selector=op.text("selector").trimmed();
-                if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写实时搜索动作 ID 或名称。"));
+        const auto validation=validateDataModule(step);
+        if(!validation.isEmpty())return op.fail(validation);
+        if(services.cancelled && services.cancelled())return op.fail(QStringLiteral("已取消。"));
+        const auto invoke=[&]() -> bool {
+            if(!services.controlApplication) return op.fail(QStringLiteral("当前执行环境不支持控制应用，请在普通动作或结果回调中使用。"));
+            using Mode=ApplicationControlRequest::Mode;
+            static const QMap<QString,Mode> modes{
+                {"show",Mode::Show},{"close",Mode::Close},{"current",Mode::Current},{"specified",Mode::Specified},
+                {"panel",Mode::Panel},{"circle",Mode::Circle},{"settings",Mode::Settings},{"manager",Mode::Manager},
+                {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock}
+            };
+            const auto found=modes.constFind(op.raw("operation"));
+            if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
+            ApplicationControlRequest request;
+            request.target=services.targetWindow;
+            request.mode=found.value();
+            switch(request.mode){
+            case Mode::Panel:
+                request.atCursor=op.flag("atCursor");
+                request.activateWindow=op.flag("activateWindow");
+                break;
+            case Mode::Page:
+                request.selector=op.text("pageId").trimmed();
+                if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写动作页 ID。"));
+                break;
+            case Mode::Scene: case Mode::LockedScene: case Mode::Manager: case Mode::Circle:
+                request.selector=op.text("profile").trimmed();
+                if(request.selector.isEmpty() && (request.mode==Mode::Scene || request.mode==Mode::LockedScene))
+                    return op.fail(QStringLiteral("请填写场景标识。"));
+                break;
+            case Mode::Current: case Mode::Specified: case Mode::Show:
+                if(request.mode==Mode::Current) request.selector=services.actionId;
+                if(request.mode==Mode::Specified){
+                    request.selector=op.text("selector").trimmed();
+                    if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写实时搜索动作 ID 或名称。"));
+                }
+                request.query=op.text("input");
+                break;
+            case Mode::Close: case Mode::Settings: case Mode::ToggleLock:
+                break;
             }
-            request.query=op.text("input");
-            break;
-        case Mode::Close: case Mode::Settings: case Mode::ToggleLock:
-            break;
-        }
-        if(!op.ok)return false;
-        return services.controlApplication(request,error);
+            if(!op.ok)return false;
+            return services.controlApplication(request,error);
+        };
+        const bool success=invoke();
+        if(services.cancelled && services.cancelled())return op.fail(QStringLiteral("已取消。"));
+        if(!success && error.isEmpty())error=QStringLiteral("应用操作失败。");
+        if(!success && op.raw("stopIfFail")=="true")return false;
+        const auto message=success ? QString() : error;
+        error.clear();
+        auto next=context;
+        Operation outputs(step,next,error);
+        if(!outputs.output("isSuccess",success) || !outputs.output("errorMessage",message))return false;
+        context=std::move(next);
+        return true;
     }
     if(kind==StepType::SelectFileInExplorer){
         const auto path=op.text("path");if(!op.ok)return false;
