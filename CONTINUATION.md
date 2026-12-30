@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.139.0 托盘和组合动作可重置键盘状态
+
+- 已发布并回下载核验，提交 4fde991。https://github.com/jettcck/ActionPanel/releases/tag/v1.139.0 无需重做。
+- 自 v1.60.0 后按标签计 79 轮，距 80 轮检查点还有 1 轮。第 79 轮后核对第 80 轮操作列表顺序与视觉差异，整理压缩检查点。真实桌面、多屏和按键释放未执行。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.138.0 组合动作可显示剪贴板上下文菜单
 
 - 已发布并回下载核验，提交 786d9c7。https://github.com/jettcck/ActionPanel/releases/tag/v1.138.0 无需重做。
