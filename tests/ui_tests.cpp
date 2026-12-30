@@ -11512,6 +11512,59 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelPopupMouse()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.resize(900,600);
+        settings.show();
+        QVERIFY(settings.selectPageByIdentifier("settings-panelpopupsettings"));
+        auto* panel=settings.findChild<QWidget*>("panelPopupPage");
+        auto* test=settings.findChild<QLabel*>("settingsMouseTestArea");
+        auto* x1=settings.findChild<QCheckBox*>("settingsPanelX1");
+        auto* x2=settings.findChild<QCheckBox*>("settingsPanelX2");
+        auto* middle=settings.findChild<QCheckBox*>("settingsMiddle");
+        auto* ctrlMid=settings.findChild<QCheckBox*>("settingsPanelCtrlMiddle");
+        auto* ctrlRight=settings.findChild<QCheckBox*>("settingsPanelCtrlRight");
+        auto* wheel=settings.findChild<QCheckBox*>("settingsPanelWheelLeft");
+        QVERIFY(panel && test && x1 && x2 && middle && ctrlMid && ctrlRight && wheel);
+        QCoreApplication::processEvents();
+        QVERIFY(test->isVisible() && middle->isChecked() && !x1->isChecked() && !x2->isChecked());
+        QVERIFY(test->mapTo(panel,QPoint()).x()>middle->mapTo(panel,QPoint()).x()+middle->sizeHint().width());
+        QCOMPARE(settings.childAt(test->mapTo(&settings,test->rect().center())),static_cast<QWidget*>(test));
+        QTest::mouseClick(test,Qt::BackButton);
+        QVERIFY(test->text().contains("X1"));
+        QTest::mouseClick(test,Qt::ForwardButton);
+        QVERIFY(test->text().contains("X2"));
+        QTest::mouseClick(test,Qt::RightButton,Qt::ControlModifier);
+        QCOMPARE(test->text(),QStringLiteral("Ctrl + 右键"));
+        QWheelEvent tilt(QPointF(8,8),QPointF(8,8),{},QPoint(-120,0),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(test,&tilt);
+        QCOMPARE(test->text(),QStringLiteral("滚轮左击"));
+        x1->setChecked(true);
+        ctrlMid->setChecked(true);
+        ctrlRight->setChecked(true);
+        wheel->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.x1PanelTrigger && !doc.panel.x2PanelTrigger);
+        QVERIFY(doc.panel.ctrlMiddlePanelTrigger && doc.panel.ctrlRightPanelTrigger && doc.panel.wheelLeftPanelTrigger);
+        settings.setSettings(doc.panel,doc.hotkey);
+        QVERIFY(x1->isChecked() && !x2->isChecked() && ctrlMid->isChecked() && ctrlRight->isChecked() && wheel->isChecked());
+        x1->setChecked(false);
+        x2->setChecked(true);
+        QVERIFY(settings.selectPageByIdentifier("ecosystem"));
+        QVERIFY(!doc.panel.x1PanelTrigger && doc.panel.x2PanelTrigger);
+        auto* link=settings.findChild<QPushButton*>("settingsPanelMouseLink");
+        QVERIFY(link && link->isVisible());
+        link->click();
+        QCoreApplication::processEvents();
+        QVERIFY(panel->isVisible());
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-popup-"+QGuiApplication::platformName()+".png")));
+    }
+
     void superSearchSettingsSidebar()
     {
         ap::SettingsWindow settings;

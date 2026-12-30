@@ -249,7 +249,9 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
     const bool advancedEnabled=std::any_of(gesture.advancedRules.cbegin(),gesture.advancedRules.cend(),[](const GestureTriggerRule& rule){return rule.enabled;});
     const auto quickButton=normalizeQuickCaptureTrigger(settings.quickCaptureTrigger);
     const bool quickCaptureEnabled=settings.quickCaptureEnabled&&!quickButton.isEmpty()&&quickButton!="none";
-    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||(textFloatEnabled_ && QGuiApplication::platformName()=="windows")||x1PanelEnabled_||x2PanelEnabled_||edgeTriggerEnabled_||bool(textCommandHandler_);
+    const bool needsMouse=settings.middleButton||settings.ctrlTap||quickCaptureEnabled||circleEnabled||gestureEnabled||advancedEnabled||circleCaptured_||gestureCaptured_||advancedCaptured_||middleCaptured_||quickCaptureCaptured_||!consumedMouseUps_.isEmpty()||selectionAssistEnabled_||(textFloatEnabled_ && QGuiApplication::platformName()=="windows")||
+        settings.x1PanelTrigger||settings.x2PanelTrigger||settings.ctrlMiddlePanelTrigger||
+        settings.ctrlRightPanelTrigger||settings.wheelLeftPanelTrigger||edgeTriggerEnabled_||bool(textCommandHandler_);
     const bool needsKeyboard=settings.ctrlTap||circleEnabled||gestureEnabled||advancedEnabled||!consumedKeys_.isEmpty()||globalKbEnabled_||bool(textCommandHandler_)||selectionAssistEnabled_;
     if(needsMouse && !mouse_)mouse_=SetWindowsHookExW(WH_MOUSE_LL,mouseProc,GetModuleHandleW(nullptr),0);
     if(needsKeyboard && !keyboard_)keyboard_=SetWindowsHookExW(WH_KEYBOARD_LL,keyboardProc,GetModuleHandleW(nullptr),0);
@@ -308,12 +310,10 @@ void PanelTrigger::setSelectionAssistEnabled(bool enabled)
     }
     refreshHookInstallation();
 }
-void PanelTrigger::setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled)
+bool PanelTrigger::matchesPanelChord(WPARAM message,bool ctrl) const
 {
-    if (x1PanelEnabled_ == x1Enabled && x2PanelEnabled_ == x2Enabled) return;
-    x1PanelEnabled_ = x1Enabled;
-    x2PanelEnabled_ = x2Enabled;
-    refreshHookInstallation();
+    return ctrl && ((message==WM_MBUTTONDOWN && settings_.ctrlMiddlePanelTrigger)
+                 || (message==WM_RBUTTONDOWN && settings_.ctrlRightPanelTrigger));
 }
 void PanelTrigger::setEdgeTriggerEnabled(bool enabled)
 {
@@ -398,6 +398,11 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
             || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN))
             self->textCommandHandler_({}, {}, 0, 0);
         if(self->consumedMouseUps_.remove(mouseMessageKey(message,data->mouseData)))return 1;
+        // Let Qt handle presses in the diagnostic area before any global trigger can consume them.
+        const bool press=message==WM_LBUTTONDOWN || message==WM_RBUTTONDOWN || message==WM_MBUTTONDOWN ||
+                         message==WM_XBUTTONDOWN || message==WM_MOUSEWHEEL || message==WM_MOUSEHWHEEL;
+        if(press && self->mouseTestArea_ && self->mouseTestArea_(data->pt))
+            return CallNextHookEx(nullptr,code,message,raw);
         if (message == WM_MBUTTONDOWN && self->searchWindow_) {
             const auto search = self->searchWindow_();
             if (search && reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT)) == search)
@@ -599,6 +604,21 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
             }
         }
         const bool messageButtonDown = message == WM_MBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN;
+        if(!self->paused_ && !self->circleCaptured_ && !self->gestureCaptured_ && !self->advancedCaptured_){
+            const bool wheelLeft=self->settings_.wheelLeftPanelTrigger && message==WM_MOUSEHWHEEL
+                && static_cast<short>(HIWORD(data->mouseData))<0;
+            const bool chord=(message==WM_MBUTTONDOWN || message==WM_RBUTTONDOWN)
+                && self->matchesPanelChord(message,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0);
+            if(wheelLeft || chord){
+                const auto panel=self->panelWindow_?self->panelWindow_():0;
+                if(panel && reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT))==panel)
+                    return CallNextHookEx(nullptr,code,message,raw);
+                if(chord)self->consumedMouseUps_.insert(mouseMessageKey(
+                    message==WM_MBUTTONDOWN?WM_MBUTTONUP:WM_RBUTTONUP,data->mouseData));
+                self->activate(true,data->pt);
+                return 1;
+            }
+        }
         if(!self->paused_ && messageButtonDown && messageButton != button && !self->circleCaptured_
             && !self->gestureCaptured_ && !self->advancedCaptured_) {
             const auto target=platform::foregroundWindow();
@@ -646,8 +666,9 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         // Side-button (X1 / X2) direct panel activation when not claimed by circle/gesture
         if(!self->paused_ && message==WM_XBUTTONDOWN){
             const auto xb = HIWORD(data->mouseData);
-            if ((xb == XBUTTON1 && self->x1PanelEnabled_ && button != "x1" && gestureButton != "x1")
-                || (xb == XBUTTON2 && self->x2PanelEnabled_ && button != "x2" && gestureButton != "x2")) {
+            if ((xb == XBUTTON1 && self->settings_.x1PanelTrigger && button != "x1" && gestureButton != "x1")
+                || (xb == XBUTTON2 && self->settings_.x2PanelTrigger && button != "x2" && gestureButton != "x2")) {
+                self->consumedMouseUps_.insert(mouseMessageKey(WM_XBUTTONUP,data->mouseData));
                 self->activate(true, data->pt);
                 return 1;
             }

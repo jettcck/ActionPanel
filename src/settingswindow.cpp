@@ -44,6 +44,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QMouseEvent>
+#include <QGroupBox>
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QHeaderView>
@@ -167,6 +169,48 @@ protected:
     }
 private:
     QBoxLayout* columns_;
+};
+
+class MouseTestArea final : public QLabel {
+public:
+    MouseTestArea():QLabel(QStringLiteral("按键测试区"))
+    {
+        setObjectName("settingsMouseTestArea");
+        setAccessibleName(QStringLiteral("鼠标按键测试区"));
+        setAlignment(Qt::AlignCenter);
+        setFixedSize(194,66);
+        setContextMenuPolicy(Qt::PreventContextMenu);
+        setToolTip(QStringLiteral("在框内按下鼠标键或滚动滚轮，查看按键名称。"));
+        setStyleSheet("QLabel {border:1px solid #bdbdbd;background:white;color:#222;}");
+    }
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        QString name;
+        switch(event->button()){
+        case Qt::LeftButton: name=QStringLiteral("左键");break;
+        case Qt::RightButton: name=QStringLiteral("右键");break;
+        case Qt::MiddleButton: name=QStringLiteral("中键");break;
+        case Qt::BackButton: name=QStringLiteral("X1 键");break;
+        case Qt::ForwardButton: name=QStringLiteral("X2 键");break;
+        default: name=QStringLiteral("其他鼠标键");break;
+        }
+        if(event->modifiers().testFlag(Qt::ControlModifier))name.prepend("Ctrl + ");
+        setText(name);
+        event->accept();
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event) override {mousePressEvent(event);}
+    void mouseReleaseEvent(QMouseEvent* event) override {event->accept();}
+    void wheelEvent(QWheelEvent* event) override
+    {
+        const auto delta=event->angleDelta().isNull()?event->pixelDelta():event->angleDelta();
+        if(delta.isNull())return;
+        if(qAbs(delta.x())>qAbs(delta.y()))
+            setText(delta.x()<0?QStringLiteral("滚轮左击"):QStringLiteral("滚轮右击"));
+        else
+            setText(delta.y()<0?QStringLiteral("滚轮向下"):QStringLiteral("滚轮向上"));
+        event->accept();
+    }
 };
 
 class FunctionKeyField final : public QLineEdit {
@@ -357,7 +401,7 @@ public:
 };
 
 const PageInfo pageInfo[]={
-    {"弹出面板",0,"settings-panelpopupsettings","配置面板呼出热键、鼠标中键与轻按 Ctrl 触发方式"},
+    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键或滚轮左击呼出面板。可在按键测试区查看鼠标键名。"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
     {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
     {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 76 类组合工作流引擎"},
@@ -662,15 +706,58 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     detail->addWidget(content_,1);
     const auto page=[&]{auto* widget=new QWidget;auto* form=new QFormLayout(widget);form->setContentsMargins(12,14,12,14);form->setVerticalSpacing(16);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(widget);content_->addWidget(scroll);return form;};
-    auto* popup=page();middle_=new QCheckBox(QStringLiteral("按下鼠标中键，在指针附近弹出面板"));middle_->setObjectName("settingsMiddle");popup->addRow(middle_);
-    ctrl_=new QCheckBox(QStringLiteral("快速单击 Ctrl 键（200 毫秒内）"));ctrl_->setObjectName("settingsCtrlTap");popup->addRow(ctrl_);
-    auto* ctrlHint=new QLabel(QStringLiteral("同时按下其他按键或操作鼠标时，不按单击 Ctrl 处理。"));ctrlHint->setWordWrap(true);popup->addRow(ctrlHint);
-    hotkey_=new QLineEdit;hotkey_->setObjectName("settingsHotkey");popup->addRow(QStringLiteral("全局快捷键"),hotkey_);
+    auto* popup=page();
+    popup->parentWidget()->setObjectName("panelPopupPage");
+    popup->setVerticalSpacing(10);
+    const auto heading=[](const QString& title){
+        auto* label=new QLabel(title);
+        label->setStyleSheet("font-size:16px;font-weight:600;color:#222;");
+        return label;
+    };
+    auto* top=new QHBoxLayout;
+    auto* buttons=new QVBoxLayout;
+    buttons->setSpacing(5);
+    buttons->addWidget(heading(QStringLiteral("鼠标方式")));
+    buttons->addSpacing(8);
+    const auto option=[buttons](const char* name,const QString& label){
+        auto* box=new QCheckBox(label);
+        box->setObjectName(name);
+        buttons->addWidget(box);
+        return box;
+    };
+    middle_=option("settingsMiddle",QStringLiteral("按下中键"));
+    x1Panel_=option("settingsPanelX1",QStringLiteral("按下 X1 键"));
+    x2Panel_=option("settingsPanelX2",QStringLiteral("按下 X2 键"));
+    ctrlMiddlePanel_=option("settingsPanelCtrlMiddle",QStringLiteral("Ctrl + 中键单击"));
+    ctrlRightPanel_=option("settingsPanelCtrlRight",QStringLiteral("Ctrl + 右键单击"));
+    wheelLeftPanel_=option("settingsPanelWheelLeft",QStringLiteral("滚轮左击（需鼠标支持）"));
+    top->addLayout(buttons,1);
+    top->addWidget(new MouseTestArea,0,Qt::AlignTop);
+    popup->addRow(top);
+    auto* popupGap=new QWidget;
+    popupGap->setFixedHeight(16);
+    popup->addRow(popupGap);
+    popup->addRow(heading(QStringLiteral("键盘方式")));
+    ctrl_=new QCheckBox(QStringLiteral("单击 Ctrl 键"));
+    ctrl_->setObjectName("settingsCtrlTap");
+    ctrl_->setToolTip(QStringLiteral("在 200 毫秒内按下并松开 Ctrl，同时按其他键或操作鼠标会取消触发。"));
+    popup->addRow(ctrl_);
+    hotkey_=new QLineEdit;
+    hotkey_->setObjectName("settingsHotkey");
+    hotkey_->setMaximumWidth(220);
+    hotkey_->setAlignment(Qt::AlignCenter);
+    popup->addRow(QStringLiteral("全局快捷键"),hotkey_);
+    auto* keyboardOptions=new QGroupBox(QStringLiteral("键盘弹出选项"));
+    keyboardOptions->setMaximumWidth(430);
+    auto* keyboardLayout=new QVBoxLayout(keyboardOptions);
+    cursor_=new QCheckBox(QStringLiteral("弹出位置跟随鼠标（默认在屏幕中间弹出）"));
+    cursor_->setObjectName("settingsAtCursor");
+    keyboardLayout->addWidget(cursor_);
+    popup->addRow(keyboardOptions);
     textFloatAtStartup_=new QCheckBox(QStringLiteral("启动时开启文本悬浮窗"));
     textFloatAtStartup_->setObjectName("settingsTextFloatAtStartup");
     textFloatAtStartup_->setToolTip(QStringLiteral("鼠标移入选字浮标后展开动作页。运行时可从托盘切换。"));
     popup->addRow(textFloatAtStartup_);
-    cursor_=new QCheckBox(QStringLiteral("键盘呼出时，位置跟随鼠标"));cursor_->setObjectName("settingsAtCursor");popup->addRow(cursor_);
     auto* appearance=page();
     showPinButton_=new QCheckBox(QStringLiteral("在标题栏显示“钉住面板”按钮"));
     showPinButton_->setObjectName("settingsShowPinButton");
@@ -1110,8 +1197,10 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     leftButtonAssistExcludedProcesses_->setObjectName("settingsLeftButtonAssistExcludedProcesses");
     leftButtonAssistExcludedProcesses_->setPlaceholderText(QStringLiteral("例如 Photoshop；多个进程用 ; 分隔"));
     ecoPage->addRow(QStringLiteral("左键辅助黑名单"), leftButtonAssistExcludedProcesses_);
-    sideButtonTrigger_=new QCheckBox(QStringLiteral("启用鼠标侧键（X1 / X2）快速唤出动作面板"));
-    sideButtonTrigger_->setObjectName("settingsSideButtonTrigger");ecoPage->addRow(sideButtonTrigger_);
+    auto* panelLink=new QPushButton(QStringLiteral("设置鼠标侧键…"));
+    panelLink->setObjectName("settingsPanelMouseLink");
+    ecoPage->addRow(panelLink);
+    connect(panelLink,&QPushButton::clicked,this,[this]{selectPageByIdentifier("settings-panelpopupsettings");});
     edgeHotCorner_=new QCheckBox(QStringLiteral("启用屏幕左边缘热角触碰唤出动作面板"));
     edgeHotCorner_->setObjectName("settingsEdgeHotCorner");ecoPage->addRow(edgeHotCorner_);
     auto* searchSettings = new QPushButton(QStringLiteral("搜索框设置…"));
@@ -1653,7 +1742,11 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     selectionAssistEnabled_->setChecked(displayPanel.selectionAssistEnabled);
     populateLeftButtonAssistRules(displayPanel.leftButtonAssistRules);
     leftButtonAssistExcludedProcesses_->setText(displayPanel.leftButtonAssistExcludedProcesses);
-    sideButtonTrigger_->setChecked(displayPanel.sideButtonTrigger);
+    x1Panel_->setChecked(displayPanel.x1PanelTrigger);
+    x2Panel_->setChecked(displayPanel.x2PanelTrigger);
+    ctrlMiddlePanel_->setChecked(displayPanel.ctrlMiddlePanelTrigger);
+    ctrlRightPanel_->setChecked(displayPanel.ctrlRightPanelTrigger);
+    wheelLeftPanel_->setChecked(displayPanel.wheelLeftPanelTrigger);
     edgeHotCorner_->setChecked(displayPanel.edgeHotCorner);
     syncFolder_->setText(displayPanel.syncFolder);
     remoteDashboardEnabled_->setChecked(displayPanel.remoteDashboardEnabled);
@@ -1853,7 +1946,11 @@ PanelSettings SettingsWindow::pending()const
     panel.leftButtonAssistRules=pendingLeftButtonAssistRules();
     panel.leftButtonAssistRulesConfigured=true;
     panel.leftButtonAssistExcludedProcesses=leftButtonAssistExcludedProcesses_->text().trimmed();
-    panel.sideButtonTrigger=sideButtonTrigger_->isChecked();
+    panel.x1PanelTrigger=x1Panel_->isChecked();
+    panel.x2PanelTrigger=x2Panel_->isChecked();
+    panel.ctrlMiddlePanelTrigger=ctrlMiddlePanel_->isChecked();
+    panel.ctrlRightPanelTrigger=ctrlRightPanel_->isChecked();
+    panel.wheelLeftPanelTrigger=wheelLeftPanel_->isChecked();
     panel.edgeHotCorner=edgeHotCorner_->isChecked();
     panel.syncFolder=syncFolder_->text().trimmed();
     panel.remoteDashboardEnabled=remoteDashboardEnabled_->isChecked();

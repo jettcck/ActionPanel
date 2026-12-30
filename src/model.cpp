@@ -17,6 +17,7 @@
 #include <QUuid>
 #include <QRegularExpression>
 #include <functional>
+#include <utility>
 #include <cmath>
 
 namespace ap {
@@ -772,7 +773,12 @@ QJsonObject serialize(const Document& document)
             {"leftButtonAssistRules", serializeLeftButtonAssistRules(document.panel.leftButtonAssistRules)},
             {"leftButtonAssistRulesConfigured", document.panel.leftButtonAssistRulesConfigured},
             {"leftButtonAssistExcludedProcesses", document.panel.leftButtonAssistExcludedProcesses},
-            {"sideButtonTrigger",document.panel.sideButtonTrigger},
+            {"sideButtonTrigger",document.panel.x1PanelTrigger && document.panel.x2PanelTrigger},
+            {"x1PanelTrigger",document.panel.x1PanelTrigger},
+            {"x2PanelTrigger",document.panel.x2PanelTrigger},
+            {"ctrlMiddlePanelTrigger",document.panel.ctrlMiddlePanelTrigger},
+            {"ctrlRightPanelTrigger",document.panel.ctrlRightPanelTrigger},
+            {"wheelLeftPanelTrigger",document.panel.wheelLeftPanelTrigger},
             {"edgeHotCorner",document.panel.edgeHotCorner},
             {"syncFolder",document.panel.syncFolder},
             {"remoteDashboardEnabled",document.panel.remoteDashboardEnabled},
@@ -1013,10 +1019,21 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             if(!panel.value(key).isBool())return fail(QStringLiteral("扩展设置 %1 必须为布尔值。").arg(key));
             if(key=="selectionAssistEnabled")next.panel.selectionAssistEnabled=panel.value(key).toBool();
             else if(key=="textFloatAtStartup")next.panel.textFloatAtStartup=panel.value(key).toBool();
-            else if(key=="sideButtonTrigger")next.panel.sideButtonTrigger=panel.value(key).toBool();
+            else if(key=="sideButtonTrigger")next.panel.x1PanelTrigger=next.panel.x2PanelTrigger=panel.value(key).toBool();
             else if(key=="edgeHotCorner")next.panel.edgeHotCorner=panel.value(key).toBool();
             else if(key=="remoteDashboardEnabled")next.panel.remoteDashboardEnabled=panel.value(key).toBool();
             else next.panel.autoCheckUpdates=panel.value(key).toBool();
+        }
+        // Individual switches take precedence over the combined pre-1.151 setting.
+        for (const auto& field : {std::pair{"x1PanelTrigger",&PanelSettings::x1PanelTrigger},
+                                  std::pair{"x2PanelTrigger",&PanelSettings::x2PanelTrigger},
+                                  std::pair{"ctrlMiddlePanelTrigger",&PanelSettings::ctrlMiddlePanelTrigger},
+                                  std::pair{"ctrlRightPanelTrigger",&PanelSettings::ctrlRightPanelTrigger},
+                                  std::pair{"wheelLeftPanelTrigger",&PanelSettings::wheelLeftPanelTrigger}}) {
+            if(!panel.contains(field.first))continue;
+            const auto value=panel.value(field.first);
+            if(!value.isBool())return fail(QStringLiteral("面板触发设置 %1 必须为布尔值。").arg(field.first));
+            next.panel.*field.second=value.toBool();
         }
         if (panel.contains("leftButtonAssistRulesConfigured") && !panel.value("leftButtonAssistRulesConfigured").isBool())
             return fail(QStringLiteral("左键辅助规则配置标志必须是布尔值。"));

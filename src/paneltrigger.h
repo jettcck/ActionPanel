@@ -27,7 +27,7 @@ public:
     static bool matchesTextFloat(TextFloatMode mode,bool before,bool after,bool doubleClick,double distance);
     void setLeftButtonAssistRules(const QVector<LeftButtonAssistRule>& rules) { leftButtonAssistRules_ = rules; }
     void setLeftButtonAssistExcludedProcesses(const QString& processes) { leftButtonAssistExcludedProcesses_ = processes; }
-    void setSideButtonPanelEnabled(bool x1Enabled, bool x2Enabled);
+    void setMouseTestArea(std::function<bool(POINT)> hitTest) { mouseTestArea_=std::move(hitTest); }
     void setEdgeTriggerEnabled(bool enabled);
     void setSearchWindowProvider(std::function<quintptr()> provider) { searchWindow_=std::move(provider); }
     void setPanelWindowProvider(std::function<quintptr()> provider) { panelWindow_=std::move(provider); }
@@ -141,8 +141,8 @@ private:
     QVector<LeftButtonAssistRule> leftButtonAssistRules_;
     QString leftButtonAssistExcludedProcesses_;
     bool leftButtonAssistRulesConfigured_ = false;
-    bool x1PanelEnabled_ = false;
-    bool x2PanelEnabled_ = false;
+    std::function<bool(POINT)> mouseTestArea_;
+    bool matchesPanelChord(WPARAM message,bool ctrl) const;
     bool edgeTriggerEnabled_ = false;
     ULONGLONG lastEdgeTriggerMs_ = 0;
     bool leftDragTracking_ = false;

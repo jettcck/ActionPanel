@@ -147,6 +147,7 @@ private:
     QTextBrowser* guideBrowser_;
     QLineEdit* guideSearch_;
     QString dataFolderPath_;
+    QCheckBox *x1Panel_, *x2Panel_, *ctrlMiddlePanel_, *ctrlRightPanel_, *wheelLeftPanel_;
     QCheckBox *middle_, *ctrl_, *cursor_, *shrink_, *hideNames_, *showPinButton_, *iconShadow_, *hoverZoom_, *glass_;
     QCheckBox *quickCaptureEnabled_, *quickCaptureAutoCopy_, *quickCaptureAutoSave_, *quickCapturePinImage_, *quickCaptureAutoShowMenu_, *quickCaptureAutoRunAction_;
     QComboBox *quickCaptureTrigger_;
@@ -168,7 +169,7 @@ private:
     QMap<QString, FloatingWidgetConfig> savedFloatingConfigs_;
     QCheckBox *autoStart_;
     QListWidget *backupList_, *recycleList_;
-    QCheckBox *selectionAssistEnabled_, *textFloatAtStartup_, *sideButtonTrigger_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
+    QCheckBox *selectionAssistEnabled_, *textFloatAtStartup_, *edgeHotCorner_, *remoteDashboardEnabled_, *autoCheckUpdates_;
     QPlainTextEdit* syncHistory_;
     QLabel* syncStatus_;
     QPushButton* syncNow_;

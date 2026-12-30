@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.151.0 对照[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)与[参考界面](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616739786883-7261c500-fd4c-466a-8f67-5033606a727c.png)，按鼠标、键盘分组，增加按键测试区、独立侧键、Ctrl 组合键和滚轮左击。快速截图和正在运行的手势保留优先处理，侧键仍让位于相同按键的轮盘和手势。长按、右键移动、画圈、松开执行和自动激活指针窗口等仍待补齐。
+
 v1.150.0 对照[软件设置窗口](https://getquicker.net/KC/Manual/Doc/settings-window)和[公开示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1617588426891-d80ac957-0a06-4ea7-8c28-7191fb9c88b9.png)，采用窄图标栏、灰色页面列表、蓝色标题下划线和右下角应用按钮。保留 ActionPanel 的四分类和原有页面标识。右上角问号展开本地说明，未跳转外部网页。分类内容、部分二级页签、字体和像素细节仍有差异。
 
 v1.149.0 对照[功能快捷键](https://getquicker.net/KC/Manual/Doc/settings-functionhotkeys)和[设置截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616814786792-0e4ecb9e-52b7-4c2b-a1e2-e50fec7a53f2.png)分组，支持八项功能，未添加已过时的手机语音输入和未接入的重新加载挂钩。保留现有设置导航和搜索页绑定。组合键不预设，Ctrl+Break、Ctrl+/ 已支持解析，真实键盘布局及全局触发待核。

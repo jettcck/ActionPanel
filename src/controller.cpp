@@ -699,6 +699,14 @@ Controller::Controller(QString configPath, QObject* parent)
         log("ACTION_HOTKEY "+id);runWithParameters(entry->actionId,entry->binding.parameters);
     });
     connect(&trigger_, &PanelTrigger::activated, this, &Controller::triggerPanel);
+    trigger_.setMouseTestArea([this](POINT point){
+        if(!settings_.isVisible())return false;
+        const auto hwnd=reinterpret_cast<HWND>(settings_.internalWinId());
+        if(!hwnd || GetAncestor(WindowFromPoint(point),GA_ROOT)!=hwnd || !ScreenToClient(hwnd,&point))return false;
+        const auto scale=settings_.devicePixelRatioF();
+        const auto* hit=settings_.childAt(int(point.x/scale),int(point.y/scale));
+        return hit && hit->objectName()=="settingsMouseTestArea";
+    });
     trigger_.setSearchWindowProvider([this]() -> quintptr {
         return superSearch_.isVisible() ? superSearch_.internalWinId() : 0;
     });
@@ -2721,7 +2729,6 @@ void Controller::applyEnhancedSettings()
     trigger_.setSelectionAssistEnabled(document_.panel.selectionAssistEnabled);
     trigger_.setLeftButtonAssistRules(document_.panel.leftButtonAssistRules);
     trigger_.setLeftButtonAssistExcludedProcesses(document_.panel.leftButtonAssistExcludedProcesses);
-    trigger_.setSideButtonPanelEnabled(document_.panel.sideButtonTrigger, document_.panel.sideButtonTrigger);
     trigger_.setEdgeTriggerEnabled(document_.panel.edgeHotCorner);
     clipboardHistory_.setExcludedProcesses(document_.panel.clipboardExcludedProcesses);
     const auto& panel = document_.panel;

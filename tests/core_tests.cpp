@@ -2156,6 +2156,40 @@ private slots:
         QCOMPARE(clamped.y(), 460);
     }
 
+    void panelPopupMouseSettingsMigrate()
+    {
+        auto json=ap::serialize(ap::starterDocument());
+        auto panel=json["panel"].toObject();
+        for(const auto* key:{"x1PanelTrigger","x2PanelTrigger","ctrlMiddlePanelTrigger","ctrlRightPanelTrigger","wheelLeftPanelTrigger"})
+            panel.remove(key);
+        panel["sideButtonTrigger"]=true;
+        json["panel"]=panel;
+        ap::Document doc;
+        QString error;
+        QVERIFY2(ap::deserialize(json,doc,error),qPrintable(error));
+        QVERIFY(doc.panel.x1PanelTrigger && doc.panel.x2PanelTrigger);
+        QVERIFY(!doc.panel.ctrlMiddlePanelTrigger && !doc.panel.ctrlRightPanelTrigger && !doc.panel.wheelLeftPanelTrigger);
+        panel["x1PanelTrigger"]=false;
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,doc,error));
+        QVERIFY(!doc.panel.x1PanelTrigger && doc.panel.x2PanelTrigger);
+        doc.panel.ctrlMiddlePanelTrigger=doc.panel.ctrlRightPanelTrigger=doc.panel.wheelLeftPanelTrigger=true;
+        const auto saved=ap::serialize(doc);
+        QVERIFY(!saved["panel"].toObject()["sideButtonTrigger"].toBool());
+        ap::Document copy;
+        QVERIFY(ap::deserialize(saved,copy,error));
+        QVERIFY(copy.panel==doc.panel);
+        panel["wheelLeftPanelTrigger"]="yes";
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel==doc.panel);
+        panel.remove("sideButtonTrigger");
+        panel.remove("wheelLeftPanelTrigger");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(!copy.panel.x1PanelTrigger && !copy.panel.x2PanelTrigger);
+    }
+
     void v070FeaturesEndToEnd()
     {
         QTemporaryDir dir;
@@ -2165,7 +2199,7 @@ private slots:
         // 1. PanelSettings v0.70 persistence round-trip
         ap::Document doc = ap::starterDocument();
         doc.panel.selectionAssistEnabled = true;
-        doc.panel.sideButtonTrigger = true;
+        doc.panel.x1PanelTrigger = doc.panel.x2PanelTrigger = true;
         doc.panel.edgeHotCorner = true;
         doc.panel.syncFolder = dir.path();
         doc.panel.remoteDashboardEnabled = true;
@@ -2176,7 +2210,7 @@ private slots:
         ap::Document reloaded;
         QVERIFY2(ap::deserialize(ap::serialize(doc), reloaded, error), qPrintable(error));
         QCOMPARE(reloaded.panel.selectionAssistEnabled, true);
-        QCOMPARE(reloaded.panel.sideButtonTrigger, true);
+        QVERIFY(reloaded.panel.x1PanelTrigger && reloaded.panel.x2PanelTrigger);
         QCOMPARE(reloaded.panel.edgeHotCorner, true);
         QCOMPARE(reloaded.panel.syncFolder, dir.path());
         QCOMPARE(reloaded.panel.remoteDashboardEnabled, true);

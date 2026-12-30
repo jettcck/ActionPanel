@@ -264,7 +264,11 @@ struct PanelSettings {
     QVector<LeftButtonAssistRule> leftButtonAssistRules = defaultLeftButtonAssistRules();
     bool leftButtonAssistRulesConfigured = true;
     QString leftButtonAssistExcludedProcesses;
-    bool sideButtonTrigger = false;
+    bool x1PanelTrigger = false;
+    bool x2PanelTrigger = false;
+    bool ctrlMiddlePanelTrigger = false;
+    bool ctrlRightPanelTrigger = false;
+    bool wheelLeftPanelTrigger = false;
     bool edgeHotCorner = false;
     QString syncFolder;
     bool remoteDashboardEnabled = false;

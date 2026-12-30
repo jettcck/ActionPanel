@@ -34,6 +34,55 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void popupMouseOptionsRespectTestAreaAndReleases()
+    {
+        ap::PanelTrigger trigger;
+        auto& panel=trigger.settings_;
+        panel.middleButton=false;
+        panel.x1PanelTrigger=true;
+        panel.wheelLeftPanelTrigger=true;
+        panel.ctrlMiddlePanelTrigger=true;
+        QVERIFY(trigger.matchesPanelChord(WM_MBUTTONDOWN,true));
+        QVERIFY(!trigger.matchesPanelChord(WM_MBUTTONDOWN,false));
+        QVERIFY(!trigger.matchesPanelChord(WM_RBUTTONDOWN,true));
+        panel.ctrlRightPanelTrigger=true;
+        QVERIFY(trigger.matchesPanelChord(WM_RBUTTONDOWN,true));
+        QVERIFY(!trigger.matchesPanelChord(WM_RBUTTONUP,true));
+        QSignalSpy activated(&trigger,&ap::PanelTrigger::activated);
+        MSLLHOOKSTRUCT mouse{};
+        mouse.pt=POINT{-32000,-32000};
+        const auto send=[&](WPARAM event,int data){
+            mouse.mouseData=static_cast<DWORD>(static_cast<WORD>(data))<<16;
+            const auto result=ap::PanelTrigger::mouseProc(HC_ACTION,event,reinterpret_cast<LPARAM>(&mouse));
+            QCoreApplication::processEvents();
+            return result;
+        };
+        trigger.setMouseTestArea([](POINT){return true;});
+        send(WM_XBUTTONDOWN,XBUTTON1);
+        send(WM_MOUSEHWHEEL,-120);
+        QVERIFY(activated.isEmpty() && trigger.consumedMouseUps_.isEmpty());
+        trigger.setMouseTestArea({});
+        send(WM_XBUTTONDOWN,XBUTTON2);
+        send(WM_MOUSEHWHEEL,120);
+        QVERIFY(activated.isEmpty());
+        QCOMPARE(send(WM_XBUTTONDOWN,XBUTTON1),LRESULT(1));
+        QCOMPARE(activated.size(),1);
+        panel.x1PanelTrigger=false;
+        panel.x2PanelTrigger=true;
+        send(WM_XBUTTONUP,XBUTTON2);
+        QCOMPARE(trigger.consumedMouseUps_.size(),1);
+        QCOMPARE(send(WM_XBUTTONUP,XBUTTON1),LRESULT(1));
+        QVERIFY(trigger.consumedMouseUps_.isEmpty());
+        QCOMPARE(send(WM_XBUTTONDOWN,XBUTTON2),LRESULT(1));
+        QCOMPARE(send(WM_XBUTTONUP,XBUTTON2),LRESULT(1));
+        QCOMPARE(send(WM_MOUSEHWHEEL,-120),LRESULT(1));
+        QCOMPARE(activated.size(),3);
+        trigger.setPaused(true);
+        send(WM_MOUSEHWHEEL,-120);
+        send(WM_XBUTTONDOWN,XBUTTON2);
+        QCOMPARE(activated.size(),3);
+    }
+
     Q_SLOT void middleButtonRoutesPanelClicksLocallyAndCapturesOutsidePairs()
     {
         ap::PanelTrigger trigger;
