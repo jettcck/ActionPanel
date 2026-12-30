@@ -496,7 +496,7 @@ const PageInfo pageInfo[]={
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
     {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
-    {"常规",0,"settings-basicinfo","开机启动、创建场景提示、滑动触发距离、长按触发时间、文本悬浮窗与软件更新"}};
+    {"常规",0,"settings-basicinfo","开机启动、循环翻页、创建场景提示、空白按钮菜单、滑动触发距离、长按触发时间、文本悬浮窗与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
@@ -1885,10 +1885,18 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     options->addWidget(generalStartup_);
     options->addSpacing(18);
     options->addWidget(heading(QStringLiteral("面板窗口")));
+    wrapPanelPages_=new PanelOption(QStringLiteral("翻页使用循环模式"));
+    wrapPanelPages_->setObjectName("settingsWrapPanelPages");
+    wrapPanelPages_->setToolTip(QStringLiteral("使用方向键或滚轮时，允许在第一页和最后一页之间循环翻页。"));
+    options->addWidget(wrapPanelPages_);
     showSceneHint_=new PanelOption(QStringLiteral("显示创建场景提示"));
     showSceneHint_->setObjectName("settingsShowSceneHint");
     showSceneHint_->setToolTip(QStringLiteral("为没有匹配动作页的应用显示底部提示条，可创建场景或加入黑名单。"));
     options->addWidget(showSceneHint_);
+    emptySlotMenu_=new PanelOption(QStringLiteral("左键点击空白按钮时显示创建动作菜单"));
+    emptySlotMenu_->setObjectName("settingsEmptySlotMenu");
+    emptySlotMenu_->setToolTip(QStringLiteral("关闭后仍可右键打开菜单，或按住 Shift 单击空位新建组合动作。"));
+    options->addWidget(emptySlotMenu_);
     options->addSpacing(18);
     options->addWidget(heading(QStringLiteral("操作触发参数")));
     const auto threshold=[options](const char* id,const QString& caption,int low,int high,const QString& unit){
@@ -2028,6 +2036,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     background_->setText(displayPanel.backgroundColor);textColor_->setText(displayPanel.textColor);shrink_->setChecked(displayPanel.shrinkText);hideNames_->setChecked(displayPanel.hideNames);
     showPinButton_->setChecked(displayPanel.showPinButton);
     showSceneHint_->setChecked(displayPanel.showSceneHint);
+    wrapPanelPages_->setChecked(displayPanel.wrapPanelPages);
+    emptySlotMenu_->setChecked(displayPanel.emptySlotMenu);
     buttonColor_->setText(displayPanel.buttonColor);emptyButtonColor_->setText(displayPanel.emptyButtonColor);toolbarColor_->setText(displayPanel.toolbarColor);
     buttonSpacing_->setValue(displayPanel.buttonSpacing);frameWidth_->setValue(displayPanel.frameWidth);cornerRadius_->setValue(displayPanel.cornerRadius);fontFamily_->setCurrentFont(QFont(displayPanel.fontFamily));fontFamily_->setEditText(displayPanel.fontFamily);fontWeight_->setValue(displayPanel.fontWeight);
     iconColor_->setText(displayPanel.iconColor);toolbarTextColor_->setText(displayPanel.toolbarTextColor);hoverColor_->setText(displayPanel.hoverColor);emptyHoverColor_->setText(displayPanel.emptyHoverColor);
@@ -2245,6 +2255,8 @@ PanelSettings SettingsWindow::pending()const
     panel.backgroundColor=background_->text().trimmed();panel.textColor=textColor_->text().trimmed();panel.shrinkText=shrink_->isChecked();panel.hideNames=hideNames_->isChecked();
     panel.showPinButton=showPinButton_->isChecked();
     panel.showSceneHint=showSceneHint_->isChecked();
+    panel.wrapPanelPages=wrapPanelPages_->isChecked();
+    panel.emptySlotMenu=emptySlotMenu_->isChecked();
     panel.buttonColor=buttonColor_->text().trimmed();panel.emptyButtonColor=emptyButtonColor_->text().trimmed();panel.toolbarColor=toolbarColor_->text().trimmed();
     panel.buttonSpacing=buttonSpacing_->value();panel.frameWidth=frameWidth_->value();panel.cornerRadius=cornerRadius_->value();panel.fontFamily=fontFamily_->currentText().trimmed();panel.fontWeight=fontWeight_->value();
     panel.iconColor=iconColor_->text().trimmed();panel.toolbarTextColor=toolbarTextColor_->text().trimmed();panel.hoverColor=hoverColor_->text().trimmed();panel.emptyHoverColor=emptyHoverColor_->text().trimmed();

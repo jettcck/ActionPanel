@@ -1136,9 +1136,12 @@ void PaletteWindow::buildRegion(bool global)
         }else{
             tile->setAccessibleName(QStringLiteral("%1空槽位 %2").arg(profile->title).arg(i+1));
             connect(tile,&QPushButton::clicked,this,[this,pageId=tile->pageId,i,global]{
-                if(pageId.isEmpty()) pageMenu(global,QCursor::pos());
-                else if(QApplication::keyboardModifiers()&Qt::ShiftModifier)emit newActionRequested(pageId,i);
-                else slotMenu(pageId,i,QCursor::pos());
+                if(!pageId.isEmpty() && (QApplication::keyboardModifiers()&Qt::ShiftModifier))
+                    emit newActionRequested(pageId,i);
+                else if(document_.panel.emptySlotMenu){
+                    if(pageId.isEmpty())pageMenu(global,QCursor::pos());
+                    else slotMenu(pageId,i,QCursor::pos());
+                }
             });
         }
         const auto pageId=tile->pageId;
@@ -1251,7 +1254,9 @@ void PaletteWindow::turnPage(bool global,int delta)
     if(ids.size()<2)return;
     const int count=static_cast<int>(ids.size());
     const int index=std::max(0,int(ids.indexOf(currentPageIds_.value(id))));
-    choosePage(id,ids[(index+delta+count)%count]);
+    const int next=index+delta;
+    if(!document_.panel.wrapPanelPages && (next<0 || next>=count))return;
+    choosePage(id,ids[(next+count)%count]);
 }
 void PaletteWindow::returnToScene()
 {

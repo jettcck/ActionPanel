@@ -153,6 +153,7 @@ private:
     QListWidget* blockedApps_;
     QLineEdit* fullscreenExceptions_;
     QCheckBox *blockFullscreen_, *blockExtended_, *showSceneHint_;
+    QCheckBox *wrapPanelPages_, *emptySlotMenu_;
     QCheckBox *holdMiddle_, *holdRight_, *dragRight_, *freeCircle_;
     QSpinBox *triggerDistance_, *triggerHoldMs_;
     QCheckBox *x1Panel_, *x2Panel_, *ctrlMiddlePanel_, *ctrlRightPanel_, *wheelLeftPanel_, *runOnPanelRelease_;

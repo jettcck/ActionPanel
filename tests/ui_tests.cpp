@@ -11517,6 +11517,108 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelNavigationOptions()
+    {
+        auto doc=ap::starterDocument();
+        ap::Page g2{ap::newId(),"G2"},c2{ap::newId(),"C2"},away{ap::newId(),"Away"};
+        away.hostName="other";
+        doc.pages.append(g2);
+        doc.pages.append(c2);
+        doc.pages.append(away);
+        auto* global=ap::findProfile(doc,"global");
+        auto* context=ap::findProfile(doc,"generic");
+        const auto g1=global->pageIds.first();
+        const auto c1=context->pageIds.first();
+        global->pageIds.append(g2.id);
+        context->pageIds.append(c2.id);
+        context->pageIds.append(away.id);
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.resize(900,640);
+        settings.show();
+        auto* wrap=settings.findChild<QCheckBox*>("settingsWrapPanelPages");
+        auto* menu=settings.findChild<QCheckBox*>("settingsEmptySlotMenu");
+        QVERIFY(wrap && menu && wrap->isVisible() && menu->isVisible());
+        QVERIFY(!wrap->isChecked() && !menu->isChecked());
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-panel-options-"+QGuiApplication::platformName()+".png")));
+        auto json=ap::serialize(doc);
+        auto panel=json["panel"].toObject();
+        ap::Document copy;
+        QString error;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(!copy.panel.wrapPanelPages && !copy.panel.emptySlotMenu);
+        panel.remove("wrapPanelPages");
+        panel.remove("emptySlotMenu");
+        json["panel"]=panel;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(copy.panel.wrapPanelPages && copy.panel.emptySlotMenu);
+        panel["emptySlotMenu"]=QJsonValue::Null;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel.emptySlotMenu);
+        settings.hide();
+
+        ap::PaletteWindow palette;
+        palette.setHostName("home");
+        palette.setDocument(doc);
+        palette.present();
+        palette.findChild<QPushButton*>("pinPanel")->click();
+        palette.activateWindow();
+        palette.setFocus();
+        QCoreApplication::processEvents();
+        const auto wheel=[&](const char* region,int delta){
+            QWheelEvent event(QPointF(10,10),QPointF(10,10),{},QPoint(0,delta),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(palette.findChild<QWidget*>(region),&event);
+        };
+        wheel("contextRegion",120);
+        QTest::keyClick(&palette,Qt::Key_Up);
+        QVERIFY(slotWidget(palette,g1,0) && slotWidget(palette,c1,0));
+        wheel("globalRegion",-120);
+        wheel("globalRegion",-120);
+        QTest::keyClick(&palette,Qt::Key_Right);
+        QTest::keyClick(&palette,Qt::Key_Right);
+        QVERIFY(slotWidget(palette,g2.id,0) && slotWidget(palette,c2.id,0));
+        const auto openMenu=[&](bool right){
+            bool found=false;
+            auto* blank=slotWidget(palette,c2.id,0,"emptySlot");
+            if(!blank)return false;
+            QTimer close;
+            close.setSingleShot(true);
+            connect(&close,&QTimer::timeout,&palette,[&]{
+                if(auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget())){
+                    for(auto* item:popup->actions())if(item->text()==QStringLiteral("新建组合动作"))found=true;
+                    popup->close();
+                }
+            });
+            close.start(0);
+            if(right)QMetaObject::invokeMethod(blank,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,blank->rect().center()));
+            else QTest::mouseClick(blank,Qt::LeftButton);
+            return found;
+        };
+        QVERIFY(!openMenu(false));
+        QVERIFY(openMenu(true));
+        wrap->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.wrapPanelPages && !doc.panel.emptySlotMenu);
+        palette.setDocument(doc);
+        wheel("contextRegion",-120);
+        wheel("globalRegion",-120);
+        QVERIFY(slotWidget(palette,c1,0) && slotWidget(palette,g1,0));
+        wheel("contextRegion",120);
+        QVERIFY(slotWidget(palette,c2.id,0) && slotWidget(palette,g1,0));
+        menu->setChecked(true);
+        QVERIFY(settings.apply());
+        palette.setDocument(doc);
+        QVERIFY(openMenu(false));
+        QVERIFY(ap::deserialize(ap::serialize(doc),copy,error));
+        QVERIFY(copy.panel.wrapPanelPages && copy.panel.emptySlotMenu);
+        settings.refreshSettings(copy.panel,copy.hotkey);
+        QVERIFY(wrap->isChecked() && menu->isChecked());
+    }
+
     void superSearchPanelFreeCircle()
     {
         ap::SettingsWindow settings;

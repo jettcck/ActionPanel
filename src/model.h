@@ -233,6 +233,8 @@ struct PanelSettings {
     bool hideNames = false;
     bool showPinButton = true;
     bool showSceneHint = true;
+    bool wrapPanelPages = false;
+    bool emptySlotMenu = false;
     QString buttonColor = QStringLiteral("#ffffff");
     QString emptyButtonColor = QStringLiteral("#00000000");
     QString toolbarColor = QStringLiteral("#00ffffff");

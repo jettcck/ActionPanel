@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.158.0 对照[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)和[截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616720487095-07f287c8-b3cc-45d7-bba1-73e4d8a099c2.png)。新建配置的两个开关默认关闭，旧配置没有对应字段时保留原先的循环翻页和空位菜单。按本机可用动作页判断边界，临时页返回原场景、显式页选择和中键关闭面板沿用现有规则。真实触控板与多屏未实测。
+
 v1.157.0 对照[弹出面板手册](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)中的不按键画圈，按轨迹外框、半径变化、绕向、累计转角和闭合程度过滤。50～400 像素参考手册，180 毫秒停顿及 1.8 秒最长轨迹为本项目取值。只在内存中使用有上限的采样点，不保存轨迹。未执行物理鼠标、触控板与混合 DPI 验证。
 
 v1.156.0 对照[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)与[常规设置截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616720487095-07f287c8-b3cc-45d7-bba1-73e4d8a099c2.png)。三个延迟触发选项初始关闭，阈值设为 7 像素与 400 毫秒，可调整为 1～100 像素与 100～5000 毫秒。普通轮盘和鼠标手势的起始滑动也使用上述阈值，高级手势的独立长按参数保留。移动和长按均未命中时，短按交回当前应用。暂停、禁用或切换窗口不向其他窗口补发点击。模拟测试替代系统鼠标输入，尚未实测硬件、跨进程拖放、管理员窗口与混合缩放。

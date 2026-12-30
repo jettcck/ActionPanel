@@ -787,6 +787,8 @@ QJsonObject serialize(const Document& document)
             {"shrinkText",document.panel.shrinkText},{"hideNames",document.panel.hideNames},
             {"showPinButton",document.panel.showPinButton},
             {"showSceneHint",document.panel.showSceneHint},
+            {"wrapPanelPages",document.panel.wrapPanelPages},
+            {"emptySlotMenu",document.panel.emptySlotMenu},
             {"buttonColor",document.panel.buttonColor},{"emptyButtonColor",document.panel.emptyButtonColor},{"toolbarColor",document.panel.toolbarColor},
             {"buttonSpacing",document.panel.buttonSpacing},{"frameWidth",document.panel.frameWidth},{"cornerRadius",document.panel.cornerRadius},
             {"fontFamily",document.panel.fontFamily},{"fontWeight",document.panel.fontWeight},{"iconColor",document.panel.iconColor},
@@ -934,6 +936,8 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
     for (const auto& trace : next.gestures) traceIds.insert(trace.id);
     qsizetype bindingCount=next.actions.size();for(const auto& action:next.actions)bindingCount+=action.additionalHotkeys.size();
     if(actionHotkeyTargets(next).size()!=bindingCount)return fail(QStringLiteral("动作与附加快捷键标识冲突。"));
+    // Existing profiles previously wrapped and showed the menu unconditionally.
+    next.panel.wrapPanelPages=next.panel.emptySlotMenu=true;
     if (version == 1) initializeLayout(next);
     else {
         if (!json.value("pages").isArray() || !json.value("profiles").isArray() || !json.value("panel").isObject())
@@ -991,6 +995,13 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         for (const auto* key : {"middleButton", "ctrlTap", "keyboardAtCursor"})
             if (!panel.value(QLatin1String(key)).isBool()) return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(QLatin1String(key)));
         next.panel = {panel.value("middleButton").toBool(), panel.value("ctrlTap").toBool(), panel.value("keyboardAtCursor").toBool()};
+        for(const auto& field:{std::pair{"wrapPanelPages",&PanelSettings::wrapPanelPages},
+                               std::pair{"emptySlotMenu",&PanelSettings::emptySlotMenu}}){
+            const auto value=panel.value(field.first);
+            if(!value.isUndefined() && !value.isBool())
+                return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(field.first));
+            next.panel.*field.second=value.toBool(true);
+        }
         for(const auto& entry:{qMakePair(QString("triggerDistance"),qMakePair(1,100)),qMakePair(QString("triggerHoldMs"),qMakePair(100,5000)),
                               qMakePair(QString("tileWidth"),qMakePair(64,128)),qMakePair(QString("tileHeight"),qMakePair(64,128)),
                               qMakePair(QString("fontSize"),qMakePair(9,24)),qMakePair(QString("opacity"),qMakePair(35,100)),
