@@ -178,17 +178,108 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
         }
     }
 }
+constexpr int openAreaWidth=28;
+
+QRect openProgramRect(const QRect& row)
+{
+    if(row.width()<openAreaWidth)return {};
+    return QRect(row.right()-openAreaWidth+1,row.top(),openAreaWidth,row.height());
+}
+
+void drawOpenProgram(QPainter* painter,const QRect& row,bool enabled)
+{
+    const auto rect=openProgramRect(row);
+    if(rect.isEmpty())return;
+    painter->save();
+    if(!enabled)painter->setOpacity(0.35);
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->translate(rect.center());
+    painter->setPen(QPen(QColor("#4084d9"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    painter->drawPolyline(QPolygonF{{-1,-5},{-6,-5},{-6,6},{5,6},{5,1}});
+    painter->drawPolyline(QPolygonF{{1,-6},{6,-6},{6,-1}});
+    painter->drawLine(-2,2,6,-6);
+    painter->restore();
+}
+
+class SubprogramDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem& opt,const QModelIndex&)const override
+    {
+        return {120,qMax(32,opt.fontMetrics.height()+8)};
+    }
+    void paint(QPainter* painter,const QStyleOptionViewItem& opt,const QModelIndex& index)const override
+    {
+        auto label=opt;
+        label.rect.adjust(0,0,-openAreaWidth,0);
+        QStyledItemDelegate::paint(painter,label,index);
+        painter->fillRect(openProgramRect(opt.rect),opt.state.testFlag(QStyle::State_Selected)?QColor("#deeeff"):QColor("#f5f9ff"));
+        drawOpenProgram(painter,opt.rect,opt.state.testFlag(QStyle::State_Enabled));
+    }
+    bool helpEvent(QHelpEvent* event,QAbstractItemView* view,const QStyleOptionViewItem& option,
+                   const QModelIndex& index)override
+    {
+        const auto rect=openProgramRect(option.rect);
+        if(event->type()==QEvent::ToolTip && rect.contains(event->pos())){
+            QToolTip::showText(event->globalPos(),QStringLiteral("打开子程序 %1").arg(index.data().toString()),
+                               view->viewport(),rect);
+            return true;
+        }
+        return QStyledItemDelegate::helpEvent(event,view,option,index);
+    }
+};
+
 class SubprogramList:public QListWidget {
 public:
     using QListWidget::QListWidget;
     QString actionId;
+    std::function<void()> open;
 protected:
+    void mousePressEvent(QMouseEvent* event)override{
+        pressed_=QPersistentModelIndex();
+        const auto point=event->position().toPoint();
+        if(event->button()==Qt::LeftButton && event->modifiers()==Qt::NoModifier && onOpen(point)){
+            pressed_=indexAt(point);
+            event->accept();
+            return;
+        }
+        QListWidget::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event)override{
+        if(pressed_.isValid()){event->accept();return;}
+        if(onOpen(event->position().toPoint()))viewport()->setCursor(Qt::PointingHandCursor);
+        else viewport()->unsetCursor();
+        QListWidget::mouseMoveEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event)override{
+        if(event->button()!=Qt::LeftButton || !pressed_.isValid()){
+            QListWidget::mouseReleaseEvent(event);
+            return;
+        }
+        const auto original=pressed_;
+        pressed_=QPersistentModelIndex();
+        event->accept();
+        const auto point=event->position().toPoint();
+        if(event->modifiers()!=Qt::NoModifier || !onOpen(point) || indexAt(point)!=original)return;
+        setCurrentIndex(original);
+        if(open)open();
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event)override{
+        if(onOpen(event->position().toPoint())){event->accept();return;}
+        QListWidget::mouseDoubleClickEvent(event);
+    }
     QMimeData* mimeData(const QList<QListWidgetItem*>& items)const override{
         auto* mime=new QMimeData;if(items.size()!=1||actionId.isEmpty())return mime;
         mime->setData(SubprogramCallMime,QJsonDocument(QJsonObject{{"actionId",actionId},{"name",items[0]->data(Qt::UserRole).toString()}}).toJson(QJsonDocument::Compact));return mime;
     }
     void startDrag(Qt::DropActions)override{
         if(!isEnabled()||!currentItem())return;QDrag drag(this);drag.setMimeData(mimeData({currentItem()}));drag.exec(Qt::CopyAction);
+    }
+private:
+    QPersistentModelIndex pressed_;
+    bool onOpen(const QPoint& point)const{
+        const auto index=indexAt(point);
+        return isEnabled() && index.isValid() && openProgramRect(visualRect(index)).contains(point);
     }
 };
 class VariableTable:public QTableWidget {
@@ -266,14 +357,23 @@ protected:
         if(isEnabled()&&receive&&receive(event->mimeData(),true)){event->setDropAction(Qt::CopyAction);event->accept();}else event->ignore();
     }
 };
-enum class StepTool { None, Edit, Delete };
+enum class StepTool { None, Open, Edit, Delete };
 constexpr int toolColumn=2;
 constexpr int toolWidth=30;
 
-StepTool stepToolAt(const QRect& rect,const QPoint& point)
+QRect stepOpenRect(const QRect& cell)
+{
+    return openProgramRect(cell.adjusted(0,0,-2*toolWidth,0));
+}
+
+StepTool stepToolAt(const QModelIndex& index,const QRect& rect,const QPoint& point)
 {
     if(!rect.contains(point))return StepTool::None;
-    return point.x()<rect.center().x()+1?StepTool::Edit:StepTool::Delete;
+    if(point.x()>rect.right()-toolWidth)return StepTool::Delete;
+    if(point.x()>rect.right()-2*toolWidth)return StepTool::Edit;
+    if(stepOpenRect(rect).contains(point) &&
+       !referencedSubprogram(index.siblingAtColumn(0).data(StepRole).value<Step>()).isEmpty())return StepTool::Open;
+    return StepTool::None;
 }
 
 class StepDelegate final : public QStyledItemDelegate {
@@ -301,8 +401,9 @@ public:
         painter->save();
         if(!(option.state&QStyle::State_Enabled))painter->setOpacity(0.35);
         painter->setRenderHint(QPainter::Antialiasing);
-        const auto center=option.rect.center();
-        painter->translate(center.x()-toolWidth/2+1,center.y());
+        if(!referencedSubprogram(index.siblingAtColumn(0).data(StepRole).value<Step>()).isEmpty())
+            drawOpenProgram(painter,stepOpenRect(option.rect),true);
+        painter->translate(option.rect.right()-toolWidth*3/2+1,option.rect.center().y());
         painter->setPen(QPen(QColor("#438fe2"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         painter->setBrush(QColor("#b0daff"));
         painter->drawPolygon(QPolygonF{{-7,7},{-6,3},{4,-7},{7,-4},{-3,6}});
@@ -320,13 +421,15 @@ public:
         if(event->type()!=QEvent::ToolTip || index.column()!=toolColumn ||
            index.siblingAtColumn(0).data(BranchRole).isValid())
             return QStyledItemDelegate::helpEvent(event,view,option,index);
-        const auto tool=stepToolAt(option.rect,event->pos());
+        const auto tool=stepToolAt(index,option.rect,event->pos());
         if(tool==StepTool::None)return false;
         auto hit=option.rect;
-        if(tool==StepTool::Edit)hit.setRight(option.rect.center().x());
-        else hit.setLeft(option.rect.center().x()+1);
-        QToolTip::showText(event->globalPos(),tool==StepTool::Edit?QStringLiteral("编辑此步骤 (E)"):
-                           QStringLiteral("删除此步骤 (Delete)"),view->viewport(),hit);
+        hit.setLeft(hit.right()-toolWidth+1);
+        if(tool==StepTool::Edit)hit.translate(-toolWidth,0);
+        else if(tool==StepTool::Open)hit=stepOpenRect(option.rect);
+        const auto label=tool==StepTool::Open?QStringLiteral("打开子程序 (F2)"):
+                         tool==StepTool::Edit?QStringLiteral("编辑此步骤 (E)"):QStringLiteral("删除此步骤 (Delete)");
+        QToolTip::showText(event->globalPos(),label,view->viewport(),hit);
         return true;
     }
 };
@@ -339,7 +442,7 @@ public:
     std::function<void(QTreeWidgetItem*,int,bool)> adjustDelay;
     std::function<bool(const QString&,const QString&)> acceptsSubprogram;
     std::function<bool(const QString&,const QString&,const QString&,bool,Step&)> createVariableStep;
-    std::function<void()> editRow,deleteRow;
+    std::function<void()> openRow,editRow,deleteRow;
 protected:
     void drawRow(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const override{
         auto rowOption=option;
@@ -371,7 +474,8 @@ protected:
         if(event->modifiers()!=Qt::NoModifier || !index.isValid() || index!=indexAt(point) || tool!=toolAt(point))return;
         auto* item=itemFromIndex(index);
         setCurrentItem(item,0,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
-        if(tool==StepTool::Edit && editRow)editRow();
+        if(tool==StepTool::Open && openRow)openRow();
+        else if(tool==StepTool::Edit && editRow)editRow();
         else if(tool==StepTool::Delete && deleteRow)deleteRow();
     }
     void mouseDoubleClickEvent(QMouseEvent* event)override{
@@ -465,7 +569,7 @@ private:
         const auto index=indexAt(point);
         if(!isEnabled() || index.column()!=toolColumn || index.siblingAtColumn(0).data(BranchRole).isValid())
             return StepTool::None;
-        return stepToolAt(visualRect(index),point);
+        return stepToolAt(index,visualRect(index),point);
     }
     QVector<QTreeWidgetItem*> dragging_;
     QPersistentModelIndex wheelTarget_;
@@ -2360,19 +2464,43 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     subprogramLayout->addWidget(new QLabel(QStringLiteral("动作内子程序")));
     subprogramSearch_=new QLineEdit;subprogramSearch_->setObjectName("workflowSubprogramSearch");subprogramSearch_->setPlaceholderText(QStringLiteral("筛选子程序…"));subprogramSearch_->setClearButtonEnabled(true);subprogramLayout->addWidget(subprogramSearch_);
     subprogramCount_=new QLabel;subprogramCount_->setObjectName("workflowSubprogramCount");subprogramLayout->addWidget(subprogramCount_);
-    subprograms_=new SubprogramList;subprograms_->setObjectName("workflowSubprogramList");subprograms_->setEditTriggers(QAbstractItemView::NoEditTriggers);subprograms_->setDragEnabled(true);subprograms_->setContextMenuPolicy(Qt::CustomContextMenu);subprogramLayout->addWidget(subprograms_,1);
-    auto* subprogramTools=new QHBoxLayout;auto* openSub=button(QStringLiteral("编辑"),"openListedSubprogram",subprogramTools);
-    auto* createSub=button(QStringLiteral("创建"),"createListedSubprogram",subprogramTools);subprogramLayout->addLayout(subprogramTools);
-    auto* subprogramFiles=new QHBoxLayout;auto* importSub=button(QStringLiteral("导入…"),"importListedSubprogram",subprogramFiles);
-    auto* cleanSub=button(QStringLiteral("清理…"),"cleanListedSubprogram",subprogramFiles);subprogramLayout->addLayout(subprogramFiles);
+    auto* programs=new SubprogramList;
+    subprograms_=programs;
+    programs->setObjectName("workflowSubprogramList");
+    programs->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    programs->setDragEnabled(true);
+    programs->setContextMenuPolicy(Qt::CustomContextMenu);
+    programs->setItemDelegate(new SubprogramDelegate(programs));
+    programs->setMouseTracking(true);
+    programs->setIconSize(QSize(19,19));
+    programs->open=[this]{openListedSubprogram();};
+    subprogramLayout->addWidget(programs,1);
+    auto* subprogramTools=new QHBoxLayout;
+    editListed_=button(QStringLiteral("编辑"),"openListedSubprogram",subprogramTools);
+    createListed_=button(QStringLiteral("创建"),"createListedSubprogram",subprogramTools);
+    deleteListed_=button(QStringLiteral("删除"),"deleteListedSubprogram",subprogramTools);
+    deleteListed_->setToolTip(QStringLiteral("删除选中的子程序 (Delete)"));
+    subprogramLayout->addLayout(subprogramTools);
+    auto* subprogramFiles=new QHBoxLayout;
+    importListed_=button(QStringLiteral("导入…"),"importListedSubprogram",subprogramFiles);
+    cleanListed_=button(QStringLiteral("清理…"),"cleanListedSubprogram",subprogramFiles);
+    subprogramLayout->addLayout(subprogramFiles);
     auto* subprogramHint=new QLabel(QStringLiteral("拖入步骤添加调用；双击编辑；右键管理。"));subprogramHint->setWordWrap(true);subprogramLayout->addWidget(subprogramHint);
     tabs->addTab(subprogramPane,QStringLiteral("子程序"));split->addWidget(tabs);
     connect(subprogramSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshSubprograms);
     connect(subprograms_,&QListWidget::itemDoubleClicked,this,[this]{openListedSubprogram();});
-    connect(openSub,&QPushButton::clicked,this,&WorkflowWindow::openListedSubprogram);
-    connect(createSub,&QPushButton::clicked,this,&WorkflowWindow::addSubprogram);
-    connect(importSub,&QPushButton::clicked,this,&WorkflowWindow::importSubprogram);
-    connect(cleanSub,&QPushButton::clicked,this,&WorkflowWindow::cleanSubprograms);
+    connect(programs,&QListWidget::itemSelectionChanged,this,&WorkflowWindow::updateSubprogramTools);
+    connect(editListed_,&QPushButton::clicked,this,&WorkflowWindow::openListedSubprogram);
+    connect(createListed_,&QPushButton::clicked,this,&WorkflowWindow::addSubprogram);
+    connect(importListed_,&QPushButton::clicked,this,&WorkflowWindow::importSubprogram);
+    connect(cleanListed_,&QPushButton::clicked,this,&WorkflowWindow::cleanSubprograms);
+    connect(deleteListed_,&QPushButton::clicked,this,[this]{
+        const auto* item=subprograms_->currentItem();
+        if(item && item->isSelected())deleteSubprogram(item->data(Qt::UserRole).toString());
+    });
+    auto* removeListed=new QShortcut(QKeySequence::Delete,programs);
+    removeListed->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(removeListed,&QShortcut::activated,deleteListed_,&QPushButton::click);
     connect(subprograms_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
         const auto* item=subprograms_->itemAt(point);subprograms_->setCurrentRow(item?subprograms_->row(item):-1);
         showSubprogramMenu(item?item->data(Qt::UserRole).toString():QString(),subprograms_->viewport()->mapToGlobal(point));
@@ -2466,10 +2594,11 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     tree_->header()->setSectionResizeMode(1,QHeaderView::Stretch);
     tree_->header()->setSectionResizeMode(toolColumn,QHeaderView::Fixed);
     tree_->setColumnWidth(0,210);
-    tree_->setColumnWidth(toolColumn,2*toolWidth);
+    tree_->setColumnWidth(toolColumn,2*toolWidth+openAreaWidth);
     tree_->setIconSize(QSize(20,20));
     tree_->setMouseTracking(true);
     tree_->setItemDelegate(new StepDelegate(tree));
+    tree->openRow=[this]{openSelected();};
     tree->editRow=[this]{editStep();};
     tree->deleteRow=[this]{deleteStep();};
     tree_->setDragEnabled(true);
@@ -3013,7 +3142,8 @@ void WorkflowWindow::refreshSubprograms()
     static_cast<SubprogramList*>(subprograms_)->actionId=a?a->id:QString();
     const auto query=subprogramSearch_->text().trimmed();int total=0,shown=0;
     if(a)for(const auto& sub:a->subprograms){++total;if(!sub.name.contains(query,Qt::CaseInsensitive))continue;
-        auto* item=new QListWidgetItem(sub.name,subprograms_);item->setData(Qt::UserRole,sub.name);
+        auto* item=new QListWidgetItem(ModuleToolbox::moduleIcon(StepType::CallSubprogram),sub.name,subprograms_);
+        item->setData(Qt::UserRole,sub.name);
         item->setToolTip(QStringLiteral("%1 个顶层步骤 · %2 个变量").arg(sub.steps.size()).arg(sub.variables.size()));
         if(sub.name==scope_->currentData().toString()){auto font=item->font();font.setBold(true);item->setFont(font);}
         if(sub.name==selected)subprograms_->setCurrentItem(item);++shown;
@@ -3021,11 +3151,12 @@ void WorkflowWindow::refreshSubprograms()
     if(!subprograms_->currentItem())for(int row=0;row<subprograms_->count();++row)
         if(subprograms_->item(row)->data(Qt::UserRole)==scope_->currentData()){subprograms_->setCurrentRow(row);break;}
     subprogramCount_->setText(QStringLiteral("显示 %1 / %2 个子程序").arg(shown).arg(total));
+    updateSubprogramTools();
     if(!highlightedSubprogram_.isEmpty()&&(!a||std::none_of(a->subprograms.cbegin(),a->subprograms.cend(),[this](const auto& sub){return sub.name==highlightedSubprogram_;})))highlightedSubprogram_.clear();
 }
 void WorkflowWindow::openListedSubprogram()
 {
-    const auto* item=subprograms_->currentItem();if(!item)return;const int index=scope_->findData(item->data(Qt::UserRole));
+    const auto* item=subprograms_->currentItem();if(busy_ || !item || !item->isSelected())return;const int index=scope_->findData(item->data(Qt::UserRole));
     if(index>0){scope_->setCurrentIndex(index);tree_->setFocus();}
 }
 void WorkflowWindow::setModulePreferencesPath(const QString& path)
@@ -3203,7 +3334,11 @@ void WorkflowWindow::expandSelected(bool expand)
 void WorkflowWindow::openSelected()
 {
     auto* item=tree_->currentItem();if(!item||item->data(0,BranchRole).isValid())return;const auto step=itemStep(item);
-    if(const auto callee=referencedSubprogram(step);!callee.isEmpty()){const int index=scope_->findData(callee);if(index>=0)scope_->setCurrentIndex(index);}
+    if(const auto callee=referencedSubprogram(step);!callee.isEmpty()){
+        const int index=scope_->findData(callee);
+        if(index>0)scope_->setCurrentIndex(index);
+        else statusBar()->showMessage(QStringLiteral("子程序不存在：%1").arg(callee));
+    }
     else if(isContainer(step.type))item->setExpanded(!item->isExpanded());
 }
 void WorkflowWindow::insertWaits()
@@ -3381,7 +3516,7 @@ void WorkflowWindow::showSubprogramMenu(const QString& name,const QPoint& positi
     menu.addSeparator();menu.addAction(QStringLiteral("导出子程序…"),this,[this,inScope]{inScope([this]{exportSubprogram();});})->setEnabled(selected);
     menu.addAction(QStringLiteral("从文件导入…"),this,&WorkflowWindow::importSubprogram);
     menu.addAction(QStringLiteral("清理未使用子程序…"),this,&WorkflowWindow::cleanSubprograms)->setEnabled(!action()->subprograms.isEmpty());
-    menu.addSeparator();menu.addAction(QStringLiteral("删除子程序"),this,[this,inScope]{inScope([this]{deleteSubprogram();});})->setEnabled(selected);
+    menu.addSeparator();menu.addAction(QStringLiteral("删除子程序"),this,[this,name]{deleteSubprogram(name);})->setEnabled(selected);
     menu.exec(position);
 }
 void WorkflowWindow::copySubprogram()
@@ -3453,12 +3588,40 @@ void WorkflowWindow::nameSubprogram(bool duplicate)
     name->selectAll();name->setFocus();if(dialog.exec()!=QDialog::Accepted)return;
     runtimeValues_.clear();highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();subprogramSearch_->clear();refresh();scope_->setCurrentIndex(scope_->findData(selected));commit();
 }
-void WorkflowWindow::deleteSubprogram()
+void WorkflowWindow::updateSubprogramTools()
 {
-    if(busy_||!action())return;const auto name=scope_->currentData().toString();if(name.isEmpty())return;
-    auto next=*action();QString error;if(!removeWorkflowSubprogram(next,name,error)){statusBar()->showMessage(error);return;}
-    if(QMessageBox::question(this,QStringLiteral("删除子程序"),QStringLiteral("删除“%1”及其步骤和变量？可通过撤销恢复。").arg(name),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-    *action()=next;runtimeValues_.clear();highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();refresh();commit();
+    const auto* current=subprograms_->currentItem();
+    const bool editable=!busy_ && action();
+    const bool selected=editable && current && current->isSelected();
+    editListed_->setEnabled(selected);
+    deleteListed_->setEnabled(selected);
+    createListed_->setEnabled(editable && action()->subprograms.size()<100);
+    importListed_->setEnabled(editable && action()->subprograms.size()<100);
+    cleanListed_->setEnabled(editable && !action()->subprograms.isEmpty());
+}
+void WorkflowWindow::deleteSubprogram(const QString& name)
+{
+    if(busy_ || !action() || name.isEmpty())return;
+    const auto before=*action();
+    auto next=before;
+    QString error;
+    if(!removeWorkflowSubprogram(next,name,error)){
+        statusBar()->showMessage(error);
+        return;
+    }
+    QMessageBox message(QMessageBox::Question,QStringLiteral("删除子程序"),
+        QStringLiteral("删除“%1”及其步骤和变量？可通过撤销恢复。").arg(name),
+        QMessageBox::Yes|QMessageBox::No,this);
+    message.setDefaultButton(QMessageBox::No);
+    message.setObjectName("deleteSubprogramConfirm");
+    if(message.exec()!=QMessageBox::Yes || busy_ || !action() || *action()!=before)return;
+    *action()=std::move(next);
+    runtimeValues_.clear();
+    highlightedModule_.clear();
+    highlightedVariable_.clear();
+    highlightedSubprogram_.clear();
+    refresh();
+    commit();
 }
 void WorkflowWindow::commit()
 {
@@ -3471,7 +3634,10 @@ void WorkflowWindow::setBusy(bool busy)
     // A runner starting elsewhere or completing supersedes a pending editor run.
     if(preparingRun_){preparingRun_=false;preparationTimer_.stop();}
     const bool wasBusy=busy_;if(busy&&!wasBusy)restoreTreeFocus_=tree_->hasFocus();
-    busy_=busy;tree_->setEnabled(!busy);toolbox_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
+    busy_=busy;
+    subprograms_->setEnabled(!busy);
+    updateSubprogramTools();
+    tree_->setEnabled(!busy);toolbox_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
     realtimeSearch_->setEnabled(!busy && action());
     variables_->setDragEnabled(!busy);
     sortVariables_->setEnabled(!busy&&activeVariables()&&activeVariables()->size()>1);

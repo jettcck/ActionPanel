@@ -11539,6 +11539,124 @@ private slots:
         return seen;
     }
 
+    void superSearchSubprogramNavigation()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.steps={{ap::StepType::CallSubprogram,"Alpha"},{ap::StepType::CallSubprogram,"Missing"}};
+        action.subprograms={{"Alpha",{{ap::StepType::CallSubprogram,"Beta"}}},
+                            {"Beta",{{ap::StepType::Comment,"target"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* list=w.findChild<QListWidget*>("workflowSubprogramList");
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* open=w.findChild<QPushButton*>("openListedSubprogram");
+        auto* search=w.findChild<QLineEdit*>("workflowSubprogramSearch");
+        QVERIFY(tree && list && tabs && scope && open && search);
+        tabs->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        QSignalSpy edited(&w,&ap::WorkflowWindow::documentEdited);
+        QCOMPARE(list->count(),2);
+        QVERIFY(!list->item(0)->icon().isNull());
+        const auto file=qEnvironmentVariable("ACTIONPANEL_SUBPROGRAM_PREVIEW");
+        if(!file.isEmpty())QVERIFY(w.grab().save(file));
+        const auto listPoint=[&](int row){
+            const auto rect=list->visualItemRect(list->item(row));
+            return QPoint(rect.right()-13,rect.center().y());
+        };
+        const auto treePoint=[&](int row){
+            return QPoint(tree->columnViewportPosition(2)+13,tree->visualItemRect(tree->topLevelItem(row)).center().y());
+        };
+        QTest::mousePress(list->viewport(),Qt::LeftButton,Qt::NoModifier,listPoint(0));
+        QTest::mouseRelease(list->viewport(),Qt::LeftButton,Qt::NoModifier,listPoint(1));
+        QCOMPARE(scope->currentIndex(),0);
+        QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::NoModifier,treePoint(1));
+        QCOMPARE(scope->currentIndex(),0);
+        QVERIFY(w.statusBar()->currentMessage().contains("Missing"));
+        QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::NoModifier,treePoint(0));
+        QCOMPARE(scope->currentData().toString(),QString("Alpha"));
+        QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::NoModifier,treePoint(0));
+        QCOMPARE(scope->currentData().toString(),QString("Beta"));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,listPoint(0));
+        QCOMPARE(scope->currentData().toString(),QString("Alpha"));
+        search->setText("bet");
+        QCOMPARE(list->count(),1);
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,listPoint(0));
+        QCOMPARE(scope->currentData().toString(),QString("Beta"));
+        QVERIFY(open->isEnabled());
+        w.setBusy(true);
+        QVERIFY(!open->isEnabled() && !list->isEnabled());
+        w.setBusy(false);
+        QVERIFY(open->isEnabled());
+        QCOMPARE(edited.size(),0);
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
+    void superSearchSubprogramRemoval()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.steps={{ap::StepType::CallSubprogram,"used"}};
+        action.subprograms={{"used",{}},{"unused",{{ap::StepType::Comment,"temporary"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        auto* list=w.findChild<QListWidget*>("workflowSubprogramList");
+        auto* remove=w.findChild<QPushButton*>("deleteListedSubprogram");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* search=w.findChild<QLineEdit*>("workflowSubprogramSearch");
+        QVERIFY(list && remove && scope && search);
+        w.findChild<QTabWidget*>("workflowToolTabs")->setCurrentIndex(1);
+        search->setText("empty");
+        QVERIFY(!remove->isEnabled());
+        search->clear();
+        list->setCurrentRow(0);
+        QVERIFY(remove->isEnabled());
+        remove->click();
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("仍有 1")));
+        QVERIFY(w.document()==doc);
+        QCOMPARE(scope->currentIndex(),0);
+        list->setCurrentRow(1);
+        for(const auto vote:{QMessageBox::No,QMessageBox::Yes}){
+            bool seen=false;
+            QObject guard;
+            if(vote==QMessageBox::Yes){
+                w.activateWindow();
+                QVERIFY(QTest::qWaitForWindowActive(&w));
+                list->setFocus();
+                QTRY_VERIFY(list->hasFocus());
+            }
+            QTimer::singleShot(0,&guard,[&]{
+                auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if(!box)return;
+                seen=box->objectName()=="deleteSubprogramConfirm" && box->text().contains("unused") &&
+                     box->defaultButton()==box->button(QMessageBox::No);
+                box->button(vote)->click();
+            });
+            if(vote==QMessageBox::No)remove->click();
+            else QTest::keyClick(list,Qt::Key_Delete);
+            QVERIFY(seen);
+            QCOMPARE(scope->currentIndex(),0);
+            if(vote==QMessageBox::No)QVERIFY(w.document()==doc);
+        }
+        QCOMPARE(list->count(),1);
+        QCOMPARE(w.document().actions[0].subprograms[0].name,QString("used"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+        list->setCurrentRow(1);
+        w.setBusy(true);
+        QVERIFY(!remove->isEnabled());
+        w.setBusy(false);
+        QVERIFY(remove->isEnabled());
+        w.close();
+    }
+
     void superSearchActionTemplate()
     {
         auto doc=ap::starterDocument();
@@ -11612,7 +11730,7 @@ private slots:
         QVERIFY(tree && undo);
         QCOMPARE(tree->columnCount(),3);
         const auto point=[tree](QTreeWidgetItem* item,bool erase){
-            const auto x=tree->columnViewportPosition(2)+tree->columnWidth(2)*(erase?3:1)/4;
+            const auto x=tree->columnViewportPosition(2)+tree->columnWidth(2)-(erase?15:45);
             return QPoint(x,tree->visualItemRect(item).center().y());
         };
         auto* first=tree->topLevelItem(0);

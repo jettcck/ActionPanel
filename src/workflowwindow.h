@@ -79,7 +79,8 @@ private:
     void showSubprogramMenu(const QString& name, const QPoint& position);
     void highlightSubprogram(const QString& name);
     void nameSubprogram(bool duplicate);
-    void deleteSubprogram();
+    void deleteSubprogram(const QString& name);
+    void updateSubprogramTools();
     void copySubprogram();
     void pasteSubprogram();
     void exportSubprogram();
@@ -149,6 +150,7 @@ private:
     ModuleToolbox* toolbox_;
     QComboBox* scope_;
     QListWidget* subprograms_;
+    QPushButton *editListed_,*createListed_,*deleteListed_,*importListed_,*cleanListed_;
     QLineEdit* subprogramSearch_;
     QLabel* subprogramCount_;
     QLineEdit* title_;
