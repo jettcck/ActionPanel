@@ -1148,6 +1148,47 @@ private slots:
         test.variables={{"delay",ap::VariableType::Text,"not-a-number",{}}};done.clear();
         QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
     }
+    void workflowTemplatesCopyOnlyPlacedDefinitions()
+    {
+        auto doc=ap::starterDocument();
+        const auto empty=ap::newWorkflowAction(doc);
+        QVERIFY(!empty.id.isEmpty() && empty.steps.isEmpty() && empty.variables.isEmpty());
+        auto& source=doc.actions[0];
+        source.title="_template_";
+        source.hotkey="Ctrl+Alt+F20";
+        source.iconFile="icon.png";
+        source.supportsRealtimeSearch=true;
+        source.variables={{"flag",ap::VariableType::Boolean,"true"}};
+        source.steps={control(ap::StepType::IfOnly,"{flag}",{control(ap::StepType::CallSubprogram,"A")})};
+        source.subprograms={{"A",{control(ap::StepType::CallSubprogram,"B")}},
+                            {"B",{control(ap::StepType::Comment,"nested")}},
+                            {"unused",{control(ap::StepType::Comment,"extra")}}};
+        const auto initial=doc;
+        auto copy=ap::newWorkflowAction(doc,doc.pages[1].id);
+        QVERIFY(doc==initial);
+        QVERIFY(copy.id!=source.id && !copy.id.isEmpty());
+        QCOMPARE(copy.title,QStringLiteral("新动作"));
+        QVERIFY(copy.description.isEmpty() && copy.hotkey.isEmpty() && copy.iconFile.isEmpty());
+        QVERIFY(!copy.supportsRealtimeSearch);
+        QVERIFY(copy.steps==source.steps && copy.variables==source.variables);
+        QCOMPARE(copy.subprograms.size(),2);
+        QVERIFY(copy.subprograms[0]==source.subprograms[0] && copy.subprograms[1]==source.subprograms[1]);
+        copy.steps[0].value="false";
+        copy.subprograms[0].steps.clear();
+        copy.variables[0].name="edited";
+        QVERIFY(doc==initial);
+        auto& second=doc.actions[1];
+        second.title="_template_";
+        doc.pages[0].actionIds[1].clear();
+        QVERIFY(ap::newWorkflowAction(doc).steps==source.steps);
+        doc.pages[1].actionIds[0]=second.id;
+        QVERIFY(ap::newWorkflowAction(doc,doc.pages[1].id).steps==second.steps);
+        QVERIFY(ap::newWorkflowAction(doc,doc.pages[0].id).steps==source.steps);
+        doc.pages[0].actionIds[0].clear();
+        second.title="_TEMPLATE_";
+        QVERIFY(ap::newWorkflowAction(doc).steps.isEmpty());
+    }
+
     void singleBranchConditionRunsAndSerializes()
     {
         auto yes=control(ap::StepType::IfOnly,"{flag}",{assign("n","$= {n}+2")});

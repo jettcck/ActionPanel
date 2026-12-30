@@ -1,4 +1,5 @@
 #include "editorwindow.h"
+#include "workflowrefactor.h"
 #include "launchoptions.h"
 #include "iconeditor.h"
 #include "actionicon.h"
@@ -537,7 +538,8 @@ void EditorWindow::commit() { emit documentEdited(document_); }
 void EditorWindow::addAction()
 {
     if (document_.actions.size() >= 1000) { setStatus(QStringLiteral("最多支持 1000 个动作。")); return; }
-    Action action{newId(), QStringLiteral("新动作"), QStringLiteral("为这个动作写一句说明"), QStringLiteral("✦"), {}};
+    auto action=newWorkflowAction(document_);
+    action.description=QStringLiteral("为这个动作写一句说明");
     document_.actions.append(action); placeInGlobal(document_, action.id); refreshActions(action.id); commit(); title_->setFocus(); title_->selectAll();
 }
 

@@ -29,6 +29,8 @@
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QLabel>
@@ -127,6 +129,7 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
     for(const auto& step:steps){
         auto* item=new QTreeWidgetItem(root);item->setData(0,StepRole,QVariant::fromValue(step));
         item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsUserCheckable|Qt::ItemIsDragEnabled);
+        item->setIcon(0,ModuleToolbox::moduleIcon(step.type));
         item->setCheckState(0,step.enabled?Qt::Checked:Qt::Unchecked);
         const auto outputName=isDataModule(step.type)?step.parameters.value("result"):step.output;
         const auto output=outputName.isEmpty()?QString():QStringLiteral(" → ")+outputName;
@@ -263,6 +266,71 @@ protected:
         if(isEnabled()&&receive&&receive(event->mimeData(),true)){event->setDropAction(Qt::CopyAction);event->accept();}else event->ignore();
     }
 };
+enum class StepTool { None, Edit, Delete };
+constexpr int toolColumn=2;
+constexpr int toolWidth=30;
+
+StepTool stepToolAt(const QRect& rect,const QPoint& point)
+{
+    if(!rect.contains(point))return StepTool::None;
+    return point.x()<rect.center().x()+1?StepTool::Edit:StepTool::Delete;
+}
+
+class StepDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void initStyleOption(QStyleOptionViewItem* opt,const QModelIndex& index)const override
+    {
+        QStyledItemDelegate::initStyleOption(opt,index);
+        const auto first=index.siblingAtColumn(0);
+        // Keep breakpoint, pause and match colors visible even in the selected row.
+        const auto marked=first.data(Qt::BackgroundRole).value<QBrush>();
+        const bool selected=opt->state.testFlag(QStyle::State_Selected);
+        if(selected)opt->state&=~QStyle::State_Selected;
+        if(marked.style()!=Qt::NoBrush)opt->backgroundBrush=marked;
+        else if(selected)opt->backgroundBrush=QColor("#deeeff");
+        else if(!first.data(BranchRole).isValid() &&
+                first.data(StepRole).value<Step>().type==StepType::Comment){
+            opt->backgroundBrush=QColor("#faf5e9");
+        }
+    }
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const override
+    {
+        QStyledItemDelegate::paint(painter,option,index);
+        if(index.column()!=toolColumn || index.siblingAtColumn(0).data(BranchRole).isValid())return;
+        painter->save();
+        if(!(option.state&QStyle::State_Enabled))painter->setOpacity(0.35);
+        painter->setRenderHint(QPainter::Antialiasing);
+        const auto center=option.rect.center();
+        painter->translate(center.x()-toolWidth/2+1,center.y());
+        painter->setPen(QPen(QColor("#438fe2"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter->setBrush(QColor("#b0daff"));
+        painter->drawPolygon(QPolygonF{{-7,7},{-6,3},{4,-7},{7,-4},{-3,6}});
+        painter->drawLine(2,-5,5,-2);
+        painter->drawLine(-6,3,-3,6);
+        painter->translate(toolWidth,0);
+        painter->setPen(QPen(QColor("#ed493d"),1.95,Qt::SolidLine,Qt::RoundCap));
+        painter->drawLine(-5,-5,5,5);
+        painter->drawLine(-5,5,5,-5);
+        painter->restore();
+    }
+    bool helpEvent(QHelpEvent* event,QAbstractItemView* view,const QStyleOptionViewItem& option,
+                   const QModelIndex& index)override
+    {
+        if(event->type()!=QEvent::ToolTip || index.column()!=toolColumn ||
+           index.siblingAtColumn(0).data(BranchRole).isValid())
+            return QStyledItemDelegate::helpEvent(event,view,option,index);
+        const auto tool=stepToolAt(option.rect,event->pos());
+        if(tool==StepTool::None)return false;
+        auto hit=option.rect;
+        if(tool==StepTool::Edit)hit.setRight(option.rect.center().x());
+        else hit.setLeft(option.rect.center().x()+1);
+        QToolTip::showText(event->globalPos(),tool==StepTool::Edit?QStringLiteral("编辑此步骤 (E)"):
+                           QStringLiteral("删除此步骤 (Delete)"),view->viewport(),hit);
+        return true;
+    }
+};
+
 class StepTree:public QTreeWidget {
 public:
     using QTreeWidget::QTreeWidget;
@@ -271,7 +339,48 @@ public:
     std::function<void(QTreeWidgetItem*,int,bool)> adjustDelay;
     std::function<bool(const QString&,const QString&)> acceptsSubprogram;
     std::function<bool(const QString&,const QString&,const QString&,bool,Step&)> createVariableStep;
+    std::function<void()> editRow,deleteRow;
 protected:
+    void drawRow(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index)const override{
+        auto rowOption=option;
+        rowOption.palette.setColor(QPalette::Highlight,QColor("#deeeff"));
+        QTreeWidget::drawRow(painter,rowOption,index);
+        const auto rect=option.rect;
+        painter->fillRect(rect.left(),rect.bottom(),rect.width(),1,QColor("#d4d5d7"));
+        if(selectionModel()->isSelected(index) && !index.data(BranchRole).isValid())
+            painter->fillRect(rect.left(),rect.top(),4,rect.height()-1,QColor("#2d84e6"));
+    }
+    void mouseMoveEvent(QMouseEvent* event)override{
+        if(pressedTool_!=StepTool::None){event->accept();return;}
+        const auto tool=toolAt(event->position().toPoint());
+        if(tool==StepTool::None)viewport()->unsetCursor();
+        else viewport()->setCursor(Qt::PointingHandCursor);
+        QTreeWidget::mouseMoveEvent(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event)override{
+        if(pressedTool_==StepTool::None || event->button()!=Qt::LeftButton){
+            QTreeWidget::mouseReleaseEvent(event);
+            return;
+        }
+        const auto tool=pressedTool_;
+        const auto index=pressedIndex_;
+        pressedTool_=StepTool::None;
+        pressedIndex_=QPersistentModelIndex();
+        event->accept();
+        const auto point=event->position().toPoint();
+        if(event->modifiers()!=Qt::NoModifier || !index.isValid() || index!=indexAt(point) || tool!=toolAt(point))return;
+        auto* item=itemFromIndex(index);
+        setCurrentItem(item,0,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+        if(tool==StepTool::Edit && editRow)editRow();
+        else if(tool==StepTool::Delete && deleteRow)deleteRow();
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event)override{
+        if(event->button()==Qt::LeftButton && columnAt(event->position().toPoint().x())==toolColumn){
+            event->accept();
+            return;
+        }
+        QTreeWidget::mouseDoubleClickEvent(event);
+    }
     void wheelEvent(QWheelEvent* event)override{
         const auto modifiers=event->modifiers();
         if(isEnabled()&&(modifiers==Qt::ControlModifier||modifiers==(Qt::ControlModifier|Qt::ShiftModifier))&&event->angleDelta().y()!=0){
@@ -286,6 +395,17 @@ protected:
         wheelRemainder_=0;wheelTarget_=QPersistentModelIndex();QTreeWidget::wheelEvent(event);
     }
     void mousePressEvent(QMouseEvent* event)override{
+        pressedTool_=StepTool::None;
+        pressedIndex_=QPersistentModelIndex();
+        if(event->button()==Qt::LeftButton && event->modifiers()==Qt::NoModifier){
+            const auto point=event->position().toPoint();
+            pressedTool_=toolAt(point);
+            if(pressedTool_!=StepTool::None){
+                pressedIndex_=indexAt(point);
+                event->accept();
+                return;
+            }
+        }
         if(isEnabled()&&event->button()==Qt::LeftButton&&event->modifiers().testFlag(Qt::AltModifier)){
             auto* item=itemAt(event->position().toPoint());if(item&&!item->data(0,BranchRole).isValid()&&altClick){altClick(item);event->accept();return;}
         }QTreeWidget::mousePressEvent(event);
@@ -338,6 +458,14 @@ private:
         const auto value=QJsonDocument::fromJson(bytes).object();const auto actionId=value.value("actionId").toString(),name=value.value("name").toString();
         if(actionId.isEmpty()||name.isEmpty()||!acceptsSubprogram||!acceptsSubprogram(actionId,name))return false;
         step.type=StepType::CallSubprogram;step.value=name;return true;
+    }
+    StepTool pressedTool_=StepTool::None;
+    QPersistentModelIndex pressedIndex_;
+    StepTool toolAt(const QPoint& point)const{
+        const auto index=indexAt(point);
+        if(!isEnabled() || index.column()!=toolColumn || index.siblingAtColumn(0).data(BranchRole).isValid())
+            return StepTool::None;
+        return stepToolAt(visualRect(index),point);
     }
     QVector<QTreeWidgetItem*> dragging_;
     QPersistentModelIndex wheelTarget_;
@@ -2201,7 +2329,7 @@ public:
 WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("ActionPanel · 组合动作"));resize(1220,800);setMinimumSize(980,650);setObjectName("workflowDesigner");
-    setStyleSheet(QStringLiteral("QMainWindow#workflowDesigner { background:#f3f3f3; } QTreeWidget#workflowTree { background:white; border:1px solid #d6d6d6; } QTreeWidget#workflowTree::item { padding:9px 4px; }"));
+    setStyleSheet(QStringLiteral("QMainWindow#workflowDesigner { background:#f3f3f3; } QTreeWidget#workflowTree { background:white; border:1px solid #d6d6d6; selection-background-color:#deeeff; selection-color:#1a2433; } QTreeWidget#workflowTree::item { padding:9px 4px; }"));
     auto* root=new QWidget;setCentralWidget(root);auto* layout=new QVBoxLayout(root);layout->setContentsMargins(8,8,8,5);layout->setSpacing(7);
     auto* toolbar=new QHBoxLayout;
     run_=button(QStringLiteral("▶ 运行"),"workflowRun",toolbar);debug_=button(QStringLiteral("调试"),"workflowDebug",toolbar);resume_=button(QStringLiteral("继续"),"workflowContinue",toolbar);step_=button(QStringLiteral("单步"),"workflowStep",toolbar);
@@ -2330,7 +2458,25 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     definitionTimer_.setParent(this);
     definitionTimer_.setInterval(60000);
     connect(&definitionTimer_,&QTimer::timeout,this,[this]{saveSessionDefinition(false);});
-    auto* tree=new StepTree;tree_=tree;tree_->setObjectName("workflowTree");tree_->setHeaderLabels({QStringLiteral("动作步骤"),QStringLiteral("输入 / 说明")});tree_->setColumnWidth(0,210);tree_->setDragEnabled(true);tree_->setAcceptDrops(true);tree_->setDropIndicatorShown(true);tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);center->addWidget(tree_,1);
+    auto* tree=new StepTree;
+    tree_=tree;
+    tree_->setObjectName("workflowTree");
+    tree_->setHeaderLabels({QStringLiteral("动作步骤"),QStringLiteral("输入 / 说明"),QStringLiteral("操作")});
+    tree_->header()->setStretchLastSection(false);
+    tree_->header()->setSectionResizeMode(1,QHeaderView::Stretch);
+    tree_->header()->setSectionResizeMode(toolColumn,QHeaderView::Fixed);
+    tree_->setColumnWidth(0,210);
+    tree_->setColumnWidth(toolColumn,2*toolWidth);
+    tree_->setIconSize(QSize(20,20));
+    tree_->setMouseTracking(true);
+    tree_->setItemDelegate(new StepDelegate(tree));
+    tree->editRow=[this]{editStep();};
+    tree->deleteRow=[this]{deleteStep();};
+    tree_->setDragEnabled(true);
+    tree_->setAcceptDrops(true);
+    tree_->setDropIndicatorShown(true);
+    tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    center->addWidget(tree_,1);
     auto* stepTools=new QHBoxLayout;
     connect(button(QStringLiteral("编辑"),"editWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::editStep);
     connect(button(QStringLiteral("删除"),"deleteWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::deleteStep);

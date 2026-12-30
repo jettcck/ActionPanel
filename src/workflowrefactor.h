@@ -2,6 +2,8 @@
 #include "model.h"
 
 namespace ap {
+// Use a placed _template_ action and copy only the definitions needed by its main steps.
+Action newWorkflowAction(const Document& document,const QString& preferredPage={});
 // Rewrites references understood by ExecutionContext; literal text is preserved.
 QString renamedVariableReference(const QString& input, const QString& oldName, const QString& newName);
 // Tests this step's fields only; nested steps are independent matches.

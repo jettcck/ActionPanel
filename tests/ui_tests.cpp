@@ -11539,6 +11539,148 @@ private slots:
         return seen;
     }
 
+    void superSearchActionTemplate()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        doc.actions[0].title="_template_";
+        doc.actions[0].steps={{ap::StepType::IfOnly,"{ready}"}};
+        doc.actions[0].steps[0].children={{ap::StepType::Comment,"template"}};
+        doc.actions[0].variables={{"ready",ap::VariableType::Boolean,"true"}};
+        ap::EditorWindow editor;
+        editor.setDocument(doc);
+        auto* create=editor.findChild<QPushButton*>("addAction");
+        QVERIFY(create);
+        create->click();
+        const auto viaEditor=editor.document().actions.last();
+        QCOMPARE(viaEditor.title,QStringLiteral("新动作"));
+        QVERIFY(viaEditor.steps==doc.actions[0].steps && viaEditor.variables==doc.actions[0].variables);
+        QVERIFY(viaEditor.id!=doc.actions[0].id);
+        QVERIFY(editor.document().pages[0].actionIds.contains(viaEditor.id));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ap::ActionStore store(dir.filePath("config.json"));
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller ctrl(store.filePath());
+        QVERIFY(ctrl.initialize(false,true));
+        const auto page=doc.pages[1].id;
+        ctrl.palette().newActionRequested(page,0);
+        const auto created=ctrl.editor().document();
+        QCOMPARE(created.actions.size(),doc.actions.size()+1);
+        const auto copy=created.actions.last();
+        QVERIFY(copy.id!=viaEditor.id && copy.id!=doc.actions[0].id);
+        QCOMPARE(created.pages[1].actionIds[0],copy.id);
+        QVERIFY(copy.steps==viaEditor.steps && copy.variables==viaEditor.variables);
+        QVERIFY(copy.description.isEmpty());
+        ap::WorkflowWindow* workflow=nullptr;
+        for(auto* top:QApplication::topLevelWidgets()){
+            if(auto* w=qobject_cast<ap::WorkflowWindow*>(top);w && w->isVisible())workflow=w;
+        }
+        QVERIFY(workflow);
+        auto* tree=workflow->findChild<QTreeWidget*>("workflowTree");
+        QVERIFY(tree && tree->topLevelItemCount()==1);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        workflow->findChild<QPushButton*>("deleteWorkflowStep")->click();
+        workflow->findChild<QPushButton*>("workflowSaveAction")->click();
+        ap::Document loaded;
+        QVERIFY(store.load(loaded,error));
+        QVERIFY(loaded.actions.last().steps.isEmpty());
+        QVERIFY(loaded.actions[0]==doc.actions[0]);
+        ctrl.palette().newBasicActionRequested(page,1,ap::StepType::OpenUrl);
+        const auto basic=ctrl.editor().document().actions.last();
+        QCOMPARE(basic.steps.size(),1);
+        QCOMPARE(basic.steps[0].type,ap::StepType::OpenUrl);
+        QVERIFY(basic.variables.isEmpty());
+        ctrl.shutdown();
+    }
+
+    void superSearchStepRowTools()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.steps={{ap::StepType::IfOnly,"true"},{ap::StepType::Comment,"second"}};
+        action.steps[0].children={{ap::StepType::Wait,"30"},{ap::StepType::Comment,"nested"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        QVERIFY(tree && undo);
+        QCOMPARE(tree->columnCount(),3);
+        const auto point=[tree](QTreeWidgetItem* item,bool erase){
+            const auto x=tree->columnViewportPosition(2)+tree->columnWidth(2)*(erase?3:1)/4;
+            return QPoint(x,tree->visualItemRect(item).center().y());
+        };
+        auto* first=tree->topLevelItem(0);
+        auto* other=tree->topLevelItem(1);
+        auto* branch=first->child(0);
+        auto* child=branch->child(0);
+        QVERIFY(!first->icon(0).isNull() && !other->icon(0).isNull() && !child->icon(0).isNull());
+        QVERIFY(branch->icon(0).isNull());
+        tree->setCurrentItem(first);
+        other->setSelected(true);
+        auto* viewport=tree->viewport();
+        const auto rowImage=viewport->grab().toImage();
+        const auto pixel=[&](int x,QTreeWidgetItem* item){
+            return rowImage.pixelColor(qRound(x*rowImage.devicePixelRatio()),
+                qRound(tree->visualItemRect(item).center().y()*rowImage.devicePixelRatio()));
+        };
+        QCOMPARE(pixel(1,first),QColor("#2d84e6"));
+        QCOMPARE(pixel(1,other),QColor("#2d84e6"));
+        QVERIFY(pixel(1,child)!=QColor("#2d84e6"));
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_STEP_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(w.grab().save(preview));
+        QVERIFY(viewport->rect().contains(point(child,true)));
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(branch,true));
+        QVERIFY(w.document()==doc);
+        QTest::mousePress(viewport,Qt::LeftButton,Qt::NoModifier,point(child,true));
+        QTest::mouseRelease(viewport,Qt::LeftButton,Qt::NoModifier,point(other,true));
+        QVERIFY(w.document()==doc);
+        tree->setCurrentItem(first);
+        other->setSelected(true);
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(child,true));
+        auto expected=doc;
+        expected.actions[0].steps[0].children.removeFirst();
+        QVERIFY(w.document()==expected);
+        undo->click();
+        QVERIFY(w.document()==doc);
+        bool edited=false;
+        QObject guard;
+        QTimer::singleShot(0,&guard,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            const auto cleanup=qScopeGuard([&]{if(dialog->isVisible())dialog->reject();});
+            auto* value=dialog->findChild<QPlainTextEdit*>("workflowValue");
+            auto* save=dialog->findChild<QPushButton*>("wsSave");
+            if(!value || !save || value->toPlainText()!="true")return;
+            value->setPlainText("false");
+            save->click();
+            edited=!dialog->isVisible();
+        });
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(tree->topLevelItem(0),false));
+        QVERIFY(edited);
+        auto updated=doc;
+        updated.actions[0].steps[0].value="false";
+        QVERIFY(w.document()==updated);
+        undo->click();
+        QVERIFY(w.document()==doc);
+        w.setBusy(true);
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(tree->topLevelItem(0),true));
+        w.setBusy(false);
+        QVERIFY(w.document()==doc);
+        QTest::mouseClick(viewport,Qt::LeftButton,Qt::NoModifier,point(tree->topLevelItem(0),true));
+        QCOMPARE(w.document().actions[0].steps.size(),1);
+        QTest::mouseDClick(viewport,Qt::LeftButton,Qt::NoModifier,point(tree->topLevelItem(0),true));
+        QCOMPARE(w.document().actions[0].steps.size(),1);
+        undo->click();
+        QVERIFY(w.document()==doc);
+        w.close();
+    }
+
     void superSearchConditionalSteps()
     {
         auto doc=ap::starterDocument();

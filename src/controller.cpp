@@ -1,5 +1,6 @@
 #include "controller.h"
 #include "definitionhistory.h"
+#include "workflowrefactor.h"
 #include <QStatusBar>
 #include "phoneconnection.h"
 #include "keyboardstatus.h"
@@ -671,7 +672,7 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&circleManager_, &CircleManager::editActionRequested, this, &Controller::editAction);
     connect(&palette_, &PaletteWindow::newActionRequested, this, [this](const QString& pageId, int slot) {
         if (document_.actions.size() >= 1000 || slot < 0 || slot >= PageSlots || !findPage(document_, pageId)) return;
-        Action action{newId(), QStringLiteral("新动作"), {}, QStringLiteral("✦"), {}};
+        const auto action=newWorkflowAction(document_,pageId);
         auto next = document_; next.actions.append(action); findPage(next, pageId)->actionIds[slot] = action.id;
         updateDocument(next, nullptr); showWorkflow(action.id);
     });

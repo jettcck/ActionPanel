@@ -16,6 +16,7 @@ public:
     explicit ModuleToolbox(QWidget* parent=nullptr);
     void setPreferencesPath(const QString& path);
     void setActions(const QVector<Action>& actions,bool reset=false);
+    static QIcon moduleIcon(StepType type);
     void focusSearch();
     void resetFilter();
 signals:

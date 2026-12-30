@@ -2,6 +2,7 @@
 #include "datamodules.h"
 #include <QRegularExpression>
 #include <QSet>
+#include <QHash>
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -313,5 +314,30 @@ QStringList removeUnusedWorkflowSubprograms(Action& action)
 {
     const auto unused=unusedWorkflowSubprograms(action);
     action.subprograms.removeIf([&](const auto& sub){return unused.contains(sub.name);});return unused;
+}
+Action newWorkflowAction(const Document& document,const QString& preferredPage)
+{
+    Action result{newId(),QStringLiteral("新动作"),{},QStringLiteral("✦"),{}};
+    QHash<QString,const Action*> templates;
+    for(const auto& entry:document.actions)
+        if(entry.title==QStringLiteral("_template_"))templates.insert(entry.id,&entry);
+    if(templates.isEmpty())return result;
+    const auto onPage=[&](const Page& page)->const Action*{
+        for(const auto& id:page.actionIds)
+            if(const auto* source=templates.value(id,nullptr))return source;
+        return nullptr;
+    };
+    const auto* preferred=preferredPage.isEmpty()?nullptr:findPage(document,preferredPage);
+    const auto* source=preferred?onPage(*preferred):nullptr;
+    if(!source)for(const auto& page:document.pages){
+        if((source=onPage(page)))break;
+    }
+    if(source){
+        result.steps=source->steps;
+        result.variables=source->variables;
+        result.subprograms=source->subprograms;
+        removeUnusedWorkflowSubprograms(result);
+    }
+    return result;
 }
 } // namespace ap

@@ -260,6 +260,19 @@ void countSteps(const QVector<Step>& steps,QHash<StepType,int>& counts)
 }
 } // namespace
 
+QIcon ModuleToolbox::moduleIcon(StepType type)
+{
+    int icon=int(categories.indexOf(stepTypeCategory(type)));
+    if(type==StepType::Wait)icon=11;
+    else if(type==StepType::Comment)icon=12;
+    else if(type==StepType::OpenUrl)icon=9;
+    else if(type==StepType::SendKeys)icon=3;
+    else if(type==StepType::OpenFile || type==StepType::OpenFolder)icon=6;
+    static QHash<int,QIcon> icons;
+    if(!icons.contains(icon))icons.insert(icon,glyph(icon,false));
+    return icons.value(icon);
+}
+
 ModuleToolbox::ModuleToolbox(QWidget* parent):QWidget(parent)
 {
     auto* column=new QVBoxLayout(this);
@@ -423,7 +436,6 @@ void ModuleToolbox::refresh()
     const auto selected=categories_->checkedId();
     const auto current=list_->currentItem()?list_->currentItem()->data(Qt::UserRole).toString():QString();
     list_->clear();
-    QHash<int,QIcon> icons;
     for(auto type:sorted(sortByUse_)){
         const auto key=stepTypeKey(type);
         const auto label=stepTypeLabel(type);
@@ -433,14 +445,7 @@ void ModuleToolbox::refresh()
             if(selected==1 && !favorites_.contains(key))continue;
             if(selected>=2 && selected!=cat && !(selected==2 && alsoCommon(type)))continue;
         }else if(!key.contains(query,Qt::CaseInsensitive) && !matchSearchWords(label,query))continue;
-        int icon=cat;
-        if(type==StepType::Wait)icon=11;
-        else if(type==StepType::Comment)icon=12;
-        else if(type==StepType::OpenUrl)icon=9;
-        else if(type==StepType::SendKeys)icon=3;
-        else if(type==StepType::OpenFile || type==StepType::OpenFolder)icon=6;
-        if(!icons.contains(icon))icons.insert(icon,glyph(icon,false));
-        auto* item=new QListWidgetItem(icons.value(icon),label,list_);
+        auto* item=new QListWidgetItem(moduleIcon(type),label,list_);
         item->setData(Qt::UserRole,key);
         const auto help=moduleHelp(type);
         item->setData(helpRole,help.page);

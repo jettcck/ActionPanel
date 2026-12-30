@@ -219,6 +219,8 @@
 
 | 功能模块 | 组件 / 类型 | 关键能力与参数 | 失败 / 保护策略 | 持久化格式 | 实现文件 | 测试名称 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 模板动作 | `newWorkflowAction` | 面板新建组合动作、动作管理新建时从 `_template_` 复制变量、步骤及其依赖 | 仅匹配已放置的动作，副本独立 | 当前动作页和动作定义 | src/workflowrefactor.cpp、src/controller.cpp、src/editorwindow.cpp | workflowTemplatesCopyOnlyPlacedDefinitions、superSearchActionTemplate | 部分（同名优先级及子程序依赖为本地规则） |
+| 步骤行操作 | `StepTree`、`StepDelegate` | 模块图标、选中蓝线、注释底色、编辑和删除 | 跨行松开不执行，运行中禁用，删除可撤销 | 当前动作步骤 | src/workflowwindow.cpp、src/moduletoolbox.cpp | superSearchStepRowTools | 部分（保留分栏与复选框） |
 | 组合动作条件分支 | `IfOnly`、`If` | 布尔变量、表达式、拖入、分组快捷键、右键互转 | 非空否则分支阻止转为单分支 | `ifOnly`、`if` | src/model.cpp、src/actionrunner.cpp、src/workflowwindow.cpp | singleBranchConditionRunsAndSerializes、superSearchConditionalSteps、superSearchConditionDialog | 部分（缺布尔表达式助手） |
 | 组合动作保存与步骤菜单 | `WorkflowWindow` | 显式保存、按住 Ctrl 保存、取消、清空、悬浮、折叠 | 写入失败保持编辑，清空可撤销 | 当前配置、历史版本 | src/workflowwindow.cpp、src/controller.cpp | superSearchDefinitionMenu、superSearchWorkflowSave、superSearchWorkflowSaveFailure | 部分（取消和清空范围为本地处理规则） |
 | 组合动作模块工具箱 | `ModuleToolbox` | 全部、收藏、分类、拼音、按名称或使用次数排序、自动添加常用模块、帮助与双击追加 | 写入失败保留原偏好，未知标识忽略 | `.toolbox.json` | src/moduletoolbox.cpp、src/workflowwindow.cpp | superSearchModuleCategories、superSearchModuleFavorites、superSearchModuleUsage、superSearchModuleAppend | 部分（自动收藏前 20 种为本地取值，原版分类和图标存在差异） |
