@@ -43,7 +43,8 @@ public:
     void setAdornment(const QString& id,const ActionAdornment& adornment);
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
-    void present(bool atCursor = false);
+    void present(bool atCursor = false, quint64 press = 0);
+    bool releaseOnAction(quint64 press, const QPoint& localPoint);
     bool presentDashboard(const QString& profile,QString& error);
     bool dismissDashboard();
     const Page* localTextPage(const QString& id) const;
@@ -157,6 +158,7 @@ private:
     QString autoDebugActionId_;
     QHash<QString, QString> currentPageIds_;
     QPoint dragOffset_;
+    quint64 pendingPanelPress_ = 0;
     bool dragging_ = false;
     bool busy_ = false;
     bool pinned_ = false;

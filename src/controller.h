@@ -105,7 +105,7 @@ private:
     QStringList recentEdits_;
     QStringList recentAdditions_;
     bool historyDirty_ = false;
-    void triggerPanel(bool mouse, platform::Window target, const QString& surface = {});
+    void triggerPanel(bool mouse, platform::Window target, const QString& surface = {}, quint64 press = 0);
     void run(const QString& id);
     bool save();
     void changeHotkey(const QString& text);

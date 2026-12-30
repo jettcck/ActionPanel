@@ -241,6 +241,7 @@ bool PanelTrigger::apply(const PanelSettings& settings,const CircleSettings& cir
         error=QStringLiteral("轮盘菜单和鼠标手势不能使用同一个触发键。");return false;
     }
     cancelCircle(circleSequence_);finishGesture();circleSettings_=circle;gestureSettings_=gesture;
+    if(settings!=settings_)panelReleaseKey_=0;
     settings_=settings;leftButtonAssistRules_=settings.leftButtonAssistRules;
     leftButtonAssistExcludedProcesses_=settings.leftButtonAssistExcludedProcesses;
     leftButtonAssistRulesConfigured_=settings.leftButtonAssistRulesConfigured;ctrlCandidate_=false;ctrlKey_=0;
@@ -369,6 +370,7 @@ void PanelTrigger::resetKeyboardState()
 
 void PanelTrigger::setPaused(bool paused)
 {
+    if(paused)panelReleaseKey_=0;
     paused_=paused;ctrlCandidate_=false;ctrlKey_=0;
     if (paused) {
         previousTextWindow_=0;
@@ -382,12 +384,31 @@ void PanelTrigger::setPaused(bool paused)
     if (textCommandHandler_) textCommandHandler_({}, {}, 0, 0);
     if(paused)cancelCircle(circleSequence_);
 }
-void PanelTrigger::activate(bool mouse,POINT point)
+void PanelTrigger::activate(bool mouse,POINT point,quint64 releaseKey)
 {
+    panelReleaseKey_=mouse && settings_.runOnPanelRelease ? releaseKey : 0;
+    panelOrigin_=point;
+    const auto press=panelReleaseKey_ ? ++panelPress_ : quint64(0);
     const auto target=platform::foregroundWindow();
     QString surface;
     if(mouse){const auto window=GetAncestor(WindowFromPoint(point),GA_ROOT);surface=platform::windowSurface(reinterpret_cast<quintptr>(window));}
-    QMetaObject::invokeMethod(this,[this,mouse,target,surface]{emit activated(mouse,target,surface);},Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this,[this,mouse,target,surface,press]{
+        if(!paused_)emit activated(mouse,target,surface,press);
+    },Qt::QueuedConnection);
+}
+
+void PanelTrigger::releasePanelButton(quint64 releaseKey,POINT point)
+{
+    if(!panelReleaseKey_ || releaseKey!=panelReleaseKey_)return;
+    panelReleaseKey_=0;
+    if(paused_ || !settings_.runOnPanelRelease)return;
+    // A click can land over a tile when the panel is clamped to a screen edge.
+    if(std::hypot(point.x-panelOrigin_.x,point.y-panelOrigin_.y)<4)return;
+    const auto press=panelPress_;
+    QMetaObject::invokeMethod(this,[this,press,point]{
+        if(!paused_ && settings_.runOnPanelRelease && press==panelPress_)
+            emit panelButtonReleased(press,QPoint(point.x,point.y));
+    },Qt::QueuedConnection);
 }
 LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
 {
@@ -397,7 +418,18 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
         if (self->textCommandHandler_ && (message == WM_LBUTTONDOWN || message == WM_MBUTTONDOWN
             || message == WM_RBUTTONDOWN || message == WM_XBUTTONDOWN))
             self->textCommandHandler_({}, {}, 0, 0);
-        if(self->consumedMouseUps_.remove(mouseMessageKey(message,data->mouseData)))return 1;
+        const auto key=mouseMessageKey(message,data->mouseData);
+        if(self->consumedMouseUps_.remove(key)){
+            self->releasePanelButton(key,data->pt);
+            return 1;
+        }
+        if(message==WM_MBUTTONUP && self->middleCaptured_){
+            self->middleCaptured_=false;
+            self->releasePanelButton(key,data->pt);
+            return 1;
+        }
+        if(message==WM_LBUTTONDOWN || message==WM_RBUTTONDOWN || message==WM_MBUTTONDOWN || message==WM_XBUTTONDOWN)
+            self->panelReleaseKey_=0;
         // Let Qt handle presses in the diagnostic area before any global trigger can consume them.
         const bool press=message==WM_LBUTTONDOWN || message==WM_RBUTTONDOWN || message==WM_MBUTTONDOWN ||
                          message==WM_XBUTTONDOWN || message==WM_MOUSEWHEEL || message==WM_MOUSEHWHEEL;
@@ -613,9 +645,10 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
                 const auto panel=self->panelWindow_?self->panelWindow_():0;
                 if(panel && reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT))==panel)
                     return CallNextHookEx(nullptr,code,message,raw);
-                if(chord)self->consumedMouseUps_.insert(mouseMessageKey(
-                    message==WM_MBUTTONDOWN?WM_MBUTTONUP:WM_RBUTTONUP,data->mouseData));
-                self->activate(true,data->pt);
+                const auto release=chord ? mouseMessageKey(
+                    message==WM_MBUTTONDOWN?WM_MBUTTONUP:WM_RBUTTONUP,data->mouseData) : quint64(0);
+                if(release)self->consumedMouseUps_.insert(release);
+                self->activate(true,data->pt,release);
                 return 1;
             }
         }
@@ -655,21 +688,23 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
                 ++self->circleSequence_;self->gestureCaptured_=true;self->capturedGestureButton_=gestureButton;self->gestureCandidate_=true;self->gestureOrigin_=data->pt;self->gestureAnchor_=QCursor::pos();self->gestureTime_=GetTickCount64();self->gestureTarget_=target;self->gestureSurface_=surface;return 1;
             }
         }
-        if(message==WM_MBUTTONUP && self->middleCaptured_){self->middleCaptured_=false;return 1;}
         if(!self->paused_ && self->settings_.middleButton && button!="middle" && message==WM_MBUTTONDOWN){
             // Use the physical screen coordinates supplied by Windows. The panel knows which child was hit.
             const auto panel=self->panelWindow_?self->panelWindow_():0;
             if(panel&&reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT))==panel)
                 return CallNextHookEx(nullptr,code,message,raw);
-            self->middleCaptured_=true;self->activate(true,data->pt);return 1;
+            self->middleCaptured_=true;
+            self->activate(true,data->pt,mouseMessageKey(WM_MBUTTONUP,0));
+            return 1;
         }
         // Side-button (X1 / X2) direct panel activation when not claimed by circle/gesture
         if(!self->paused_ && message==WM_XBUTTONDOWN){
             const auto xb = HIWORD(data->mouseData);
             if ((xb == XBUTTON1 && self->settings_.x1PanelTrigger && button != "x1" && gestureButton != "x1")
                 || (xb == XBUTTON2 && self->settings_.x2PanelTrigger && button != "x2" && gestureButton != "x2")) {
-                self->consumedMouseUps_.insert(mouseMessageKey(WM_XBUTTONUP,data->mouseData));
-                self->activate(true, data->pt);
+                const auto release=mouseMessageKey(WM_XBUTTONUP,data->mouseData);
+                self->consumedMouseUps_.insert(release);
+                self->activate(true,data->pt,release);
                 return 1;
             }
         }

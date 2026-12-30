@@ -11512,6 +11512,80 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelRelease()
+    {
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds[0];
+        const auto id=doc.actions[0].id;
+        ap::findPage(doc,global)->actionIds[0]=id;
+        ap::findPage(doc,global)->actionIds[1].clear();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.resize(900,600);
+        settings.show();
+        auto* option=settings.findChild<QCheckBox*>("settingsRunOnPanelRelease");
+        QVERIFY(option && option->isVisible() && !option->isChecked());
+        option->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.runOnPanelRelease);
+        QString error;
+        auto json=ap::serialize(doc);
+        ap::Document copy;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(copy.panel.runOnPanelRelease);
+        auto panel=json["panel"].toObject();
+        panel.remove("runOnPanelRelease");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(!copy.panel.runOnPanelRelease);
+        settings.setSettings(doc.panel,doc.hotkey);
+        QVERIFY(option->isChecked());
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-release-"+QGuiApplication::platformName()+".png")));
+        settings.hide();
+
+        ap::PaletteWindow palette;
+        palette.setDocument(doc);
+        QSignalSpy ran(&palette,&ap::PaletteWindow::runRequested);
+        palette.present(true,11);
+        auto* tile=slotWidget(palette,global,0);
+        auto* empty=slotWidget(palette,global,1);
+        QVERIFY(tile && empty);
+        const auto hit=tile->mapTo(&palette,tile->rect().center());
+        const auto blank=empty->mapTo(&palette,empty->rect().center());
+        QVERIFY(!palette.releaseOnAction(10,hit));
+        QVERIFY(palette.releaseOnAction(11,hit));
+        QCOMPARE(ran.size(),1);
+        QCOMPARE(ran.first().first().toString(),id);
+        QVERIFY(!palette.releaseOnAction(11,hit));
+        palette.present(true,12);
+        QVERIFY(!palette.releaseOnAction(12,blank));
+        QVERIFY(!palette.releaseOnAction(12,hit));
+        palette.present(true,13);
+        palette.setBusy(true);
+        palette.setBusy(false);
+        QVERIFY(!palette.releaseOnAction(13,hit));
+        palette.present(true,14);
+        palette.hide();
+        palette.show();
+        QVERIFY(!palette.releaseOnAction(14,hit));
+        palette.present(true,15);
+        palette.present(true,16);
+        QVERIFY(!palette.releaseOnAction(15,hit));
+        QVERIFY(!palette.releaseOnAction(16,{-1,-1}));
+        palette.present(true,17);
+        palette.setDocument(doc);
+        QVERIFY(!palette.releaseOnAction(17,hit));
+        palette.present(true);
+        QVERIFY(!palette.releaseOnAction(0,hit));
+        palette.setDocument(copy);
+        palette.present(true,18);
+        QVERIFY(!palette.releaseOnAction(18,hit));
+        QCOMPARE(ran.size(),1);
+    }
+
     void superSearchPanelPopupKeyboard()
     {
         auto doc=ap::starterDocument();

@@ -37,7 +37,8 @@ public:
     void finishCircle();
     void finishGesture();
 signals:
-    void activated(bool mouse, quintptr target, const QString& surface);
+    void activated(bool mouse, quintptr target, const QString& surface, quint64 press);
+    void panelButtonReleased(quint64 press, const QPoint& physicalPoint);
     void quickCaptureRequested(quintptr target);
     void circleStarted(const QPoint& point, quintptr target, const QString& surface);
     void circleMoved(const QPoint& point);
@@ -69,7 +70,11 @@ private:
     const LeftButtonAssistRule* leftButtonAssistRule(DWORD virtualKey, quintptr target) const;
     bool leftButtonAssistProcessAllowed(quintptr target) const;
     static int leftButtonAssistVirtualKey(const QString& key);
-    void activate(bool mouse, POINT point = {});
+    void activate(bool mouse, POINT point = {}, quint64 releaseKey = 0);
+    void releasePanelButton(quint64 releaseKey, POINT point);
+    quint64 panelPress_=0;
+    quint64 panelReleaseKey_=0;
+    POINT panelOrigin_{};
     void queueCircleEvent(std::function<void()> event);
     void cancelCircle(quint64 sequence);
     bool advancedRuleMatches(const GestureTriggerRule& rule, const QString& button) const;

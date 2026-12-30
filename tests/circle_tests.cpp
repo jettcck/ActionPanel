@@ -34,6 +34,57 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void panelButtonReleaseMatchesItsOpeningPress()
+    {
+        ap::PanelTrigger trigger;
+        trigger.settings_.middleButton=true;
+        trigger.settings_.x1PanelTrigger=true;
+        trigger.settings_.x2PanelTrigger=true;
+        QSignalSpy opened(&trigger,&ap::PanelTrigger::activated);
+        QSignalSpy released(&trigger,&ap::PanelTrigger::panelButtonReleased);
+        const auto send=[&](WPARAM msg,int x,int button=0){
+            MSLLHOOKSTRUCT mouse{};
+            mouse.pt=POINT{x,-32000};
+            mouse.mouseData=static_cast<DWORD>(button)<<16;
+            const auto result=ap::PanelTrigger::mouseProc(HC_ACTION,msg,reinterpret_cast<LPARAM>(&mouse));
+            QCoreApplication::processEvents();
+            return result;
+        };
+        QCOMPARE(send(WM_MBUTTONDOWN,-32000),LRESULT(1));
+        QCOMPARE(opened.size(),1);
+        QCOMPARE(opened.last().last().toULongLong(),0ULL);
+        QCOMPARE(send(WM_MBUTTONUP,-31900),LRESULT(1));
+        QVERIFY(released.isEmpty());
+        trigger.settings_.runOnPanelRelease=true;
+        QCOMPARE(send(WM_MBUTTONDOWN,-32000),LRESULT(1));
+        const auto first=opened.last().last().toULongLong();
+        QVERIFY(first>0);
+        QCOMPARE(send(WM_MBUTTONUP,-31997),LRESULT(1));
+        QVERIFY(released.isEmpty());
+        QCOMPARE(send(WM_XBUTTONDOWN,-32000,XBUTTON1),LRESULT(1));
+        const auto side=opened.last().last().toULongLong();
+        QVERIFY(side>first);
+        send(WM_XBUTTONUP,-31990,XBUTTON2);
+        QVERIFY(released.isEmpty());
+        QCOMPARE(send(WM_XBUTTONUP,-31980,XBUTTON1),LRESULT(1));
+        QCOMPARE(released.size(),1);
+        QCOMPARE(released.last().first().toULongLong(),side);
+        QCOMPARE(released.last().last().toPoint(),QPoint(-31980,-32000));
+        QCOMPARE(send(WM_MBUTTONDOWN,-32000),LRESULT(1));
+        QCOMPARE(send(WM_MBUTTONUP,-31990),LRESULT(1));
+        QCOMPARE(released.size(),2);
+        QCOMPARE(released.last().first().toULongLong(),opened.last().last().toULongLong());
+        QCOMPARE(send(WM_XBUTTONDOWN,-32000,XBUTTON2),LRESULT(1));
+        trigger.setPaused(true);
+        trigger.setPaused(false);
+        QCOMPARE(send(WM_XBUTTONUP,-31980,XBUTTON2),LRESULT(1));
+        QCOMPARE(released.size(),2);
+        QCOMPARE(send(WM_MBUTTONDOWN,-32000),LRESULT(1));
+        trigger.settings_.runOnPanelRelease=false;
+        QCOMPARE(send(WM_MBUTTONUP,-31980),LRESULT(1));
+        QCOMPARE(released.size(),2);
+    }
+
     Q_SLOT void popupMouseOptionsRespectTestAreaAndReleases()
     {
         ap::PanelTrigger trigger;

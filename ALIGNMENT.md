@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.153.0 按[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)增加松开执行。通过按下与松开的按键、序号和面板命中位置匹配，沿用按钮点击的动作路由。默认关闭，移动至少 4 个物理像素为本项目防误触规则。滚轮左击和热角没有对应的按键释放。真实硬件、混合缩放和长按仍待核。
+
 v1.152.0 对照[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)，加入独立的自动激活鼠标位置窗口选项，键盘触发采用 Windows 屏幕坐标，鼠标触发保留原目标。全局快捷键沿用必填规则。离屏只验证目标选择、回退和选项读写，实际焦点切换与混合缩放多屏仍待核验。
 
 v1.151.0 对照[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)与[参考界面](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616739786883-7261c500-fd4c-466a-8f67-5033606a727c.png)，按鼠标、键盘分组，增加按键测试区、独立侧键、Ctrl 组合键和滚轮左击。快速截图和正在运行的手势保留优先处理，侧键仍让位于相同按键的轮盘和手势。长按、右键移动、画圈、松开执行和自动激活指针窗口等仍待补齐。

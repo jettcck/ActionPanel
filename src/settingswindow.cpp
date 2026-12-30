@@ -765,6 +765,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     top->addLayout(buttons,1);
     top->addWidget(new MouseTestArea,0,Qt::AlignTop);
     popup->addRow(top);
+    auto* mouseOptions=new QGroupBox(QStringLiteral("鼠标弹出选项"));
+    mouseOptions->setMaximumWidth(430);
+    auto* mouseLayout=new QVBoxLayout(mouseOptions);
+    runOnPanelRelease_=new PanelOption(QStringLiteral("在按钮上松开后执行动作"));
+    runOnPanelRelease_->setObjectName("settingsRunOnPanelRelease");
+    runOnPanelRelease_->setToolTip(QStringLiteral("按住呼出面板的鼠标键，移到动作按钮后松开。快速点按只打开面板。"));
+    mouseLayout->addWidget(runOnPanelRelease_);
+    popup->addRow(mouseOptions);
     auto* popupGap=new QWidget;
     popupGap->setFixedHeight(16);
     popup->addRow(popupGap);
@@ -1786,6 +1794,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     ctrlRightPanel_->setChecked(displayPanel.ctrlRightPanelTrigger);
     wheelLeftPanel_->setChecked(displayPanel.wheelLeftPanelTrigger);
     activateAtCursor_->setChecked(displayPanel.keyboardActivateAtCursor);
+    runOnPanelRelease_->setChecked(displayPanel.runOnPanelRelease);
     edgeHotCorner_->setChecked(displayPanel.edgeHotCorner);
     syncFolder_->setText(displayPanel.syncFolder);
     remoteDashboardEnabled_->setChecked(displayPanel.remoteDashboardEnabled);
@@ -1991,6 +2000,7 @@ PanelSettings SettingsWindow::pending()const
     panel.ctrlRightPanelTrigger=ctrlRightPanel_->isChecked();
     panel.wheelLeftPanelTrigger=wheelLeftPanel_->isChecked();
     panel.keyboardActivateAtCursor=activateAtCursor_->isChecked();
+    panel.runOnPanelRelease=runOnPanelRelease_->isChecked();
     panel.edgeHotCorner=edgeHotCorner_->isChecked();
     panel.syncFolder=syncFolder_->text().trimmed();
     panel.remoteDashboardEnabled=remoteDashboardEnabled_->isChecked();

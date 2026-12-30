@@ -1049,6 +1049,7 @@ void PaletteWindow::showEvent(QShowEvent* event)
     QDialog::showEvent(event);applyGlass();QTimer::singleShot(0,this,[this]{applyGlass();});
 }
 void PaletteWindow::hideEvent(QHideEvent* event){
+    pendingPanelPress_=0;
     if(toolbox_)toolbox_->hide();
     if(applications_)applications_->hide();
     QDialog::hideEvent(event);platform::destroyGlassBackdrop(glassWindow_);glassWindow_=0;setProperty("glassActive",false);setProperty("glassWindowId",0);}
@@ -1158,6 +1159,7 @@ void PaletteWindow::buildRegion(bool global)
 }
 void PaletteWindow::rebuild()
 {
+    pendingPanelPress_=0;
     buildRegion(true); buildRegion(false);
     if(const auto* profile=findProfile(document_,contextId_)){
         const auto available=availablePageIds(document_,*profile,hostName_);
@@ -1338,6 +1340,7 @@ void PaletteWindow::pageMenu(bool global,const QPoint& position)
 void PaletteWindow::commit(){emit textPagesChanged();refreshTools();rebuild();emit documentEdited(document_);}
 void PaletteWindow::setBusy(bool busy)
 {
+    if(busy)pendingPanelPress_=0;
     busy_=busy; cancel_->setVisible(busy); applyAppearance();
     if(dashboard_)static_cast<PageDashboard*>(dashboard_.data())->setRunning(busy);
     if(toolbox_)toolbox_->setBusy(busy);
@@ -1465,7 +1468,22 @@ bool PaletteWindow::presentDashboard(const QString& profile,QString& error)
     return true;
 }
 
-void PaletteWindow::present(bool atCursor)
+bool PaletteWindow::releaseOnAction(quint64 press,const QPoint& localPoint)
+{
+    if(!press || press!=pendingPanelPress_)return false;
+    pendingPanelPress_=0;
+    if(!isVisible() || busy_ || !document_.panel.runOnPanelRelease || !rect().contains(localPoint)
+        || QApplication::activePopupWidget() || QApplication::activeModalWidget())return false;
+    auto* tile=qobject_cast<QPushButton*>(childAt(localPoint));
+    if(!tile || !tile->isEnabled() || !tile->isVisible() || tile->objectName()!="tile"
+        || !tile->property("slot").isValid())return false;
+    const auto id=tile->property("actionId").toString();
+    if(id.isEmpty() || !findAction(document_,id))return false;
+    activateAction(id);
+    return true;
+}
+
+void PaletteWindow::present(bool atCursor,quint64 press)
 {
     dismissDashboard();
     const auto* screen=QGuiApplication::screenAt(QCursor::pos()); if(!screen) screen=QGuiApplication::primaryScreen();
@@ -1477,6 +1495,7 @@ void PaletteWindow::present(bool atCursor)
         point.setY(std::clamp(point.y(),area.top(),std::max(area.top(),area.bottom()-height()+1))); move(point);
     }
     show(); raise(); activateWindow(); setFocus();
+    pendingPanelPress_=(atCursor && !busy_ && document_.panel.runOnPanelRelease) ? press : 0;
 }
 void PaletteWindow::showTools(bool applications)
 {

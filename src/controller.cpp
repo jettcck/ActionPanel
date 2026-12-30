@@ -699,6 +699,14 @@ Controller::Controller(QString configPath, QObject* parent)
         log("ACTION_HOTKEY "+id);runWithParameters(entry->actionId,entry->binding.parameters);
     });
     connect(&trigger_, &PanelTrigger::activated, this, &Controller::triggerPanel);
+    connect(&trigger_,&PanelTrigger::panelButtonReleased,this,[this](quint64 press,const QPoint& physical){
+        if(quitting_ || !palette_.isVisible() || trigger_.isPaused())return;
+        POINT point{physical.x(),physical.y()};
+        const auto hwnd=reinterpret_cast<HWND>(palette_.internalWinId());
+        if(!hwnd || GetAncestor(WindowFromPoint(point),GA_ROOT)!=hwnd || !ScreenToClient(hwnd,&point))return;
+        const auto scale=palette_.devicePixelRatioF();
+        palette_.releaseOnAction(press,QPoint(int(point.x/scale),int(point.y/scale)));
+    });
     trigger_.setMouseTestArea([this](POINT point){
         if(!settings_.isVisible())return false;
         const auto hwnd=reinterpret_cast<HWND>(settings_.internalWinId());
@@ -1492,14 +1500,14 @@ void Controller::manageActionData(const QString& id,bool openFile)
     }
 }
 
-void Controller::triggerPanel(bool mouse, platform::Window target, const QString& surface)
+void Controller::triggerPanel(bool mouse, platform::Window target, const QString& surface, quint64 press)
 {
     if (palette_.isVisible() && palette_.isActiveWindow()) { palette_.hide(); return; }
     target=platform::panelTriggerTarget(target,mouse,document_.panel.keyboardActivateAtCursor,
         platform::pointedApplicationWindow,platform::restoreWindow);
     if (platform::isExternalWindow(target)) target_ = target;
     palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface, detectBrowserUrl(target_));
-    palette_.present(mouse || document_.panel.keyboardAtCursor);
+    palette_.present(mouse || document_.panel.keyboardAtCursor,mouse ? press : 0);
 }
 
 void Controller::updateDocument(const Document& doc, QObject* source, bool persisted)
