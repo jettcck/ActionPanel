@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.149.0 独立的功能快捷键设置页
+
+- 已发布并回下载核验，提交 f66a25b。https://github.com/jettcck/ActionPanel/releases/tag/v1.149.0 无需重做。
+- 自 v1.140.0 后按标签计 9 轮，距 80 轮检查点还有 71 轮。第 9 轮后继续核对面板页布局、设置导航、触发黑名单与工作流差异。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.148.0 应用操作的五个输入框支持筛选和创建变量
 
 - 已发布并回下载核验，提交 7ce9df3。https://github.com/jettcck/ActionPanel/releases/tag/v1.148.0 无需重做。
