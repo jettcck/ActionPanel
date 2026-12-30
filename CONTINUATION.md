@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.156.0 长按中键、长按右键和按右键移动
+
+- 已发布并回下载核验，提交 28c1287。https://github.com/jettcck/ActionPanel/releases/tag/v1.156.0 无需重做。
+- 自 v1.140.0 后按标签计 16 轮，距 80 轮检查点还有 64 轮。第 16 轮后核对不按键画圈、长按拖动和常规页其余选项。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.155.0 面板底部快捷添加黑名单与常规设置页
 
 - 已发布并回下载核验，提交 739f9a9。https://github.com/jettcck/ActionPanel/releases/tag/v1.155.0 无需重做。
