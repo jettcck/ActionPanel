@@ -219,6 +219,10 @@ bool validSearchActionWord(const QString& word);
 
 enum class TextFloatMode { Selection, Editing, Always };
 
+// One portable key per visible slot, global region first, then context.
+QString panelTriggerKeyName(int key);
+QStringList defaultPanelTriggerKeys();
+
 struct PanelSettings {
     bool middleButton = true;
     bool ctrlTap = false;
@@ -280,6 +284,8 @@ struct PanelSettings {
     bool wheelLeftPanelTrigger = false;
     bool keyboardActivateAtCursor = false;
     bool runOnPanelRelease = false;
+    bool mousePanelTriggerKeys = false;
+    QStringList panelTriggerKeys = defaultPanelTriggerKeys();
     QString blockedApplications;
     bool blockFullscreen = false;
     QString fullscreenExceptions;
@@ -316,6 +322,7 @@ struct PanelSettings {
     QString searchDefaultMode = QStringLiteral("command");
     QString searchDefaultAction;
     QString searchDefaultTemplate = QStringLiteral("%s");
+    QString lastSettingsPage; // Empty opens General, otherwise remember the stable page ID.
     bool autoCheckUpdates = true;
     QString updateMirrorMode = QStringLiteral("auto");
     QString updateCustomMirror;

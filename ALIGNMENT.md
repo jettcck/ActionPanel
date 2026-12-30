@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.159.0 对照[动作触发按键](https://getquicker.net/KC/Manual/Doc/settings-paneltriggerkeysettings)、[设置页截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616770308417-823762b9-cb17-46ee-b1c1-7d1140bb2291.png)、[面板角标截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616812708689-f58d5f9f-dbd4-474a-84b4-942b6a66214d.png)和[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)。键盘呼出时使用面板内的单键映射，鼠标呼出可选启用，搜索输入时暂停。截图显示首个上下文键为 V、末格空白，手册没有标明出厂键位，本项目默认 A 至 P。重复键提示原位置，需清除原绑定后再分配。页面记忆使用设置页标识，关闭时保存，可恢复到触发键子页。未验证物理键盘、不同输入法与原版逐像素差异。
+
 v1.158.0 对照[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)和[截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616720487095-07f287c8-b3cc-45d7-bba1-73e4d8a099c2.png)。新建配置的两个开关默认关闭，旧配置没有对应字段时保留原先的循环翻页和空位菜单。按本机可用动作页判断边界，临时页返回原场景、显式页选择和中键关闭面板沿用现有规则。真实触控板与多屏未实测。
 
 v1.157.0 对照[弹出面板手册](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)中的不按键画圈，按轨迹外框、半径变化、绕向、累计转角和闭合程度过滤。50～400 像素参考手册，180 毫秒停顿及 1.8 秒最长轨迹为本项目取值。只在内存中使用有上限的采样点，不保存轨迹。未执行物理鼠标、触控板与混合 DPI 验证。

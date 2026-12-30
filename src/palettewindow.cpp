@@ -75,7 +75,7 @@ protected:
 
 class Tile : public QPushButton {
 public:
-    QString symbol, caption, pageId;
+    QString symbol, caption, pageId, triggerKey;
     int slot = -1;
     bool empty = false;
     PanelSettings appearance;
@@ -140,7 +140,15 @@ protected:
         }
         if(!empty){
             const int side=std::min({18,width()/3,height()/3});
-            if(!adornment.icon.isEmpty())p.drawImage(QRect(2,2,side,side),badgeIcon(adornment.icon,qRound(side*devicePixelRatioF())));
+            if(!triggerKey.isEmpty()){
+                QFont keyFont("Segoe UI");
+                keyFont.setPixelSize(triggerKey.size()>3 ? 10 : 13);
+                p.setFont(keyFont);
+                p.setPen(QColor("#ff8a00"));
+                const auto label=triggerKey=="Backspace" ? QStringLiteral("⌫") : triggerKey;
+                p.drawText(QRect(3,1,width()-6,16),Qt::AlignLeft|Qt::AlignVCenter,label);
+            }
+            if(!adornment.icon.isEmpty())p.drawImage(QRect(2,triggerKey.isEmpty()?2:18,side,side),badgeIcon(adornment.icon,qRound(side*devicePixelRatioF())));
             if(!adornment.text.isEmpty()){
                 QFont badgeFont=QApplication::font();badgeFont.setPixelSize(10);badgeFont.setBold(true);p.setFont(badgeFont);
                 const int badgeWidth=std::clamp(p.fontMetrics().horizontalAdvance(adornment.text)+6,14,std::max(14,width()/2));
@@ -985,6 +993,12 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     shortcut(Qt::Key_Left,[this]{ if(!search_->isVisible()) turnPage(false,-1); });
     shortcut(Qt::Key_Right,[this]{ if(!search_->isVisible()) turnPage(false,1); });
     shortcut(Qt::CTRL | Qt::Key_F,[this]{ showSearch(); });
+    for(int position=0;position<GlobalSlots+PageSlots;++position){
+        auto* key=new QShortcut(this);
+        key->setAutoRepeat(false);
+        connect(key,&QShortcut::activated,this,[this,position]{triggerSlot(position);});
+        triggerShortcuts_.append(key);
+    }
 }
 
 void PaletteWindow::setDocument(const Document& doc)
@@ -1125,6 +1139,10 @@ void PaletteWindow::buildRegion(bool global)
         tile->setObjectName(action ? "tile" : "emptySlot"); tile->empty=!action; tile->slot=i; tile->pageId=page ? page->id : QString();
         tile->setProperty("region",global ? "global" : "context"); tile->setProperty("slot",i); tile->setProperty("pageId",tile->pageId);
         if(action){
+            const int position=(global?0:GlobalSlots)+i;
+            if(triggerShortcuts_.at(position)->isEnabled())
+                tile->triggerKey=document_.panel.panelTriggerKeys.value(position);
+            tile->setProperty("triggerKey",tile->triggerKey);
             tile->symbol=action->icon;tile->image=loadActionIcon(action->iconFile); tile->caption=action->title; tile->setProperty("actionId",action->id);
             tile->setAccessibleName(action->title); tile->setToolTip(action->title+'\n'+action->description);
             tile->setAdornment(adornments_.value(action->id));
@@ -1188,9 +1206,36 @@ QString PaletteWindow::blockableApplication() const
     return names.first();
 }
 
+void PaletteWindow::updateTriggerKeys()
+{
+    const bool enabled=search_->isHidden() && (openSource_==OpenSource::Keyboard ||
+        (openSource_==OpenSource::Mouse && document_.panel.mousePanelTriggerKeys));
+    for(int i=0;i<triggerShortcuts_.size();++i){
+        const auto name=document_.panel.panelTriggerKeys.value(i);
+        auto* shortcut=triggerShortcuts_[i];
+        shortcut->setKey(QKeySequence::fromString(name,QKeySequence::PortableText));
+        shortcut->setEnabled(enabled && !name.isEmpty());
+    }
+}
+
+void PaletteWindow::triggerSlot(int position)
+{
+    if(!isVisible() || busy_ || !search_->isHidden() || QApplication::activePopupWidget()
+        || QApplication::activeModalWidget() || !triggerShortcuts_.at(position)->isEnabled())return;
+    // Resolve the live slot, never a stale tile awaiting deleteLater after a page change.
+    const bool global=position<GlobalSlots;
+    const int slot=global ? position : position-GlobalSlots;
+    auto* item=(global ? globalGrid_ : contextGrid_)->itemAtPosition(slot/4,slot%4);
+    auto* tile=item ? item->widget() : nullptr;
+    if(!tile || !tile->isEnabled() || tile->objectName()!="tile")return;
+    pendingPanelPress_=0;
+    activateAction(tile->property("actionId").toString());
+}
+
 void PaletteWindow::rebuild()
 {
     pendingPanelPress_=0;
+    updateTriggerKeys();
     buildRegion(true); buildRegion(false);
     if(const auto* profile=findProfile(document_,contextId_)){
         const auto available=availablePageIds(document_,*profile,hostName_);
@@ -1530,9 +1575,10 @@ bool PaletteWindow::releaseOnAction(quint64 press,const QPoint& localPoint)
     return true;
 }
 
-void PaletteWindow::present(bool atCursor,quint64 press)
+void PaletteWindow::present(bool atCursor,quint64 press,OpenSource source)
 {
     dismissDashboard();
+    openSource_=source;
     const auto* screen=QGuiApplication::screenAt(QCursor::pos()); if(!screen) screen=QGuiApplication::primaryScreen();
     for(const auto& profile:document_.profiles) if(profile.returnToFirst) currentPageIds_.remove(profile.id);
     search_->clear(); search_->hide(); rebuild();

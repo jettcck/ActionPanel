@@ -13,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QMenu;
 class QTimer;
+class QShortcut;
 class QPushButton;
 class QCloseEvent;
 class QShowEvent;
@@ -44,7 +45,8 @@ public:
     void setAdornment(const QString& id,const ActionAdornment& adornment);
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
-    void present(bool atCursor = false, quint64 press = 0);
+    enum class OpenSource { Other, Keyboard, Mouse };
+    void present(bool atCursor = false, quint64 press = 0, OpenSource source = OpenSource::Other);
     bool releaseOnAction(quint64 press, const QPoint& localPoint);
     bool presentDashboard(const QString& profile,QString& error);
     bool dismissDashboard();
@@ -111,6 +113,10 @@ private:
     PanelToolsWindow* applications_ = nullptr;
     void rebuild();
     void activateAction(const QString& id);
+    void updateTriggerKeys();
+    void triggerSlot(int position);
+    OpenSource openSource_ = OpenSource::Other;
+    QVector<QShortcut*> triggerShortcuts_;
     void applyAppearance();
     void applyGlass();
     void buildRegion(bool global);

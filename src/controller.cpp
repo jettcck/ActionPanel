@@ -1540,7 +1540,8 @@ void Controller::triggerPanel(bool mouse, platform::Window target, const QString
         platform::pointedApplicationWindow,platform::restoreWindow);
     if (platform::isExternalWindow(target)) target_ = target;
     palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface, detectBrowserUrl(target_));
-    palette_.present(mouse || document_.panel.keyboardAtCursor,mouse ? press : 0);
+    palette_.present(mouse || document_.panel.keyboardAtCursor,mouse ? press : 0,
+                     mouse ? PaletteWindow::OpenSource::Mouse : PaletteWindow::OpenSource::Keyboard);
 }
 
 void Controller::updateDocument(const Document& doc, QObject* source, bool persisted)

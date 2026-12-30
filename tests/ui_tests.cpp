@@ -11517,6 +11517,228 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelTriggerKeys()
+    {
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        const auto context=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::findPage(doc,context)->actionIds[0]=doc.actions[1].id;
+        ap::findPage(doc,context)->actionIds[15]=doc.actions[3].id;
+        ap::Page second{ap::newId(),"Next"};
+        second.actionIds[0]=doc.actions[2].id;
+        doc.pages.append(second);
+        ap::findProfile(doc,"generic")->pageIds.append(second.id);
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        bool fail=false;
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString& error){
+            if(fail){error="write failed";return false;}
+            doc.panel=panel;return true;
+        });
+        settings.resize(960,660);
+        settings.show();
+        QVERIFY(settings.selectPageByIdentifier("settings-panelpopupsettings"));
+        auto* tabs=settings.findChild<QTabBar*>("panelPopupTabs");
+        auto* record=settings.findChild<QPushButton*>("recordTriggerKey");
+        auto* clear=settings.findChild<QPushButton*>("clearTriggerKey");
+        auto* mouse=settings.findChild<QCheckBox*>("settingsMousePanelTriggerKeys");
+        auto cell=[&](int i){return settings.findChild<QPushButton*>("triggerSlot"+QString::number(i));};
+        QVERIFY(tabs && record && clear && mouse && tabs->isVisible() && !record->isVisible());
+        QTest::mouseClick(tabs,Qt::LeftButton,{},tabs->tabRect(1).center());
+        QCoreApplication::processEvents();
+        QVERIFY(record->isVisible() && !mouse->isChecked());
+        QCOMPARE(doc.panel.panelTriggerKeys.size(),28);
+        for(int i=0;i<28;++i){
+            QVERIFY(cell(i) && cell(i)->isVisible());
+            QCOMPARE(cell(i)->text(),doc.panel.panelTriggerKeys.at(i));
+            QCOMPARE(cell(i)->size(),cell(0)->size());
+        }
+        QVERIFY(cell(0)->isChecked());
+        QCOMPARE(cell(11)->text(),QString("="));
+        QCOMPARE(cell(12)->text(),QString("A"));
+        QCOMPARE(cell(27)->text(),QString("P"));
+        QCOMPARE(cell(12)->mapTo(&settings,QPoint()).x(),cell(0)->mapTo(&settings,QPoint()).x());
+        QVERIFY(cell(12)->mapTo(&settings,QPoint()).y()>cell(11)->mapTo(&settings,QPoint()).y());
+        const auto save=[&](QWidget& widget,const QString& name){
+            return widget.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/"+name+"-"+QGuiApplication::platformName()+".png"));
+        };
+        QVERIFY(save(settings,"settings-trigger-keys"));
+        cell(12)->click();
+        QTest::mouseClick(record,Qt::LeftButton);
+        QTest::keyClick(record,Qt::Key_1);
+        QTest::keyClick(record,Qt::Key_Left);
+        QTest::keyClick(record,Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(cell(12)->text(),QString("A"));
+        QTest::keyClick(record,Qt::Key_Escape);
+        QVERIFY(settings.isVisible());
+        QTest::mouseClick(record,Qt::LeftButton);
+        QTest::keyClick(record,Qt::Key_V);
+        QCOMPARE(cell(12)->text(),QString("V"));
+        cell(1)->click();
+        clear->click();
+        QVERIFY(cell(1)->text().isEmpty());
+        cell(2)->click();
+        record->click();
+        QTest::keyClick(record,Qt::Key_F8);
+        QCOMPARE(cell(2)->text(),QString("F8"));
+        fail=true;
+        tabs->setCurrentIndex(0);
+        QCOMPARE(tabs->currentIndex(),1);
+        QCOMPARE(doc.panel.panelTriggerKeys[12],QString("A"));
+        fail=false;
+        tabs->setCurrentIndex(0);
+        QCOMPARE(doc.panel.panelTriggerKeys[12],QString("V"));
+        QVERIFY(doc.panel.panelTriggerKeys[1].isEmpty());
+        settings.hide();
+
+        using Source=ap::PaletteWindow::OpenSource;
+        ap::PaletteWindow palette;
+        palette.setDocument(doc);
+        QSignalSpy ran(&palette,&ap::PaletteWindow::runRequested);
+        palette.present(true,0,Source::Mouse);
+        palette.findChild<QPushButton*>("pinPanel")->click();
+        palette.activateWindow();
+        QCoreApplication::processEvents();
+        auto* first=slotWidget(palette,global,0);
+        QVERIFY(first && first->property("triggerKey").toString().isEmpty());
+        QTest::keyClick(&palette,Qt::Key_1);
+        QVERIFY(ran.isEmpty());
+        palette.present(true,0,Source::Keyboard);
+        first=slotWidget(palette,global,0);
+        QVERIFY(first);
+        QCOMPARE(first->property("triggerKey").toString(),QString("1"));
+        QVERIFY(save(palette,"panel-trigger-keys"));
+        QTest::keyClick(&palette,Qt::Key_2);
+        QTest::keyClick(&palette,Qt::Key_A);
+        QTest::keyClick(&palette,Qt::Key_B);
+        QTest::keyClick(&palette,Qt::Key_V,Qt::ControlModifier);
+        QVERIFY(ran.isEmpty());
+        const auto checkKey=[&](Qt::Key key,int action){
+            QTest::keyClick(&palette,key);
+            QCOMPARE(ran.size(),1);
+            QCOMPARE(ran.takeFirst().first().toString(),doc.actions[action].id);
+        };
+        checkKey(Qt::Key_1,0);
+        checkKey(Qt::Key_F8,2);
+        checkKey(Qt::Key_V,1);
+        checkKey(Qt::Key_P,3);
+        QTest::keyClick(&palette,Qt::Key_Right);
+        checkKey(Qt::Key_V,2);
+        palette.setBusy(true);
+        QTest::keyClick(&palette,Qt::Key_1);
+        palette.setBusy(false);
+        QVERIFY(ran.isEmpty());
+        palette.showSearch();
+        auto* search=palette.findChild<QLineEdit*>("actionSearch");
+        QTest::keyClicks(search,"1v");
+        QCOMPARE(search->text(),QString("1v"));
+        QVERIFY(ran.isEmpty());
+        QTest::keyClick(search,Qt::Key_Escape);
+        checkKey(Qt::Key_1,0);
+        mouse->setChecked(true);
+        QVERIFY(settings.apply());
+        doc.panel.runOnPanelRelease=true;
+        palette.setDocument(doc);
+        palette.present(true,42,Source::Mouse);
+        first=slotWidget(palette,global,0);
+        QVERIFY(first);
+        checkKey(Qt::Key_1,0);
+        QVERIFY(!palette.releaseOnAction(42,first->mapTo(&palette,first->rect().center())));
+        palette.present();
+        QTest::keyClick(&palette,Qt::Key_1);
+        QVERIFY(ran.isEmpty());
+
+        ap::Document copy;
+        QString error;
+        auto json=ap::serialize(doc);
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(copy.panel==doc.panel);
+        auto panel=json["panel"].toObject();
+        auto keys=panel["panelTriggerKeys"].toArray();
+        const QJsonArray invalid{"1","Ctrl+Q","Left","Alt","Z, V",true,QJsonValue::Null};
+        for(const auto bad:invalid){
+            keys[12]=bad;
+            panel["panelTriggerKeys"]=keys;
+            json["panel"]=panel;
+            QVERIFY(!ap::deserialize(json,copy,error));
+            QVERIFY(copy.panel==doc.panel);
+        }
+        panel["panelTriggerKeys"]=QJsonArray{"A"};
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        panel.remove("panelTriggerKeys");
+        panel.remove("mousePanelTriggerKeys");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QCOMPARE(copy.panel.panelTriggerKeys,ap::defaultPanelTriggerKeys());
+        for(auto code:{Qt::Key_Space,Qt::Key_Backslash,Qt::Key_Comma,Qt::Key_Semicolon,Qt::Key_Apostrophe,
+                       Qt::Key_Period,Qt::Key_F24,Qt::Key_Backspace,Qt::Key_PageDown}){
+            const auto name=ap::panelTriggerKeyName(code);
+            QVERIFY(!name.isEmpty());
+            doc.panel.panelTriggerKeys[12]=name;
+            ap::Document roundTrip;
+            QVERIFY2(ap::deserialize(ap::serialize(doc),roundTrip,error),qPrintable(error));
+            QCOMPARE(roundTrip.panel.panelTriggerKeys[12],name);
+        }
+        QVERIFY(!copy.panel.mousePanelTriggerKeys);
+    }
+
+    void superSearchRememberSettingsPage()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.show();
+        auto* remember=settings.findChild<QCheckBox*>("settingsRememberPage");
+        auto* title=settings.findChild<QLabel*>("heroTitle");
+        auto* filter=settings.findChild<QLineEdit*>("settingsSearch");
+        auto* tabs=settings.findChild<QTabBar*>("panelPopupTabs");
+        QVERIFY(remember && title && tabs && filter && remember->isVisible() && !remember->isChecked());
+        remember->setChecked(true);
+        filter->setText(QStringLiteral("动作触发按键"));
+        QVERIFY(tabs->isVisible() && tabs->currentIndex()==1);
+        QVERIFY(settings.close());
+        QCOMPARE(doc.panel.lastSettingsPage,QString("settings-paneltriggerkeysettings"));
+        ap::SuperSearchEngine engine;
+        engine.setSettingsPages(ap::SettingsWindow::searchablePages());
+        const auto matches=engine.search(doc,QStringLiteral("sz 动作触发按键"),5);
+        QVERIFY(!matches.isEmpty());
+        QCOMPARE(matches.first().payload,QString("settings/settings-paneltriggerkeysettings"));
+        QString error;
+        ap::Document copy;
+        auto json=ap::serialize(doc);
+        QVERIFY(ap::deserialize(json,copy,error));
+        settings.setSettings(copy.panel,copy.hotkey);
+        settings.show();
+        QVERIFY(filter->text().isEmpty() && tabs->isVisible() && tabs->currentIndex()==1);
+        QVERIFY(settings.selectPageByIdentifier("settings-uisettingspage"));
+        QVERIFY(settings.close());
+        QCOMPARE(doc.panel.lastSettingsPage,QString("settings-uisettingspage"));
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.show();
+        QCOMPARE(title->text(),QStringLiteral("面板窗口外观"));
+        QVERIFY(settings.selectPageByIdentifier("settings-basicinfo"));
+        remember->setChecked(false);
+        QVERIFY(settings.selectPageByIdentifier(QStringLiteral("动作触发按键")));
+        QVERIFY(settings.close());
+        QVERIFY(doc.panel.lastSettingsPage.isEmpty());
+        settings.setSettings(doc.panel,doc.hotkey);
+        QCOMPARE(title->text(),QStringLiteral("常规"));
+        copy.panel.lastSettingsPage="removed-page";
+        settings.setSettings(copy.panel,copy.hotkey);
+        QCOMPARE(title->text(),QStringLiteral("常规"));
+        auto panel=json["panel"].toObject();
+        panel["lastSettingsPage"]=false;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        panel.remove("lastSettingsPage");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel.lastSettingsPage.isEmpty());
+    }
+
     void superSearchPanelNavigationOptions()
     {
         auto doc=ap::starterDocument();
@@ -12179,7 +12401,11 @@ private slots:
         QTest::mouseClick(help,Qt::LeftButton);
         QVERIFY(hint->isVisible() && hint->text().contains(QStringLiteral("中键")));
         const auto entries=ap::SettingsWindow::searchablePages();
-        QCOMPARE(pages->count(),entries.size());
+        // The popup sidebar item also exposes its second tab as a direct search result.
+        QCOMPARE(pages->count()+1,entries.size());
+        QCOMPARE(entries.last().identifier,QString("settings-paneltriggerkeysettings"));
+        for(int i=0;i<pages->count();++i)
+            QCOMPARE(entries[pages->item(i)->data(Qt::UserRole).toInt()].title,pages->item(i)->text());
         QSet<int> visited;
         for(int row=0;row<pages->count();++row){
             auto* item=pages->item(row);

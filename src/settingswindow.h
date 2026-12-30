@@ -10,6 +10,7 @@
 #include <QSet>
 #include <functional>
 class QCheckBox;
+class QTabBar;
 class QCloseEvent;
 class QComboBox;
 class QLabel;
@@ -24,6 +25,7 @@ class QTextBrowser;
 class QPlainTextEdit;
 namespace ap {
 class SearchExtensionEditor;
+class PanelTriggerEditor;
 class SearchDefaultEditor;
 class CircleSettingsEditor;
 class GestureSettingsEditor;
@@ -97,7 +99,8 @@ private:
     void appendBlockedApplication(const QString& process);
     void filterPages();
     void selectPage(int row);
-    void displayPage(int page);
+    void displayPage(int page, bool triggerKeys=false);
+    void showPopupTab(int tab);
     void updatePageList(int category, const QString& query);
     int navigationRow(int page) const;
     QString activeFilter_;
@@ -145,7 +148,10 @@ private:
     QLineEdit *search_, *hotkey_, *background_, *textColor_, *buttonColor_, *emptyButtonColor_, *toolbarColor_, *iconColor_, *toolbarTextColor_, *hoverColor_, *emptyHoverColor_, *backgroundImage_;
     QFontComboBox* fontFamily_;
     QFontComboBox* fontFamily2_;
-    QStackedWidget* content_;
+    QStackedWidget *content_, *popupPages_;
+    QTabBar* popupTabs_;
+    PanelTriggerEditor* triggerEditor_;
+    QCheckBox* rememberSettingsPage_;
     QLabel *heading_, *headingSub_, *status_;
     QTextBrowser* guideBrowser_;
     QLineEdit* guideSearch_;

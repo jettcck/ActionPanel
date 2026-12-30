@@ -5,6 +5,7 @@
 #include "hotkey.h"
 #include "launchactivation.h"
 #include <QColor>
+#include <QKeySequence>
 #include "platform.h"
 #include "datamodules.h"
 
@@ -21,6 +22,25 @@
 #include <cmath>
 
 namespace ap {
+
+QString panelTriggerKeyName(int key)
+{
+    if((key>=Qt::Key_A && key<=Qt::Key_Z) || (key>=Qt::Key_0 && key<=Qt::Key_9)
+        || (key>=Qt::Key_F1 && key<=Qt::Key_F24) || key==Qt::Key_Space
+        || key==Qt::Key_Backspace || key==Qt::Key_Delete || key==Qt::Key_Insert
+        || key==Qt::Key_Home || key==Qt::Key_End || key==Qt::Key_PageUp || key==Qt::Key_PageDown
+        || (key>0 && key<128 && QStringLiteral("-=[]\\;',./\x60").contains(QChar(key))))
+        return QKeySequence(key).toString(QKeySequence::PortableText);
+    return {};
+}
+
+QStringList defaultPanelTriggerKeys()
+{
+    QStringList keys;
+    for(auto key:QStringLiteral("1234567890-=ABCDEFGHIJKLMNOP"))
+        keys.append(QString(key));
+    return keys;
+}
 
 QStringList triggerProcessNames(const QString& text)
 {
@@ -778,6 +798,8 @@ QJsonObject serialize(const Document& document)
             {"keyboardAtCursor", document.panel.keyboardAtCursor},
             {"keyboardActivateAtCursor", document.panel.keyboardActivateAtCursor},
             {"runOnPanelRelease", document.panel.runOnPanelRelease},
+            {"mousePanelTriggerKeys", document.panel.mousePanelTriggerKeys},
+            {"panelTriggerKeys", QJsonArray::fromStringList(document.panel.panelTriggerKeys)},
             {"blockedApplications",document.panel.blockedApplications},
             {"blockFullscreen",document.panel.blockFullscreen},
             {"fullscreenExceptions",document.panel.fullscreenExceptions},
@@ -848,6 +870,7 @@ QJsonObject serialize(const Document& document)
             {"searchImeMode",document.panel.searchImeMode},
             {"searchHintKey",document.panel.searchHintKey},
             {"searchVisibleRows",document.panel.searchVisibleRows},
+            {"lastSettingsPage",document.panel.lastSettingsPage},
             {"autoCheckUpdates",document.panel.autoCheckUpdates},
             {"updateMirrorMode",document.panel.updateMirrorMode},
             {"updateCustomMirror",document.panel.updateCustomMirror}}}};
@@ -1085,6 +1108,7 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                                   std::pair{"freeCirclePanel",&PanelSettings::freeCirclePanel},
                                   std::pair{"keyboardActivateAtCursor",&PanelSettings::keyboardActivateAtCursor},
                                   std::pair{"runOnPanelRelease",&PanelSettings::runOnPanelRelease},
+                                  std::pair{"mousePanelTriggerKeys",&PanelSettings::mousePanelTriggerKeys},
                                   std::pair{"blockFullscreen",&PanelSettings::blockFullscreen},
                                   std::pair{"blockExtendedHotkeys",&PanelSettings::blockExtendedHotkeys},
                                   std::pair{"wheelLeftPanelTrigger",&PanelSettings::wheelLeftPanelTrigger}}) {
@@ -1092,6 +1116,31 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             const auto value=panel.value(field.first);
             if(!value.isBool())return fail(QStringLiteral("面板触发设置 %1 必须为布尔值。").arg(field.first));
             next.panel.*field.second=value.toBool();
+        }
+        if(panel.contains("lastSettingsPage")){
+            const auto page=panel.value("lastSettingsPage");
+            if(!page.isString() || page.toString().size()>128)
+                return fail(QStringLiteral("上次打开的设置页标识无效。"));
+            next.panel.lastSettingsPage=page.toString();
+        }
+        if(panel.contains("panelTriggerKeys")){
+            const auto keys=panel.value("panelTriggerKeys").toArray();
+            if(keys.size()!=GlobalSlots+PageSlots)
+                return fail(QStringLiteral("动作触发按键需要 28 个位置。"));
+            auto& result=next.panel.panelTriggerKeys;
+            result.clear();
+            for(const auto& value:keys){
+                const auto name=value.toString();
+                if(!value.isString() || name.size()>16)
+                    return fail(QStringLiteral("动作触发按键格式无效。"));
+                if(!name.isEmpty()){
+                    const auto seq=QKeySequence::fromString(name,QKeySequence::PortableText);
+                    if(seq.count()!=1 || seq[0].keyboardModifiers() || panelTriggerKeyName(seq[0].key())!=name
+                        || result.contains(name))
+                        return fail(QStringLiteral("动作触发按键无效或重复：%1").arg(name));
+                }
+                result.append(name);
+            }
         }
         if(next.panel.middleButton && next.panel.holdMiddlePanel)
             return fail(QStringLiteral("按下中键和长按中键不能同时启用。"));

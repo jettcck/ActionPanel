@@ -19,6 +19,9 @@
 #include "guidecontent.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QTabBar>
+#include <QButtonGroup>
+#include <QGridLayout>
 #include <QPainter>
 #include <QSvgRenderer>
 #include <QComboBox>
@@ -478,7 +481,7 @@ public:
 };
 
 const PageInfo pageInfo[]={
-    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键、长按、按右键移动、画圈或滚轮左击呼出面板。可在按键测试区查看鼠标键名。"},
+    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键、长按、按右键移动、画圈或滚轮左击呼出面板。可在按键测试区查看鼠标键名，或切换到“动作触发按键”设置每个位置的触发键。"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
     {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
     {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 76 类组合工作流引擎"},
@@ -496,7 +499,7 @@ const PageInfo pageInfo[]={
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
     {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
-    {"常规",0,"settings-basicinfo","开机启动、循环翻页、创建场景提示、空白按钮菜单、滑动触发距离、长按触发时间、文本悬浮窗与软件更新"}};
+    {"常规",0,"settings-basicinfo","开机启动、循环翻页、创建场景提示、空白按钮菜单、滑动触发距离、长按触发时间、文本悬浮窗、记住设置窗口最后打开的页面与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
@@ -692,6 +695,191 @@ private:
     QLabel* preview_;
 };
 
+namespace {
+constexpr auto triggerPageId="settings-paneltriggerkeysettings";
+
+bool isTriggerPage(const QString& id)
+{
+    return id.compare(triggerPageId,Qt::CaseInsensitive)==0 || id==QStringLiteral("动作触发按键");
+}
+
+int settingsPageIndex(const QString& id)
+{
+    if(isTriggerPage(id))return 0;
+    for(int i=0;i<int(std::size(pageInfo));++i)
+        if(id.compare(QString::fromUtf8(pageInfo[i].help),Qt::CaseInsensitive)==0 ||
+           id==QString::fromUtf8(pageInfo[i].title))return i;
+    return -1;
+}
+}
+
+class PanelTriggerEditor final : public QWidget {
+public:
+    PanelTriggerEditor()
+    {
+        setObjectName("panelTriggerEditor");
+        auto* body=new QVBoxLayout(this);
+        body->setContentsMargins(14,14,14,12);
+        auto* title=new QLabel(QStringLiteral("触发键"));
+        title->setStyleSheet("color:#242424;font-size:16px;font-weight:600;");
+        body->addWidget(title);
+        auto* main=new QHBoxLayout;
+        main->setSpacing(14);
+        main->addStretch(1);
+        auto* grids=new QVBoxLayout;
+        grids->setSpacing(4);
+        cells_=new QButtonGroup(this);
+        for(const bool global:{true,false}){
+            const auto area=global ? QStringLiteral("全局面板区") : QStringLiteral("上下文面板区");
+            grids->addWidget(new QLabel(area));
+            auto* grid=new QGridLayout;
+            grid->setSpacing(0);
+            for(int i=0;i<(global?GlobalSlots:PageSlots);++i){
+                const int position=(global?0:GlobalSlots)+i;
+                auto* cell=new QPushButton;
+                cell->setObjectName("triggerSlot"+QString::number(position));
+                cell->setAccessibleName(QStringLiteral("%1第 %2 格").arg(area).arg(i+1));
+                cell->setCheckable(true);
+                cell->setAutoDefault(false);
+                cell->setFixedSize(54,54);
+                cell->setStyleSheet(QStringLiteral(
+                    "QPushButton{font:13px 'Segoe UI';color:#161616;background:white;padding:0;border:0;border-radius:0;"
+                    "border-right:1px solid #aaa;border-bottom:1px solid #aaa;%1%2}"
+                    "QPushButton:hover{background:#eff8fc;}QPushButton:checked{background:#bbddec;}"
+                    "QPushButton:focus{color:#005da0;}")
+                    .arg(i%4==0?"border-left:1px solid #aaa;":"",i<4?"border-top:1px solid #aaa;":""));
+                grid->addWidget(cell,i/4,i%4);
+                cells_->addButton(cell,position);
+            }
+            grids->addLayout(grid);
+        }
+        cells_->button(0)->setChecked(true);
+        main->addLayout(grids);
+        auto* edit=new QVBoxLayout;
+        edit->setSpacing(12);
+        edit->addStretch();
+        auto* heading=new QLabel(QStringLiteral("设置按键"));
+        heading->setStyleSheet("color:#676767;font-weight:600;");
+        edit->addWidget(heading,0,Qt::AlignHCenter);
+        record_=new QPushButton;
+        record_->setObjectName("recordTriggerKey");
+        record_->setAutoDefault(false);
+        record_->setFixedWidth(146);
+        record_->installEventFilter(this);
+        record_->setStyleSheet("QPushButton{padding:5px;border:1px solid #bfc9d1;border-radius:4px;}"
+            "QPushButton:focus{border-color:#346bec;}");
+        edit->addWidget(record_,0,Qt::AlignHCenter);
+        auto* clear=new QPushButton(QStringLiteral("清除"));
+        clear->setObjectName("clearTriggerKey");
+        clear->setAutoDefault(false);
+        clear->setStyleSheet("QPushButton{color:#db2727;padding:5px 13px;border:1px solid #bfc9d1;border-radius:4px;}");
+        edit->addWidget(clear,0,Qt::AlignHCenter);
+        hint_=new QLabel;
+        hint_->setWordWrap(true);
+        hint_->setMinimumHeight(62);
+        hint_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        edit->addWidget(hint_);
+        edit->addStretch();
+        main->addLayout(edit,5);
+        auto* info=new QLabel(QStringLiteral("用键盘弹出面板后，按动作左上角显示的键即可执行动作。\n\n方向键可用于翻页。上下键翻全局面板，左右键翻上下文面板。"));
+        info->setWordWrap(true);
+        info->setAlignment(Qt::AlignTop);
+        info->setStyleSheet("color:#747474;");
+        info->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        main->addWidget(info,5);
+        body->addLayout(main);
+        auto* options=new QGroupBox(QStringLiteral("选项"));
+        auto* row=new QHBoxLayout(options);
+        mouse_=new PanelOption(QStringLiteral("鼠标方式弹出面板时也启用触发键"));
+        mouse_->setObjectName("settingsMousePanelTriggerKeys");
+        row->addWidget(mouse_);
+        options->setMaximumWidth(540);
+        body->addWidget(options);
+        body->addStretch();
+        connect(cells_,&QButtonGroup::idClicked,this,[this]{stopRecording();});
+        connect(clear,&QPushButton::clicked,this,[this]{assign({});});
+        connect(record_,&QPushButton::clicked,this,[this]{
+            if(recording_){stopRecording();return;}
+            record_->setFocus();
+            hint_->setStyleSheet("color:#747474;");
+            recording_=true;
+            record_->setText(QStringLiteral("请按下一个键"));
+            hint_->setText(QStringLiteral("按一个不带修饰键的按键。按 Esc 取消录制。"));
+        });
+        stopRecording();
+    }
+
+    void load(const PanelSettings& panel)
+    {
+        stopRecording();
+        mouse_->setChecked(panel.mousePanelTriggerKeys);
+        keys_=panel.panelTriggerKeys;
+        keys_.resize(GlobalSlots+PageSlots);
+        for(int i=0;i<keys_.size();++i)display(i);
+    }
+
+    void save(PanelSettings& panel) const
+    {
+        panel.mousePanelTriggerKeys=mouse_->isChecked();
+        panel.panelTriggerKeys=keys_;
+    }
+
+protected:
+    bool eventFilter(QObject* watched,QEvent* event) override
+    {
+        if(watched!=record_ || !recording_)return false;
+        if(event->type()==QEvent::FocusOut || event->type()==QEvent::Hide)stopRecording();
+        if(event->type()==QEvent::ShortcutOverride){event->accept();return true;}
+        if(event->type()!=QEvent::KeyPress)return false;
+        const auto* pressed=static_cast<QKeyEvent*>(event);
+        if(pressed->isAutoRepeat())return true;
+        if(pressed->key()==Qt::Key_Escape){stopRecording();return true;}
+        const auto key=panelTriggerKeyName(pressed->key());
+        if((pressed->modifiers() & ~Qt::KeypadModifier) || key.isEmpty())
+            warn(QStringLiteral("请单独按数字、字母、标点或功能键。方向键用于翻页。"));
+        else assign(key);
+        return true;
+    }
+
+private:
+    void display(int i)
+    {
+        auto* button=cells_->button(i);
+        button->setText(keys_[i]);
+        button->setToolTip(button->accessibleName()+" · "+(keys_[i].isEmpty()?QStringLiteral("未设置"):keys_[i]));
+    }
+    void warn(const QString& message)
+    {
+        hint_->setStyleSheet("color:#b53822;");
+        hint_->setText(message);
+    }
+    void assign(const QString& name)
+    {
+        const int id=cells_->checkedId();
+        const int used=int(keys_.indexOf(name));
+        if(!name.isEmpty() && used>=0 && used!=id){
+            warn(QStringLiteral("%1 已用于%2。请先清除原按键，或按其它键。").arg(name,cells_->button(used)->accessibleName()));
+            return;
+        }
+        keys_[id]=name;
+        display(id);
+        stopRecording();
+    }
+    void stopRecording()
+    {
+        recording_=false;
+        record_->setText(QStringLiteral("点击开始录制"));
+        hint_->setStyleSheet("color:#747474;");
+        hint_->setText(QStringLiteral("选择左侧的按钮，点击“录制”，然后按下键盘上的按键。"));
+    }
+    QButtonGroup* cells_;
+    QPushButton* record_;
+    QLabel* hint_;
+    QCheckBox* mouse_;
+    bool recording_=false;
+    QStringList keys_;
+};
+
 SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
 {
     setObjectName("settingsWindow");
@@ -766,6 +954,17 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     heading_=new QLabel;
     heading_->setObjectName("heroTitle");
     titleBar->addWidget(heading_);
+    popupTabs_=new QTabBar;
+    popupTabs_->setObjectName("panelPopupTabs");
+    popupTabs_->setAccessibleName(QStringLiteral("弹出面板设置"));
+    popupTabs_->addTab(QStringLiteral("弹出面板"));
+    popupTabs_->addTab(QStringLiteral("动作触发按键"));
+    popupTabs_->setExpanding(false);
+    popupTabs_->setDrawBase(false);
+    popupTabs_->setStyleSheet("QTabBar::tab{color:#222;background:white;border:0;border-radius:0;"
+        "font-size:14px;padding:9px 13px 6px;margin:0;border-bottom:2px solid transparent;}"
+        "QTabBar::tab:hover{background:#f5f9ff;}QTabBar::tab:selected{font-weight:400;border-bottom-color:#346bec;}");
+    titleBar->addWidget(popupTabs_);
     titleBar->addStretch();
     auto* pageHelp=new QToolButton;
     pageHelp->setObjectName("settingsPageHelp");
@@ -785,9 +984,33 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     content_=new QStackedWidget;
     content_->setObjectName("settingsContent");
     detail->addWidget(content_,1);
-    const auto page=[&]{auto* widget=new QWidget;auto* form=new QFormLayout(widget);form->setContentsMargins(12,14,12,14);form->setVerticalSpacing(16);
-        auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(widget);content_->addWidget(scroll);return form;};
-    auto* popup=page();
+    const auto page=[this](QStackedWidget* target=nullptr){
+        auto* widget=new QWidget;
+        auto* form=new QFormLayout(widget);
+        form->setContentsMargins(12,14,12,14);
+        form->setVerticalSpacing(16);
+        auto* scroll=new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(widget);
+        (target?target:content_)->addWidget(scroll);
+        return form;
+    };
+    popupPages_=new QStackedWidget;
+    content_->addWidget(popupPages_);
+    auto* popup=page(popupPages_);
+    triggerEditor_=new PanelTriggerEditor;
+    auto* keyScroll=new QScrollArea;
+    keyScroll->setWidgetResizable(true);
+    keyScroll->setWidget(triggerEditor_);
+    popupPages_->addWidget(keyScroll);
+    connect(popupTabs_,&QTabBar::currentChanged,this,[this](int tab){
+        if(!apply()){
+            const QSignalBlocker guard(popupTabs_);
+            popupTabs_->setCurrentIndex(popupPages_->currentIndex());
+            return;
+        }
+        showPopupTab(tab);
+    });
     popup->parentWidget()->setObjectName("panelPopupPage");
     popup->setVerticalSpacing(10);
     const auto heading=[](const QString& title){
@@ -1935,6 +2158,12 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     connect(automatic,&QCheckBox::toggled,autoCheckUpdates_,&QCheckBox::setChecked);
     connect(autoCheckUpdates_,&QCheckBox::toggled,automatic,&QCheckBox::setChecked);
     updates->addWidget(automatic);
+    updates->addSpacing(18);
+    updates->addWidget(heading(QStringLiteral("其它")));
+    rememberSettingsPage_=new PanelOption(QStringLiteral("记住设置窗口最后打开的页面"));
+    rememberSettingsPage_->setObjectName("settingsRememberPage");
+    rememberSettingsPage_->setToolTip(QStringLiteral("关闭后再次打开设置时回到“常规”。指定设置页的入口仍会直接打开对应页面。"));
+    updates->addWidget(rememberSettingsPage_);
     updates->addStretch();
     columns->addLayout(options,2);
     columns->addLayout(updates,1);
@@ -2038,6 +2267,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     showSceneHint_->setChecked(displayPanel.showSceneHint);
     wrapPanelPages_->setChecked(displayPanel.wrapPanelPages);
     emptySlotMenu_->setChecked(displayPanel.emptySlotMenu);
+    rememberSettingsPage_->setChecked(!displayPanel.lastSettingsPage.isEmpty());
+    triggerEditor_->load(displayPanel);
     buttonColor_->setText(displayPanel.buttonColor);emptyButtonColor_->setText(displayPanel.emptyButtonColor);toolbarColor_->setText(displayPanel.toolbarColor);
     buttonSpacing_->setValue(displayPanel.buttonSpacing);frameWidth_->setValue(displayPanel.frameWidth);cornerRadius_->setValue(displayPanel.cornerRadius);fontFamily_->setCurrentFont(QFont(displayPanel.fontFamily));fontFamily_->setEditText(displayPanel.fontFamily);fontWeight_->setValue(displayPanel.fontWeight);
     iconColor_->setText(displayPanel.iconColor);toolbarTextColor_->setText(displayPanel.toolbarTextColor);hoverColor_->setText(displayPanel.hoverColor);emptyHoverColor_->setText(displayPanel.emptyHoverColor);
@@ -2107,8 +2338,10 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
 void SettingsWindow::setSettings(const PanelSettings& panel,const QString& hotkey)
 {
     loading_=true;populateSettings(panel,hotkey);
-    updatePageList(0,{});
-    displayPage(18);
+    const int remembered=settingsPageIndex(panel.lastSettingsPage);
+    const int page=remembered<0 ? settingsPageIndex("settings-basicinfo") : remembered;
+    updatePageList(pageInfo[page].category,{});
+    displayPage(page,isTriggerPage(panel.lastSettingsPage));
     loading_=false;
 }
 
@@ -2257,6 +2490,11 @@ PanelSettings SettingsWindow::pending()const
     panel.showSceneHint=showSceneHint_->isChecked();
     panel.wrapPanelPages=wrapPanelPages_->isChecked();
     panel.emptySlotMenu=emptySlotMenu_->isChecked();
+    triggerEditor_->save(panel);
+    if(rememberSettingsPage_->isChecked() && currentPage_>=0)
+        panel.lastSettingsPage=currentPage_==0 && popupPages_->currentIndex()==1
+            ? QString::fromLatin1(triggerPageId) : QString::fromUtf8(pageInfo[currentPage_].help);
+    else panel.lastSettingsPage.clear();
     panel.buttonColor=buttonColor_->text().trimmed();panel.emptyButtonColor=emptyButtonColor_->text().trimmed();panel.toolbarColor=toolbarColor_->text().trimmed();
     panel.buttonSpacing=buttonSpacing_->value();panel.frameWidth=frameWidth_->value();panel.cornerRadius=cornerRadius_->value();panel.fontFamily=fontFamily_->currentText().trimmed();panel.fontWeight=fontWeight_->value();
     panel.iconColor=iconColor_->text().trimmed();panel.toolbarTextColor=toolbarTextColor_->text().trimmed();panel.hoverColor=hoverColor_->text().trimmed();panel.emptyHoverColor=emptyHoverColor_->text().trimmed();
@@ -2667,7 +2905,16 @@ int SettingsWindow::navigationRow(int page) const
     return -1;
 }
 
-void SettingsWindow::displayPage(int page)
+void SettingsWindow::showPopupTab(int tab)
+{
+    const QSignalBlocker guard(popupTabs_);
+    popupTabs_->setCurrentIndex(tab);
+    popupPages_->setCurrentIndex(tab);
+    headingSub_->setText(tab==0 ? QString::fromUtf8(pageInfo[0].subtitle)
+        : QStringLiteral("选择全局或上下文面板中的一个位置，录制单键。按键跟随位置，翻页后执行新页面上的动作。"));
+}
+
+void SettingsWindow::displayPage(int page,bool triggerKeys)
 {
     const QSignalBlocker block(pages_);
     const QSignalBlocker categoriesBlock(categories_);
@@ -2679,6 +2926,9 @@ void SettingsWindow::displayPage(int page)
     content_->setCurrentIndex(page);
     heading_->setText(QString::fromUtf8(info.title));
     headingSub_->setText(QString::fromUtf8(info.subtitle));
+    heading_->setVisible(page!=0);
+    popupTabs_->setVisible(page==0);
+    if(page==0)showPopupTab(triggerKeys?1:0);
     if(status_->text()==QStringLiteral("没有匹配的设置页"))
         status_->setText(QStringLiteral("切换页面或关闭窗口时自动保存"));
 }
@@ -2717,7 +2967,12 @@ void SettingsWindow::filterPages()
         const int page=item->data(Qt::UserRole).toInt();
         if(next<0 || page==currentPage_)next=page;
     }
-    if(next>=0)displayPage(next);
+    if(next>=0){
+        const auto text=activeFilter_.trimmed();
+        const bool trigger=next==0 && ((!text.isEmpty() && QStringLiteral("动作触发按键").contains(text))
+            || text.contains(QStringLiteral("触发键")) || (text.isEmpty() && currentPage_==0 && popupPages_->currentIndex()==1));
+        displayPage(next,trigger);
+    }
     else status_->setText(QStringLiteral("没有匹配的设置页"));
 }
 
@@ -2739,13 +2994,7 @@ bool SettingsWindow::selectPageByIdentifier(const QString& identifier, QString* 
     if(error)error->clear();
     const auto value=identifier.trimmed();
     if(value.isEmpty())return true;
-    int targetRow=-1;
-    for(int row=0;row<static_cast<int>(std::size(pageInfo));++row)
-        if(value.compare(QString::fromUtf8(pageInfo[row].help),Qt::CaseInsensitive)==0
-            || value.compare(QString::fromUtf8(pageInfo[row].title),Qt::CaseInsensitive)==0){
-            targetRow=row;
-            break;
-        }
+    const int targetRow=settingsPageIndex(value);
     if(targetRow<0){
         if(error)*error=QStringLiteral("未找到设置页：%1").arg(identifier);
         return false;
@@ -2755,7 +3004,7 @@ bool SettingsWindow::selectPageByIdentifier(const QString& identifier, QString* 
         return false;
     }
     updatePageList(pageInfo[targetRow].category,{});
-    displayPage(targetRow);
+    displayPage(targetRow,isTriggerPage(value));
     return true;
 }
 void SettingsWindow::closeEvent(QCloseEvent* event){if(apply())event->accept();else event->ignore();}
@@ -3550,6 +3799,8 @@ QVector<SearchSettingsEntry> SettingsWindow::searchablePages()
     QVector<SearchSettingsEntry> pages;
     for (const auto& info : pageInfo)
         pages.append({QString::fromUtf8(info.title),QString::fromUtf8(info.help),QString::fromUtf8(info.subtitle)});
+    pages.append({QStringLiteral("动作触发按键"),QString::fromLatin1(triggerPageId),
+                  QStringLiteral("弹出面板后用单键运行全局或上下文面板上的动作")});
     return pages;
 }
 
