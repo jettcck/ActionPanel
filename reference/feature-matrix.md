@@ -134,8 +134,9 @@
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
 | 文本悬浮窗 | 托盘、快捷键、应用操作、启动选项 | 文本光标和抬起位置 | 三种模式、拖动浮标、悬停展开、右键添加页、删除与翻页 | 本机可用页、暂停、关闭、位置复位、快捷键冲突 | text-float.json、toggleTextFloatWindow | src/textfloatwindow.cpp、src/paneltrigger.cpp、src/controller.cpp | superSearchOperationTextFloat | 真实外部选区、多屏待核 |
+| 运行最后使用的动作 | 设置、应用操作、轮盘 | 本次成功运行的动作及参数 | 等待完成、禁止自身或嵌套重复、取消传递 | 无记录、动作删除、失败回传、重复运行 | panel.runLastHotkey、runLastAction，历史只在内存 | src/actionrunner.cpp、src/controller.cpp、src/datamodules.cpp | superSearchOperationRunLast | 实体键盘和原版历史行为待核 |
 | 桌面仪表盘 | 仪表盘快捷键、应用操作 | 当前或指定场景 | 全局页与场景页、按本机筛选、执行与关闭 | Esc、空白、重复快捷键、滚动、快捷键冲突 | panel.dashboardHotkey、showDashboardWindow | src/palettewindow.cpp、src/controller.cpp、src/settingswindow.cpp | superSearchOperationDashboard | 触屏及多屏待核 |
-| 应用操作列表导航 | 操作类型下拉、筛选框 | 23 个操作，面板在前，旧默认值保留 | Page Up、Page Down、Ctrl+Home、Ctrl+End | 空结果不能误选，筛选后仍按操作键提交 | searchControl | src/datamodules.cpp、src/workflowwindow.cpp | superSearchOperationNavigation | 变量与表达式见下一行 |
+| 应用操作列表导航 | 操作类型下拉、筛选框 | 24 个操作，面板在前，旧默认值保留 | Page Up、Page Down、Ctrl+Home、Ctrl+End | 空结果不能误选，筛选后仍按操作键提交 | searchControl | src/datamodules.cpp、src/workflowwindow.cpp | superSearchOperationNavigation | 变量与表达式见下一行 |
 | 操作类型变量 | 类型下拉、输入内容、创建变量 | 变量、表达式、插值和代码 | Ctrl+F 同时筛选操作和变量 | 子程序范围、取消与撤销、变量改名、清理、失败与输出 | searchControl.operation | src/datamodules.cpp、src/workflowwindow.cpp、src/workflowrefactor.cpp | superSearchOperationVariables | 动态参数区沿用本地表单 |
 | 托盘与工作流键盘复位 | 键盘状态、重置键盘状态 | 检测窗口或直接复位 | 清除快捷键等待和按键序列，桌面模式复查后抬键 | 未全部接受时报告失败 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationKeyboard | 实体键盘、自动复位待核 |
 | 工作流剪贴板上下文菜单 | ActionPanel 操作 | 已有文本、图像、文件或混合内容 | 按内容生成菜单，重复调用替换 | 空剪贴板支持失败继续及输出 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationClipboard | 真实桌面待核 |

@@ -284,6 +284,7 @@ struct PanelSettings {
     QString superSearchHotkey;
     QString dashboardHotkey;
     QString textFloatHotkey;
+    QString runLastHotkey;
     bool textFloatAtStartup = false;
     QString searchImeMode = QStringLiteral("keep");
     int searchHintKey = 1; // F1..F12, 0 disables the hint

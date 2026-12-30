@@ -179,6 +179,8 @@ QMap<QString, QString> documentHotkeys(const Document& document)
         result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
     if(!document.panel.textFloatHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__text_float__"),document.panel.textFloatHotkey.trimmed());
+    if(!document.panel.runLastHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__run_last__"),document.panel.runLastHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
@@ -197,6 +199,8 @@ QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& 
         result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
     if(!document.panel.textFloatHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__text_float__"),document.panel.textFloatHotkey.trimmed());
+    if(!document.panel.runLastHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__run_last__"),document.panel.runLastHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
@@ -645,6 +649,13 @@ Controller::Controller(QString configPath, QObject* parent)
         if(id.isEmpty()){log("HOTKEY");triggerPanel(false,foreground);return;}
         if(id==QStringLiteral("__quick_capture_legacy__")){startQuickCapture(foreground);return;}
         if(id==QStringLiteral("__super_search__")){showSuperSearch();return;}
+        if(id=="__run_last__"){
+            if(busy() || quitting_)return;
+            if(!findAction(document_,lastAction_.id)){status(QStringLiteral("尚无可再次运行的动作。"));return;}
+            pendingHotkeyTarget_=foreground;
+            hotkeyRelease_.request(id);
+            return;
+        }
         if(id=="__text_float__"){
             if(textFloatAction_)textFloatAction_->trigger();
             return;
@@ -670,6 +681,15 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&hotkeyRelease_,&HotkeyReleaseWait::ready,this,[this](const QString& id){
         const auto foreground=platform::foregroundWindow();const auto expected=pendingHotkeyTarget_;pendingHotkeyTarget_=0;const auto targets=actionHotkeyTargets(document_);const auto entry=targets.constFind(id);
+        if(id=="__run_last__"){
+            if(quitting_ || busy() || foreground!=expected || !hotkeys_.bindings().contains(id))return;
+            const auto previous=lastAction_;
+            if(!findAction(document_,previous.id)){status(QStringLiteral("尚无可再次运行的动作。"));return;}
+            target_=platform::isExternalWindow(foreground) ? foreground : 0;
+            QString error;
+            if(!startAction(previous.id,previous.parameters,false,error))status(error);
+            return;
+        }
         if(quitting_||busy()||foreground!=expected||entry==targets.cend()||!hotkeys_.bindings().contains(id)||
             !hotkeyAllowed(entry->binding,platform::processName(foreground))){log("HOTKEY_WAIT_CANCEL "+id);return;}
         if(platform::isExternalWindow(foreground))target_=foreground;
@@ -795,6 +815,9 @@ Controller::Controller(QString configPath, QObject* parent)
     };
     connect(&runner_, &ActionRunner::networkProgressEnded, this, hideTransfer);
     connect(&runner_, &ActionRunner::finished, this, [this, hideTransfer](bool success, const QString& message) {
+        // Publish the completed invocation before callbacks can start another run.
+        auto completed=std::exchange(pendingAction_,{});
+        if(success && !completed.id.isEmpty())lastAction_=std::move(completed);
         hideTransfer(-1);
         setBusy(busy());
         status(message); log((success ? "OK " : "STOP ") + message);
@@ -1494,6 +1517,8 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
         document_.panel.remoteDashboardPort != next.panel.remoteDashboardPort ||
         document_.panel.remoteDashboardToken != next.panel.remoteDashboardToken)
         remoteOverride_.reset();
+    if(!findAction(next,lastAction_.id))lastAction_={};
+    if(!findAction(next,pendingAction_.id))pendingAction_={};
     updateActionHistory(next);
     document_ = next; dirty_ = !bindingsChanged&&!persisted;
     if (!dirty_) saveActionHistory();
@@ -1766,7 +1791,8 @@ bool Controller::startAction(const QString& id,const QString& parameters,bool de
         runner_.setDebugMode(debug||autoDebugActionId_==id,debug&&pauseBeforeFirst);
         log(QStringLiteral("RUN %1 (%2 steps)").arg(action.id).arg(action.steps.size()));
         if(!runner_.start(action,extraContext.trigger==ActionTrigger::SearchResult ? searchTarget_ : target_,parameters,extraContext)){setBusy(busy());error=QStringLiteral("执行器未能启动动作。");return false;}
-        lastActionId_=id;lastActionParameters_=parameters;
+        hotkeyRelease_.cancel();pendingHotkeyTarget_=0;
+        pendingAction_={id,parameters};
         error.clear();return true;
     }
     error=QStringLiteral("未找到动作：%1").arg(id);return false;
@@ -1882,14 +1908,15 @@ bool Controller::runApplicationOperation(const QuickAction& action,quint64 reque
         showClipboardMenu();success=true;
     }
     else if(operation=="quicker_run_last_action"){
-        if(findAction(document_,lastActionId_)){
+        const auto previous=lastAction_;
+        if(findAction(document_,previous.id)){
             auto* quickRunner=&quickRunner_;
             const auto connection=connect(&runner_,&ActionRunner::finished,quickRunner,
                                           [quickRunner,requestId](bool actionSuccess,const QString& result){
                 quickRunner->finishApplicationOperation(requestId,actionSuccess,result);
             },Qt::SingleShotConnection);
             QString startError;
-            success=startAction(lastActionId_,lastActionParameters_,false,startError,false,true);
+            success=startAction(previous.id,previous.parameters,false,startError,false,true);
             if(!success){disconnect(connection);status(startError);error=startError;}
             else deferred=true;
         }
@@ -2522,6 +2549,18 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
         if(showClipboardMenu())return true;
         error=QStringLiteral("剪贴板中没有可处理的文本、图片或本地文件。");
         return false;
+    }
+    if(request.mode==Mode::RunLastAction){
+        if(!runner_.canRepeatFrom(request.callerId)){
+            error=QStringLiteral("不能嵌套调用上次动作。");
+            return false;
+        }
+        // Keep the wrapper out of repeat history, even if it handles a failure.
+        pendingAction_={};
+        const auto previous=lastAction_;
+        const auto* action=findAction(document_,previous.id);
+        if(!action){error=QStringLiteral("尚无可再次运行的动作。");return false;}
+        return runner_.repeatAction(*action,previous.parameters,request.target,request.cancelled,error);
     }
     if(request.mode==Mode::ToggleTextFloat)
         return enableTextFloat(!textFloatAction_ || !textFloatAction_->isChecked(),error);

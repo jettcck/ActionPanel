@@ -12,7 +12,7 @@ struct ApplicationControlRequest {
     enum class Mode {
         Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
         Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons, FloatAction, CloseFloatButtons,
-        TogglePause, StopAllActions, ClipboardMenu, ResetKeyboard, Dashboard, ToggleTextFloat
+        TogglePause, StopAllActions, ClipboardMenu, ResetKeyboard, Dashboard, ToggleTextFloat, RunLastAction
     };
     enum class FloatVisibility { Auto, Hidden, Shown, Toggle };
     Mode mode=Mode::Show;
@@ -23,6 +23,9 @@ struct ApplicationControlRequest {
     quintptr target=0;
     bool atCursor=false;
     bool activateWindow=false;
+    QString callerId;
+    // Only valid for the duration of the synchronous handler.
+    std::function<bool()> cancelled;
 };
 
 struct ApplicationControlResult {

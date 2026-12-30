@@ -184,8 +184,8 @@ private:
     QAction* copyRemoteAction_ = nullptr;
     QPointer<PhoneConnectionDialog> phoneConnection_;
     std::optional<bool> remoteOverride_;
-    QString lastActionId_;
-    QString lastActionParameters_;
+    struct Invocation { QString id, parameters; };
+    Invocation lastAction_, pendingAction_;
     QSystemTrayIcon tray_;
     QTimer saveTimer_;
     QTimer contextTimer_;

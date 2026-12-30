@@ -22,6 +22,7 @@
 #include <future>
 #include <atomic>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <vector>
 #include <windows.h>
 #include <cmath>
@@ -76,6 +77,45 @@ bool ActionRunner::start(const Action& action, platform::Window target,const QSt
                          const ActionExtraContextData& extraContext)
 {
     return startPrepared(action,target,{},{},parameters,extraContext.trigger != ActionTrigger::SearchResult,true,extraContext);
+}
+
+bool ActionRunner::repeatAction(const Action& previous,const QString& parameters,platform::Window target,
+                                const std::function<bool()>& cancelled,QString& error)
+{
+    if(!busy_ || repeating_ || previous.id==action_.id){
+        error=QStringLiteral("不能嵌套或重复调用当前动作。");
+        return false;
+    }
+    if(cancelled && cancelled()){error=QStringLiteral("已取消。");return false;}
+    const QScopedValueRollback<bool> guard(repeating_,true);
+    const auto run=runId_;
+    ActionRunner child;
+    // Separate variables and control flow, shared deferred state and socket lifetime.
+    child.stateStore_=stateStore_;
+    child.stateDirectory_=stateDirectory_;
+    child.socketOwner_=socketOwner_;
+    child.webSocketService_=webSocketService_;
+    child.controlApplication_=controlApplication_;
+    child.shellLauncher_=shellLauncher_;
+    child.pageLoader_=pageLoader_;
+    connect(&child,&ActionRunner::adornmentChanged,this,&ActionRunner::adornmentChanged);
+    connect(this,&ActionRunner::finished,&child,&ActionRunner::cancel);
+    QEventLoop loop;
+    bool ok=false;
+    connect(&child,&ActionRunner::finished,&loop,[&](bool success,const QString& message){
+        ok=success;
+        if(!success)error=message;
+        loop.quit();
+    });
+    QTimer poll;
+    if(cancelled){
+        connect(&poll,&QTimer::timeout,&child,[&]{if(cancelled())child.cancel();});
+        poll.start(15);
+    }
+    if(!child.start(previous,target,parameters))return false;
+    if(child.busy())loop.exec();
+    if(child.busy())child.cancel();
+    return ok && busy_ && run==runId_ && (!cancelled || !cancelled());
 }
 
 bool ActionRunner::startSearch(const Action& action, platform::Window target, const QString& query,

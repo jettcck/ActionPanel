@@ -28,6 +28,9 @@ public:
     bool busy() const { return busy_; }
     bool start(const Action& action, platform::Window target, const QString& parameters = {},
                const ActionExtraContextData& extraContext = {});
+    bool canRepeatFrom(const QString& id) const { return busy_ && action_.id==id && !repeating_; }
+    bool repeatAction(const Action& previous,const QString& parameters,platform::Window target,
+                      const std::function<bool()>& cancelled,QString& error);
     bool startSearch(const Action& action, platform::Window target, const QString& query,
                      const ActionRunner& owner);
     bool startSelection(const Action& action, const QVector<Step>& steps, const QString& scope,
@@ -126,6 +129,7 @@ private:
     QString stateDirectory_;
     std::shared_ptr<VariableStateStore> stateStore_;
     int streamDepth_ = 0;
+    bool repeating_=false;
     ActionRunner* socketOwner_ = this;
     std::unique_ptr<WebSocketPool> webSockets_;
     WebSocketService* webSocketService_ = nullptr;

@@ -11512,6 +11512,125 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationRunLast()
+    {
+        using Type=ap::StepType;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("profile.json");
+        const auto output=dir.filePath("output.txt");
+        const auto readResult=[&]{
+            QFile f(output);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        ap::Step write{Type::WriteTextFile};
+        write.parameters={{"path",output},{"content","$= 'saved:' + quicker_in_param"}};
+        ap::Step last{Type::SearchControl};
+        last.parameters={{"operation","runLastAction"},{"stopIfFail","true"}};
+        ap::Action save{ap::newId(),"zzPreviousSave",{},"S",{{Type::Wait,"20"},write}};
+        ap::Action replay{ap::newId(),"zzReplay",{},"R",{last,{Type::Return,"after"}}};
+        ap::Step optional=last;
+        optional.parameters={{"operation","{quicker_in_param}"},{"stopIfFail","false"},
+                             {"isSuccess","ok"},{"errorMessage","reason"}};
+        ap::Step check{Type::If,"{ok}"};
+        check.children={{Type::Return,"successful"}};
+        check.otherwise={{Type::Return,"{reason}"}};
+        ap::Action inspect{ap::newId(),"zzInspect",{},"I",{optional,check}};
+        inspect.variables={{"ok",ap::VariableType::Boolean,"false"},{"reason",ap::VariableType::Text,"old"}};
+        doc.actions.append(save);
+        doc.actions.append(replay);
+        doc.actions.append(inspect);
+        QString error;
+        {
+            ap::SettingsWindow settings;
+            settings.setSettings(doc.panel,doc.hotkey);
+            auto* key=settings.findChild<QLineEdit*>("settingsRunLastHotkey");
+            auto* other=settings.findChild<QLineEdit*>("settingsTextFloatHotkey");
+            QVERIFY(key && other && key->text().isEmpty());
+            settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+            key->setText(doc.hotkey);
+            QVERIFY(!settings.apply());
+            key->setText("Ctrl+Alt+Shift+F18");
+            other->setText(key->text());
+            QVERIFY(!settings.apply());
+            other->clear();
+            QVERIFY(settings.apply());
+            QVERIFY(!doc.panel.runLastHotkey.isEmpty());
+            ap::Document copy;
+            QVERIFY2(ap::deserialize(ap::serialize(doc),copy,error),qPrintable(error));
+            QCOMPARE(copy.panel.runLastHotkey,doc.panel.runLastHotkey);
+        }
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            const auto run=[&](const QString& id,const QString& params,bool ok,const QString& expected){
+                auto reply=std::make_shared<ap::CommandReply>();
+                const auto accepted=ctrl.executeExternalAsync({"run",id,params,0,2500},
+                    [reply](const auto& result){*reply=result;});
+                QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+                QTRY_VERIFY(reply->completed);
+                QVERIFY2(reply->success==ok,qPrintable(reply->error));
+                if(!expected.isEmpty()){
+                    const auto actual=ok ? reply->result : reply->error;
+                    QVERIFY2(actual.contains(expected),qPrintable(actual));
+                }
+            };
+            run(replay.id,{},false,QStringLiteral("尚无"));
+            run(inspect.id,"runLastAction",true,QStringLiteral("尚无"));
+            run(save.id,"raw-value",true,{});
+            QCOMPARE(readResult(),QString("saved:raw-value"));
+            QVERIFY(QFile::remove(output));
+            run(replay.id,"wrong",true,"after");
+            QCOMPARE(readResult(),QString("saved:raw-value"));
+            QVERIFY(QFile::remove(output));
+            run(inspect.id,"runLastAction",true,"successful");
+            QCOMPARE(readResult(),QString("saved:raw-value"));
+            QVERIFY(QFile::remove(output));
+            auto* keys=ctrl.findChild<ap::HotkeyBindings*>();
+            QVERIFY(keys && keys->bindings().contains("__run_last__"));
+            keys->activated("__run_last__");
+            QTRY_COMPARE(readResult(),QString("saved:raw-value"));
+            QCoreApplication::processEvents();
+            QVERIFY(QFile::remove(output));
+
+            auto changed=ctrl.editor().document();
+            const auto index=changed.actions.size()-3;
+            QVERIFY(index>=0);
+            QCOMPARE(changed.actions.at(index).id,save.id);
+            changed.actions[index].steps={last};
+            ctrl.editor().documentEdited(changed);
+            run(replay.id,{},false,QStringLiteral("嵌套"));
+            run(save.id,{},false,QStringLiteral("当前动作"));
+            QVERIFY(!QFileInfo::exists(output));
+            changed.actions[index].steps={{Type::Wait,"450"},write};
+            ctrl.editor().documentEdited(changed);
+            QTimer::singleShot(60,&ctrl,[&ctrl]{ctrl.palette().cancelRequested();});
+            run(replay.id,{},false,QStringLiteral("取消"));
+            QVERIFY(!QFileInfo::exists(output));
+            changed.actions.removeIf([&](const auto& a){return a.id==save.id;});
+            ctrl.editor().documentEdited(changed);
+            run(replay.id,{},false,QStringLiteral("尚无"));
+            QVERIFY(!ctrl.palette().isVisible());
+            ctrl.shutdown();
+        }
+        {
+            ap::Controller fresh(path);
+            QVERIFY(fresh.initialize(false,true));
+            auto reply=std::make_shared<ap::CommandReply>();
+            QVERIFY(fresh.executeExternalAsync({"run",replay.id,{},0,2500},
+                [reply](const auto& result){*reply=result;}).accepted);
+            QTRY_VERIFY(reply->completed);
+            QVERIFY(!reply->success && reply->error.contains(QStringLiteral("尚无")));
+            fresh.shutdown();
+        }
+    }
+
     void superSearchOperationTextFloat()
     {
         using Mode=ap::TextFloatMode;
@@ -12172,9 +12291,9 @@ private slots:
             QVERIFY(!find->icon().isNull() && !help->icon().isNull());
             QCOMPARE(mode->currentData().toString(),QString("show"));
             mode->showPopup();
-            QCOMPARE(list->count(),23);
+            QCOMPARE(list->count(),24);
             const QStringList first{"showPanel","showSearch","closeSearch","showCircleMenu","togglePause",
-                                    "stopAllActions","ResetKeyboard","showDashboardWindow","toggleTextFloatWindow"};
+                                    "runLastAction","stopAllActions","ResetKeyboard","showDashboardWindow","toggleTextFloatWindow"};
             for(int row=0;row<first.size();++row)
                 QCOMPARE(list->item(row)->data(Qt::UserRole+1).toString(),first[row]);
             QTest::keyClick(filter,Qt::Key_Home,Qt::ControlModifier);
@@ -12779,7 +12898,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),23);
+            QCOMPARE(op->count(),24);
             QCOMPARE(op->findData("show"),1);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));

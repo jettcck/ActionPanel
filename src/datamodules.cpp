@@ -751,6 +751,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("关闭搜索框"),"close"},
             {QStringLiteral("显示轮盘菜单（点击）"),"circle"},
             {QStringLiteral("禁用/启用"),"togglePause"},
+            {QStringLiteral("运行最后使用的动作"),"runLastAction"},
             {QStringLiteral("停止运行中的动作"),"stopAllActions"},
             {QStringLiteral("重置键盘状态"),"ResetKeyboard"},
             {QStringLiteral("显示仪表盘窗口"),"showDashboardWindow"},
@@ -1373,7 +1374,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"FloatAction",Mode::FloatAction},{"closeFloatButtons",Mode::CloseFloatButtons},
                 {"togglePause",Mode::TogglePause},{"stopAllActions",Mode::StopAllActions},{"clipboardMenu",Mode::ClipboardMenu},
                 {"ResetKeyboard",Mode::ResetKeyboard},{"showDashboardWindow",Mode::Dashboard},
-                {"toggleTextFloatWindow",Mode::ToggleTextFloat}
+                {"toggleTextFloatWindow",Mode::ToggleTextFloat},{"runLastAction",Mode::RunLastAction}
             };
             // A literal key always wins over a workflow variable of the same name.
             if(isDynamicOperation(operation)){
@@ -1387,6 +1388,10 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
             request.target=services.targetWindow;
             request.mode=found.value();
             switch(request.mode){
+            case Mode::RunLastAction:
+                request.callerId=services.actionId;
+                request.cancelled=services.cancelled;
+                break;
             case Mode::ToggleFloatButtons: {
                 using Visibility=ApplicationControlRequest::FloatVisibility;
                 const auto value=op.raw("visibility");
