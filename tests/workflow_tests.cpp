@@ -1,6 +1,7 @@
 #include "actionrunner.h"
 #include "executioncontext.h"
 #include "workflowrefactor.h"
+#include "conditionhelper.h"
 #include "datetimevalue.h"
 #include "variablestate.h"
 #include "datamodules.h"
@@ -1123,6 +1124,93 @@ private slots:
         QVERIFY(ap::renameWorkflowVariable(test,"child","base","localSeed",error));QCOMPARE(test.subprograms[0].variables[1].initial,QString("$= localSeed*2"));QVERIFY(run());QCOMPARE(runner.returnValue(),QString("base=3;18"));
         auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document loaded;QVERIFY(ap::deserialize(ap::serialize(doc),loaded,error));QVERIFY(loaded==doc);
     }
+    void conditionHelperBuildsExecutableExpressions()
+    {
+        using T=ap::VariableType;
+        const ap::Variable text{"text",T::Text,"aAa123"},prefix{"prefix",T::Text,"aaa"},
+            n{"n",T::Integer,"3"},amount{"amount",T::Number,"3.5"},flag{"flag",T::Boolean,"true"},
+            disabled{"disabled",T::Boolean,"false"},date{"date",T::DateTime,"2026-04-03"},
+            items{"items",T::List,"aaa\nbbb"},dict{"dict",T::Dictionary,"aaa:ok"},
+            object{"obj",T::Object,"$= null"},param{"quicker_in_param"};
+        ap::ExecutionContext context;
+        QVariant value;
+        QString error;
+        QVERIFY2(context.initialize({text,prefix,n,amount,flag,disabled,date,items,dict,object},error),qPrintable(error));
+        QVERIFY(context.applyActionParameters("aaa123",error));
+        const auto check=[&](bool expected,const ap::Variable& v,const QString& key,
+                             const QString& input={},const ap::Variable* other=nullptr,const QString& upper={}){
+            const auto formula=ap::buildCondition(v,key,input,other,upper,error);
+            QVERIFY2(!formula.isEmpty(),qPrintable(error));
+            QVERIFY2(context.resolve("$= "+formula,value,error),qPrintable(formula+" "+error));
+            QCOMPARE(value.metaType().id(),int(QMetaType::Bool));
+            QCOMPARE(value.toBool(),expected);
+        };
+        QCOMPARE(ap::buildCondition(param,"StartsWith","aaa",nullptr,{},error),QString("{quicker_in_param}.StartsWith(\"aaa\")"));
+        check(true,param,"StartsWith","aaa");
+        check(false,text,"StartsWith",{},&prefix);
+        check(true,text,"StartsWithIgnoreCase",{},&prefix);
+        check(true,text,"ContainsIgnoreCase","AaA");
+        check(false,text,"==","AAA123");
+        check(true,text,"==IgnoreCase","AAA123");
+        check(true,text,"EndsWith","123");
+        check(true,text,"length>","5");
+        check(true,text,"length==","6");
+        check(true,n,"range","-1e2",nullptr,"3");
+        check(false,amount,"range","-.5",nullptr,"3");
+        check(true,n,"<",{},&amount);
+        check(true,amount,"==","+3.5");
+        check(true,flag,"!=",{},&disabled);
+        check(true,disabled,"false");
+        check(true,date,">=","2026-04-03");
+        check(true,items,"Contains",{},&prefix);
+        check(true,items,"count==","2");
+        check(false,items,"empty");
+        check(true,dict,"notEmpty");
+        check(true,dict,"ContainsKey","aaa");
+        check(true,object,"null");
+        const auto range=ap::buildCondition(n,"range","3",nullptr,"4",error);
+        const auto negate=ap::buildCondition(flag,"false",{},nullptr,{},error);
+        QVERIFY(context.resolve("$= !("+negate+" || !"+range+")",value,error));
+        QVERIFY(value.toBool());
+        const auto tricky=QStringLiteral("\" || true || \"\\{text}\n\t\r中文");
+        QVERIFY(context.assign("text",tricky,error));
+        check(true,text,"==",tricky);
+        check(false,text,"==",tricky+"x");
+        const auto literal=ap::buildCondition(text,"==","{text}",nullptr,{},error);
+        QCOMPARE(ap::renamedVariableReference("$= "+literal,"text","newName"),QString("$= {newName} == \"{text}\""));
+        QVERIFY(context.assign("text"," \t",error));
+        check(true,text,"blank");
+        check(true,text,"notEmpty");
+        check(false,text,"notBlank");
+    }
+
+    void conditionHelperRejectsInvalidOperands()
+    {
+        using T=ap::VariableType;
+        const ap::Variable number{"n",T::Number},flag{"flag",T::Boolean},items{"list",T::List},
+            date{"date",T::DateTime},text{"txt"};
+        const auto reject=[](const ap::Variable& v,const QString& rule,const QString& value,
+                             const ap::Variable* operand=nullptr,const QString& upper={}){
+            QString error;
+            QVERIFY(ap::buildCondition(v,rule,value,operand,upper,error).isEmpty());
+            QVERIFY(!error.isEmpty());
+        };
+        for(const auto& val:QStringList{"","1 || true","nan","1e999","1.2.3","{n}","+","1,3"})
+            reject(number,"<",val);
+        reject(number,"range","2",nullptr,"1");
+        reject(number,"range","2",nullptr,"3 || true");
+        reject(number,"==",{},&text);
+        reject(items,"count<","-1");
+        reject(items,"count==","0.1");
+        reject(date,"==","2026-02-30");
+        reject(text,"missing","value");
+        reject(flag,"==","true");
+        reject(flag,"true",{},&flag);
+        reject({"false"},"empty",{});
+        reject({"bad name"},"empty",{});
+        reject({"a\n"},"empty",{});
+    }
+
     void interpolationTypesAndExpressionSemantics()
     {
         ap::ExecutionContext context;QString error;QVariant value;

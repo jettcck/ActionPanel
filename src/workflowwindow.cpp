@@ -13,6 +13,8 @@
 #include "datamodules.h"
 #include "uipicker.h"
 #include "workflowrefactor.h"
+#include "conditionhelper.h"
+#include "modulecombo.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -697,19 +699,6 @@ QString moduleWidgetValue(QWidget* widget)
     if (auto* text = qobject_cast<QPlainTextEdit*>(widget)) return text->toPlainText();
     return qobject_cast<QLineEdit*>(widget)->text();
 }
-
-class ModuleCombo final : public QComboBox {
-    void paintEvent(QPaintEvent* event) override
-    {
-        QComboBox::paintEvent(event);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor("#68717c"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        const QPoint c(width()-14,height()/2);
-        painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
-        painter.drawLine(c+QPoint(0,2),c+QPoint(4,-2));
-    }
-};
 
 QVector<Variable>* variablesInScope(Action& action,const QString& scope)
 {
@@ -2028,12 +2017,12 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
 }
 
 void setupConditionDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
-                          const Action& action,Step& result)
+                          const Action& action,Step& result,const QString& scope)
 {
     dialog->setObjectName("conditionDialog");
     auto* stack=moduleHeader(dialog,layout,QStringLiteral("依据条件执行操作"),
                              QUrl("https://getquicker.net/KC/Help/Doc/if"));
-    auto* general=moduleSection(stack,QStringLiteral("参数"),"conditionGeneral");
+    auto* general=moduleSection(stack,QStringLiteral("常规"),"conditionGeneral");
     auto* other=moduleSection(stack,QStringLiteral("其他"),"conditionOther");
     stack->addStretch();
     auto* source=new ModuleCombo;
@@ -2049,24 +2038,19 @@ void setupConditionDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
     label->setMinimumWidth(112);
     label->setBuddy(source);
-    general->addRow(label,source);
     auto* expression=new QPlainTextEdit(result.value);
     expression->setObjectName("workflowValue");
     expression->setAccessibleName(QStringLiteral("判断条件"));
     expression->setPlaceholderText(QStringLiteral("输入 true、false、{布尔变量} 或 $= {数量} > 0"));
     expression->setFixedHeight(62);
-    general->addRow(QString(),expression);
+    general->addRow(label,conditionInput(expression,source,action.variables,scope.isEmpty()));
     auto* hint=new QLabel(QStringLiteral("是否符合指定的条件"));
     hint->setObjectName("wsHint");
     general->addRow(QString(),hint);
     const auto footer=moduleFooter(dialog,layout,other,delay,result);
-    const auto update=[source,expression,error=footer.error]{
-        expression->setVisible(source->currentIndex()==0);
-        error->hide();
-    };
-    QObject::connect(source,&QComboBox::currentIndexChanged,dialog,update);
+    QObject::connect(source,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
     QObject::connect(expression,&QPlainTextEdit::textChanged,footer.error,&QWidget::hide);
-    update();
+    footer.error->hide();
     QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result]{
         auto next=result;
         next.value=source->currentIndex()>0?source->currentData().toString():expression->toPlainText().trimmed();
@@ -2099,7 +2083,7 @@ public:
         auto* postDelay=new QSpinBox;postDelay->setObjectName("stepPostDelay");postDelay->setRange(0,60000);postDelay->setSingleStep(50);postDelay->setSuffix(QStringLiteral(" ms"));postDelay->setValue(source.postDelayMs);
         if(isConditional(source.type)){
             delete form;
-            setupConditionDialog(this,layout,postDelay,action,result);
+            setupConditionDialog(this,layout,postDelay,action,result,scope);
             return;
         }
         const bool socketDialog = source.type == StepType::WebSocketClient;

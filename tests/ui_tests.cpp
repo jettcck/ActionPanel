@@ -169,6 +169,22 @@ public:
 
 class UiTests : public QObject {
     Q_OBJECT
+    template<typename Operation>
+    static void inspectModal(QAbstractButton* button,Operation operation)
+    {
+        QVERIFY(button && button->isVisible() && button->isEnabled());
+        bool visited=false;
+        QTimer::singleShot(0,button,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog || dialog==button->window())return;
+            const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+            visited=true;
+            operation(dialog);
+        });
+        button->click();
+        QVERIFY(visited);
+    }
+
     static int resultGroupCount(QTabBar* tabs,const QString& title)
     {
         for (int i=0;i<tabs->count();++i)
@@ -11976,6 +11992,202 @@ private slots:
         undo->click();
         QVERIFY(w.document()==dual);
         w.close();
+    }
+
+    void superSearchConditionGenerate()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::IfOnly,"true"}};
+        doc.actions[0].variables={{"n",ap::VariableType::Integer,"3"},{"prefix",ap::VariableType::Text,"aaa"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        const QString expected="$= {quicker_in_param}.StartsWith(\"aaa\")";
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[&](QDialog* d){
+            auto* editor=d->findChild<QPlainTextEdit*>("workflowValue");
+            auto* pencil=d->findChild<QToolButton*>("conditionHelper");
+            QVERIFY(editor && pencil);
+            const auto file=qEnvironmentVariable("ACTIONPANEL_HELPER_PREVIEW");
+            inspectModal(pencil,[&](QDialog* h){
+                QCOMPARE(h->windowTitle(),QStringLiteral("布尔判断表达式助手"));
+                auto* v=h->findChild<QComboBox*>("conditionVariable");
+                auto* rule=h->findChild<QComboBox*>("conditionRule");
+                auto* literal=h->findChild<QLineEdit*>("conditionLiteral");
+                auto* upper=h->findChild<QLineEdit*>("conditionUpper");
+                auto* other=h->findChild<QComboBox*>("conditionOtherVariable");
+                auto* generate=h->findChild<QPushButton*>("conditionGenerate");
+                auto* error=h->findChild<QLabel*>("conditionError");
+                QVERIFY(v && rule && literal && upper && other && generate && error);
+                QCOMPARE(v->count(),4);
+                QVERIFY(!rule->isVisible() && !literal->isVisible());
+                if(!file.isEmpty())h->grab().save(file+"-start.png");
+                generate->click();
+                QVERIFY(h->isVisible() && error->isVisible());
+                v->setCurrentIndex(v->findData("n"));
+                QVERIFY(rule->isVisible() && !literal->isVisible());
+                rule->setCurrentIndex(rule->findData("range"));
+                QVERIFY(literal->isVisible() && upper->isVisible() && !other->isVisible());
+                literal->setText("2");
+                upper->setText("1");
+                generate->click();
+                QVERIFY(h->isVisible() && error->isVisible());
+                v->setCurrentIndex(v->findData("quicker_in_param"));
+                QVERIFY(!error->isVisible() && !literal->isVisible());
+                QCOMPARE(rule->itemData(6).toString(),QString("StartsWith"));
+                rule->setCurrentIndex(6);
+                QVERIFY(!upper->isVisible() && other->isVisible() && literal->text().isEmpty());
+                QCOMPARE(other->count(),2);
+                QCOMPARE(other->itemData(1).toString(),QString("prefix"));
+                other->setCurrentIndex(1);
+                QVERIFY(!literal->isEnabled());
+                other->setCurrentIndex(0);
+                QVERIFY(literal->isEnabled());
+                literal->setText("aaa");
+                QApplication::processEvents();
+                if(!file.isEmpty())h->grab().save(file+"-rule.png");
+                QVERIFY(literal->visibleRegion().boundingRect().height()>=literal->height()-1);
+                QVERIFY(other->visibleRegion().boundingRect().height()>=other->height()-1);
+                QVERIFY(rule->visibleRegion().boundingRect().height()>=rule->height()-1);
+                generate->click();
+            });
+            QCOMPARE(editor->toPlainText(),expected);
+            QApplication::processEvents();
+            if(!file.isEmpty())d->grab().save(file+"-step.png");
+            auto* source=d->findChild<QComboBox*>("conditionSource");
+            QVERIFY(source->isVisible() && source->visibleRegion().boundingRect().width()>=25);
+            editor->undo();
+            QCOMPARE(editor->toPlainText(),QString("true"));
+            editor->redo();
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].value,expected);
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("true"));
+        w.findChild<QPushButton*>("workflowRedo")->click();
+        QCOMPARE(w.document().actions[0].steps[0].value,expected);
+    }
+
+    void superSearchConditionInsert()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::If,"true"}};
+        doc.actions[0].variables={{"flag",ap::VariableType::Boolean,"true"},{"n",ap::VariableType::Integer,"5"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[&](QDialog* d){
+            auto* editor=d->findChild<QPlainTextEdit*>("workflowValue");
+            auto* pencil=d->findChild<QToolButton*>("conditionHelper");
+            QVERIFY(editor && pencil);
+            const auto op=[&](const QString& id){
+                inspectModal(pencil,[&](QDialog* h){
+                    h->findChild<QTabBar*>("conditionTabs")->setCurrentIndex(1);
+                    auto* button=h->findChild<QPushButton*>(id);
+                    QVERIFY(button && button->isVisible());
+                    const auto file=qEnvironmentVariable("ACTIONPANEL_HELPER_PREVIEW");
+                    if(!file.isEmpty())h->grab().save(file+"-logic.png");
+                    button->click();
+                });
+            };
+            editor->moveCursor(QTextCursor::End);
+            op("conditionAnd");
+            QCOMPARE(editor->toPlainText(),QString("$= true && "));
+            inspectModal(pencil,[](QDialog* h){
+                auto* v=h->findChild<QComboBox*>("conditionVariable");
+                v->setCurrentIndex(v->findData("flag"));
+                auto* rule=h->findChild<QComboBox*>("conditionRule");
+                rule->setCurrentIndex(rule->findData("true"));
+                h->findChild<QPushButton*>("conditionInsert")->click();
+            });
+            QCOMPARE(editor->toPlainText(),QString("$= true && {flag}"));
+            editor->selectAll();
+            op("conditionNot");
+            QCOMPARE(editor->toPlainText(),QString("$= !(true && {flag})"));
+            auto cursor=editor->textCursor();
+            cursor.setPosition(5);
+            cursor.setPosition(9,QTextCursor::KeepAnchor);
+            editor->setTextCursor(cursor);
+            op("conditionGroup");
+            QCOMPARE(editor->toPlainText(),QString("$= !((true) && {flag})"));
+            editor->selectAll();
+            auto* more=d->findChild<QToolButton*>("conditionMore");
+            QVERIFY(more && more->menu());
+            more->menu()->actions().first()->trigger();
+            QCOMPARE(editor->toPlainText(),QString("$= {flag}"));
+            inspectModal(d->findChild<QToolButton*>("conditionExpand"),[](QDialog* large){
+                auto* field=large->findChild<QPlainTextEdit*>("conditionLargeEditor");
+                QCOMPARE(field->toPlainText(),QString("$= {flag}"));
+                field->setPlainText("$= {n} > 2");
+                large->accept();
+            });
+            QCOMPARE(editor->toPlainText(),QString("$= {n} > 2"));
+            editor->clear();
+            op("conditionGroup");
+            QCOMPARE(editor->toPlainText(),QString("$= ()"));
+            QCOMPARE(editor->textCursor().position(),4);
+            editor->undo();
+            QVERIFY(editor->toPlainText().isEmpty());
+        });
+        QVERIFY(w.document()==doc);
+    }
+
+    void superSearchConditionScope()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::If,"false"}};
+        doc.actions[0].variables={{"quicker_in_param"},{"mainText"}};
+        doc.actions[0].subprograms={{"sub",{{ap::StepType::If,"{local}"}},
+            {{"local",ap::VariableType::Boolean,"true"},{"ok",ap::VariableType::Boolean,"false"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(edit,[](QDialog* d){
+            inspectModal(d->findChild<QToolButton*>("conditionHelper"),[](QDialog* h){
+                auto* v=h->findChild<QComboBox*>("conditionVariable");
+                QCOMPARE(v->count(),3);
+                QVERIFY(v->findData("quicker_in_param")>0);
+                v->setCurrentIndex(1);
+                h->reject();
+            });
+            QCOMPARE(d->findChild<QPlainTextEdit*>("workflowValue")->toPlainText(),QString("false"));
+        });
+        w.findChild<QComboBox*>("workflowScope")->setCurrentIndex(1);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(edit,[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("conditionSource");
+            auto* pencil=d->findChild<QToolButton*>("conditionHelper");
+            QVERIFY(source && pencil && !pencil->isVisible());
+            source->setCurrentIndex(0);
+            inspectModal(pencil,[](QDialog* h){
+                auto* v=h->findChild<QComboBox*>("conditionVariable");
+                QCOMPARE(v->count(),3);
+                QVERIFY(v->findData("quicker_in_param")==-1 && v->findData("mainText")==-1);
+                v->setCurrentIndex(v->findData("local"));
+                auto* rule=h->findChild<QComboBox*>("conditionRule");
+                rule->setCurrentIndex(rule->findData("!="));
+                QVERIFY(!h->findChild<QLineEdit*>("conditionLiteral")->isVisible());
+                auto* generate=h->findChild<QPushButton*>("conditionGenerate");
+                generate->click();
+                QVERIFY(h->isVisible() && h->findChild<QLabel*>("conditionError")->isVisible());
+                auto* other=h->findChild<QComboBox*>("conditionOtherVariable");
+                QCOMPARE(other->count(),2);
+                other->setCurrentIndex(other->findData("ok"));
+                generate->click();
+            });
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].subprograms[0].steps[0].value,QString("$= {local} != {ok}"));
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("false"));
     }
 
     void superSearchConditionDialog()
