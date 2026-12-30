@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QPoint>
 #include <QRect>
 #include <QString>
 #include <functional>
@@ -10,11 +11,12 @@ namespace ap {
 struct ApplicationControlRequest {
     enum class Mode {
         Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
-        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons
+        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons, FloatAction
     };
     enum class FloatVisibility { Auto, Hidden, Shown, Toggle };
     Mode mode=Mode::Show;
     FloatVisibility visibility=FloatVisibility::Auto;
+    QPoint position;
     QString selector;
     QString query;
     quintptr target=0;

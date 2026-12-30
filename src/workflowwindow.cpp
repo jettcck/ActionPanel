@@ -959,6 +959,10 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             picker->setPopupMode(QToolButton::InstantPopup);
             line->addWidget(picker);
             if(key=="selector")box->addWidget(selectorHint);
+            if(key=="position"){
+                edit->setPlaceholderText("200,200");
+                box->addWidget(hint(QStringLiteral("坐标，格式为：left,top")));
+            }
             QObject::connect(edit,&QLineEdit::textChanged,footer.error,&QLabel::hide);
         } else if(key=="visibility")widget->setMaximumWidth(250);
         else if(key=="operation")box->addWidget(hint(QStringLiteral("操作类型")));
@@ -969,7 +973,8 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         const bool scene=method=="scene" || method=="lockedScene";
         const auto show=[&](const QString& key,bool on) { general->setRowVisible(rows.value(key),on); };
         const bool info=method=="GetActionInfo";
-        show("selector",method=="specified" || method=="editAction" || info);
+        show("selector",method=="specified" || method=="editAction" || method=="FloatAction" || info);
+        show("position",method=="FloatAction");
         selectorHint->setText(info ? QStringLiteral("获取动作信息时只能填写动作 ID。")
                                   : QStringLiteral("填写动作 ID 或唯一名称。同名动作请使用 ID。"));
         outputs->setRowVisible(rows.value("actionTitle"),info);

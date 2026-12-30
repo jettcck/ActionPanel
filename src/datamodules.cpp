@@ -666,6 +666,18 @@ public:
     }
     const Step& step;ExecutionContext& context;QString& error;bool ok=true;
 };
+
+bool parseFloatPosition(const QString& value,QPoint& point)
+{
+    const auto parts=value.split(',');
+    if(parts.size()!=2)return false;
+    bool xOk=false,yOk=false;
+    const int x=parts.first().trimmed().toInt(&xOk);
+    const int y=parts.last().trimmed().toInt(&yOk);
+    if(!xOk || !yOk)return false;
+    point=QPoint(x,y);
+    return true;
+}
 }
 bool isDataModule(StepType type)
 {
@@ -720,13 +732,15 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("锁定/解锁动作页自动切换"),"toggleLock"},
             {QStringLiteral("编辑动作"),"editAction"},
             {QStringLiteral("根据ID获取动作信息"),"GetActionInfo"},
-            {QStringLiteral("切换所有悬浮按钮显示"),"ToggleFloatButtons"}}),
+            {QStringLiteral("切换所有悬浮按钮显示"),"ToggleFloatButtons"},
+            {QStringLiteral("悬浮动作"),"FloatAction"}}),
         {QStringLiteral("visibility"),QStringLiteral("显示状态"),Kind::Choice,"auto",{
             {QStringLiteral("隐藏全部"),"hide"},
             {QStringLiteral("自动(按关联进程切换)"),"auto"},
             {QStringLiteral("显示全部"),"show"},
             {QStringLiteral("切换隐藏和自动"),"toggle"}},true},
         field("selector",QStringLiteral("动作 ID 或名称")),
+        field("position",QStringLiteral("位置")),
         field("input",QStringLiteral("搜索词")),
         field("activateWindow",QStringLiteral("自动激活鼠标位置窗口"),Kind::Boolean,"false"),
         field("atCursor",QStringLiteral("跟随鼠标位置"),Kind::Boolean,"true"),
@@ -992,7 +1006,13 @@ QString validateDataModule(const Step& step)
     }
     if(step.type==StepType::SearchControl){
         const auto mode=step.parameters.value("operation");
-        if((mode=="specified" || mode=="editAction" || mode=="GetActionInfo") &&
+        if(mode=="FloatAction"){
+            const auto pos=step.parameters.value("position").trimmed();
+            QPoint point;
+            if(!pos.startsWith('{') && !pos.startsWith("$$") && !pos.startsWith("$=") && !parseFloatPosition(pos,point))
+                return QStringLiteral("请按 left,top 格式填写整数坐标。");
+        }
+        if((mode=="specified" || mode=="editAction" || mode=="GetActionInfo" || mode=="FloatAction") &&
            step.parameters.value("selector").trimmed().isEmpty())
             return mode=="GetActionInfo" ? QStringLiteral("请填写动作 ID。") : QStringLiteral("请填写动作 ID 或名称。");
         if(mode=="page" && step.parameters.value("pageId").trimmed().isEmpty())
@@ -1305,7 +1325,8 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"show",Mode::Show},{"close",Mode::Close},{"current",Mode::Current},{"specified",Mode::Specified},
                 {"panel",Mode::Panel},{"circle",Mode::Circle},{"settings",Mode::Settings},{"manager",Mode::Manager},
                 {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock},
-                {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo},{"ToggleFloatButtons",Mode::ToggleFloatButtons}
+                {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo},{"ToggleFloatButtons",Mode::ToggleFloatButtons},
+                {"FloatAction",Mode::FloatAction}
             };
             const auto found=modes.constFind(op.raw("operation"));
             if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
@@ -1334,6 +1355,10 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 if(request.selector.isEmpty() && (request.mode==Mode::Scene || request.mode==Mode::LockedScene))
                     return op.fail(QStringLiteral("请填写场景标识。"));
                 break;
+            case Mode::FloatAction:
+                if(!parseFloatPosition(op.text("position"),request.position))
+                    return op.fail(QStringLiteral("请按 left,top 格式填写整数坐标。"));
+                [[fallthrough]];
             case Mode::EditAction: case Mode::GetActionInfo:
                 request.selector=op.text("selector").trimmed();
                 if(request.selector.isEmpty())return op.fail(request.mode==Mode::GetActionInfo

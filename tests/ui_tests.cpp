@@ -11907,7 +11907,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),15);
+            QCOMPARE(op->count(),16);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
@@ -12931,6 +12931,125 @@ private slots:
         QVERIFY(sample.remove());
         mime.reset(data());
         QVERIFY(!mime || !mime->hasUrls());
+    }
+
+    void superSearchFloatAction()
+    {
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        ap::Action target{ap::newId(),"zzFloatMe",{},"F",{{ap::StepType::Wait,"5"}}};
+        doc.actions.append(target);
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","FloatAction"},{"selector",target.title}};
+        for(const auto* wrong:{"","12","1,2,3","-2.5,0","900000000000,0",",1"}){
+            step.parameters["position"]=wrong;
+            QVERIFY(!ap::validateStep(step).isEmpty());
+        }
+        step.parameters["position"]="-20, 45";
+        QString error;
+        ap::ExecutionContext context;
+        QVERIFY(context.initialize({},error));
+        ap::ModuleServices services;
+        QPoint parsed;
+        services.controlApplication=[&](const auto& request,ap::ApplicationControlResult&,QString&){
+            parsed=request.position;
+            return request.mode==ap::ApplicationControlRequest::Mode::FloatAction;
+        };
+        QVERIFY2(ap::executeDataModule(step,context,error,services),qPrintable(error));
+        QCOMPARE(parsed,QPoint(-20,45));
+        ap::Action make{ap::newId(),"zzPlaceButton",{},"P",{step}};
+        doc.actions.append(make);
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,make.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(3000,dialog,&QDialog::reject);
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* pos=dialog->findChild<QLineEdit*>("parameter_position");
+            auto* selector=dialog->findChild<QLineEdit*>("parameter_selector");
+            auto* variables=dialog->findChild<QToolButton*>("operationPick_position");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(mode && pos && selector && variables && buttons);
+            QVERIFY(pos->isVisibleTo(dialog) && selector->isVisibleTo(dialog));
+            QCOMPARE(pos->text(),QString("-20, 45"));
+            mode->setCurrentIndex(mode->findData("editAction"));
+            QVERIFY(!pos->isVisibleTo(dialog) && selector->isVisibleTo(dialog));
+            mode->setCurrentIndex(mode->findData("FloatAction"));
+            pos->setText("x,y");
+            buttons->button(QDialogButtonBox::Ok)->click();
+            QVERIFY(dialog->isVisible());
+            variables->menu()->actions().last()->trigger();
+            buttons->button(QDialogButtonBox::Ok)->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        designer.hide();
+        doc=designer.document();
+        step=doc.actions.last().steps.first();
+        QCOMPARE(step.parameters.value("position"),QString("{quicker_in_param}"));
+        step.parameters["selector"]=target.id;
+        step.parameters["position"]="{quicker_in_param}";
+        ap::Action byId{ap::newId(),"zzPlaceById",{},"I",{step}};
+        doc.actions.append(byId);
+        auto ambiguous=target;
+        ambiguous.title="zzDuplicateButton";
+        for(int i=0;i<2;++i){ambiguous.id=ap::newId();doc.actions.append(ambiguous);}
+        step.parameters["selector"]=ambiguous.title;
+        ap::Action duplicate{ap::newId(),"zzDuplicateTarget",{},"D",{step}};
+        doc.actions.append(duplicate);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("place.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        const auto area=QGuiApplication::primaryScreen()->availableGeometry();
+        const auto point=area.topLeft()+QPoint(20,18);
+        const auto format=[](const QPoint& p){return QString("%1,%2").arg(p.x()).arg(p.y());};
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            const auto run=[&](const QString& id,const QString& arg,bool ok=true){
+                auto reply=std::make_shared<ap::CommandReply>();
+                const auto accepted=ctrl.executeExternalAsync({"run",id,arg,0,2000},
+                    [reply](const auto& result){*reply=result;});
+                QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+                QTRY_VERIFY(reply->completed);
+                QVERIFY2(reply->success==ok,qPrintable(reply->error));
+                if(!ok)QVERIFY(!reply->error.isEmpty());
+            };
+            run(make.id,"invalid",false);
+            run(make.id,"9999999,9999999",false);
+            run(duplicate.id,format(point),false);
+            QVERIFY(ctrl.floatingWindows().isEmpty());
+            run(make.id,format(point));
+            QCOMPARE(ctrl.floatingWindows().size(),1);
+            const auto first=ctrl.floatingWindows().first()->config();
+            QCOMPARE(first.actionId,target.id);
+            QCOMPARE(first.title,target.title);
+            QCOMPARE(first.position,point);
+            run(byId.id,format(area.bottomRight()));
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            const auto last=ctrl.floatingWindows().last()->config();
+            QVERIFY(first.id!=last.id);
+            QCOMPARE(last.actionId,target.id);
+            QCOMPARE(QRect(last.position,last.size).bottomRight(),area.bottomRight());
+            ctrl.shutdown();
+        }
+        ap::Controller restored(path);
+        QVERIFY(restored.initialize(false,true));
+        QCOMPARE(restored.floatingWindows().size(),2);
+        QCOMPARE(restored.floatingWindows().first()->config().position,point);
+        restored.shutdown();
     }
 
     void superSearchFloatVisibility()

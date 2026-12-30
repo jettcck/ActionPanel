@@ -1107,22 +1107,8 @@ Controller::Controller(QString configPath, QObject* parent)
         if (!quitting_ && findAction(document_,id)) runWithParameters(id,parameters,false,false);
     });
     connect(&superSearch_, &SuperSearchWindow::floatActionRequested, this, [this](const QString& id, const QPoint& point) {
-        const auto* action = findAction(document_,id);
-        auto* screen = QGuiApplication::screenAt(point);
-        if (quitting_ || !action || !screen) return;
-        FloatingWidgetConfig cfg;
-        cfg.id = newId();
-        cfg.title = action->title;
-        cfg.actionId = id;
-        cfg.size.setWidth(std::clamp(superSearch_.fontMetrics().horizontalAdvance(cfg.title)+28,96,280));
-        cfg.position = platform::clampWindowToScreen(point-QPoint(cfg.size.width()/2,cfg.size.height()/2),
-                                                     cfg.size,screen->availableGeometry());
-        auto next = floatingConfigs_;
-        next.append(cfg);
-        if (!saveFloatingConfigs(next)) return;
-        floatingConfigs_ = next;
-        settings_.appendFloatingConfig(cfg);
-        rebuildFloatingWindows();
+        QString error;
+        floatAction(id,point,true,error);
     });
     connect(&superSearch_, &SuperSearchWindow::copyResultRequested, this, [this](const QString& val) {
         status(QStringLiteral("已复制计算结果：%1").arg(val));
@@ -2223,6 +2209,29 @@ void Controller::resetTextNotes()
     status(message);
 }
 
+bool Controller::floatAction(const QString& id,const QPoint& point,bool center,QString& error)
+{
+    if(quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    const auto* action=findAction(document_,id);
+    if(!action) { error=QStringLiteral("未找到动作：%1").arg(id);return false; }
+    auto* screen=QGuiApplication::screenAt(point);
+    if(!screen) { error=QStringLiteral("悬浮位置不在任何屏幕内。");return false; }
+    FloatingWidgetConfig cfg;
+    cfg.id=newId();
+    cfg.title=action->title;
+    cfg.actionId=id;
+    cfg.size.setWidth(std::clamp(superSearch_.fontMetrics().horizontalAdvance(cfg.title)+28,96,280));
+    const auto topLeft=center ? point-QPoint(cfg.size.width()/2,cfg.size.height()/2) : point;
+    cfg.position=platform::clampWindowToScreen(topLeft,cfg.size,screen->availableGeometry());
+    auto next=floatingConfigs_;
+    next.append(cfg);
+    if(!saveFloatingConfigs(next)) { error=QStringLiteral("悬浮窗配置保存失败。");return false; }
+    floatingConfigs_=next;
+    settings_.appendFloatingConfig(cfg);
+    rebuildFloatingWindows();
+    return true;
+}
+
 void Controller::rebuildFloatingWindows()
 {
     for (auto& fw : floatingWindows_) {
@@ -2370,6 +2379,10 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::FloatAction) {
+        const auto id=resolveActionSelector(document_,request.selector,error);
+        return !id.isEmpty() && floatAction(id,request.position,false,error);
+    }
     if (request.mode==Mode::ToggleFloatButtons) {
         using Visibility=ApplicationControlRequest::FloatVisibility;
         if(request.visibility==Visibility::Toggle)
