@@ -11339,6 +11339,87 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchOperationPicker()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","GetActionInfo"},{"selector","demo"}};
+        action.steps={step};
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,action.id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(4000,dialog,&QDialog::reject);
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* picker=dialog->findChild<QWidget*>("operationPopup");
+            auto* filter=dialog->findChild<QLineEdit*>("operationFilter");
+            auto* list=dialog->findChild<QListWidget*>("operationList");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            auto* selector=dialog->findChild<QLineEdit*>("parameter_selector");
+            QVERIFY(mode && picker && filter && list && buttons && selector);
+            mode->setFocus();
+            QTest::keyClick(mode,Qt::Key_F,Qt::ControlModifier);
+            QVERIFY(picker->isVisible());
+            QVERIFY(picker->screen()->availableGeometry().contains(picker->geometry()));
+            QVERIFY(list->currentItem());
+            QCOMPARE(list->currentItem()->data(Qt::UserRole+1).toString(),QString("GetActionInfo"));
+            QCOMPARE(list->count(),mode->count());
+            filter->setText("noSuchChoice");
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(picker->isVisible());
+            filter->setText("SHOWsEARch");
+            QCOMPARE(list->count(),1);
+            QCOMPARE(list->item(0)->text(),QStringLiteral("显示搜索框"));
+            QTest::keyClick(filter,Qt::Key_Escape);
+            QVERIFY(!picker->isVisible() && dialog->isVisible());
+            QCOMPARE(mode->currentData().toString(),QString("GetActionInfo"));
+            mode->showPopup();
+            QVERIFY(filter->text().isEmpty());
+            filter->setText(QStringLiteral("实时搜索"));
+            QCOMPARE(list->count(),2);
+            QTest::keyClick(filter,Qt::Key_Down);
+            QCOMPARE(list->currentRow(),1);
+            QTest::keyClick(filter,Qt::Key_Up);
+            QTest::keyClick(filter,Qt::Key_Return);
+            QCOMPARE(mode->currentData().toString(),QString("current"));
+            QVERIFY(!selector->isVisibleTo(dialog));
+            QTest::mouseClick(mode,Qt::LeftButton,Qt::NoModifier,QPoint(mode->width()-12,mode->height()/2));
+            QVERIFY(picker->isVisible());
+            filter->setText("specified");
+            QCOMPARE(list->count(),1);
+            QTest::keyClick(filter,Qt::Key_F,Qt::ControlModifier);
+            QCOMPARE(filter->selectedText(),QString("specified"));
+            filter->setText("show");
+            QVERIFY(list->count()>=3);
+            QVERIFY(picker->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-operation-picker-"+QGuiApplication::platformName()+".png")));
+            filter->setText("showPanel");
+            QCOMPARE(list->count(),1);
+            QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,list->visualItemRect(list->item(0)).center());
+            QVERIFY(!picker->isVisible());
+            QCOMPARE(mode->currentData().toString(),QString("panel"));
+            buttons->button(QDialogButtonBox::Ok)->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        const auto stored=designer.document().actions.first().steps.first();
+        QCOMPARE(stored.parameters.value("operation"),QString("panel"));
+        QVERIFY(!stored.parameters.contains("selector"));
+        QString error;
+        ap::Document restored;
+        QVERIFY2(ap::deserialize(ap::serialize(designer.document()),restored,error),qPrintable(error));
+        QCOMPARE(restored.actions.first().steps.first(),stored);
+    }
+
     void superSearchWorkflowActions()
     {
         using Type=ap::StepType;

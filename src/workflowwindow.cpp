@@ -36,6 +36,10 @@
 #include <QScreen>
 #include <QToolButton>
 #include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
+#include <QStyledItemDelegate>
+#include <QKeyEvent>
+#include <QFrame>
 #include <QStyle>
 #include <QPainter>
 #include <QShortcut>
@@ -338,6 +342,220 @@ class ModuleCombo final : public QComboBox {
         painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
         painter.drawLine(c+QPoint(0,2),c+QPoint(4,-2));
     }
+};
+
+QString operationCode(const QString& key)
+{
+    // Display aliases from the operation examples. Saved steps still use their original keys.
+    static const QMap<QString,QString> aliases{
+        {"panel","showPanel"},{"show","showSearch"},{"close","closeSearch"},
+        {"circle","showCircleMenu"},{"manager","showExeSettingWindow"},
+        {"specified","SearchWithCertainAction"},{"lockedScene","loadExeProfiles"}
+    };
+    return aliases.value(key,key);
+}
+
+void paintOperation(QPainter& painter,const QRect& area,const QString& label,const QString& code)
+{
+    const auto metrics=painter.fontMetrics();
+    painter.setPen(QColor("#222629"));
+    painter.drawText(area,Qt::AlignVCenter|Qt::AlignLeft,metrics.elidedText(label,Qt::ElideRight,area.width()));
+    const int used=metrics.horizontalAdvance(label)+10;
+    if(used>=area.width())return;
+    painter.setPen(QColor("#92979e"));
+    painter.drawText(area.adjusted(used,0,0,0),Qt::AlignVCenter|Qt::AlignLeft,
+                     metrics.elidedText(code,Qt::ElideRight,area.width()-used));
+}
+
+class OperationRow final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setFont(option.font);
+        if(option.state & (QStyle::State_Selected|QStyle::State_MouseOver))
+            painter->fillRect(option.rect.adjusted(2,1,-2,-1),QColor("#f2f4f7"));
+        paintOperation(*painter,option.rect.adjusted(10,0,-8,0),index.data().toString(),
+                       index.data(Qt::UserRole+1).toString());
+        painter->restore();
+    }
+    QSize sizeHint(const QStyleOptionViewItem& option,const QModelIndex&) const override
+    {
+        return {100,std::max(28,option.fontMetrics.height()+8)};
+    }
+};
+
+class OperationCombo final : public QComboBox {
+public:
+    OperationCombo()
+    {
+        popup_=new QFrame(this,Qt::Popup);
+        popup_->setObjectName("operationPopup");
+        popup_->setStyleSheet(QStringLiteral(R"(
+            QFrame#operationPopup { background:white; border:1px solid #3976ff; border-radius:4px; }
+            QListWidget#operationList { background:white; border:1px solid #dedede; border-radius:4px; padding:2px; }
+            QPushButton#operationHelp { color:#356bfa; background:white; border:none; }
+            QLineEdit#operationFilter:focus { border:1px solid #356bfa; }
+        )"));
+        auto* layout=new QVBoxLayout(popup_);
+        layout->setContentsMargins(10,10,10,10);
+        layout->setSpacing(5);
+        list_=new QListWidget;
+        list_->setObjectName("operationList");
+        list_->setAccessibleName(QStringLiteral("操作类型"));
+        list_->setItemDelegate(new OperationRow(list_));
+        list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        list_->setMouseTracking(true);
+        layout->addWidget(list_,1);
+        auto* bottom=new QHBoxLayout;
+        filter_=new QLineEdit;
+        filter_->setObjectName("operationFilter");
+        filter_->setPlaceholderText(QStringLiteral("筛选操作(Ctrl+F)"));
+        filter_->setAccessibleName(QStringLiteral("筛选操作"));
+        filter_->setClearButtonEnabled(true);
+        bottom->addWidget(filter_,1);
+        auto* help=new QPushButton(QStringLiteral("查看帮助"));
+        help->setObjectName("operationHelp");
+        help->setAutoDefault(false);
+        bottom->addWidget(help);
+        layout->addLayout(bottom);
+        connect(help,&QPushButton::clicked,this,[this]{
+            hidePopup();
+            QDesktopServices::openUrl(QUrl("https://getquicker.net/KC/Help/Doc/quickeroperations"));
+        });
+        connect(list_,&QListWidget::itemClicked,this,[this](QListWidgetItem* item){choose(item);});
+        connect(filter_,&QLineEdit::textChanged,this,[this]{populate(false);});
+        for(auto* widget:{static_cast<QWidget*>(list_),static_cast<QWidget*>(filter_),static_cast<QWidget*>(help)})
+            widget->installEventFilter(this);
+    }
+
+    void showPopup() override
+    {
+        if(popup_->isVisible())return;
+        const QSignalBlocker blocker(filter_);
+        filter_->clear();
+        populate(true);
+        const auto area=screen()->availableGeometry().adjusted(4,4,-4,-4);
+        const auto anchor=mapToGlobal(QPoint(0,height()));
+        const int above=anchor.y()-height()-area.top();
+        const int below=area.bottom()-anchor.y()+1;
+        const int ideal=std::min(400,68+count()*std::max(28,fontMetrics().height()+8));
+        const bool up=below<ideal && above>below;
+        const int h=std::min(area.height(),std::max(105,std::min(ideal,up ? above : below)));
+        const int w=std::min(area.width(),std::max(width(),270));
+        const int x=std::clamp(anchor.x(),area.left(),area.right()-w+1);
+        const int y=std::clamp(up ? anchor.y()-height()-h : anchor.y(),area.top(),area.bottom()-h+1);
+        popup_->setGeometry(x,y,w,h);
+        popup_->show();
+        if(auto* item=list_->currentItem())list_->scrollToItem(item);
+        filter_->setFocus(Qt::PopupFocusReason);
+        update();
+    }
+
+    void hidePopup() override
+    {
+        popup_->hide();
+        QComboBox::hidePopup();
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QStyleOptionComboBox option;
+        initStyleOption(&option);
+        option.currentText.clear();
+        QPainter painter(this);
+        style()->drawComplexControl(QStyle::CC_ComboBox,&option,&painter,this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#686868"));
+        painter.drawEllipse(QPoint(14,height()/2),4,4);
+        paintOperation(painter,rect().adjusted(25,0,-28,0),currentText(),operationCode(currentData().toString()));
+        painter.setPen(QPen(QColor("#68717c"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const QPoint c(width()-14,height()/2);
+        painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
+        painter.drawLine(c+QPoint(0,2),c+QPoint(4,-2));
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if(event->matches(QKeySequence::Find)){
+            showPopup();
+            return;
+        }
+        QComboBox::keyPressEvent(event);
+    }
+
+    bool eventFilter(QObject* watched,QEvent* event) override
+    {
+        if(event->type()!=QEvent::KeyPress || !popup_->isVisible())
+            return QComboBox::eventFilter(watched,event);
+        auto* key=static_cast<QKeyEvent*>(event);
+        if(key->matches(QKeySequence::Find)){
+            filter_->setFocus();
+            filter_->selectAll();
+            return true;
+        }
+        if(key->key()==Qt::Key_Escape){
+            hidePopup();
+            return true;
+        }
+        if(watched==filter_ || watched==list_){
+            if(key->key()==Qt::Key_Enter || key->key()==Qt::Key_Return){
+                choose(list_->currentItem());
+                return true;
+            }
+            if(key->key()==Qt::Key_Down || key->key()==Qt::Key_Up){
+                if(list_->count()){
+                    const int target=list_->currentRow()+(key->key()==Qt::Key_Down ? 1 : -1);
+                    list_->setCurrentRow(std::clamp(target,0,list_->count()-1));
+                }
+                return true;
+            }
+        }
+        return QComboBox::eventFilter(watched,event);
+    }
+
+private:
+    void populate(bool restore)
+    {
+        list_->clear();
+        const auto text=filter_->text().trimmed();
+        int selected=0;
+        for(int i=0;i<count();++i){
+            const auto key=itemData(i).toString();
+            const auto code=operationCode(key);
+            const auto name=itemText(i);
+            if(!name.contains(text,Qt::CaseInsensitive) && !code.contains(text,Qt::CaseInsensitive) &&
+               !key.contains(text,Qt::CaseInsensitive))continue;
+            if(restore && i==currentIndex())selected=list_->count();
+            auto* row=new QListWidgetItem(name,list_);
+            row->setData(Qt::UserRole,i);
+            row->setData(Qt::UserRole+1,code);
+            row->setToolTip(name+"  "+code);
+        }
+        if(list_->count())list_->setCurrentRow(selected);
+        else {
+            auto* empty=new QListWidgetItem(QStringLiteral("没有匹配的操作"),list_);
+            empty->setFlags(Qt::NoItemFlags);
+        }
+    }
+
+    void choose(QListWidgetItem* item)
+    {
+        if(!item || !item->data(Qt::UserRole).isValid())return;
+        const int index=item->data(Qt::UserRole).toInt();
+        hidePopup();
+        setCurrentIndex(index);
+        emit activated(index);
+    }
+
+    QFrame* popup_=nullptr;
+    QListWidget* list_=nullptr;
+    QLineEdit* filter_=nullptr;
 };
 
 // The application theme paints checked indicators solid. Draw the check on top for this dialog.
@@ -833,7 +1051,9 @@ public:
                                          :QStringLiteral("每收到一行就调用一次子程序。data 须为文本或对象输入变量，包含原始行前缀。"));
                     widget=choice;
                 }else if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
-                    auto* choice=grouped?new ModuleCombo:new QComboBox;
+                    QComboBox* choice=nullptr;
+                    if(source.type==StepType::SearchControl && f.key=="operation")choice=new OperationCombo;
+                    else choice=grouped ? new ModuleCombo : new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
                     else {
                         choice->addItem(QStringLiteral("不选择"),QString());
