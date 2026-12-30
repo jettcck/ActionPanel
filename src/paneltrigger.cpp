@@ -607,6 +607,14 @@ LRESULT CALLBACK PanelTrigger::mouseProc(int code,WPARAM message,LPARAM raw)
                          message==WM_XBUTTONDOWN || message==WM_MOUSEWHEEL || message==WM_MOUSEHWHEEL;
         if(press && self->mouseTestArea_ && self->mouseTestArea_(data->pt))
             return CallNextHookEx(nullptr,code,message,raw);
+        // Reserve desktop action gestures for the controls under the pointer.
+        if(message==WM_MBUTTONDOWN || message==WM_RBUTTONDOWN ||
+           (message==WM_LBUTTONDOWN && (GetAsyncKeyState(VK_MENU)&0x8000))){
+            const auto native=reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT));
+            if(native && ((self->floatingWindow_ && self->floatingWindow_(native)) ||
+                          (self->panelWindow_ && native==self->panelWindow_())))
+                return CallNextHookEx(nullptr,code,message,raw);
+        }
         if (message == WM_MBUTTONDOWN && self->searchWindow_) {
             const auto search = self->searchWindow_();
             if (search && reinterpret_cast<quintptr>(GetAncestor(WindowFromPoint(data->pt),GA_ROOT)) == search)

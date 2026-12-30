@@ -11517,6 +11517,310 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchFloatPanelGestures()
+    {
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        const auto context=ap::findProfile(doc,"generic")->pageIds.first();
+        const auto id=doc.actions.first().id;
+        ap::findPage(doc,global)->actionIds[0]=id;
+        ap::PaletteWindow panel;
+        panel.setDocument(doc);
+        panel.setContext("Photo.Exe");
+        panel.present();
+        auto* tile=slotWidget(panel,global,0);
+        auto* empty=slotWidget(panel,context,15);
+        QVERIFY(tile && empty);
+        QSignalSpy button(&panel,&ap::PaletteWindow::floatActionRequested);
+        QSignalSpy page(&panel,&ap::PaletteWindow::floatPageRequested);
+        QSignalSpy run(&panel,&ap::PaletteWindow::runRequested);
+        QSignalSpy edit(&panel,&ap::PaletteWindow::documentEdited);
+        QVERIFY(slotClipboardMenu(tile,QStringLiteral("悬浮")));
+        QVERIFY(slotClipboardMenu(tile,QStringLiteral("悬浮动作页")));
+        QCOMPARE(button.size(),1);
+        QCOMPARE(button.first().at(0).toString(),id);
+        QCOMPARE(button.first().at(2).toString(),QString("Photo.Exe"));
+        QCOMPARE(page.size(),1);
+        QCOMPARE(page.first().at(0).toString(),global);
+        QTest::mouseClick(empty,Qt::RightButton,Qt::ControlModifier);
+        QCOMPARE(page.size(),2);
+        QCOMPARE(page.last().at(0).toString(),context);
+        const auto drag=[&](Qt::MouseButton which,Qt::KeyboardModifiers modifiers,const QPoint& end){
+            QTest::mousePress(tile,which,modifiers,QPoint(8,8));
+            const auto local=tile->mapFromGlobal(end);
+            QMouseEvent move(QEvent::MouseMove,local,end,Qt::NoButton,which,modifiers);
+            QApplication::sendEvent(tile,&move);
+            QMouseEvent release(QEvent::MouseButtonRelease,local,end,which,Qt::NoButton,modifiers);
+            QApplication::sendEvent(tile,&release);
+        };
+        const auto outside=panel.frameGeometry().bottomRight()+QPoint(25,25);
+        drag(Qt::RightButton,Qt::NoModifier,tile->mapToGlobal(QPoint(38,24)));
+        QCOMPARE(button.size(),1);
+        drag(Qt::RightButton,Qt::NoModifier,outside);
+        drag(Qt::LeftButton,Qt::AltModifier,outside);
+        QCOMPARE(button.size(),3);
+        QCOMPARE(button.last().at(1).toPoint(),outside);
+        QVERIFY(run.isEmpty() && edit.isEmpty());
+        panel.setBusy(true);
+        QTest::mouseClick(empty,Qt::RightButton,Qt::ControlModifier);
+        QCOMPARE(page.size(),2);
+        panel.hide();
+    }
+
+    void superSearchFloatLinkedPage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        const auto context=ap::findProfile(doc,"generic")->pageIds.first();
+        auto* source=ap::findPage(doc,global);
+        source->title=QStringLiteral("全局 #1");
+        source->actionIds[6].clear();
+        source->actionIds[11]=doc.actions[1].id;
+        doc.actions[1].steps={{ap::StepType::Wait,"50",{},{}}};
+        ap::findPage(doc,context)->actionIds[15]=doc.actions[2].id;
+        const auto path=dir.filePath("floating.json");
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        const auto area=QGuiApplication::primaryScreen()->availableGeometry();
+        const auto enter=[](ap::FloatingWindow* window){
+            QEnterEvent e(QPointF(3,3),QPointF(3,3),window->pos()+QPoint(3,3));
+            QApplication::sendEvent(window,&e);
+        };
+        const auto item=[](ap::FloatingWindow* window,int slot)->QPushButton*{
+            for(auto* b:window->findChildren<QPushButton*>("floatingAction"))
+                if(b->isVisible() && b->property("slot").toInt()==slot)return b;
+            return nullptr;
+        };
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            auto& palette=ctrl.palette();
+            palette.floatPageRequested("missing",area.center(),"app");
+            palette.floatPageRequested(global,QPoint(-999999,-999999),"app");
+            QVERIFY(ctrl.floatingWindows().isEmpty());
+            palette.present();
+            QVERIFY(slotClipboardMenu(slotWidget(palette,global,0),QStringLiteral("悬浮动作页")));
+            QCOMPARE(ctrl.floatingWindows().size(),1);
+            auto* page=ctrl.floatingWindows().first().data();
+            QVERIFY(!palette.isVisible() && page->isVisible());
+            QCOMPARE(page->config().pageId,global);
+            QVERIFY(page->config().boundProcess.isEmpty());
+            QVERIFY(page->windowFlags().testFlag(Qt::WindowDoesNotAcceptFocus));
+            enter(page);
+            QVERIFY(!page->isCollapsed());
+            QCOMPARE(page->size(),QSize(4*doc.panel.tileWidth+2,3*doc.panel.tileHeight+30));
+            QVERIFY(!item(page,6) && item(page,11));
+            QCOMPARE(item(page,11)->property("actionId").toString(),doc.actions[1].id);
+            QCOMPARE(item(page,11)->pos(),QPoint(1+3*doc.panel.tileWidth,29+2*doc.panel.tileHeight));
+            auto* pin=page->findChild<QPushButton*>("floatingPin");
+            auto* bind=page->findChild<QPushButton*>("floatingBind");
+            QVERIFY(pin && bind && !pin->isChecked());
+            page->setActiveProcess("editor.exe");
+            QVERIFY(bind->isEnabled() && bind->toolTip().contains("editor"));
+            const auto artifacts=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+            QVERIFY(page->grab().save(artifacts.absoluteFilePath("../artifacts/floating-page-"+QGuiApplication::platformName()+".png")));
+            QEvent leave(QEvent::Leave);
+            QApplication::sendEvent(page,&leave);
+            QTRY_VERIFY(page->isCollapsed());
+            QCOMPARE(page->size(),QSize(44,44));
+            enter(page);
+            pin->click();
+            QApplication::sendEvent(page,&leave);
+            QTest::qWait(260);
+            QVERIFY(!page->isCollapsed() && page->config().pinned);
+            QSignalSpy run(page,&ap::FloatingWindow::actionTriggered);
+            QTest::mouseClick(item(page,11),Qt::LeftButton);
+            QCOMPARE(run.size(),1);
+            QCOMPARE(run.first().first().toString(),doc.actions[1].id);
+            QTRY_VERIFY(item(page,11)->isEnabled());
+            auto next=doc;
+            ap::findPage(next,global)->title="Updated";
+            ap::findPage(next,global)->actionIds[6]=doc.actions.last().id;
+            ctrl.editor().documentEdited(next);
+            QCOMPARE(page->accessibleName(),QString("Updated"));
+            QVERIFY(item(page,6));
+            QCOMPARE(item(page,6)->property("actionId").toString(),doc.actions.last().id);
+            palette.floatPageRequested(context,area.bottomRight(),"app");
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            auto* other=ctrl.floatingWindows().last().data();
+            enter(other);
+            QVERIFY(area.contains(other->geometry()));
+            QVERIFY(item(other,15));
+            QTest::mouseClick(item(other,15),Qt::MiddleButton);
+            QCOMPARE(ctrl.floatingWindows().size(),1);
+            ctrl.shutdown();
+        }
+        ap::Controller restored(path);
+        QVERIFY(restored.initialize(false,true));
+        QCOMPARE(restored.floatingWindows().size(),1);
+        auto* page=restored.floatingWindows().first().data();
+        QVERIFY(!page->isCollapsed() && page->isVisible() && page->config().pinned);
+        QVERIFY(item(page,6));
+        page->findChild<QPushButton*>("floatingClose")->click();
+        QVERIFY(restored.floatingWindows().isEmpty());
+        restored.shutdown();
+    }
+
+    void superSearchFloatTileInput()
+    {
+        ap::FloatingWidgetConfig cfg;
+        cfg.id="tile";
+        cfg.actionId="example";
+        cfg.panelButton=true;
+        cfg.size=QSize(78,78);
+        cfg.position=QGuiApplication::primaryScreen()->availableGeometry().topLeft()+QPoint(40,40);
+        ap::FloatingWindow view(cfg);
+        view.setPanelContent("Example",{cfg.actionId},[](QWidget* parent,const QString& id){
+            auto* tile=new QPushButton(parent);
+            tile->setProperty("actionId",id);
+            return tile;
+        });
+        view.show();
+        auto* tile=view.findChild<QPushButton*>("floatingAction");
+        QVERIFY(tile && tile->isVisible());
+        QSignalSpy edit(&view,&ap::FloatingWindow::editRequested);
+        QSignalSpy run(&view,&ap::FloatingWindow::actionTriggered);
+        QSignalSpy save(&view,&ap::FloatingWindow::configChanged);
+        QTest::mouseClick(tile,Qt::LeftButton,Qt::ShiftModifier);
+        QCOMPARE(edit.size(),1);
+        QVERIFY(run.isEmpty());
+        QTest::mouseClick(tile,Qt::LeftButton);
+        QCOMPARE(run.size(),1);
+        const auto start=tile->rect().center();
+        const auto delta=QPoint(30,21);
+        QTest::mousePress(tile,Qt::LeftButton,{},start);
+        QMouseEvent move(QEvent::MouseMove,start+delta,tile->mapToGlobal(start+delta),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(tile,&move);
+        QTest::mouseRelease(tile,Qt::LeftButton,{},start);
+        QCOMPARE(save.size(),1);
+        QCOMPARE(view.config().position,cfg.position+delta);
+        QCOMPARE(run.size(),1);
+        view.setActiveProcess("Paint.exe");
+        const auto toggle=[&]{
+            QTimer::singleShot(0,&view,[]{
+                auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                if(!menu)return;
+                auto* action=menu->findChild<QAction*>("floatingBindProcess");
+                menu->close();
+                if(action)action->trigger();
+            });
+            QContextMenuEvent context(QContextMenuEvent::Mouse,start,tile->mapToGlobal(start));
+            QApplication::sendEvent(tile,&context);
+        };
+        toggle();
+        QCOMPARE(view.config().boundProcess,QString("paint"));
+        toggle();
+        QVERIFY(view.config().boundProcess.isEmpty());
+    }
+
+    void superSearchFloatStartup()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        const auto path=dir.filePath("general.json");
+        const auto pageId=ap::findProfile(doc,"generic")->pageIds.first();
+        const auto id=doc.actions.first().id;
+        const auto point=QGuiApplication::primaryScreen()->availableGeometry().center();
+        QString error;
+        ap::ActionStore store(path);
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            ctrl.palette().settingsRequested();
+            auto& settings=ctrl.settingsWindow();
+            auto* restore=settings.findChild<QCheckBox*>("settingsRestoreFloatingActions");
+            auto* bind=settings.findChild<QCheckBox*>("settingsBindFloatingToProcess");
+            QVERIFY(restore && bind && restore->isVisible() && bind->isVisible());
+            QVERIFY(restore->isChecked() && !bind->isChecked());
+            restore->click();
+            bind->click();
+            QVERIFY(settings.close());
+            QVERIFY(store.load(doc,error));
+            QVERIFY(!doc.panel.restoreFloatingActions && doc.panel.bindFloatingToProcess);
+            ap::FloatingWidgetConfig note,orb;
+            note.id="note";
+            note.kind=ap::FloatingKind::TextNote;
+            orb.id="orb";
+            orb.kind=ap::FloatingKind::TriggerOrb;
+            settings.floatingConfigsChanged({note,orb});
+            auto* table=settings.findChild<QTableWidget*>("settingsFloatingWidgets");
+            table->item(0,0)->setText("unsaved");
+            ctrl.palette().floatActionRequested(id,point,"ZZEditor.exe");
+            ctrl.palette().floatPageRequested(pageId,point,"ZZEditor.exe");
+            QCOMPARE(ctrl.floatingWindows().size(),4);
+            auto* page=ctrl.floatingWindows().last().data();
+            auto* button=ctrl.floatingWindows().at(2).data();
+            QVERIFY(page->matchesProcess("zzEDITOR") && !page->matchesProcess("other"));
+            QVERIFY(button->matchesProcess("zzeditor.EXE") && !button->matchesProcess("other"));
+            QVERIFY(button->config().panelButton);
+            QCOMPARE(button->config().boundProcess,QString("zzeditor"));
+            auto* binding=page->findChild<QPushButton*>("floatingBind");
+            QVERIFY(binding && binding->isChecked());
+            binding->click();
+            QVERIFY(page->config().boundProcess.isEmpty() && page->isVisible());
+            QCOMPARE(table->item(0,0)->text(),QString("unsaved"));
+            QCOMPARE(settings.pendingFloatingConfigs().last().pageId,pageId);
+            page->setActiveProcess("another.exe");
+            binding->click();
+            QCOMPARE(page->config().boundProcess,QString("another"));
+            const auto save=dir.filePath("floating-widgets.json");
+            const auto original=dir.filePath("before.json");
+            QVERIFY(QFile::rename(save,original));
+            QVERIFY(QDir().mkdir(save));
+            binding->click();
+            QCOMPARE(page->config().boundProcess,QString("another"));
+            QCOMPARE(table->item(3,3)->text(),QString("another"));
+            ctrl.palette().floatPageRequested(pageId,point,"other.exe");
+            QCOMPARE(ctrl.floatingWindows().size(),4);
+            QVERIFY(QDir().rmdir(save));
+            QVERIFY(QFile::rename(original,save));
+            ctrl.shutdown();
+        }
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            auto& settings=ctrl.settingsWindow();
+            QCOMPARE(settings.pendingFloatingConfigs().size(),4);
+            QCOMPARE(settings.pendingFloatingConfigs().last().boundProcess,QString("another"));
+            ctrl.palette().floatActionRequested(id,point,{});
+            QCOMPARE(ctrl.floatingWindows().size(),3);
+            auto* button=ctrl.floatingWindows().last().data();
+            QVERIFY(button->config().boundProcess.isEmpty());
+            auto* tile=button->findChild<QPushButton*>("floatingAction");
+            QVERIFY(tile && tile->isVisible());
+            QTest::mouseClick(tile,Qt::MiddleButton);
+            QCOMPARE(ctrl.floatingWindows().size(),2);
+            settings.findChild<QPushButton*>("settingsSaveFloating")->click();
+            QCOMPARE(ctrl.floatingWindows().size(),4);
+            ctrl.shutdown();
+        }
+        auto json=ap::serialize(doc);
+        auto panel=json["panel"].toObject();
+        panel.remove("restoreFloatingActions");
+        panel.remove("bindFloatingToProcess");
+        json["panel"]=panel;
+        ap::Document copy;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel.restoreFloatingActions && !copy.panel.bindFloatingToProcess);
+        for(const auto* field:{"restoreFloatingActions","bindFloatingToProcess"}){
+            auto invalid=panel;
+            invalid[field]="false";
+            json["panel"]=invalid;
+            QVERIFY(!ap::deserialize(json,copy,error));
+        }
+    }
+
     void superSearchContextProcessIcon()
     {
         // A message-only window exercises the native process query without opening a desktop window.

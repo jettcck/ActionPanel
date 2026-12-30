@@ -6,6 +6,10 @@
 #include <QSize>
 #include <QString>
 #include <QWidget>
+#include <QTimer>
+#include <functional>
+
+class QPushButton;
 
 namespace ap {
 
@@ -17,7 +21,10 @@ struct FloatingWidgetConfig {
     QString title;
     QString text;
     QString actionId;
-    QStringList actionIds; // multi-button grid page items
+    QStringList actionIds; // manually configured grid
+    QString pageId; // linked page, resolved against the current document
+    bool pinned = false;
+    bool panelButton = false;
     int columns = 3;
     QString parameters;
     QString boundProcess;
@@ -41,16 +48,26 @@ public:
     void applyConfig(const FloatingWidgetConfig& config);
     void setTextContent(const QString& text);
     void setActionTitles(const QMap<QString, QString>& titles);
+    using TileFactory = std::function<QPushButton*(QWidget*,const QString&)>;
+    void setPanelContent(const QString& title, const QStringList& ids, const TileFactory& createTile);
+    void setActiveProcess(const QString& process);
+    void setActionsEnabled(bool enabled);
+    bool isCollapsed() const { return !config_.pageId.isEmpty() && !expanded_; }
     bool matchesProcess(const QString& processName) const;
     void moveToPosition(const QPoint& pos);
     static QPoint defaultNotePosition(const QRect& available, const QSize& size, int index);
 
 signals:
     void actionTriggered(const QString& actionId, const QString& parameters);
+    void editRequested(const QString& actionId);
     void configChanged(const FloatingWidgetConfig& config);
     void closeRequested(const QString& id);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void enterEvent(QEnterEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void hideEvent(QHideEvent*) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -58,10 +75,23 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
+    void expandPage(bool expand);
+    void refreshBinding();
+    void toggleBinding();
+    void requestClose();
+    void beginMove(const QPoint& global);
+    void dragTo(const QPoint& global);
+    void endMove();
+    void activate(const QString& id, Qt::KeyboardModifiers modifiers);
     QRectF gridCellRect(int index) const;
     int hitTestGridCell(const QPoint& localPos) const;
     FloatingWidgetConfig config_;
     QMap<QString, QString> actionTitles_;
+    QString activeProcess_;
+    QWidget* content_ = nullptr;
+    QPushButton *binding_ = nullptr, *pin_ = nullptr;
+    QTimer collapseTimer_;
+    bool expanded_ = false;
     bool dragging_ = false;
     bool moved_ = false;
     QPoint dragOffset_;

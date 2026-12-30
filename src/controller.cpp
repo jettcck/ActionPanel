@@ -746,6 +746,13 @@ Controller::Controller(QString configPath, QObject* parent)
         const auto* hit=settings_.childAt(int(point.x/scale),int(point.y/scale));
         return hit && hit->objectName()=="settingsMouseTestArea";
     });
+    trigger_.setFloatingWindowTest([this](quintptr native){
+        for(const auto& window:std::as_const(floatingWindows_)){
+            if(!window || !window->isVisible() || window->internalWinId()!=native)continue;
+            return window->config().kind==FloatingKind::ActionButton || window->config().kind==FloatingKind::ActionGrid;
+        }
+        return false;
+    });
     trigger_.setSearchWindowProvider([this]() -> quintptr {
         return superSearch_.isVisible() ? superSearch_.internalWinId() : 0;
     });
@@ -933,6 +940,7 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&settings_, &SettingsWindow::floatingConfigsChanged, this, [this](const QVector<FloatingWidgetConfig>& cfgs) {
         if (!saveFloatingConfigs(cfgs)) return;
+        dormantFloatingIds_.clear();
         floatingConfigs_ = cfgs;
         settings_.setFloatingConfigs(cfgs);
         rebuildFloatingWindows();
@@ -1037,6 +1045,18 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&textFloat_,&TextFloatWindow::disabled,this,[this]{
         QString error;
         if(!enableTextFloat(false,error))status(error);
+    });
+    connect(&palette_,&PaletteWindow::floatActionRequested,this,[this](const QString& id,const QPoint& point,const QString& process){
+        QString error;
+        if(busy())return;
+        if(!floatAction(id,point,true,error,process,true))status(error);
+        else if(!palette_.pinned())palette_.hide();
+    });
+    connect(&palette_,&PaletteWindow::floatPageRequested,this,[this](const QString& id,const QPoint& point,const QString& process){
+        QString error;
+        if(busy())return;
+        if(!floatPage(id,point,process,error))status(error);
+        else if(!palette_.pinned())palette_.hide();
     });
     connect(&palette_,&PaletteWindow::addTextPageRequested,this,[this](const QString& id){
         if(textFloat_.addPage(id))status(QStringLiteral("已添加到文本悬浮窗，可从托盘开启。"));
@@ -1230,7 +1250,8 @@ Controller::Controller(QString configPath, QObject* parent)
     });
     connect(&superSearch_, &SuperSearchWindow::floatActionRequested, this, [this](const QString& id, const QPoint& point) {
         QString error;
-        floatAction(id,point,true,error);
+        const auto process=platform::isExternalWindow(searchTarget_)?platform::processName(searchTarget_):floatingProcess();
+        if(!floatAction(id,point,true,error,process))status(error);
     });
     connect(&superSearch_, &SuperSearchWindow::copyResultRequested, this, [this](const QString& val) {
         status(QStringLiteral("已复制计算结果：%1").arg(val));
@@ -1608,6 +1629,9 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
     if(dirty_)saveTimer_.start();else saveTimer_.stop();
     if (source != &editor_) editor_.setDocument(document_);
     if (source != &palette_) palette_.setDocument(document_);
+    for(const auto& window:std::as_const(floatingWindows_))
+        if(window)refreshFloatingContent(window);
+    updateFloatingVisibility(floatingProcess());
     if (source != &manager_) manager_.setDocument(document_);
     if (source != &workflow_) workflow_.setDocument(document_);
     circle_.setDocument(document_);
@@ -1667,7 +1691,7 @@ void Controller::refreshHotkeys()
     trigger_.setApplicationBlocked(blocked);
     if (process.compare(lastActiveProcess_, Qt::CaseInsensitive) != 0) {
         lastActiveProcess_ = process;
-        updateFloatingVisibility(process);
+        updateFloatingVisibility(platform::isExternalWindow(foreground)?process:floatingProcess());
         if (!automation_.config().autoTriggers.isEmpty())
             automation_.evaluateWindowActivated(process, {});
     }
@@ -1902,6 +1926,7 @@ void Controller::setBusy(bool value)
 {
     if(value)textFloat_.hide();
     palette_.setBusy(value);editor_.setBusy(value);workflow_.setBusy(value);
+    for(const auto& window:std::as_const(floatingWindows_))if(window)window->setActionsEnabled(!value);
 }
 
 void Controller::cancelExecution()
@@ -2159,6 +2184,12 @@ void Controller::loadSidecarConfigs()
             }
         }
         floatingConfigs_ = list;
+        dormantFloatingIds_.clear();
+        if(!document_.panel.restoreFloatingActions){
+            for(const auto& cfg:std::as_const(list))
+                if(cfg.kind==FloatingKind::ActionButton || cfg.kind==FloatingKind::ActionGrid)
+                    dormantFloatingIds_.insert(cfg.id);
+        }
         settings_.setFloatingConfigs(list);
     }
 }
@@ -2434,7 +2465,8 @@ void Controller::resetTextNotes()
     status(message);
 }
 
-bool Controller::floatAction(const QString& id,const QPoint& point,bool center,QString& error)
+bool Controller::floatAction(const QString& id,const QPoint& point,bool center,QString& error,
+                             const QString& process,bool fromPanel)
 {
     if(quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
     const auto* action=findAction(document_,id);
@@ -2445,9 +2477,51 @@ bool Controller::floatAction(const QString& id,const QPoint& point,bool center,Q
     cfg.id=newId();
     cfg.title=action->title;
     cfg.actionId=id;
-    cfg.size.setWidth(std::clamp(superSearch_.fontMetrics().horizontalAdvance(cfg.title)+28,96,280));
+    cfg.panelButton=fromPanel;
+    if(fromPanel){
+        cfg.size=QSize(document_.panel.tileWidth+2,document_.panel.tileHeight+2);
+        cfg.opacity=100;
+    }else cfg.size.setWidth(std::clamp(superSearch_.fontMetrics().horizontalAdvance(cfg.title)+28,96,280));
     const auto topLeft=center ? point-QPoint(cfg.size.width()/2,cfg.size.height()/2) : point;
     cfg.position=platform::clampWindowToScreen(topLeft,cfg.size,screen->availableGeometry());
+    return addFloating(cfg,process,error);
+}
+
+bool Controller::floatPage(const QString& id,const QPoint& point,const QString& process,QString& error)
+{
+    const auto* page=palette_.localTextPage(id);
+    auto* screen=QGuiApplication::screenAt(point);
+    if(!page || !screen || quitting_){
+        error=QStringLiteral("当前动作页或悬浮位置不可用。");
+        return false;
+    }
+    FloatingWidgetConfig cfg;
+    cfg.id=newId();
+    cfg.kind=FloatingKind::ActionGrid;
+    cfg.pageId=id;
+    cfg.title=page->title;
+    cfg.columns=4;
+    cfg.opacity=100;
+    cfg.size=QSize(document_.panel.tileWidth*4+2,document_.panel.tileHeight*(palette_.textPageSlotCount(id)/4)+30)
+        .boundedTo(screen->availableGeometry().size());
+    cfg.position=platform::clampWindowToScreen(point-QPoint(22,22),QSize(44,44),screen->availableGeometry());
+    return addFloating(cfg,process,error);
+}
+
+QString Controller::floatingProcess() const
+{
+    const auto foreground=platform::foregroundWindow();
+    if(platform::isExternalWindow(foreground))return platform::processName(foreground);
+    if(superSearch_.isVisible() && platform::isExternalWindow(searchTarget_))
+        return platform::processName(searchTarget_);
+    if(platform::isExternalWindow(target_))return platform::processName(target_);
+    return {};
+}
+
+bool Controller::addFloating(FloatingWidgetConfig cfg,const QString& process,QString& error)
+{
+    const auto names=triggerProcessNames(process);
+    if(document_.panel.bindFloatingToProcess && names.size()==1)cfg.boundProcess=names.first();
     auto next=floatingConfigs_;
     next.append(cfg);
     if(!saveFloatingConfigs(next)) { error=QStringLiteral("悬浮窗配置保存失败。");return false; }
@@ -2455,6 +2529,29 @@ bool Controller::floatAction(const QString& id,const QPoint& point,bool center,Q
     settings_.appendFloatingConfig(cfg);
     rebuildFloatingWindows();
     return true;
+}
+
+void Controller::refreshFloatingContent(FloatingWindow* window)
+{
+    const auto& cfg=window->config();
+    if(!cfg.panelButton && cfg.pageId.isEmpty())return;
+    QString title;
+    QStringList ids;
+    if(cfg.panelButton){
+        const auto* action=findAction(document_,cfg.actionId);
+        if(!action)return;
+        title=action->title;
+        ids.append(cfg.actionId);
+    }else{
+        const auto* page=palette_.localTextPage(cfg.pageId);
+        if(!page)return;
+        title=page->title;
+        ids=page->actionIds.mid(0,palette_.textPageSlotCount(cfg.pageId));
+    }
+    window->setPanelContent(title,ids,[this](QWidget* parent,const QString& id){
+        return palette_.createTextFloatButton(parent,id);
+    });
+    window->setActionsEnabled(!busy());
 }
 
 bool Controller::closeFloatButtons(QString& error)
@@ -2479,6 +2576,7 @@ bool Controller::closeFloatButtons(QString& error)
         win->deleteLater();
         return true;
     });
+    dormantFloatingIds_.subtract(removed);
     settings_.removeFloatingConfigs(removed);
     return true;
 }
@@ -2489,15 +2587,22 @@ void Controller::rebuildFloatingWindows()
         if (fw) { fw->hide(); fw->deleteLater(); }
     }
     floatingWindows_.clear();
-    const QString activeProc = platform::processName(platform::foregroundWindow());
-    for (const auto& cfg : floatingConfigs_) {
+    const QString activeProc=floatingProcess();
+    QMap<QString,QString> titles;
+    for(const auto& a:document_.actions)titles.insert(a.id,a.title);
+    for (const auto& cfg : std::as_const(floatingConfigs_)) {
+        if(dormantFloatingIds_.contains(cfg.id))continue;
         auto* win = new FloatingWindow(cfg);
-        QMap<QString, QString> titles;
-        for (const auto& a : document_.actions) titles.insert(a.id, a.title);
         win->setActionTitles(titles);
+        refreshFloatingContent(win);
+        connect(win,&FloatingWindow::editRequested,this,[this](const QString& id){
+            if(!quitting_ && !busy() && findAction(document_,id))editAction(id);
+        });
         connect(win, &FloatingWindow::actionTriggered, this, [this](const QString& actionId, const QString& params) {
-            if (!quitting_ && findAction(document_, actionId))
-                runWithParameters(actionId, params, false, false);
+            if(quitting_ || busy() || !findAction(document_,actionId))return;
+            const auto foreground=platform::foregroundWindow();
+            if(platform::isExternalWindow(foreground))target_=foreground;
+            runWithParameters(actionId,params,false,false);
         });
         connect(win, &FloatingWindow::configChanged, this, [this,win](const FloatingWidgetConfig& updated) {
             auto next = floatingConfigs_;
@@ -2508,11 +2613,12 @@ void Controller::rebuildFloatingWindows()
                 if (!saveFloatingConfigs(next)) {
                     const QSignalBlocker block(win);
                     win->applyConfig(original);
-                    updateFloatingVisibility(platform::processName(platform::foregroundWindow()));
+                    updateFloatingVisibility(floatingProcess());
                     return;
                 }
                 floatingConfigs_ = next;
-                settings_.setFloatingConfigs(floatingConfigs_);
+                settings_.updateFloatingConfig(updated);
+                if(original.boundProcess!=updated.boundProcess)updateFloatingVisibility(floatingProcess());
                 return;
             }
         });
@@ -2520,7 +2626,7 @@ void Controller::rebuildFloatingWindows()
             auto next = floatingConfigs_;
             next.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
             if (!saveFloatingConfigs(next)) {
-                updateFloatingVisibility(platform::processName(platform::foregroundWindow()));
+                updateFloatingVisibility(floatingProcess());
                 return;
             }
             floatingConfigs_ = next;
@@ -2533,7 +2639,7 @@ void Controller::rebuildFloatingWindows()
                     floatingWindows_.removeAt(i);
                 }
             }
-            settings_.setFloatingConfigs(floatingConfigs_);
+            settings_.removeFloatingConfigs({id});
         });
         floatingWindows_.append(win);
     }
@@ -2547,8 +2653,12 @@ void Controller::updateFloatingVisibility(const QString& activeProcess)
         using Visibility=ApplicationControlRequest::FloatVisibility;
         const auto kind=fw->config().kind;
         const bool button=kind==FloatingKind::ActionButton || kind==FloatingKind::ActionGrid;
-        const bool shouldShow=button && floatVisibility_!=Visibility::Auto
-            ? floatVisibility_==Visibility::Shown : fw->matchesProcess(activeProcess);
+        if(button)fw->setActiveProcess(activeProcess);
+        const auto& cfg=fw->config();
+        const bool available=(!cfg.panelButton || findAction(document_,cfg.actionId)) &&
+                             (cfg.pageId.isEmpty() || palette_.localTextPage(cfg.pageId));
+        const bool shouldShow=available && (button && floatVisibility_!=Visibility::Auto
+            ? floatVisibility_==Visibility::Shown : fw->matchesProcess(activeProcess));
         if (shouldShow && !fw->isVisible()) fw->show();
         else if (!shouldShow && fw->isVisible()) fw->hide();
     }
@@ -2663,14 +2773,15 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
     if (request.mode==Mode::CloseFloatButtons)return closeFloatButtons(error);
     if (request.mode==Mode::FloatAction) {
         const auto id=resolveActionSelector(document_,request.selector,error);
-        return !id.isEmpty() && floatAction(id,request.position,false,error);
+        const auto process=platform::isExternalWindow(request.target)?platform::processName(request.target):floatingProcess();
+        return !id.isEmpty() && floatAction(id,request.position,false,error,process);
     }
     if (request.mode==Mode::ToggleFloatButtons) {
         using Visibility=ApplicationControlRequest::FloatVisibility;
         if(request.visibility==Visibility::Toggle)
             floatVisibility_=floatVisibility_==Visibility::Hidden ? Visibility::Auto : Visibility::Hidden;
         else floatVisibility_=request.visibility;
-        updateFloatingVisibility(platform::processName(platform::foregroundWindow()));
+        updateFloatingVisibility(floatingProcess());
         return true;
     }
     if (request.mode==Mode::GetActionInfo) {

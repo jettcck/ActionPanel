@@ -82,6 +82,8 @@ signals:
     void exportActionListRequested();
     void resetTextNotesRequested();
     void addTextPageRequested(const QString& pageId);
+    void floatActionRequested(const QString& id,const QPoint& point,const QString& process);
+    void floatPageRequested(const QString& pageId,const QPoint& point,const QString& process);
     void textPagesChanged();
     void keyboardStatusRequested();
     void checkUpdatesRequested();
@@ -169,6 +171,11 @@ private:
     QString autoDebugActionId_;
     QHash<QString, QString> currentPageIds_;
     QPoint dragOffset_;
+    QPointer<QWidget> floatSource_;
+    QPoint floatStart_;
+    Qt::MouseButton floatButton_ = Qt::NoButton;
+    bool floatPageGesture_ = false;
+    bool suppressFloatMenu_ = false;
     quint64 pendingPanelPress_ = 0;
     bool dragging_ = false;
     bool busy_ = false;

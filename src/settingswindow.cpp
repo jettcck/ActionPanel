@@ -500,7 +500,7 @@ const PageInfo pageInfo[]={
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
     {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
-    {"常规",0,"settings-basicinfo","开机启动、显示启动完成提示、循环翻页、创建场景提示、空白按钮菜单、隐藏上下文进程图标、滑动触发距离、长按触发时间、文本悬浮窗、托盘图标颜色、记住设置窗口最后打开的页面与软件更新"}};
+    {"常规",0,"settings-basicinfo","开机启动、显示启动完成提示、循环翻页、创建场景提示、空白按钮菜单、隐藏上下文进程图标、滑动触发距离、长按触发时间、自动恢复悬浮按钮和动作页、悬浮动作和动作页默认绑定到当前进程、文本悬浮窗、托盘图标颜色、记住设置窗口最后打开的页面与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
@@ -2152,9 +2152,18 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     triggerHoldMs_->setSingleStep(50);
     triggerHoldMs_->setToolTip(QStringLiteral("也作为按住鼠标滑动呼出面板、轮盘或手势的超时时间。"));
     options->addSpacing(18);
-    options->addWidget(heading(QStringLiteral("悬浮功能")));
-    options->addWidget(textFloatAtStartup_);
     options->addStretch();
+    updates->addWidget(heading(QStringLiteral("悬浮功能")));
+    restoreFloatingActions_=new PanelOption(QStringLiteral("自动恢复悬浮按钮和动作页"));
+    restoreFloatingActions_->setObjectName("settingsRestoreFloatingActions");
+    restoreFloatingActions_->setToolTip(QStringLiteral("关闭后下次启动时不显示已保存的悬浮动作，可在悬浮窗管理中手动恢复。便签与触发浮标不受影响。"));
+    updates->addWidget(restoreFloatingActions_);
+    bindFloatingToProcess_=new PanelOption(QStringLiteral("悬浮动作和动作页默认绑定到当前进程"));
+    bindFloatingToProcess_->setObjectName("settingsBindFloatingToProcess");
+    bindFloatingToProcess_->setToolTip(QStringLiteral("新建时关联到呼出面板的应用，切换到其它应用时自动隐藏。"));
+    updates->addWidget(bindFloatingToProcess_);
+    updates->addWidget(textFloatAtStartup_);
+    updates->addSpacing(18);
     updates->addWidget(heading(QStringLiteral("软件更新")));
     updates->addWidget(new QLabel(QStringLiteral("当前版本：%1").arg(QStringLiteral(ACTIONPANEL_VERSION_STRING))));
     auto* check=new QPushButton(QStringLiteral("检查是否有更新"));
@@ -2195,7 +2204,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     rememberSettingsPage_->setToolTip(QStringLiteral("关闭后再次打开设置时回到“常规”。指定设置页的入口仍会直接打开对应页面。"));
     updates->addWidget(rememberSettingsPage_);
     updates->addStretch();
-    columns->addLayout(options,2);
+    columns->addLayout(options,1);
     columns->addLayout(updates,1);
     general->addRow(columns);
 
@@ -2350,6 +2359,8 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     clipboardExcludedProcesses_->setText(displayPanel.clipboardExcludedProcesses);
     for(const auto& entry:functionHotkeys)
         functionKeys_.value(entry.id)->setText(displayPanel.*entry.field);
+    restoreFloatingActions_->setChecked(displayPanel.restoreFloatingActions);
+    bindFloatingToProcess_->setChecked(displayPanel.bindFloatingToProcess);
     textFloatAtStartup_->setChecked(displayPanel.textFloatAtStartup);
     searchImeMode_->setCurrentIndex(searchImeMode_->findData(displayPanel.searchImeMode));
     searchHintKey_->setCurrentIndex(searchHintKey_->findData(displayPanel.searchHintKey));
@@ -2581,6 +2592,8 @@ PanelSettings SettingsWindow::pending()const
     panel.clipboardExcludedProcesses=clipboardExcludedProcesses_->text().trimmed();
     for(const auto& entry:functionHotkeys)
         panel.*entry.field=functionKeys_.value(entry.id)->text().trimmed();
+    panel.restoreFloatingActions=restoreFloatingActions_->isChecked();
+    panel.bindFloatingToProcess=bindFloatingToProcess_->isChecked();
     panel.textFloatAtStartup=textFloatAtStartup_->isChecked();
     panel.searchImeMode=searchImeMode_->currentData().toString();
     panel.searchHintKey=searchHintKey_->currentData().toInt();
@@ -3709,12 +3722,20 @@ void SettingsWindow::appendFloatingConfig(const FloatingWidgetConfig& f)
     const QString kind=f.kind==FloatingKind::TextNote?QStringLiteral("textNote")
         :(f.kind==FloatingKind::TriggerOrb?QStringLiteral("triggerOrb")
         :(f.kind==FloatingKind::ActionGrid?QStringLiteral("actionGrid"):QStringLiteral("actionButton")));
-    const QString actionSpec = (f.kind==FloatingKind::ActionGrid)
+    const QString actionSpec = !f.pageId.isEmpty() ? f.pageId : (f.kind==FloatingKind::ActionGrid)
         ? (f.actionIds.join(QLatin1Char(';')) + (f.columns > 0 ? QStringLiteral("|%1").arg(f.columns) : QString()))
         : f.actionId;
     floatingTable_->setItem(r,0,new QTableWidgetItem(f.title));
     floatingTable_->setItem(r,1,new QTableWidgetItem(kind));
     floatingTable_->setItem(r,2,new QTableWidgetItem(actionSpec));
+    if(!f.pageId.isEmpty()){
+        floatingTable_->item(r,1)->setText(QStringLiteral("悬浮动作页"));
+        for(int col:{0,1,2}){
+            auto* item=floatingTable_->item(r,col);
+            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+            item->setToolTip(QStringLiteral("跟随源动作页更新，内容请在场景与动作管理中修改。"));
+        }
+    }
     floatingTable_->setItem(r,3,new QTableWidgetItem(f.boundProcess));
     floatingTable_->setItem(r,4,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.position.x()).arg(f.position.y())));
     floatingTable_->setItem(r,5,new QTableWidgetItem(QStringLiteral("%1,%2").arg(f.size.width()).arg(f.size.height())));
@@ -3722,6 +3743,22 @@ void SettingsWindow::appendFloatingConfig(const FloatingWidgetConfig& f)
     auto* top=new QTableWidgetItem;top->setFlags((top->flags()|Qt::ItemIsUserCheckable)&~Qt::ItemIsEditable);top->setCheckState(f.topmost?Qt::Checked:Qt::Unchecked);floatingTable_->setItem(r,7,top);
     floatingTable_->item(r,0)->setData(Qt::UserRole,id);
 }
+void SettingsWindow::updateFloatingConfig(const FloatingWidgetConfig& cfg)
+{
+    if(!savedFloatingConfigs_.contains(cfg.id))return;
+    const auto before=savedFloatingConfigs_.value(cfg.id);
+    savedFloatingConfigs_[cfg.id]=cfg;
+    const QSignalBlocker block(floatingTable_);
+    for(int row=0;row<floatingTable_->rowCount();++row){
+        if(floatingTable_->item(row,0)->data(Qt::UserRole).toString()!=cfg.id)continue;
+        if(before.position!=cfg.position)
+            floatingTable_->item(row,4)->setText(QStringLiteral("%1,%2").arg(cfg.position.x()).arg(cfg.position.y()));
+        if(before.boundProcess!=cfg.boundProcess)floatingTable_->item(row,3)->setText(cfg.boundProcess);
+        if(before.topmost!=cfg.topmost)floatingTable_->item(row,7)->setCheckState(cfg.topmost?Qt::Checked:Qt::Unchecked);
+        break;
+    }
+}
+
 void SettingsWindow::removeFloatingConfigs(const QSet<QString>& ids)
 {
     const QSignalBlocker block(floatingTable_);
@@ -3760,12 +3797,17 @@ QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
         f.id=id;
         f.title=cell(floatingTable_,r,0);
         const QString kind=cell(floatingTable_,r,1);
-        if(kind=="textNote")f.kind=FloatingKind::TextNote;
+        if(!f.pageId.isEmpty())f.kind=FloatingKind::ActionGrid;
+        else if(kind=="textNote")f.kind=FloatingKind::TextNote;
         else if(kind=="triggerOrb")f.kind=FloatingKind::TriggerOrb;
         else if(kind=="actionGrid")f.kind=FloatingKind::ActionGrid;
         else f.kind=FloatingKind::ActionButton;
+        if(f.kind!=FloatingKind::ActionButton)f.panelButton=false;
         const QString actionCell=cell(floatingTable_,r,2);
-        if(f.kind==FloatingKind::ActionGrid){
+        if(!f.pageId.isEmpty()){
+            f.actionIds.clear();
+            f.actionId.clear();
+        }else if(f.kind==FloatingKind::ActionGrid){
             const auto parts=actionCell.split(QLatin1Char('|'));
             f.actionIds=parts.value(0).split(QLatin1Char(';'),Qt::SkipEmptyParts);
             for(auto& aid:f.actionIds)aid=aid.trimmed();
@@ -3779,6 +3821,7 @@ QVector<FloatingWidgetConfig> SettingsWindow::pendingFloatingConfigs() const
         if(posParts.size()==2)f.position=QPoint(posParts[0].toInt(),posParts[1].toInt());
         const auto sizeParts=cell(floatingTable_,r,5).split(QLatin1Char(','));
         if(sizeParts.size()==2)f.size=QSize(std::clamp(sizeParts[0].toInt(),28,1200),std::clamp(sizeParts[1].toInt(),28,900));
+        if(!f.pageId.isEmpty())f.size=f.size.expandedTo(QSize(180,206));
         f.opacity=std::clamp(cell(floatingTable_,r,6).toInt(),20,100);
         f.topmost=!floatingTable_->item(r,7)||floatingTable_->item(r,7)->checkState()==Qt::Checked;
         list.append(f);

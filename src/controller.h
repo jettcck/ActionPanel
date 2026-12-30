@@ -130,7 +130,12 @@ private:
     void showKeyboardStatus();
     void clearKeyboardTracking();
     bool resetKeyboard(QString& error);
-    bool floatAction(const QString& id,const QPoint& point,bool center,QString& error);
+    bool floatAction(const QString& id,const QPoint& point,bool center,QString& error,
+                     const QString& process,bool fromPanel=false);
+    bool floatPage(const QString& id,const QPoint& point,const QString& process,QString& error);
+    bool addFloating(FloatingWidgetConfig cfg,const QString& process,QString& error);
+    void refreshFloatingContent(FloatingWindow* window);
+    QString floatingProcess() const;
     bool closeFloatButtons(QString& error);
     void rebuildFloatingWindows();
     void updateFloatingVisibility(const QString& activeProcess);
@@ -223,6 +228,7 @@ private:
     QPointer<TransferWindow> networkProgress_;
     bool silentUpdateCheck_ = false;
     ApplicationControlRequest::FloatVisibility floatVisibility_=ApplicationControlRequest::FloatVisibility::Auto;
+    QSet<QString> dormantFloatingIds_;
     QVector<FloatingWidgetConfig> floatingConfigs_;
     QVector<QPointer<FloatingWindow>> floatingWindows_;
     QString lastActiveProcess_;

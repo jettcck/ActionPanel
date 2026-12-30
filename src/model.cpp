@@ -811,6 +811,8 @@ QJsonObject serialize(const Document& document)
             {"showSceneHint",document.panel.showSceneHint},
             {"hideContextProcessIcon",document.panel.hideContextProcessIcon},
             {"showStartupNotice",document.panel.showStartupNotice},
+            {"restoreFloatingActions",document.panel.restoreFloatingActions},
+            {"bindFloatingToProcess",document.panel.bindFloatingToProcess},
             {"trayIconColor",document.panel.trayIconColor},
             {"wrapPanelPages",document.panel.wrapPanelPages},
             {"emptySlotMenu",document.panel.emptySlotMenu},
@@ -1121,6 +1123,8 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             next.panel.*field.second=value.toBool();
         }
         for(const auto& field:{std::pair{"hideContextProcessIcon",&PanelSettings::hideContextProcessIcon},
+                               std::pair{"restoreFloatingActions",&PanelSettings::restoreFloatingActions},
+                               std::pair{"bindFloatingToProcess",&PanelSettings::bindFloatingToProcess},
                                std::pair{"showStartupNotice",&PanelSettings::showStartupNotice}}){
             const auto value=panel.value(field.first);
             if(value.isUndefined())continue;

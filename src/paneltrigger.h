@@ -32,6 +32,7 @@ public:
     void setMouseTestArea(std::function<bool(POINT)> hitTest) { mouseTestArea_=std::move(hitTest); }
     void setEdgeTriggerEnabled(bool enabled);
     void setSearchWindowProvider(std::function<quintptr()> provider) { searchWindow_=std::move(provider); }
+    void setFloatingWindowTest(std::function<bool(quintptr)> test) { floatingWindow_=std::move(test); }
     void setPanelWindowProvider(std::function<quintptr()> provider) { panelWindow_=std::move(provider); }
     void setCircleEligibility(std::function<bool(quintptr,const QString&)> eligible) { circleEligible_=std::move(eligible); }
     void setGestureEligibility(std::function<bool(quintptr,const QString&)> eligible) { gestureEligible_=std::move(eligible); }
@@ -172,6 +173,7 @@ private:
     QString leftButtonAssistExcludedProcesses_;
     bool leftButtonAssistRulesConfigured_ = false;
     std::function<bool(POINT)> mouseTestArea_;
+    std::function<bool(quintptr)> floatingWindow_;
     bool matchesPanelChord(WPARAM message,bool ctrl) const;
     bool edgeTriggerEnabled_ = false;
     ULONGLONG lastEdgeTriggerMs_ = 0;

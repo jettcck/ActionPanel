@@ -3072,3 +3072,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 df1e444，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.160.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.160.0-remote-verification.json。
+
+## v1.161.0 悬浮动作按钮与悬浮动作页
+
+- 完整 CTest 7/7 通过，耗时 176.64 秒。离屏搜索专项 149 项通过，含初始化与清理。日志见 artifacts/v1.161.0-package.log 和 artifacts/v1.161.0-search-offscreen.txt。
+- 完整 UI 测试 399 项通过、3 项跳过，见 artifacts/v1.161.0-full-ui.txt。新增 superSearchFloatPanelGestures、superSearchFloatLinkedPage、superSearchFloatTileInput、superSearchFloatStartup，分别以 100%、125%、150% 的缩放比例离屏验证。数据模块测试捕获 Explorer 参数并验证启动成功、失败以及运行时目标消失，不启动真实资源管理器。见 artifacts/v1.161.0-explorer-quiet.txt。悬浮交互使用离屏鼠标事件，单击执行仅使用等待步骤。未实测 Windows 物理鼠标、前台进程切换和多屏显示。未执行真实 Windows 搜索窗口、输入法切换和浏览器前台联测。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.161.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.161.0-scale-*.txt。词库与目录重新校验，见 artifacts/v1.161.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。为避免切换用户桌面，本轮未执行会呼出真实搜索窗口的 Chrome 和 Edge 联测。见 artifacts/v1.161.0-browser-host.txt 和 artifacts/v1.161.0-browser-node.txt。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.161.0-win-x64.zip 共 32,670,072 字节，SHA-256 为 198c65ef2d6d358e5b3f96ebf16df47e22fabe9cbef7210b3f6f192c432fd1df。EXE SHA-256 为 6e321b045f1d8324de9a481580a4a8b0c8b9933f36b26130f3397f24374e1dc2。

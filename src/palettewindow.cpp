@@ -12,6 +12,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCursor>
+#include <QContextMenuEvent>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -98,6 +99,7 @@ public:
         setStyleSheet(QStringLiteral("QPushButton { background:transparent; border:0; padding:0; border-radius:0; }"));
     }
     ~Tile() override { delete zoom_.data(); }
+    void dismissZoom() { hideZoom(); }
 protected:
     void enterEvent(QEnterEvent* event) override
     {
@@ -1105,6 +1107,8 @@ void PaletteWindow::showEvent(QShowEvent* event)
     QDialog::showEvent(event);applyGlass();QTimer::singleShot(0,this,[this]{applyGlass();});
 }
 void PaletteWindow::hideEvent(QHideEvent* event){
+    if(floatSource_)floatSource_->unsetCursor();
+    floatSource_.clear();
     pendingPanelPress_=0;
     if(toolbox_)toolbox_->hide();
     if(applications_)applications_->hide();
@@ -1179,6 +1183,7 @@ void PaletteWindow::buildRegion(bool global)
     const int index=temporary?0:std::max(0,int(ids.indexOf(currentPageIds_.value(id))));
     if(!temporary&&count)currentPageIds_.insert(id,ids[index]);
     const auto* page=count ? findPage(document_,ids[index]) : nullptr;
+    (global?globalRegion_:contextRegion_)->setProperty("pageId",page?page->id:QString());
     for(int i=0;i<(global?GlobalSlots:PageSlots);++i){
         auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(document_.panel.tileWidth,document_.panel.tileHeight);const auto* action=page ? findAction(document_,page->actionIds[i]) : nullptr;
         tile->setObjectName(action ? "tile" : "emptySlot"); tile->empty=!action; tile->slot=i; tile->pageId=page ? page->id : QString();
@@ -1392,6 +1397,16 @@ void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& positi
     const auto id=page->actionIds[slot]; QMenu menu(this);
     if(!id.isEmpty()){
         actionMenu(menu,id);
+        auto* floating=menu.addAction(QStringLiteral("悬浮"),this,[this,id,position]{
+            emit floatActionRequested(id,position,process_);
+        });
+        floating->setObjectName("panelFloatAction");
+        floating->setEnabled(!busy_ && findAction(document_,id));
+        auto* floatPage=menu.addAction(QStringLiteral("悬浮动作页"),this,[this,pageId,position]{
+            emit floatPageRequested(pageId,position,process_);
+        });
+        floatPage->setObjectName("panelFloatPage");
+        floatPage->setEnabled(!busy_ && localTextPage(pageId));
         auto* addTextPage=menu.addAction(QStringLiteral("添加动作页到文本悬浮窗"),this,[this,pageId]{emit addTextPageRequested(pageId);});
         addTextPage->setObjectName("panelAddTextPage");
         addTextPage->setEnabled(!busy_ && localTextPage(pageId));
@@ -1756,6 +1771,57 @@ bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
         checkPanelFocus();
     if ((event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
         && toolDrop(qobject_cast<QWidget*>(watched), event)) return true;
+    // The ordinary left drag still belongs to ActionSlotDrag. A floating drag
+    // never starts a slot move, even if the pointer is released over another tile.
+    if(watched==globalRegion_ || watched==contextRegion_ || watched->property("slot").isValid()){
+        auto* source=static_cast<QWidget*>(watched);
+        if(event->type()==QEvent::ContextMenu && suppressFloatMenu_ &&
+           static_cast<QContextMenuEvent*>(event)->reason()==QContextMenuEvent::Mouse){
+            suppressFloatMenu_=false;
+            return true;
+        }
+        if(event->type()==QEvent::MouseButtonPress){
+            auto* e=static_cast<QMouseEvent*>(event);
+            suppressFloatMenu_=false;
+            floatSource_.clear();
+            const bool right=e->button()==Qt::RightButton;
+            const bool page=right && e->modifiers().testFlag(Qt::ControlModifier);
+            const bool drag=right || (e->button()==Qt::LeftButton && e->modifiers().testFlag(Qt::AltModifier));
+            if(!busy_ && drag && !source->property("pageId").toString().isEmpty() &&
+               (page || source->property("actionId").isValid())){
+                if(auto* tile=dynamic_cast<Tile*>(source))tile->dismissZoom();
+                floatSource_=source;
+                floatButton_=e->button();
+                floatPageGesture_=page;
+                floatStart_=e->globalPosition().toPoint();
+                pendingPanelPress_=0;
+                return true;
+            }
+        }else if(floatSource_==source && event->type()==QEvent::MouseMove){
+            if(!floatPageGesture_ && (static_cast<QMouseEvent*>(event)->globalPosition().toPoint()-floatStart_).manhattanLength()>=QApplication::startDragDistance())
+                source->setCursor(Qt::DragCopyCursor);
+            return true;
+        }else if(floatSource_==source && event->type()==QEvent::MouseButtonRelease){
+            auto* e=static_cast<QMouseEvent*>(event);
+            if(e->button()==floatButton_){
+                source->unsetCursor();
+                floatSource_.clear();
+                const auto point=e->globalPosition().toPoint();
+                const bool dragged=(point-floatStart_).manhattanLength()>=QApplication::startDragDistance();
+                suppressFloatMenu_=e->button()==Qt::RightButton && (floatPageGesture_ || dragged);
+                if(!busy_ && source->isVisible()){
+                    if(floatPageGesture_ && !dragged)
+                        emit floatPageRequested(source->property("pageId").toString(),point,process_);
+                    else if(!floatPageGesture_ && dragged && !frameGeometry().contains(point))
+                        emit floatActionRequested(source->property("actionId").toString(),point,process_);
+                }
+                return true;
+            }
+        }else if(floatSource_==source && (event->type()==QEvent::Hide || event->type()==QEvent::EnabledChange)){
+            source->unsetCursor();
+            floatSource_.clear();
+        }
+    }
     if(event->type()==QEvent::MouseButtonPress&&static_cast<QMouseEvent*>(event)->button()==Qt::MiddleButton){
         // Consume the press on controls too so it cannot bubble into an empty region.
         if(auto* button=qobject_cast<QPushButton*>(watched)){

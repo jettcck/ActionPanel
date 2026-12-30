@@ -53,6 +53,7 @@ public:
     AutomationTriggerConfig pendingAutomationConfig() const;
     void setFloatingConfigs(const QVector<FloatingWidgetConfig>& configs);
     void appendFloatingConfig(const FloatingWidgetConfig& config);
+    void updateFloatingConfig(const FloatingWidgetConfig& config);
     void removeFloatingConfigs(const QSet<QString>& ids);
     void refreshNotePositions(const QVector<FloatingWidgetConfig>& configs);
     QVector<FloatingWidgetConfig> pendingFloatingConfigs() const;
@@ -153,6 +154,7 @@ private:
     PanelTriggerEditor* triggerEditor_;
     QCheckBox *rememberSettingsPage_, *showStartupNotice_, *hideContextProcessIcon_;
     QComboBox* trayIconColor_;
+    QCheckBox *restoreFloatingActions_, *bindFloatingToProcess_;
     QLabel *heading_, *headingSub_, *status_;
     QTextBrowser* guideBrowser_;
     QLineEdit* guideSearch_;

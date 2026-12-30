@@ -1,4 +1,11 @@
 #include "floatingwindow.h"
+#include "model.h"
+#include "platform.h"
+#include <QApplication>
+#include <QHideEvent>
+#include <QLabel>
+#include <QPushButton>
+#include <QScreen>
 
 #include <QContextMenuEvent>
 #include <QJsonArray>
@@ -44,6 +51,9 @@ QJsonObject serializeFloatingConfig(const FloatingWidgetConfig& c)
         {"text", c.text},
         {"actionId", c.actionId},
         {"actionIds", ids},
+        {"pageId", c.pageId},
+        {"pinned", c.pinned},
+        {"panelButton", c.panelButton},
         {"columns", c.columns},
         {"parameters", c.parameters},
         {"boundProcess", c.boundProcess},
@@ -76,12 +86,16 @@ bool deserializeFloatingConfig(const QJsonObject& obj, FloatingWidgetConfig& c, 
         const auto s = v.toString().trimmed();
         if (!s.isEmpty()) next.actionIds.append(s);
     }
+    if(next.kind==FloatingKind::ActionGrid)next.pageId=obj.value("pageId").toString();
+    next.pinned=!next.pageId.isEmpty() && obj.value("pinned").toBool();
+    next.panelButton=next.kind==FloatingKind::ActionButton && obj.value("panelButton").toBool();
     next.columns = std::clamp(obj.value("columns").toInt(3), 1, 6);
     next.parameters = obj.value("parameters").toString();
     next.boundProcess = obj.value("boundProcess").toString();
     next.position = QPoint(obj.value("x").toInt(120), obj.value("y").toInt(120));
     next.size = QSize(std::clamp(obj.value("width").toInt(96), 28, 1200),
                       std::clamp(obj.value("height").toInt(42), 28, 900));
+    if(!next.pageId.isEmpty())next.size=next.size.expandedTo(QSize(180,206));
     next.opacity = std::clamp(obj.value("opacity").toInt(92), 20, 100);
     next.topmost = obj.value("topmost").toBool(true);
     next.backgroundColor = obj.value("backgroundColor").toString(QStringLiteral("#2b3240"));
@@ -96,6 +110,12 @@ FloatingWindow::FloatingWindow(const FloatingWidgetConfig& config, QWidget* pare
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setObjectName(QStringLiteral("floatingWindow_") + config.id);
+    setAttribute(Qt::WA_QuitOnClose,false);
+    collapseTimer_.setSingleShot(true);
+    collapseTimer_.setInterval(220);
+    connect(&collapseTimer_,&QTimer::timeout,this,[this]{
+        if(!dragging_ && !config_.pinned && !underMouse())expandPage(false);
+    });
     applyConfig(config);
 }
 
@@ -105,12 +125,274 @@ void FloatingWindow::applyConfig(const FloatingWidgetConfig& config)
     Qt::WindowFlags flags = Qt::FramelessWindowHint | Qt::Tool;
     if (config_.topmost)
         flags |= Qt::WindowStaysOnTopHint;
+    if(config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid)
+        flags |= Qt::WindowDoesNotAcceptFocus;
     setWindowFlags(flags);
     setWindowOpacity(std::clamp(config_.opacity, 20, 100) / 100.0);
-    resize(config_.size);
-    move(config_.position);
+    if(!config_.pageId.isEmpty()){
+        if(pin_)pin_->setChecked(config_.pinned);
+        expandPage(config_.pinned || (expanded_ && underMouse()));
+    }else{
+        resize(config_.size);
+        move(config_.position);
+    }
+    refreshBinding();
     setToolTip(config_.title.isEmpty() ? config_.text : config_.title);
     update();
+}
+
+namespace {
+class PageControl final : public QPushButton {
+public:
+    enum Glyph { Bind, Pin, Close };
+    PageControl(QWidget* parent,Glyph glyph,const char* name,const QString& title)
+        : QPushButton(parent),glyph_(glyph)
+    {
+        setObjectName(name);
+        setAccessibleName(title);
+        setToolTip(title);
+        setCheckable(glyph!=Close);
+        setFocusPolicy(Qt::NoFocus);
+        setStyleSheet("QPushButton { border:none; background:transparent; }"
+                      "QPushButton:hover { background:#e7f5ff; }"
+                      "QPushButton:checked { background:#bed6e7; }");
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPushButton::paintEvent(event);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(width()/2.,height()/2.);
+        const QColor ink(!isEnabled()?"#999999":isChecked()?"#23465c":"#666666");
+        p.setPen(QPen(ink,1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        if(glyph_==Close){
+            p.drawLine(-5,-5,5,5);
+            p.drawLine(-5,5,5,-5);
+        }else if(glyph_==Pin){
+            if(!isChecked())p.rotate(40);
+            if(isChecked())p.setBrush(ink);
+            p.drawPolygon(QPolygonF{{-5,-7},{5,-7},{3,-5},{3,-1},{6,2},{-6,2},{-3,-1},{-3,-5}});
+            p.drawLine(0,2,0,8);
+        }else{
+            QPainterPath eye;
+            eye.moveTo(-8,0);
+            eye.quadTo(0,-10,8,0);
+            eye.quadTo(0,10,-8,0);
+            p.drawPath(eye);
+            p.setBrush(ink);
+            p.drawEllipse(QPointF(),2.5,2.5);
+            if(isChecked())p.drawLine(-6,-7,6,7);
+        }
+    }
+private:
+    Glyph glyph_;
+};
+}
+
+void FloatingWindow::setPanelContent(const QString& title,const QStringList& ids,const TileFactory& createTile)
+{
+    if(content_){
+        dragging_=false;
+        content_->hide();
+        content_->deleteLater();
+    }
+    content_=new QWidget(this);
+    content_->setObjectName("floatingContent");
+    content_->setGeometry(QRect(QPoint(),config_.size));
+    content_->installEventFilter(this);
+    setToolTip(title);
+    setAccessibleName(title);
+    const bool page=!config_.pageId.isEmpty();
+    const int header=page?29:1;
+    if(page){
+        auto* label=new QLabel(content_);
+        label->setObjectName("floatingPageTitle");
+        label->setTextFormat(Qt::PlainText);
+        label->setGeometry(9,1,qMax(0,config_.size.width()-98),header-2);
+        label->setStyleSheet("color:#555555; background:transparent;");
+        label->setText(label->fontMetrics().elidedText(title,Qt::ElideRight,label->width()));
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto* close=new PageControl(content_,PageControl::Close,"floatingClose",QStringLiteral("关闭悬浮动作页"));
+        pin_=new PageControl(content_,PageControl::Pin,"floatingPin",QStringLiteral("钉住（停止自动收缩）"));
+        binding_=new PageControl(content_,PageControl::Bind,"floatingBind",QStringLiteral("关联到当前进程"));
+        int x=config_.size.width()-4;
+        for(auto* button:{static_cast<QPushButton*>(close),pin_,binding_}){
+            button->setGeometry(x-=27,1,27,header-2);
+            button->installEventFilter(this);
+        }
+        pin_->setChecked(config_.pinned);
+        connect(pin_,&QPushButton::clicked,this,[this](bool checked){
+            config_.pinned=checked;
+            if(checked)collapseTimer_.stop();
+            else if(!underMouse())collapseTimer_.start();
+            emit configChanged(config_);
+        });
+        connect(close,&QPushButton::clicked,this,&FloatingWindow::requestClose);
+        connect(binding_,&QPushButton::clicked,this,&FloatingWindow::toggleBinding);
+        refreshBinding();
+    }
+    const int columns=page?4:1;
+    const int rows=qMax(1,(int(ids.size())+columns-1)/columns);
+    const int w=config_.size.width()-2;
+    const int h=config_.size.height()-header-1;
+    for(int i=0;i<ids.size();++i){
+        if(ids.at(i).isEmpty())continue;
+        auto* tile=createTile(content_,ids.at(i));
+        if(!tile)continue;
+        tile->setObjectName("floatingAction");
+        tile->setProperty("slot",i);
+        const int col=i%columns,row=i/columns;
+        tile->setFixedSize((col+1)*w/columns-col*w/columns,(row+1)*h/rows-row*h/rows);
+        tile->move(1+col*w/columns,header+row*h/rows);
+        tile->installEventFilter(this);
+        connect(tile,&QPushButton::clicked,this,[this,id=ids.at(i)]{activate(id,QApplication::keyboardModifiers());});
+    }
+    content_->setVisible(!isCollapsed());
+}
+
+void FloatingWindow::setActionsEnabled(bool enabled)
+{
+    if(content_)for(auto* tile:content_->findChildren<QPushButton*>("floatingAction"))
+        tile->setEnabled(enabled);
+}
+
+void FloatingWindow::setActiveProcess(const QString& name)
+{
+    const auto names=triggerProcessNames(name);
+    activeProcess_=names.size()==1 ? names.first() : QString();
+    refreshBinding();
+}
+
+void FloatingWindow::refreshBinding()
+{
+    if(!binding_)return;
+    const bool linked=!config_.boundProcess.isEmpty();
+    binding_->setEnabled(linked || !activeProcess_.isEmpty());
+    binding_->setChecked(linked);
+    const auto tip=linked?QStringLiteral("取消关联到进程：%1").arg(config_.boundProcess)
+                         :activeProcess_.isEmpty()?QStringLiteral("暂无可关联的进程")
+                         :QStringLiteral("关联到进程：%1").arg(activeProcess_);
+    binding_->setToolTip(tip);
+    binding_->setAccessibleName(tip);
+}
+
+void FloatingWindow::toggleBinding()
+{
+    config_.boundProcess=config_.boundProcess.isEmpty()?activeProcess_:QString();
+    refreshBinding();
+    emit configChanged(config_);
+}
+
+void FloatingWindow::requestClose()
+{
+    dragging_=false;
+    hide();
+    emit closeRequested(config_.id);
+}
+
+void FloatingWindow::expandPage(bool expand)
+{
+    if(config_.pageId.isEmpty())return;
+    expanded_=expand;
+    const QSize target=expand?config_.size:QSize(44,44);
+    auto* screen=QGuiApplication::screenAt(config_.position);
+    if(!screen)screen=QGuiApplication::primaryScreen();
+    const auto point=screen?platform::clampWindowToScreen(config_.position,target,screen->availableGeometry()):config_.position;
+    setWindowOpacity(expand?config_.opacity/100.:0.86);
+    setGeometry(QRect(point,target));
+    if(content_)content_->setVisible(expand);
+    update();
+}
+
+void FloatingWindow::enterEvent(QEnterEvent* event)
+{
+    collapseTimer_.stop();
+    if(isCollapsed() && !dragging_)expandPage(true);
+    QWidget::enterEvent(event);
+}
+
+void FloatingWindow::leaveEvent(QEvent* event)
+{
+    if(expanded_ && !config_.pinned && !dragging_)collapseTimer_.start();
+    QWidget::leaveEvent(event);
+}
+
+void FloatingWindow::hideEvent(QHideEvent* event)
+{
+    dragging_=false;
+    collapseTimer_.stop();
+    if(expanded_ && !config_.pinned)expandPage(false);
+    QWidget::hideEvent(event);
+}
+
+void FloatingWindow::activate(const QString& id,Qt::KeyboardModifiers modifiers)
+{
+    if(id.isEmpty())return;
+    if(modifiers & Qt::ShiftModifier)emit editRequested(id);
+    else emit actionTriggered(id,config_.parameters);
+}
+
+void FloatingWindow::beginMove(const QPoint& global)
+{
+    dragging_=true;
+    moved_=false;
+    pressGlobal_=global;
+    dragOffset_=global-frameGeometry().topLeft();
+}
+
+void FloatingWindow::dragTo(const QPoint& global)
+{
+    if((global-pressGlobal_).manhattanLength()>=4)moved_=true;
+    if(moved_){
+        auto desired=global-dragOffset_;
+        if(auto* screen=QGuiApplication::screenAt(global))
+            desired=platform::clampWindowToScreen(desired,size(),screen->availableGeometry());
+        move(desired);
+    }
+}
+
+void FloatingWindow::endMove()
+{
+    dragging_=false;
+    if(moved_){
+        config_.position=pos();
+        emit configChanged(config_);
+    }
+    if(expanded_ && !config_.pinned && !underMouse())collapseTimer_.start();
+}
+
+bool FloatingWindow::eventFilter(QObject* watched,QEvent* event)
+{
+    const auto type=event->type();
+    if(type!=QEvent::MouseButtonPress && type!=QEvent::MouseMove && type!=QEvent::MouseButtonRelease)
+        return false;
+    auto* e=static_cast<QMouseEvent*>(event);
+    if(type==QEvent::MouseButtonPress && e->button()==Qt::MiddleButton){
+        requestClose();
+        return true;
+    }
+    if(watched==content_)return false;
+    auto* button=qobject_cast<QPushButton*>(watched);
+    if(!button || !button->property("slot").isValid())return false;
+    if(type==QEvent::MouseButtonPress && e->button()==Qt::LeftButton){
+        beginMove(e->globalPosition().toPoint());
+        button->setDown(true);
+        return true;
+    }
+    if(dragging_ && type==QEvent::MouseMove && (e->buttons()&Qt::LeftButton)){
+        dragTo(e->globalPosition().toPoint());
+        if(moved_)button->setDown(false);
+        return true;
+    }
+    if(dragging_ && type==QEvent::MouseButtonRelease && e->button()==Qt::LeftButton){
+        button->setDown(false);
+        endMove();
+        if(!moved_ && button->rect().contains(e->position().toPoint()))
+            activate(button->property("actionId").toString(),e->modifiers());
+        return true;
+    }
+    return false;
 }
 
 void FloatingWindow::setTextContent(const QString& text)
@@ -174,18 +456,28 @@ bool FloatingWindow::matchesProcess(const QString& processName) const
     const auto bound = config_.boundProcess.trimmed();
     if (bound.isEmpty())
         return true;
-    const auto parts = bound.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-    for (const auto& p : parts) {
-        if (p.trimmed().compare(processName.trimmed(), Qt::CaseInsensitive) == 0)
-            return true;
-    }
-    return false;
+    const auto current=triggerProcessNames(processName);
+    return current.size()==1 && triggerProcessNames(bound).contains(current.first());
 }
 
 void FloatingWindow::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    if(isCollapsed()){
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0,0,0,22));
+        p.drawEllipse(rect().adjusted(3,4,-1,0));
+        p.setBrush(QColor::fromHsv(qHash(config_.id)%360,112,252,160));
+        p.drawEllipse(rect().adjusted(1,1,-3,-3));
+        return;
+    }
+    if(content_){
+        p.fillRect(rect(),QColor("#cecece"));
+        p.setPen(QColor("#adadad"));
+        p.drawRect(rect().adjusted(0,0,-1,-1));
+        return;
+    }
     const QColor bg = QColor(config_.backgroundColor).isValid() ? QColor(config_.backgroundColor) : QColor("#2b3240");
     const QColor fg = QColor(config_.textColor).isValid() ? QColor(config_.textColor) : QColor("#ffffff");
 
@@ -236,11 +528,14 @@ void FloatingWindow::paintEvent(QPaintEvent*)
 
 void FloatingWindow::mousePressEvent(QMouseEvent* event)
 {
+    if(event->button()==Qt::MiddleButton &&
+       (config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid)){
+        requestClose();
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton) {
-        dragging_ = true;
-        moved_ = false;
-        pressGlobal_ = event->globalPosition().toPoint();
-        dragOffset_ = pressGlobal_ - frameGeometry().topLeft();
+        beginMove(event->globalPosition().toPoint());
         event->accept();
         return;
     }
@@ -250,10 +545,7 @@ void FloatingWindow::mousePressEvent(QMouseEvent* event)
 void FloatingWindow::mouseMoveEvent(QMouseEvent* event)
 {
     if (dragging_ && ((event->buttons() & Qt::LeftButton) || event->button() == Qt::LeftButton)) {
-        const QPoint cur = event->globalPosition().toPoint();
-        if ((cur - pressGlobal_).manhattanLength() >= 4)
-            moved_ = true;
-        move(cur - dragOffset_);
+        dragTo(event->globalPosition().toPoint());
         event->accept();
         return;
     }
@@ -263,16 +555,14 @@ void FloatingWindow::mouseMoveEvent(QMouseEvent* event)
 void FloatingWindow::mouseReleaseEvent(QMouseEvent* event)
 {
     if (dragging_ && event->button() == Qt::LeftButton) {
-        dragging_ = false;
-        if (moved_) {
-            config_.position = pos();
-            emit configChanged(config_);
-        } else if (config_.kind == FloatingKind::ActionGrid) {
+        endMove();
+        if(moved_ || content_){event->accept();return;}
+        if (config_.kind == FloatingKind::ActionGrid) {
             const int idx = hitTestGridCell(event->position().toPoint());
             if (idx >= 0 && idx < config_.actionIds.size())
-                emit actionTriggered(config_.actionIds[idx], config_.parameters);
+                activate(config_.actionIds[idx],event->modifiers());
         } else if (!config_.actionId.isEmpty()) {
-            emit actionTriggered(config_.actionId, config_.parameters);
+            activate(config_.actionId,config_.kind==FloatingKind::ActionButton?event->modifiers():Qt::NoModifier);
         }
         event->accept();
         return;
@@ -282,7 +572,18 @@ void FloatingWindow::mouseReleaseEvent(QMouseEvent* event)
 
 void FloatingWindow::contextMenuEvent(QContextMenuEvent* event)
 {
+    collapseTimer_.stop();
     QMenu menu(this);
+    if(config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid){
+        const auto bound=!config_.boundProcess.isEmpty();
+        const auto label=bound?QStringLiteral("取消关联到进程：%1").arg(config_.boundProcess):
+            QStringLiteral("关联到进程：%1").arg(activeProcess_);
+        auto* bind=menu.addAction(label,this,&FloatingWindow::toggleBinding);
+        bind->setObjectName("floatingBindProcess");
+        bind->setEnabled(bound || !activeProcess_.isEmpty());
+        if(config_.kind==FloatingKind::ActionButton && !config_.actionId.isEmpty())
+            menu.addAction(QStringLiteral("编辑"),this,[this]{emit editRequested(config_.actionId);});
+    }
     auto* topAct = menu.addAction(QStringLiteral("窗口置顶"));
     topAct->setCheckable(true);
     topAct->setChecked(config_.topmost);
@@ -293,11 +594,9 @@ void FloatingWindow::contextMenuEvent(QContextMenuEvent* event)
         emit configChanged(config_);
     });
     auto* closeAct = menu.addAction(QStringLiteral("关闭悬浮窗"));
-    connect(closeAct, &QAction::triggered, this, [this] {
-        hide();
-        emit closeRequested(config_.id);
-    });
+    connect(closeAct,&QAction::triggered,this,&FloatingWindow::requestClose);
     menu.exec(event->globalPos());
+    if(expanded_ && !config_.pinned && !underMouse())collapseTimer_.start();
 }
 
 } // namespace ap
