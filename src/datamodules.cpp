@@ -709,9 +709,21 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("显示搜索框"),"show"},
             {QStringLiteral("关闭搜索框"),"close"},
             {QStringLiteral("使用当前动作进行实时搜索"),"current"},
-            {QStringLiteral("使用指定动作进行实时搜索"),"specified"}}),
+            {QStringLiteral("使用指定动作进行实时搜索"),"specified"},
+            {QStringLiteral("显示面板"),"panel"},
+            {QStringLiteral("显示轮盘菜单（点击）"),"circle"},
+            {QStringLiteral("显示配置窗口"),"settings"},
+            {QStringLiteral("显示场景与动作管理窗口"),"manager"},
+            {QStringLiteral("加载动作页"),"page"},
+            {QStringLiteral("加载指定应用程序的所有动作页（锁定切换）"),"lockedScene"},
+            {QStringLiteral("加载指定应用程序的所有动作页（不锁定切换）"),"scene"},
+            {QStringLiteral("锁定/解锁动作页自动切换"),"toggleLock"}}),
         field("selector",QStringLiteral("动作 ID 或名称")),
-        field("input",QStringLiteral("搜索词"))};
+        field("input",QStringLiteral("搜索词")),
+        field("atCursor",QStringLiteral("跟随鼠标"),Kind::Boolean,"true"),
+        field("activateWindow",QStringLiteral("自动激活鼠标位置窗口"),Kind::Boolean,"false"),
+        field("profile",QStringLiteral("场景标识")),
+        field("pageId",QStringLiteral("动作页 ID"))};
     if(type==StepType::SelectFileInExplorer)return {
         field("path",QStringLiteral("文件或文件夹路径"),Kind::Text,{},true),
         field("selectFile",QStringLiteral("选中文件而非打开文件夹"),Kind::Boolean,"true"),
@@ -965,9 +977,18 @@ QString validateDataModule(const Step& step)
             if(step.parameters.value("targetPath").trimmed().isEmpty())return QStringLiteral("请填写解压目标路径。");
         }
     }
-    if(step.type==StepType::SearchControl && step.parameters.value("operation")=="specified" &&
-       step.parameters.value("selector").trimmed().isEmpty())
-        return QStringLiteral("请填写实时搜索动作 ID 或名称。");
+    if(step.type==StepType::SearchControl){
+        const auto mode=step.parameters.value("operation");
+        if(mode=="specified" && step.parameters.value("selector").trimmed().isEmpty())
+            return QStringLiteral("请填写实时搜索动作 ID 或名称。");
+        if(mode=="page" && step.parameters.value("pageId").trimmed().isEmpty())
+            return QStringLiteral("请填写动作页 ID。");
+        if((mode=="scene" || mode=="lockedScene") && step.parameters.value("profile").trimmed().isEmpty())
+            return QStringLiteral("请填写场景标识。");
+        if(mode=="panel") for(const auto* key:{"atCursor","activateWindow"})
+            if(step.parameters.contains(key) && !QStringList{"true","false"}.contains(step.parameters.value(key)))
+                return QStringLiteral("显示面板选项无效。");
+    }
     if(step.type==StepType::SelectFileInExplorer){
         if(!QStringList{"true","false"}.contains(step.parameters.value("selectFile","true")))return QStringLiteral("选中文件选项无效。");
         const auto path=step.parameters.value("path").trimmed();
@@ -1253,24 +1274,45 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         context=std::move(next);return true;
     }
     if(kind==StepType::SearchControl){
-        if(!services.controlSearch) return op.fail(QStringLiteral("当前执行环境不支持控制搜索框，请在普通动作或结果回调中使用。"));
-        const auto mode=op.raw("operation");
-        using Mode=SearchControlRequest::Mode;
-        SearchControlRequest request;
+        if(!services.controlApplication) return op.fail(QStringLiteral("当前执行环境不支持控制应用，请在普通动作或结果回调中使用。"));
+        using Mode=ApplicationControlRequest::Mode;
+        static const QMap<QString,Mode> modes{
+            {"show",Mode::Show},{"close",Mode::Close},{"current",Mode::Current},{"specified",Mode::Specified},
+            {"panel",Mode::Panel},{"circle",Mode::Circle},{"settings",Mode::Settings},{"manager",Mode::Manager},
+            {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock}
+        };
+        const auto found=modes.constFind(op.raw("operation"));
+        if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
+        ApplicationControlRequest request;
         request.target=services.targetWindow;
-        if(mode=="close") request.mode=Mode::Close;
-        else if(mode=="current") {
-            request.mode=Mode::Current;
-            request.selector=services.actionId;
-        } else if(mode=="specified") {
-            request.mode=Mode::Specified;
-            request.selector=op.text("selector").trimmed();
-            if(!op.ok)return false;
-            if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写实时搜索动作 ID 或名称。"));
-        } else if(mode!="show")return op.fail(QStringLiteral("搜索操作无效。"));
-        if(request.mode!=Mode::Close)request.query=op.text("input");
+        request.mode=found.value();
+        switch(request.mode){
+        case Mode::Panel:
+            request.atCursor=op.flag("atCursor");
+            request.activateWindow=op.flag("activateWindow");
+            break;
+        case Mode::Page:
+            request.selector=op.text("pageId").trimmed();
+            if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写动作页 ID。"));
+            break;
+        case Mode::Scene: case Mode::LockedScene: case Mode::Manager: case Mode::Circle:
+            request.selector=op.text("profile").trimmed();
+            if(request.selector.isEmpty() && (request.mode==Mode::Scene || request.mode==Mode::LockedScene))
+                return op.fail(QStringLiteral("请填写场景标识。"));
+            break;
+        case Mode::Current: case Mode::Specified: case Mode::Show:
+            if(request.mode==Mode::Current) request.selector=services.actionId;
+            if(request.mode==Mode::Specified){
+                request.selector=op.text("selector").trimmed();
+                if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写实时搜索动作 ID 或名称。"));
+            }
+            request.query=op.text("input");
+            break;
+        case Mode::Close: case Mode::Settings: case Mode::ToggleLock:
+            break;
+        }
         if(!op.ok)return false;
-        return services.controlSearch(request,error);
+        return services.controlApplication(request,error);
     }
     if(kind==StepType::SelectFileInExplorer){
         const auto path=op.text("path");if(!op.ok)return false;

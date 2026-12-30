@@ -738,8 +738,8 @@ Controller::Controller(QString configPath, QObject* parent)
         setBusy(busy());status(message);log((success?"QUICK_OK ":"QUICK_STOP ")+message);
     });
     connect(&circle_,&CircleWindow::actionMenuRequested,&palette_,&PaletteWindow::showActionMenu);
-    runner_.setSearchControlHandler([this](const SearchControlRequest& request,QString& error) {
-        return controlSearch(request,error);
+    runner_.setApplicationControlHandler([this](const ApplicationControlRequest& request,QString& error) {
+        return controlApplication(request,error);
     });
     runner_.setPageLoader([this](const QString& id, QString& error) { return palette_.loadPage(id, error); });
     contextTimer_.setInterval(200);
@@ -2352,10 +2352,71 @@ void Controller::showSearchWithPreset(const QString& preset)
     superSearch_.presentCentered(preset);
 }
 
-bool Controller::controlSearch(const SearchControlRequest& request,QString& error)
+bool Controller::controlApplication(const ApplicationControlRequest& request,QString& error)
 {
-    using Mode=SearchControlRequest::Mode;
+    using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::Settings) {
+        showSettings();
+        return settings_.isVisible();
+    }
+    if (request.mode==Mode::Panel) {
+        auto target=request.target;
+        if (request.activateWindow) {
+            const auto pointed=windowAtPoint(QCursor::pos());
+            if (platform::isExternalWindow(pointed)) {
+                platform::restoreWindow(pointed);
+                target=pointed;
+            }
+        }
+        if (platform::isExternalWindow(target)) target_=target;
+        palette_.setContext(platform::processName(target_),platform::windowSurface(target_),detectBrowserUrl(target_));
+        palette_.present(request.atCursor);
+        return true;
+    }
+    if (request.mode==Mode::Page) return palette_.loadPage(request.selector,error);
+    if (request.mode==Mode::ToggleLock) {
+        palette_.toggleContextLock();
+        return true;
+    }
+    if (request.mode==Mode::Manager || request.mode==Mode::Circle ||
+        request.mode==Mode::Scene || request.mode==Mode::LockedScene) {
+        // Management can open a page-less or host-specific profile by ID.
+        QString profile;
+        if (!request.selector.isEmpty()) {
+            if (request.mode==Mode::Manager && findProfile(document_,request.selector))
+                profile=request.selector;
+            else profile=profileForIdentifier(document_,request.selector);
+            if (profile.isEmpty()) {
+                error=QStringLiteral("未找到可用场景：%1").arg(request.selector);
+                return false;
+            }
+        }
+        if (request.mode==Mode::Manager) {
+            showManager();
+            if (!profile.isEmpty()) manager_.selectProfile(profile);
+            return manager_.isVisible();
+        }
+        if (request.mode==Mode::Circle) {
+            if (profile.isEmpty()) profile=circleProfileForContext(document_,platform::processName(request.target),
+                                                                   platform::windowSurface(request.target));
+            if (!circle_.presentAt(QCursor::pos(),profile,true)) {
+                error=QStringLiteral("该场景未启用轮盘菜单。");
+                return false;
+            }
+            return true;
+        }
+        const auto* scene=findProfile(document_,profile);
+        if (!scene || availablePageIds(document_,*scene,QSysInfo::machineHostName()).isEmpty()) {
+            error=QStringLiteral("该场景在本机没有可用动作页。");
+            return false;
+        }
+        const bool lock=request.mode==Mode::LockedScene;
+        if (palette_.contextLocked()!=lock) palette_.toggleContextLock();
+        palette_.selectContext(profile,true);
+        palette_.present(document_.panel.keyboardAtCursor);
+        return true;
+    }
     if (request.mode==Mode::Close) {
         superSearch_.hide();
         return true;

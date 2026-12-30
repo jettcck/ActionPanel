@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.130.0 按[操作模块](https://getquicker.net/KC/Help/Doc/quickeroperations)补齐八种面板、轮盘、设置和动作页操作。轮盘使用点击模式，动作页沿用本机绑定校验。保留原有 searchControl 类型键。物理鼠标与窗口激活、扩展圈、其余应用操作待核。
+
 v1.129.0 按[搜索手册的右键菜单示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1647588213741-9c6e5dc2-bbaf-41c9-bb6e-1718625d0394.png)对齐三组共 12 个命令，普通菜单移除范围子菜单。Shift 加右键与 Ctrl + Shift + F10 打开的独立范围列表为 ActionPanel 本地扩展。使用系统字体目录在 150% 离屏缩放下测得菜单为 377 × 486 像素，真实桌面菜单阴影、文字渲染和焦点仍待核。
 
 v1.128.0 对照[搜索手册](https://getquicker.net/KC/Manual/Doc/searching)的按住提示键示例，使用搜索窗口内的半透明三栏浮层。显示已启用的全局来源、非默认权重、触发词和条件。窄窗口纵向排列，长条件换行。离屏核验布局与按键交互，真实多屏和像素级对照待测。

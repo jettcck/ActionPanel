@@ -87,7 +87,7 @@ bool ActionRunner::startSearch(const Action& action, platform::Window target, co
     stateDirectory_ = owner.stateDirectory_;
     pageLoader_ = owner.pageLoader_;
     // A search query may return results, but cannot re-enter the search that issued it.
-    controlSearch_ = {};
+    controlApplication_ = {};
     webSocketService_ = owner.webSocketService_;
     return startPrepared(action,target,{},{},QStringLiteral("search:")+query,false,true,{});
 }
@@ -173,7 +173,7 @@ bool ActionRunner::runSseLine(const QString& name, const QString& line,
     child.stateStore_ = stateStore_;
     child.stateDirectory_ = stateDirectory_;
     child.pageLoader_ = pageLoader_;
-    child.controlSearch_ = controlSearch_;
+    child.controlApplication_ = controlApplication_;
     child.shellLauncher_ = shellLauncher_;
     child.streamDepth_ = streamDepth_ + 1;
     child.socketOwner_ = socketOwner_;
@@ -298,7 +298,7 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
         child->stateStore_ = owner->stateStore_;
         child->stateDirectory_ = owner->stateDirectory_;
         child->pageLoader_ = owner->pageLoader_;
-        child->controlSearch_ = owner->controlSearch_;
+        child->controlApplication_ = owner->controlApplication_;
         child->shellLauncher_ = owner->shellLauncher_;
         connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
         connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);
@@ -362,7 +362,7 @@ void ActionRunner::executeNext()
         };
         if (step.type == StepType::WebSocketClient) configureWebSockets(services);
         services.targetWindow=target_;
-        services.controlSearch=controlSearch_;
+        services.controlApplication=controlApplication_;
         services.extraContext=&extraContext_;
         auto next=context_;const bool success=executeDataModule(step,next,error,services);
         if (!busy_ || runId_ != run) return;
@@ -532,7 +532,7 @@ void ActionRunner::executeNext()
                         services.actionId = actId;
                         services.cancelled = interrupted;
                         services.targetWindow = target_;
-                        if (child.type == StepType::SearchControl) services.controlSearch = controlSearch_;
+                        if (child.type == StepType::SearchControl) services.controlApplication = controlApplication_;
                         else configureWebSockets(services);
                         BranchOutcome out;
                         out.ok = executeDataModule(child, ctx, out.error, services);

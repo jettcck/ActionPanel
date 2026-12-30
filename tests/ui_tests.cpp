@@ -14,6 +14,7 @@
 #include "profilemanager.h"
 #include "workflowwindow.h"
 #include "actionrunner.h"
+#include "datamodules.h"
 #include "launchactivation.h"
 #include "theme.h"
 #include "settingswindow.h"
@@ -11338,6 +11339,167 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchWorkflowWindows()
+    {
+        using Mode=ap::ApplicationControlRequest::Mode;
+        const auto control=[](const QString& mode) {
+            ap::Step step{ap::StepType::SearchControl};
+            step.parameters["operation"]=mode;
+            return step;
+        };
+        for (const auto* name:{"scene","lockedScene","page"})
+            QVERIFY(!ap::validateStep(control(name)).isEmpty());
+        auto panel=control("panel");
+        panel.parameters["atCursor"]="bad";
+        QVERIFY(!ap::validateStep(panel).isEmpty());
+        panel.parameters["atCursor"]="false";
+        panel.parameters["activateWindow"]="true";
+        QString error;
+        ap::ExecutionContext context;
+        QVERIFY(context.initialize({},error));
+        ap::ModuleServices services;
+        ap::ApplicationControlRequest captured;
+        services.controlApplication=[&](const auto& r,QString&){captured=r;return true;};
+        QVERIFY(ap::executeDataModule(panel,context,error,services));
+        QVERIFY(captured.mode==Mode::Panel && !captured.atCursor && captured.activateWindow);
+        panel.parameters["activateWindow"]="false";
+
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.circle.moveCursor=false;
+        ap::Page page{ap::newId(),QStringLiteral("演示动作页")};
+        doc.pages.append(page);
+        doc.profiles.append({"demoScene",QStringLiteral("演示场景"),"zzApp",{page.id},false});
+        ap::findProfile(doc,"desktop")->circle.availability=0;
+        ap::findProfile(doc,"demoScene")->circle.availability=1;
+        QMap<QString,QString> ids;
+        for (const auto* name:{"settings","panel","manager","circle","scene","lockedScene","page","toggleLock"}) {
+            ap::Action action;
+            action.id=ap::newId();
+            action.title=QString("zzWindow_")+name;
+            auto step=control(name);
+            if (step.parameters["operation"]=="panel") step=panel;
+            else if (step.parameters["operation"]=="page") step.parameters["pageId"]="{quicker_in_param}";
+            else if (QStringList{"manager","scene","lockedScene","circle"}.contains(name))
+                step.parameters["profile"]="{quicker_in_param}";
+            action.steps={step};
+            doc.actions.append(action);
+            ids.insert(name,action.id);
+        }
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,ids["panel"]);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            QTimer::singleShot(1500,dialog,&QDialog::reject);
+            auto* op=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* cursor=dialog->findChild<QCheckBox*>("parameter_atCursor");
+            auto* activate=dialog->findChild<QCheckBox*>("parameter_activateWindow");
+            auto* profile=dialog->findChild<QLineEdit*>("parameter_profile");
+            auto* id=dialog->findChild<QLineEdit*>("parameter_pageId");
+            auto* term=dialog->findChild<QLineEdit*>("parameter_input");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(op && cursor && activate && profile && id && term && buttons);
+            QVERIFY(cursor->isVisible() && activate->isVisible() && !term->isVisible());
+            QVERIFY(!cursor->isChecked() && !activate->isChecked());
+            op->setCurrentIndex(op->findData("page"));
+            QVERIFY(id->isVisible() && !profile->isVisible() && !cursor->isVisible());
+            id->setText(page.id);
+            op->setCurrentIndex(op->findData("manager"));
+            QVERIFY(profile->isVisible() && !id->isVisible());
+            op->setCurrentIndex(op->findData("lockedScene"));
+            auto* accept=buttons->button(QDialogButtonBox::Ok);
+            accept->click();
+            QVERIFY(dialog->isVisible());
+            profile->setText("demoScene");
+            accept->click();
+            saved=true;
+        });
+        edit->click();
+        QVERIFY(saved);
+        const auto params=ap::findAction(designer.document(),ids["panel"])->steps.first().parameters;
+        QCOMPARE(params.size(),2);
+        QCOMPARE(params.value("operation"),QString("lockedScene"));
+        QCOMPARE(params.value("profile"),QString("demoScene"));
+        designer.hide();
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("windows.json");
+        ap::ActionStore store(path);
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Document restored;
+        QVERIFY2(store.load(restored,error),qPrintable(error));
+        for (const auto& id:ids)
+            QCOMPARE(ap::findAction(restored,id)->steps,ap::findAction(doc,id)->steps);
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        const auto run=[&](const QString& name,const QString& argument=QString(),bool ok=true) {
+            auto reply=std::make_shared<ap::CommandReply>();
+            const auto accepted=ctrl.executeExternalAsync({"run",ids.value(name),argument,0,2000},
+                [reply](const auto& result){*reply=result;});
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_VERIFY(reply->completed);
+            QVERIFY2(reply->success==ok,qPrintable(reply->error));
+            if (!ok) QVERIFY(!reply->error.isEmpty());
+        };
+        auto& palette=ctrl.palette();
+        run("panel");
+        QVERIFY(palette.isVisible());
+        run("lockedScene","zzApp.exe");
+        QVERIFY(palette.contextLocked() && palette.isVisible());
+        QCOMPARE(palette.contextProfile(),QString("demoScene"));
+        run("scene","not-a-scene",false);
+        QVERIFY(palette.contextLocked());
+        QCOMPARE(palette.contextProfile(),QString("demoScene"));
+        run("scene",QStringLiteral("演示场景"));
+        QVERIFY(!palette.contextLocked());
+        QCOMPARE(palette.contextProfile(),QString("demoScene"));
+        run("toggleLock");
+        QVERIFY(palette.contextLocked());
+        run("toggleLock");
+        QVERIFY(!palette.contextLocked());
+        run("page","missing-page",false);
+        run("page",page.id);
+        auto* title=palette.findChild<QPushButton*>("contextTitle");
+        QVERIFY(palette.isVisible() && title && title->text().contains(QStringLiteral("演示动作页 · 临时")));
+        run("settings");
+        QVERIFY(ctrl.settingsWindow().isVisible() && !palette.isVisible());
+        ctrl.settingsWindow().hide();
+        run("manager","demoScene");
+        ap::ProfileManager* manager=nullptr;
+        ap::CircleWindow* wheel=nullptr;
+        for (auto* w:QApplication::topLevelWidgets()) {
+            if (auto* m=qobject_cast<ap::ProfileManager*>(w);m && m->isVisible()) manager=m;
+            if (w->objectName()=="circleWindow") wheel=qobject_cast<ap::CircleWindow*>(w);
+        }
+        QVERIFY(manager && wheel);
+        auto* profiles=manager->findChild<QListWidget*>("profilesList");
+        QVERIFY(profiles && profiles->currentItem());
+        QCOMPARE(profiles->currentItem()->data(Qt::UserRole).toString(),QString("demoScene"));
+        run("manager","global");
+        QCOMPARE(profiles->currentItem()->data(Qt::UserRole).toString(),QString("global"));
+        run("manager","missing-id",false);
+        QVERIFY(!manager->isVisible());
+        run("circle","desktop",false);
+        QVERIFY(!wheel->isVisible());
+        run("circle","demoScene");
+        QTRY_VERIFY(wheel->isVisible());
+        QTest::mouseClick(wheel,Qt::RightButton);
+        QVERIFY(!wheel->isVisible());
+        QVERIFY(!ctrl.superSearchWindow().isVisible());
+        ctrl.shutdown();
+    }
+
     void superSearchWorkflowControl()
     {
         using Type=ap::StepType;
@@ -11403,7 +11565,8 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),4);
+            QCOMPARE(op->count(),12);
+            QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
             QVERIFY(!term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));

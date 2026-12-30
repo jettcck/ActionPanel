@@ -7,14 +7,19 @@
 
 namespace ap {
 
-struct SearchControlRequest {
-    enum class Mode { Show, Close, Current, Specified };
+struct ApplicationControlRequest {
+    enum class Mode {
+        Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
+        Scene, LockedScene, ToggleLock
+    };
     Mode mode=Mode::Show;
     QString selector;
     QString query;
     quintptr target=0;
+    bool atCursor=false;
+    bool activateWindow=false;
 };
-using SearchControlHandler=std::function<bool(const SearchControlRequest&,QString&)>;
+using ApplicationControlHandler=std::function<bool(const ApplicationControlRequest&,QString&)>;
 
 enum class ActionTrigger {
     Unknown,

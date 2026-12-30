@@ -130,8 +130,12 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
                 step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
                 step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
                 step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
-            if (step.type == StepType::SearchControl && step.parameters.value("operation")=="specified")
-                detail=(step.parameters.value("selector")+"  "+detail).trimmed();
+            if (step.type == StepType::SearchControl) {
+                const auto mode=step.parameters.value("operation","show");
+                if (mode=="specified") detail=(step.parameters.value("selector")+"  "+detail).trimmed();
+                else if (mode=="page") detail=step.parameters.value("pageId");
+                else if (mode!="current" && mode!="show") detail=step.parameters.value("profile");
+            }
             if (step.type == StepType::WebSocketClient) {
                 const auto mode = step.parameters.value("operation");
                 if (mode == "send" || mode == "status" || mode == "close")
@@ -749,8 +753,16 @@ public:
                     visible("stopIfFail",true);visible("isSuccess",true);visible("result",true);
                 }
                 if(type==StepType::SearchControl){
+                    const bool loadScene=method=="scene" || method=="lockedScene";
                     visible("selector",method=="specified");
-                    visible("input",method!="close");
+                    visible("input",method=="show" || method=="specified" || method=="current");
+                    visible("atCursor",method=="panel");
+                    visible("activateWindow",method=="panel");
+                    visible("pageId",method=="page");
+                    visible("profile",loadScene || method=="circle" || method=="manager");
+                    if(auto* box=qobject_cast<QLineEdit*>(fields.value("profile")))
+                        box->setPlaceholderText(loadScene ? QStringLiteral("场景 ID、名称或程序名")
+                            : QStringLiteral("留空使用当前场景，也可填写场景 ID、名称或程序名"));
                 }
                 if(type==StepType::SelectFileInExplorer){
                     visible("path",true);visible("selectFile",true);visible("isSuccess",true);
@@ -967,8 +979,8 @@ public:
                 auto next=result;next.parameters.clear();next.enabled=enabled->isChecked();next.postDelayMs=postDelay->value();
                 for(const auto& f:definitions)next.parameters.insert(f.key,moduleWidgetValue(fields.value(f.key)));
                 if(next.type==StepType::SearchControl){
-                    if(next.parameters.value("operation")!="specified")next.parameters.remove("selector");
-                    if(next.parameters.value("operation")=="close")next.parameters.remove("input");
+                    for(auto it=fields.cbegin();it!=fields.cend();++it)
+                        if(it.value()->isHidden())next.parameters.remove(it.key());
                 }
                 if(next.type==StepType::HttpRequest){
                     if(next.parameters.value("resultType")!="text")next.parameters["useSse"]="false";

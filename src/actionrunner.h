@@ -49,7 +49,7 @@ public:
     void cancel();
     void setWebSocketService(WebSocketService* service) { webSocketService_ = service; }
     void setPageLoader(std::function<bool(const QString&, QString&)> loader) { pageLoader_ = std::move(loader); }
-    void setSearchControlHandler(SearchControlHandler handler) { controlSearch_ = std::move(handler); }
+    void setApplicationControlHandler(ApplicationControlHandler handler) { controlApplication_ = std::move(handler); }
     using ShellLauncher = std::function<bool(const QString&, const QStringList&, const QString&, bool, QString&)>;
     void setShellLauncher(ShellLauncher launcher) { shellLauncher_ = std::move(launcher); }
     bool setStateDirectory(const QString& directory);
@@ -152,7 +152,7 @@ private:
     std::unique_ptr<QTemporaryDir> scriptDirectory_;
     QByteArray scriptError_;
     std::function<bool(const QString&, QString&)> pageLoader_;
-    SearchControlHandler controlSearch_;
+    ApplicationControlHandler controlApplication_;
     ShellLauncher shellLauncher_;
 };
 
