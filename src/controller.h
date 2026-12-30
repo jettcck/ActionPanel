@@ -69,12 +69,15 @@ public:
     void shutdown();
     CommandReply executeExternal(const ExternalCommand& command);
     CommandReply executeExternalAsync(const ExternalCommand& command, LocalCommandServer::Completion completion);
+signals:
+    void startupNoticeRequested(const QString& message);
 private:
     void showSearchWithPreset(const QString& preset);
     void prepareSearch(platform::Window foreground);
     bool controlApplication(const ApplicationControlRequest& request,ApplicationControlResult& result,QString& error);
     bool editAction(const QString& id);
     void showPalette();
+    void refreshPaletteContext(const QString& surface = {});
     void showEditor();
     void showManager();
     void showSettings();

@@ -809,6 +809,9 @@ QJsonObject serialize(const Document& document)
             {"shrinkText",document.panel.shrinkText},{"hideNames",document.panel.hideNames},
             {"showPinButton",document.panel.showPinButton},
             {"showSceneHint",document.panel.showSceneHint},
+            {"hideContextProcessIcon",document.panel.hideContextProcessIcon},
+            {"showStartupNotice",document.panel.showStartupNotice},
+            {"trayIconColor",document.panel.trayIconColor},
             {"wrapPanelPages",document.panel.wrapPanelPages},
             {"emptySlotMenu",document.panel.emptySlotMenu},
             {"buttonColor",document.panel.buttonColor},{"emptyButtonColor",document.panel.emptyButtonColor},{"toolbarColor",document.panel.toolbarColor},
@@ -1116,6 +1119,19 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             const auto value=panel.value(field.first);
             if(!value.isBool())return fail(QStringLiteral("面板触发设置 %1 必须为布尔值。").arg(field.first));
             next.panel.*field.second=value.toBool();
+        }
+        for(const auto& field:{std::pair{"hideContextProcessIcon",&PanelSettings::hideContextProcessIcon},
+                               std::pair{"showStartupNotice",&PanelSettings::showStartupNotice}}){
+            const auto value=panel.value(field.first);
+            if(value.isUndefined())continue;
+            if(!value.isBool())return fail(QStringLiteral("常规设置 %1 必须为布尔值。").arg(field.first));
+            next.panel.*field.second=value.toBool();
+        }
+        if(panel.contains("trayIconColor")){
+            const auto color=panel.value("trayIconColor").toString();
+            if(color!="blue" && color!="white" && color!="black")
+                return fail(QStringLiteral("托盘图标颜色无效。"));
+            next.panel.trayIconColor=color;
         }
         if(panel.contains("lastSettingsPage")){
             const auto page=panel.value("lastSettingsPage");

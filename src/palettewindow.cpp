@@ -30,6 +30,8 @@
 #include <QPalette>
 #include <QPointer>
 #include <QShowEvent>
+#include <QStylePainter>
+#include <QStyleOptionButton>
 #include <QPushButton>
 #include <QScreen>
 #include <QSysInfo>
@@ -566,6 +568,29 @@ QIcon menuIcon(MenuGlyph glyph)
     return QIcon(image);
 }
 
+class ContextTitleButton final : public QPushButton {
+public:
+    ContextTitleButton()
+    {
+        setObjectName("contextTitle");
+        setProperty("panelTool",true);
+        setFixedHeight(24);
+        setIconSize(QSize(16,16));
+        setAutoDefault(false);
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const int iconWidth=option.icon.isNull()?0:option.iconSize.width()+4;
+        const auto title=text().replace("&&","&");
+        option.text=fontMetrics().elidedText(title,Qt::ElideRight,qMax(0,width()-iconWidth-3)).replace("&","&&");
+        QStylePainter painter(this);
+        painter.drawControl(QStyle::CE_PushButton,option);
+    }
+};
+
 class PanelBrand final : public QLabel {
 public:
     PanelBrand() : QLabel("ActionPanel") {}
@@ -901,7 +926,8 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     waist_ = new QWidget; waist_->setObjectName("panelWaist"); waist_->installEventFilter(this);
     auto* waist = new QHBoxLayout(waist_); waist->setContentsMargins(0,0,0,0); waist->setSpacing(1);
     waist_->setFixedHeight(28);
-    contextTitle_=tool(QStringLiteral("通用"),QStringLiteral("场景与动作管理"),"contextTitle",waist);
+    contextTitle_=new ContextTitleButton;
+    waist->addWidget(contextTitle_);
     contextTitle_->setFixedWidth(190); connect(contextTitle_,&QPushButton::clicked,this,&PaletteWindow::manageRequested);
     contextTitle_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(contextTitle_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
@@ -930,7 +956,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         locked_=on;
         lock_->setToolTip(on?QStringLiteral("解锁当前场景，右键选择场景"):QStringLiteral("锁定当前场景，右键选择场景"));
         lock_->setAccessibleName(lock_->toolTip());
-        if(!on)setContext(process_,surface_,browserUrl_);
+        if(!on)setContext(process_,surface_,browserUrl_,executable_);
         else rebuild();
     });
     lock_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1009,6 +1035,7 @@ void PaletteWindow::setDocument(const Document& doc)
     if (!document_.panel.showPinButton) pinButton_->setChecked(false);
     pinButton_->setEnabled(document_.panel.showPinButton);
     pinButton_->setVisible(document_.panel.showPinButton);
+    updateContextIcon();
     refreshTools();
     for(auto i=currentPageIds_.begin();i!=currentPageIds_.end();){
         const auto* scene=findProfile(document_,i.key());
@@ -1096,9 +1123,27 @@ void PaletteWindow::paintEvent(QPaintEvent*)
     painter.fillRect(rect(),QColor(settings.backgroundColor));
     if(settings.frameWidth>0){painter.setPen(QPen(QColor("#acacac"),settings.frameWidth));const qreal inset=settings.frameWidth/2.0;painter.drawRect(QRectF(rect()).adjusted(inset,inset,-inset,-inset));}
 }
-void PaletteWindow::setContext(const QString& process,const QString& surface,const QString& browserUrl)
+void PaletteWindow::updateContextIcon()
+{
+    // Only read icons from local executable paths supplied by the foreground window.
+    // Unknown or inaccessible applications must never leave the previous icon on screen.
+    QIcon icon;
+    if(!document_.panel.hideContextProcessIcon && !executable_.isEmpty()){
+        const auto path=QDir::fromNativeSeparators(executable_);
+        if(path.size()>=3 && path.at(1)==':' && path.at(2)=='/' && path.endsWith(".exe",Qt::CaseInsensitive)){
+            const auto image=loadActionIcon(path);
+            if(!image.isNull())icon=QIcon(QPixmap::fromImage(image));
+        }
+    }
+    contextTitle_->setIcon(icon);
+}
+
+void PaletteWindow::setContext(const QString& process,const QString& surface,const QString& browserUrl,
+                               const QString& executable)
 {
     process_=process; surface_=surface; browserUrl_=browserUrl;
+    executable_=executable;
+    updateContextIcon();
     if(!temporaryPage_.isEmpty())return;
     if(!locked_){
         contextId_=profileForContext(document_,process,surface,browserUrl,hostName_);

@@ -24,6 +24,7 @@ Window pointedApplicationWindow();
 bool fullscreenApplication(Window window);
 bool isExternalWindow(Window window);
 QString processName(Window window);
+QString processImagePath(Window window);
 QString processFileName(Window window);
 QString windowSurface(Window window);
 bool restoreWindow(Window window);

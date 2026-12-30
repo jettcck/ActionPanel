@@ -11517,6 +11517,172 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchContextProcessIcon()
+    {
+        // A message-only window exercises the native process query without opening a desktop window.
+        const auto hwnd=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
+        QVERIFY(hwnd);
+        const auto cleanup=qScopeGuard([hwnd]{DestroyWindow(hwnd);});
+        const auto window=reinterpret_cast<ap::platform::Window>(hwnd);
+        const auto path=ap::platform::processImagePath(window);
+        QCOMPARE(QFileInfo(path).canonicalFilePath().toLower(),
+                 QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath().toLower());
+        QCOMPARE(ap::platform::processFileName(window),QFileInfo(path).fileName());
+        QCOMPARE(ap::platform::processName(window),QFileInfo(path).completeBaseName());
+        QVERIFY(ap::platform::processImagePath(0).isEmpty());
+
+        auto doc=ap::starterDocument();
+        doc.panel.tileWidth=64;
+        const auto context=ap::findProfile(doc,"generic")->pageIds.first();
+        const auto caption=QStringLiteral("Long & wide application name · 测试页面");
+        ap::findPage(doc,context)->title=caption;
+        ap::PaletteWindow panel;
+        panel.setDocument(doc);
+        auto* title=panel.findChild<QPushButton*>("contextTitle");
+        auto* strip=panel.findChild<QWidget*>("pageIndicators");
+        QVERIFY(title && strip && title->icon().isNull());
+        const auto explorer=qEnvironmentVariable("SystemRoot")+"/explorer.exe";
+        panel.setContext("explorer",{}, {},explorer);
+        panel.present();
+        QCoreApplication::processEvents();
+        QVERIFY(!title->icon().isNull());
+        QCOMPARE(title->accessibleName(),caption);
+        QVERIFY(title->toolTip().contains(caption));
+        QVERIFY(!title->geometry().intersects(strip->geometry()));
+        QSignalSpy manage(&panel,&ap::PaletteWindow::manageRequested);
+        QTest::mouseClick(title,Qt::LeftButton,{},QPoint(6,10));
+        QCOMPARE(manage.size(),1);
+        const auto saveDir=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+        QVERIFY(panel.findChild<QWidget*>("panelWaist")->grab().save(saveDir.absoluteFilePath(
+            "../artifacts/panel-app-icon-"+QGuiApplication::platformName()+".png")));
+        const auto area=title->geometry();
+        doc.panel.hideContextProcessIcon=true;
+        panel.setDocument(doc);
+        QVERIFY(title->icon().isNull());
+        QCOMPARE(title->geometry(),area);
+        QCOMPARE(title->accessibleName(),caption);
+        doc.panel.hideContextProcessIcon=false;
+        panel.setDocument(doc);
+        QVERIFY(!title->icon().isNull());
+        panel.toggleContextLock();
+        panel.setContext("unknown",{}, {},explorer+".missing.exe");
+        QVERIFY(title->icon().isNull());
+        QVERIFY(panel.contextLocked());
+        panel.setContext("explorer",{}, {},explorer);
+        QVERIFY(!title->icon().isNull());
+        panel.toggleContextLock();
+        QVERIFY(!title->icon().isNull());
+        QString error;
+        QVERIFY(panel.loadPage(context,error));
+        panel.setContext("unknown");
+        QVERIFY(title->icon().isNull());
+        QVERIFY(title->accessibleName().contains(QStringLiteral("临时")));
+        panel.setContext("explorer",{}, {},explorer);
+        QVERIFY(!title->icon().isNull());
+        panel.setContext("unknown",{}, {},"relative.exe");
+        QVERIFY(title->icon().isNull());
+    }
+
+    void superSearchTraySettings()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("general.json");
+        ap::ActionStore store(path);
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        {
+            ap::Controller ctrl(path);
+            QSignalSpy startup(&ctrl,&ap::Controller::startupNoticeRequested);
+            QVERIFY(ctrl.initialize(false,true));
+            ctrl.palette().settingsRequested();
+            auto& settings=ctrl.settingsWindow();
+            auto* notice=settings.findChild<QCheckBox*>("settingsShowStartupNotice");
+            auto* hide=settings.findChild<QCheckBox*>("settingsHideContextProcessIcon");
+            auto* colors=settings.findChild<QComboBox*>("settingsTrayIconColor");
+            auto* tray=ctrl.findChild<QSystemTrayIcon*>("actionPanelTray");
+            QVERIFY(notice && hide && colors && tray);
+            settings.resize(860,590);
+            QCoreApplication::processEvents();
+            QVERIFY(startup.isEmpty() && !notice->isChecked() && !hide->isChecked());
+            QVERIFY(notice->isVisible() && hide->isVisible() && colors->isVisible());
+            QCOMPARE(colors->count(),3);
+            QCOMPARE(colors->currentData().toString(),QString("blue"));
+            const auto sample=[&]{return tray->icon().pixmap(QSize(32,32),1.0).toImage();};
+            const auto blue=sample();
+            QVERIFY(!blue.isNull());
+            const auto accent=blue.pixelColor(6,6);
+            QVERIFY(accent.alpha()>200 && accent.blue()>accent.red());
+            colors->setCurrentIndex(colors->findData("white"));
+            notice->setChecked(true);
+            hide->setChecked(true);
+            QVERIFY(settings.apply());
+            const auto white=sample();
+            QVERIFY(white!=blue);
+            QVERIFY(startup.isEmpty());
+            QCOMPARE(white.pixelColor(16,16),QColor(Qt::white));
+            QCOMPARE(white.pixelColor(0,0).alpha(),0);
+            auto* filter=settings.findChild<QLineEdit*>("settingsSearch");
+            filter->setText(QStringLiteral("托盘图标颜色"));
+            QVERIFY(colors->isVisible());
+            filter->clear();
+            colors->setCurrentIndex(colors->findData("black"));
+            QVERIFY(settings.apply());
+            const auto black=sample();
+            QCOMPARE(black.pixelColor(16,16),QColor(Qt::black));
+            QCOMPARE(black.pixelColor(0,0).alpha(),0);
+            QCOMPARE(black.size(),white.size());
+            for(int y=0;y<black.height();++y)
+                for(int x=0;x<black.width();++x)
+                    QCOMPARE(black.pixelColor(x,y).alpha(),white.pixelColor(x,y).alpha());
+            QVERIFY(store.load(doc,error));
+            QVERIFY(doc.panel.hideContextProcessIcon && doc.panel.showStartupNotice);
+            QCOMPARE(doc.panel.trayIconColor,QString("black"));
+            QVERIFY(settings.close());
+            QVERIFY(startup.isEmpty());
+            ctrl.shutdown();
+        }
+        {
+            ap::Controller ctrl(path);
+            QSignalSpy startup(&ctrl,&ap::Controller::startupNoticeRequested);
+            QVERIFY(ctrl.initialize(false,true));
+            QTRY_COMPARE(startup.size(),1);
+            QVERIFY(startup.first().first().toString().contains(QStringLiteral("启动完成")));
+            QVERIFY(!ctrl.palette().isVisible() && !ctrl.settingsWindow().isVisible());
+            auto* tray=ctrl.findChild<QSystemTrayIcon*>("actionPanelTray");
+            QVERIFY(tray);
+            QCOMPARE(tray->icon().pixmap(QSize(32,32),1.0).toImage().pixelColor(16,16),QColor(Qt::black));
+            ctrl.palette().settingsRequested();
+            auto& settings=ctrl.settingsWindow();
+            QCOMPARE(settings.findChild<QComboBox*>("settingsTrayIconColor")->currentData().toString(),QString("black"));
+            settings.findChild<QCheckBox*>("settingsShowStartupNotice")->setChecked(false);
+            QVERIFY(settings.close());
+            QCoreApplication::processEvents();
+            QCOMPARE(startup.size(),1);
+            ctrl.shutdown();
+        }
+        auto json=ap::serialize(doc);
+        auto panel=json["panel"].toObject();
+        for(const auto* key:{"trayIconColor","showStartupNotice","hideContextProcessIcon"})panel.remove(key);
+        json["panel"]=panel;
+        ap::Document legacy;
+        QVERIFY2(ap::deserialize(json,legacy,error),qPrintable(error));
+        QCOMPARE(legacy.panel.trayIconColor,QString("blue"));
+        QVERIFY(!legacy.panel.hideContextProcessIcon && !legacy.panel.showStartupNotice);
+        const auto original=legacy;
+        for(const auto* key:{"trayIconColor","showStartupNotice","hideContextProcessIcon"}){
+            auto invalid=panel;
+            invalid[key]="green";
+            json["panel"]=invalid;
+            QVERIFY(!ap::deserialize(json,legacy,error));
+            QVERIFY(legacy==original);
+        }
+    }
+
     void superSearchPanelTriggerKeys()
     {
         auto doc=ap::starterDocument();

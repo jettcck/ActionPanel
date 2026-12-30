@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <iterator>
 
 namespace ap {
 
@@ -300,6 +301,35 @@ QIcon appIcon()
     painter.setBrush(Qt::white);
     painter.drawPath(star);
     return QIcon(image);
+}
+
+QIcon trayIcon(const QString& color)
+{
+    const bool monochrome=color=="white" || color=="black";
+    QIcon icon;
+    for(const int side:{16,20,24,32,48,64}){
+        QPixmap image(side,side);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(side/24.0,side/24.0);
+        painter.setPen(Qt::NoPen);
+        if(!monochrome){
+            QLinearGradient gradient(0,0,23,23);
+            gradient.setColorAt(0,QColor("#00aaff"));
+            gradient.setColorAt(1,QColor("#0066ee"));
+            painter.setBrush(gradient);
+            painter.drawRoundedRect(QRectF(1,1,22,22),6,6);
+            painter.translate(3,3);
+            painter.scale(0.75,0.75);
+        }
+        painter.setBrush(color=="black"?Qt::black:Qt::white);
+        const QPointF bolt[]={{11,1},{19,8},{15,10},{20,14},{4,23},{10,14},{5,10},{9,8},{5,5}};
+        painter.drawPolygon(bolt,int(std::size(bolt)));
+        painter.end();
+        icon.addPixmap(image);
+    }
+    return icon;
 }
 
 } // namespace ap

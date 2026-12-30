@@ -151,7 +151,8 @@ private:
     QStackedWidget *content_, *popupPages_;
     QTabBar* popupTabs_;
     PanelTriggerEditor* triggerEditor_;
-    QCheckBox* rememberSettingsPage_;
+    QCheckBox *rememberSettingsPage_, *showStartupNotice_, *hideContextProcessIcon_;
+    QComboBox* trayIconColor_;
     QLabel *heading_, *headingSub_, *status_;
     QTextBrowser* guideBrowser_;
     QLineEdit* guideSearch_;

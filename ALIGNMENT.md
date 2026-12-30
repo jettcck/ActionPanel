@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.160.0 对照[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)、[腰栏图标截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616738027915-ab87bbba-df71-43f6-af79-18b14ae64491.png)和[托盘图标和菜单](https://getquicker.net/KC/Manual/Doc/tray-icon)。用前台应用可执行文件的图标显示当前目标，即使锁定场景仍随目标变化。文件不可读时省略图标。托盘图形按三种样式独立绘制。启动通知默认关闭，与手册示例截图的勾选状态有差异。未实测系统通知策略、真实托盘渲染、不同应用封装和多屏切换。
+
 v1.159.0 对照[动作触发按键](https://getquicker.net/KC/Manual/Doc/settings-paneltriggerkeysettings)、[设置页截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616770308417-823762b9-cb17-46ee-b1c1-7d1140bb2291.png)、[面板角标截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616812708689-f58d5f9f-dbd4-474a-84b4-942b6a66214d.png)和[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)。键盘呼出时使用面板内的单键映射，鼠标呼出可选启用，搜索输入时暂停。截图显示首个上下文键为 V、末格空白，手册没有标明出厂键位，本项目默认 A 至 P。重复键提示原位置，需清除原绑定后再分配。页面记忆使用设置页标识，关闭时保存，可恢复到触发键子页。未验证物理键盘、不同输入法与原版逐像素差异。
 
 v1.158.0 对照[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)和[截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616720487095-07f287c8-b3cc-45d7-bba1-73e4d8a099c2.png)。新建配置的两个开关默认关闭，旧配置没有对应字段时保留原先的循环翻页和空位菜单。按本机可用动作页判断边界，临时页返回原场景、显式页选择和中键关闭面板沿用现有规则。真实触控板与多屏未实测。

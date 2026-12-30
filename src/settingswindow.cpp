@@ -1,6 +1,7 @@
 #include "settingswindow.h"
 #include "appversion.h"
 #include "actionicon.h"
+#include "theme.h"
 #include "platform.h"
 #include "searchextensioneditor.h"
 #include "websocketidentity.h"
@@ -499,7 +500,7 @@ const PageInfo pageInfo[]={
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
     {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
-    {"常规",0,"settings-basicinfo","开机启动、循环翻页、创建场景提示、空白按钮菜单、滑动触发距离、长按触发时间、文本悬浮窗、记住设置窗口最后打开的页面与软件更新"}};
+    {"常规",0,"settings-basicinfo","开机启动、显示启动完成提示、循环翻页、创建场景提示、空白按钮菜单、隐藏上下文进程图标、滑动触发距离、长按触发时间、文本悬浮窗、托盘图标颜色、记住设置窗口最后打开的页面与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
@@ -2106,6 +2107,10 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         generalStartup_->setChecked(autoStart_->isChecked());
     });
     options->addWidget(generalStartup_);
+    showStartupNotice_=new PanelOption(QStringLiteral("显示启动完成提示"));
+    showStartupNotice_->setObjectName("settingsShowStartupNotice");
+    showStartupNotice_->setToolTip(QStringLiteral("下次启动完成后通过系统托盘发出通知，不会打开面板。"));
+    options->addWidget(showStartupNotice_);
     options->addSpacing(18);
     options->addWidget(heading(QStringLiteral("面板窗口")));
     wrapPanelPages_=new PanelOption(QStringLiteral("翻页使用循环模式"));
@@ -2120,6 +2125,10 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     emptySlotMenu_->setObjectName("settingsEmptySlotMenu");
     emptySlotMenu_->setToolTip(QStringLiteral("关闭后仍可右键打开菜单，或按住 Shift 单击空位新建组合动作。"));
     options->addWidget(emptySlotMenu_);
+    hideContextProcessIcon_=new PanelOption(QStringLiteral("隐藏上下文进程图标"));
+    hideContextProcessIcon_->setObjectName("settingsHideContextProcessIcon");
+    hideContextProcessIcon_->setToolTip(QStringLiteral("隐藏腰栏动作页名称左侧的应用图标，保留场景自动切换。"));
+    options->addWidget(hideContextProcessIcon_);
     options->addSpacing(18);
     options->addWidget(heading(QStringLiteral("操作触发参数")));
     const auto threshold=[options](const char* id,const QString& caption,int low,int high,const QString& unit){
@@ -2160,6 +2169,27 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     updates->addWidget(automatic);
     updates->addSpacing(18);
     updates->addWidget(heading(QStringLiteral("其它")));
+    auto* trayRow=new QHBoxLayout;
+    auto* trayLabel=new QLabel(QStringLiteral("托盘图标颜色"));
+    trayIconColor_=new QComboBox;
+    trayIconColor_->setObjectName("settingsTrayIconColor");
+    trayIconColor_->setAccessibleName(trayLabel->text());
+    trayLabel->setBuddy(trayIconColor_);
+    trayIconColor_->setIconSize(QSize(16,16));
+    trayIconColor_->addItem(trayIcon("blue"),QStringLiteral("默认（蓝色）"),"blue");
+    // Preview white on a dark swatch. The actual tray icon stays transparent.
+    QPixmap whitePreview(32,32);
+    whitePreview.fill(QColor("#374151"));
+    {
+        QPainter painter(&whitePreview);
+        trayIcon("white").paint(&painter,QRect(2,2,28,28));
+    }
+    trayIconColor_->addItem(QIcon(whitePreview),QStringLiteral("白色"),"white");
+    trayIconColor_->addItem(trayIcon("black"),QStringLiteral("黑色"),"black");
+    trayRow->addWidget(trayLabel);
+    trayRow->addWidget(trayIconColor_);
+    trayRow->addStretch();
+    updates->addLayout(trayRow);
     rememberSettingsPage_=new PanelOption(QStringLiteral("记住设置窗口最后打开的页面"));
     rememberSettingsPage_->setObjectName("settingsRememberPage");
     rememberSettingsPage_->setToolTip(QStringLiteral("关闭后再次打开设置时回到“常规”。指定设置页的入口仍会直接打开对应页面。"));
@@ -2265,6 +2295,9 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     background_->setText(displayPanel.backgroundColor);textColor_->setText(displayPanel.textColor);shrink_->setChecked(displayPanel.shrinkText);hideNames_->setChecked(displayPanel.hideNames);
     showPinButton_->setChecked(displayPanel.showPinButton);
     showSceneHint_->setChecked(displayPanel.showSceneHint);
+    showStartupNotice_->setChecked(displayPanel.showStartupNotice);
+    hideContextProcessIcon_->setChecked(displayPanel.hideContextProcessIcon);
+    trayIconColor_->setCurrentIndex(qMax(0,trayIconColor_->findData(displayPanel.trayIconColor)));
     wrapPanelPages_->setChecked(displayPanel.wrapPanelPages);
     emptySlotMenu_->setChecked(displayPanel.emptySlotMenu);
     rememberSettingsPage_->setChecked(!displayPanel.lastSettingsPage.isEmpty());
@@ -2488,6 +2521,9 @@ PanelSettings SettingsWindow::pending()const
     panel.backgroundColor=background_->text().trimmed();panel.textColor=textColor_->text().trimmed();panel.shrinkText=shrink_->isChecked();panel.hideNames=hideNames_->isChecked();
     panel.showPinButton=showPinButton_->isChecked();
     panel.showSceneHint=showSceneHint_->isChecked();
+    panel.showStartupNotice=showStartupNotice_->isChecked();
+    panel.hideContextProcessIcon=hideContextProcessIcon_->isChecked();
+    panel.trayIconColor=trayIconColor_->currentData().toString();
     panel.wrapPanelPages=wrapPanelPages_->isChecked();
     panel.emptySlotMenu=emptySlotMenu_->isChecked();
     triggerEditor_->save(panel);

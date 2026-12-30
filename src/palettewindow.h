@@ -27,7 +27,8 @@ public:
     ~PaletteWindow() override;
     void setDocument(const Document& document);
     void setHostName(const QString& hostName);
-    void setContext(const QString& process, const QString& surface = {}, const QString& browserUrl = {});
+    void setContext(const QString& process, const QString& surface = {}, const QString& browserUrl = {},
+                    const QString& executable = {});
     QString contextProfile() const { return contextId_; }
     bool pinned() const { return pinned_; }
     bool contextLocked() const { return locked_; }
@@ -159,6 +160,8 @@ private:
     QString temporaryPage_;
     QPointer<QDialog> dashboard_;
     QString process_;
+    QString executable_;
+    void updateContextIcon();
     QString hostName_;
     QString surface_;
     QString browserUrl_;

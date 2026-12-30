@@ -838,7 +838,7 @@ Controller::Controller(QString configPath, QObject* parent)
         const auto foreground = platform::foregroundWindow();
         if (foreground != target_ && platform::isExternalWindow(foreground)) {
             target_ = foreground;
-            palette_.setContext(platform::processName(target_), platform::windowSurface(target_), detectBrowserUrl(target_));
+            refreshPaletteContext();
         }
     });
     connect(&runner_, &ActionRunner::progress, this, [this](int step, int total, const QString& text) {
@@ -1393,7 +1393,14 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
     QMap<QString,ActionAdornment> adornments;QString adornmentError;
     if(AdornmentStore(QFileInfo(store_.filePath()).absolutePath()+"/states").load(adornments,adornmentError))palette_.setAdornments(adornments);
     else log("ADORNMENT_LOAD_ERROR "+adornmentError);
-    tray_.setIcon(appIcon()); tray_.setToolTip("ActionPanel");
+    tray_.setObjectName("actionPanelTray");
+    tray_.setParent(this);
+    tray_.setIcon(trayIcon(document_.panel.trayIconColor));
+    tray_.setToolTip("ActionPanel");
+    connect(this,&Controller::startupNoticeRequested,&tray_,[this](const QString& message){
+        if(tray_.isVisible() && QSystemTrayIcon::supportsMessages())
+            tray_.showMessage("ActionPanel",message,QSystemTrayIcon::Information,2000);
+    });
     auto* menu = new QMenu(&editor_);
     menu->addAction(QStringLiteral("打开动作面板"), this, &Controller::showPalette);
     menu->addAction(QStringLiteral("🔎 全局超级搜索"), this, &Controller::showSuperSearch);
@@ -1496,15 +1503,30 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
             if (!quitting_) checkUpdatesSilent();
         });
     }
+    if(document_.panel.showStartupNotice){
+        QTimer::singleShot(0,this,[this]{
+            if(!quitting_ && document_.panel.showStartupNotice)
+                emit startupNoticeRequested(hotkeys_.bindings().contains(QString())
+                    ? QStringLiteral("启动完成，按 %1 打开动作面板。").arg(document_.hotkey)
+                    : QStringLiteral("启动完成，单击托盘图标打开动作面板。"));
+        });
+    }
     log(QStringLiteral("START %1 · %2").arg(QCoreApplication::applicationVersion(), document_.hotkey));
     return true;
+}
+
+void Controller::refreshPaletteContext(const QString& surface)
+{
+    const auto path=platform::processImagePath(target_);
+    palette_.setContext(QFileInfo(path).completeBaseName(),
+        surface.isEmpty()?platform::windowSurface(target_):surface,detectBrowserUrl(target_),path);
 }
 
 void Controller::showPalette()
 {
     const auto foreground = platform::foregroundWindow();
     if (platform::isExternalWindow(foreground)) target_ = foreground;
-    palette_.setContext(platform::processName(target_), platform::windowSurface(target_), detectBrowserUrl(target_));
+    refreshPaletteContext();
     palette_.present(document_.panel.keyboardAtCursor);
 }
 void Controller::manageActionData(const QString& id,bool openFile)
@@ -1539,7 +1561,7 @@ void Controller::triggerPanel(bool mouse, platform::Window target, const QString
     target=platform::panelTriggerTarget(target,mouse,document_.panel.keyboardActivateAtCursor,
         platform::pointedApplicationWindow,platform::restoreWindow);
     if (platform::isExternalWindow(target)) target_ = target;
-    palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface, detectBrowserUrl(target_));
+    refreshPaletteContext(surface);
     palette_.present(mouse || document_.panel.keyboardAtCursor,mouse ? press : 0,
                      mouse ? PaletteWindow::OpenSource::Mouse : PaletteWindow::OpenSource::Keyboard);
 }
@@ -1575,6 +1597,8 @@ void Controller::updateDocument(const Document& doc, QObject* source, bool persi
     if(!findAction(next,lastAction_.id))lastAction_={};
     if(!findAction(next,pendingAction_.id))pendingAction_={};
     updateActionHistory(next);
+    if(document_.panel.trayIconColor!=next.panel.trayIconColor)
+        tray_.setIcon(trayIcon(next.panel.trayIconColor));
     document_ = next; dirty_ = !bindingsChanged&&!persisted;
     if (!dirty_) saveActionHistory();
     syncPending_ = !document_.panel.syncFolder.trimmed().isEmpty();
@@ -1942,7 +1966,7 @@ bool Controller::runApplicationOperation(const QuickAction& action,quint64 reque
             target_=target;
             platform::restoreWindow(target_);
         }
-        palette_.setContext(platform::processName(target_),platform::windowSurface(target_),detectBrowserUrl(target_));
+        refreshPaletteContext();
         palette_.present(true);
         success=true;
     }
@@ -2677,7 +2701,7 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
             }
         }
         if (platform::isExternalWindow(target)) target_=target;
-        palette_.setContext(platform::processName(target_),platform::windowSurface(target_),detectBrowserUrl(target_));
+        refreshPaletteContext();
         palette_.present(request.atCursor);
         return true;
     }

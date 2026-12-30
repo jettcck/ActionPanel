@@ -237,6 +237,9 @@ struct PanelSettings {
     bool hideNames = false;
     bool showPinButton = true;
     bool showSceneHint = true;
+    bool hideContextProcessIcon = false;
+    bool showStartupNotice = false;
+    QString trayIconColor = QStringLiteral("blue");
     bool wrapPanelPages = false;
     bool emptySlotMenu = false;
     QString buttonColor = QStringLiteral("#ffffff");
