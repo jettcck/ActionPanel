@@ -11512,6 +11512,80 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelPopupKeyboard()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString& key,QString&){
+            doc.panel=panel;doc.hotkey=key;return true;
+        });
+        settings.resize(900,600);
+        settings.show();
+        auto* tap=settings.findChild<QCheckBox*>("settingsCtrlTap");
+        auto* follow=settings.findChild<QCheckBox*>("settingsAtCursor");
+        auto* activate=settings.findChild<QCheckBox*>("settingsActivateAtCursor");
+        auto* key=settings.findChild<QLineEdit*>("settingsHotkey");
+        QVERIFY(tap && follow && activate && key);
+        QVERIFY(activate->isVisible() && !activate->isChecked() && !follow->isChecked());
+        QTest::keyClick(key,Qt::Key_Q,Qt::ControlModifier);
+        QCOMPARE(key->text(),QString("Ctrl+Q"));
+        QTest::keyClick(key,Qt::Key_Backspace);
+        QCOMPARE(key->text(),QString("Ctrl+Q"));
+        QTest::mouseClick(activate,Qt::LeftButton,{},QPoint(8,8));
+        QVERIFY(activate->isChecked());
+        tap->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.keyboardActivateAtCursor && doc.panel.ctrlTap && !doc.panel.keyboardAtCursor);
+        QCOMPARE(doc.hotkey,QString("Ctrl+Q"));
+        auto json=ap::serialize(doc);
+        ap::Document copy;
+        QString error;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QVERIFY(copy.panel.keyboardActivateAtCursor);
+        auto panel=json["panel"].toObject();
+        panel["keyboardActivateAtCursor"]=1;
+        json["panel"]=panel;
+        QVERIFY(!ap::deserialize(json,copy,error));
+        QVERIFY(copy.panel.keyboardActivateAtCursor);
+        panel.remove("keyboardActivateAtCursor");
+        json["panel"]=panel;
+        QVERIFY(ap::deserialize(json,copy,error));
+        QVERIFY(!copy.panel.keyboardActivateAtCursor);
+        settings.setSettings(copy.panel,copy.hotkey);
+        QVERIFY(!activate->isChecked());
+        settings.setSettings(doc.panel,doc.hotkey);
+        QVERIFY(activate->isChecked());
+        follow->setChecked(true);
+        QVERIFY(settings.apply());
+        QVERIFY(doc.panel.keyboardActivateAtCursor && doc.panel.keyboardAtCursor);
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+            "../artifacts/settings-keyboard-"+QGuiApplication::platformName()+".png")));
+
+        using ap::platform::Window;
+        using ap::platform::panelTriggerTarget;
+        Window candidate=23,called=0;
+        int lookups=0;
+        bool allowed=false;
+        auto underMouse=[&]{++lookups;return candidate;};
+        auto focus=[&](Window window){called=window;return allowed;};
+        QCOMPARE(panelTriggerTarget(17,true,true,underMouse,focus),Window(17));
+        QCOMPARE(panelTriggerTarget(17,false,false,underMouse,focus),Window(17));
+        QCOMPARE(lookups,0);
+        QCOMPARE(panelTriggerTarget(17,false,true,underMouse,focus),Window(17));
+        QCOMPARE(called,Window(23));
+        allowed=true;
+        QCOMPARE(panelTriggerTarget(17,false,true,underMouse,focus),Window(23));
+        called=0;
+        candidate=17;
+        QCOMPARE(panelTriggerTarget(17,false,true,underMouse,focus),Window(17));
+        candidate=0;
+        QCOMPARE(panelTriggerTarget(17,false,true,underMouse,focus),Window(17));
+        QCOMPARE(called,Window(0));
+        if(QGuiApplication::platformName()=="offscreen")QCOMPARE(ap::platform::pointedApplicationWindow(),Window(0));
+    }
+
     void superSearchPanelPopupMouse()
     {
         auto doc=ap::starterDocument();

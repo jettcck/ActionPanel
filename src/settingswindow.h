@@ -148,7 +148,7 @@ private:
     QLineEdit* guideSearch_;
     QString dataFolderPath_;
     QCheckBox *x1Panel_, *x2Panel_, *ctrlMiddlePanel_, *ctrlRightPanel_, *wheelLeftPanel_;
-    QCheckBox *middle_, *ctrl_, *cursor_, *shrink_, *hideNames_, *showPinButton_, *iconShadow_, *hoverZoom_, *glass_;
+    QCheckBox *middle_, *ctrl_, *cursor_, *activateAtCursor_, *shrink_, *hideNames_, *showPinButton_, *iconShadow_, *hoverZoom_, *glass_;
     QCheckBox *quickCaptureEnabled_, *quickCaptureAutoCopy_, *quickCaptureAutoSave_, *quickCapturePinImage_, *quickCaptureAutoShowMenu_, *quickCaptureAutoRunAction_;
     QComboBox *quickCaptureTrigger_;
     QLineEdit *quickCaptureAdornKey_;

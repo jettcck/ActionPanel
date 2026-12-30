@@ -40,6 +40,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
+#include <QStyleOptionButton>
 #include <QStackedWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -171,6 +172,33 @@ private:
     QBoxLayout* columns_;
 };
 
+class PanelOption final : public QCheckBox {
+public:
+    explicit PanelOption(const QString& text):QCheckBox(text)
+    {
+        setStyleSheet("QCheckBox {spacing:6px;color:#222;}"
+            "QCheckBox::indicator {width:15px;height:15px;border:1px solid #bec6cd;border-radius:2px;background:white;}"
+            "QCheckBox::indicator:hover {border-color:#346bec;}"
+            "QCheckBox::indicator:checked {background:#346bec;border-color:#346bec;}"
+            "QCheckBox::indicator:checked:disabled {background:#999;border-color:#999;}");
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QCheckBox::paintEvent(event);
+        if(!isChecked())return;
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const auto rect=style()->subElementRect(QStyle::SE_CheckBoxIndicator,&option,this);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(rect.center());
+        painter.setPen(QPen(Qt::white,1.9,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const QPointF tick[]={{-4.5,0},{-1.2,3.3},{5,-3.3}};
+        painter.drawPolyline(tick,3);
+    }
+};
+
 class MouseTestArea final : public QLabel {
 public:
     MouseTestArea():QLabel(QStringLiteral("按键测试区"))
@@ -237,7 +265,10 @@ protected:
         if(!mods || mods==Qt::ShiftModifier){
             if(key==Qt::Key_Tab || key==Qt::Key_Backtab || (!mods && key==Qt::Key_Escape))
                 return QLineEdit::event(event);
-            if(!mods && (key==Qt::Key_Delete || key==Qt::Key_Backspace)){clear();return true;}
+            if(!mods && (key==Qt::Key_Delete || key==Qt::Key_Backspace)){
+                if(isClearButtonEnabled())clear();
+                return true;
+            }
         }
         if(press->isAutoRepeat() || key==Qt::Key_Control || key==Qt::Key_Shift ||
            key==Qt::Key_Meta || key==Qt::Key_Alt || key==Qt::Key_AltGr)return true;
@@ -720,7 +751,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     buttons->addWidget(heading(QStringLiteral("鼠标方式")));
     buttons->addSpacing(8);
     const auto option=[buttons](const char* name,const QString& label){
-        auto* box=new QCheckBox(label);
+        auto* box=new PanelOption(label);
         box->setObjectName(name);
         buttons->addWidget(box);
         return box;
@@ -738,11 +769,14 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     popupGap->setFixedHeight(16);
     popup->addRow(popupGap);
     popup->addRow(heading(QStringLiteral("键盘方式")));
-    ctrl_=new QCheckBox(QStringLiteral("单击 Ctrl 键"));
+    ctrl_=new PanelOption(QStringLiteral("单击 Ctrl 键"));
     ctrl_->setObjectName("settingsCtrlTap");
     ctrl_->setToolTip(QStringLiteral("在 200 毫秒内按下并松开 Ctrl，同时按其他键或操作鼠标会取消触发。"));
     popup->addRow(ctrl_);
-    hotkey_=new QLineEdit;
+    hotkey_=new FunctionKeyField;
+    hotkey_->setClearButtonEnabled(false);
+    hotkey_->setToolTip(QStringLiteral("按下新的组合键替换全局快捷键。此项必填。"));
+    hotkey_->setAccessibleName(QStringLiteral("弹出面板全局快捷键"));
     hotkey_->setObjectName("settingsHotkey");
     hotkey_->setMaximumWidth(220);
     hotkey_->setAlignment(Qt::AlignCenter);
@@ -750,11 +784,15 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     auto* keyboardOptions=new QGroupBox(QStringLiteral("键盘弹出选项"));
     keyboardOptions->setMaximumWidth(430);
     auto* keyboardLayout=new QVBoxLayout(keyboardOptions);
-    cursor_=new QCheckBox(QStringLiteral("弹出位置跟随鼠标（默认在屏幕中间弹出）"));
+    cursor_=new PanelOption(QStringLiteral("弹出位置跟随鼠标（默认在屏幕中间弹出）"));
     cursor_->setObjectName("settingsAtCursor");
     keyboardLayout->addWidget(cursor_);
+    activateAtCursor_=new PanelOption(QStringLiteral("自动激活鼠标位置窗口"));
+    activateAtCursor_->setObjectName("settingsActivateAtCursor");
+    activateAtCursor_->setToolTip(QStringLiteral("用快捷键或单击 Ctrl 呼出面板时，优先激活鼠标所在的应用窗口。"));
+    keyboardLayout->addWidget(activateAtCursor_);
     popup->addRow(keyboardOptions);
-    textFloatAtStartup_=new QCheckBox(QStringLiteral("启动时开启文本悬浮窗"));
+    textFloatAtStartup_=new PanelOption(QStringLiteral("启动时开启文本悬浮窗"));
     textFloatAtStartup_->setObjectName("settingsTextFloatAtStartup");
     textFloatAtStartup_->setToolTip(QStringLiteral("鼠标移入选字浮标后展开动作页。运行时可从托盘切换。"));
     popup->addRow(textFloatAtStartup_);
@@ -1747,6 +1785,7 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     ctrlMiddlePanel_->setChecked(displayPanel.ctrlMiddlePanelTrigger);
     ctrlRightPanel_->setChecked(displayPanel.ctrlRightPanelTrigger);
     wheelLeftPanel_->setChecked(displayPanel.wheelLeftPanelTrigger);
+    activateAtCursor_->setChecked(displayPanel.keyboardActivateAtCursor);
     edgeHotCorner_->setChecked(displayPanel.edgeHotCorner);
     syncFolder_->setText(displayPanel.syncFolder);
     remoteDashboardEnabled_->setChecked(displayPanel.remoteDashboardEnabled);
@@ -1951,6 +1990,7 @@ PanelSettings SettingsWindow::pending()const
     panel.ctrlMiddlePanelTrigger=ctrlMiddlePanel_->isChecked();
     panel.ctrlRightPanelTrigger=ctrlRightPanel_->isChecked();
     panel.wheelLeftPanelTrigger=wheelLeftPanel_->isChecked();
+    panel.keyboardActivateAtCursor=activateAtCursor_->isChecked();
     panel.edgeHotCorner=edgeHotCorner_->isChecked();
     panel.syncFolder=syncFolder_->text().trimmed();
     panel.remoteDashboardEnabled=remoteDashboardEnabled_->isChecked();

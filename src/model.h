@@ -269,6 +269,7 @@ struct PanelSettings {
     bool ctrlMiddlePanelTrigger = false;
     bool ctrlRightPanelTrigger = false;
     bool wheelLeftPanelTrigger = false;
+    bool keyboardActivateAtCursor = false;
     bool edgeHotCorner = false;
     QString syncFolder;
     bool remoteDashboardEnabled = false;

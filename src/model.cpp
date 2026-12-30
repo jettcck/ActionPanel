@@ -754,6 +754,7 @@ QJsonObject serialize(const Document& document)
         {"gestureSettings", serializeGestureSettings(document.gestureSettings)}, {"gestures", serializeGestureTraces(document.gestures)},
         {"panel", QJsonObject{{"middleButton", document.panel.middleButton}, {"ctrlTap", document.panel.ctrlTap},
             {"keyboardAtCursor", document.panel.keyboardAtCursor},
+            {"keyboardActivateAtCursor", document.panel.keyboardActivateAtCursor},
             {"tileWidth",document.panel.tileWidth},{"tileHeight",document.panel.tileHeight},{"fontSize",document.panel.fontSize},
             {"opacity",document.panel.opacity},{"backgroundColor",document.panel.backgroundColor},{"textColor",document.panel.textColor},
             {"shrinkText",document.panel.shrinkText},{"hideNames",document.panel.hideNames},
@@ -1029,6 +1030,7 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                                   std::pair{"x2PanelTrigger",&PanelSettings::x2PanelTrigger},
                                   std::pair{"ctrlMiddlePanelTrigger",&PanelSettings::ctrlMiddlePanelTrigger},
                                   std::pair{"ctrlRightPanelTrigger",&PanelSettings::ctrlRightPanelTrigger},
+                                  std::pair{"keyboardActivateAtCursor",&PanelSettings::keyboardActivateAtCursor},
                                   std::pair{"wheelLeftPanelTrigger",&PanelSettings::wheelLeftPanelTrigger}}) {
             if(!panel.contains(field.first))continue;
             const auto value=panel.value(field.first);

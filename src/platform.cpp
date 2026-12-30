@@ -170,6 +170,29 @@ void destroyGlassBackdrop(Window backdrop)
 
 Window foregroundWindow() { return reinterpret_cast<Window>(GetForegroundWindow()); }
 
+Window panelTriggerTarget(Window original,bool mouse,bool activateAtCursor,
+                          const std::function<Window()>& pointed,const std::function<bool(Window)>& activate)
+{
+    if(mouse || !activateAtCursor)return original;
+    const auto candidate=pointed();
+    if(!candidate || candidate==original || !activate(candidate))return original;
+    return candidate;
+}
+
+Window pointedApplicationWindow()
+{
+    // Use Win32 screen coordinates on both sides, including monitors with different scaling.
+    if(QGuiApplication::platformName()!="windows")return 0;
+    POINT cursor{};
+    if(!GetCursorPos(&cursor))return 0;
+    const auto hwnd=GetAncestor(WindowFromPoint(cursor),GA_ROOT);
+    const auto window=reinterpret_cast<Window>(hwnd);
+    if(!isExternalWindow(window) || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) ||
+        IsIconic(hwnd) || (GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_NOACTIVATE) ||
+        !windowSurface(window).isEmpty())return 0;
+    return window;
+}
+
 bool isExternalWindow(Window window)
 {
     const auto hwnd = reinterpret_cast<HWND>(window);

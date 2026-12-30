@@ -1495,6 +1495,8 @@ void Controller::manageActionData(const QString& id,bool openFile)
 void Controller::triggerPanel(bool mouse, platform::Window target, const QString& surface)
 {
     if (palette_.isVisible() && palette_.isActiveWindow()) { palette_.hide(); return; }
+    target=platform::panelTriggerTarget(target,mouse,document_.panel.keyboardActivateAtCursor,
+        platform::pointedApplicationWindow,platform::restoreWindow);
     if (platform::isExternalWindow(target)) target_ = target;
     palette_.setContext(platform::processName(target_), surface.isEmpty() ? platform::windowSurface(target_) : surface, detectBrowserUrl(target_));
     palette_.present(mouse || document_.panel.keyboardAtCursor);
