@@ -2248,7 +2248,7 @@ void Controller::rebuildFloatingWindows()
                 if (!saveFloatingConfigs(next)) {
                     const QSignalBlocker block(win);
                     win->applyConfig(original);
-                    if (win->matchesProcess(platform::processName(platform::foregroundWindow()))) win->show();
+                    updateFloatingVisibility(platform::processName(platform::foregroundWindow()));
                     return;
                 }
                 floatingConfigs_ = next;
@@ -2256,10 +2256,13 @@ void Controller::rebuildFloatingWindows()
                 return;
             }
         });
-        connect(win, &FloatingWindow::closeRequested, this, [this,win](const QString& id) {
+        connect(win, &FloatingWindow::closeRequested, this, [this](const QString& id) {
             auto next = floatingConfigs_;
             next.removeIf([&id](const FloatingWidgetConfig& c) { return c.id == id; });
-            if (!saveFloatingConfigs(next)) { win->show(); return; }
+            if (!saveFloatingConfigs(next)) {
+                updateFloatingVisibility(platform::processName(platform::foregroundWindow()));
+                return;
+            }
             floatingConfigs_ = next;
             for (int i = floatingWindows_.size() - 1; i >= 0; --i) {
                 if (!floatingWindows_[i] || floatingWindows_[i]->config().id == id) {
@@ -2273,16 +2276,19 @@ void Controller::rebuildFloatingWindows()
             settings_.setFloatingConfigs(floatingConfigs_);
         });
         floatingWindows_.append(win);
-        if (win->matchesProcess(activeProc))
-            win->show();
     }
+    updateFloatingVisibility(activeProc);
 }
 
 void Controller::updateFloatingVisibility(const QString& activeProcess)
 {
     for (const auto& fw : floatingWindows_) {
         if (!fw) continue;
-        const bool shouldShow = fw->matchesProcess(activeProcess);
+        using Visibility=ApplicationControlRequest::FloatVisibility;
+        const auto kind=fw->config().kind;
+        const bool button=kind==FloatingKind::ActionButton || kind==FloatingKind::ActionGrid;
+        const bool shouldShow=button && floatVisibility_!=Visibility::Auto
+            ? floatVisibility_==Visibility::Shown : fw->matchesProcess(activeProcess);
         if (shouldShow && !fw->isVisible()) fw->show();
         else if (!shouldShow && fw->isVisible()) fw->hide();
     }
@@ -2364,6 +2370,14 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::ToggleFloatButtons) {
+        using Visibility=ApplicationControlRequest::FloatVisibility;
+        if(request.visibility==Visibility::Toggle)
+            floatVisibility_=floatVisibility_==Visibility::Hidden ? Visibility::Auto : Visibility::Hidden;
+        else floatVisibility_=request.visibility;
+        updateFloatingVisibility(platform::processName(platform::foregroundWindow()));
+        return true;
+    }
     if (request.mode==Mode::GetActionInfo) {
         const auto* action=findAction(document_,request.selector);
         if (!action) {

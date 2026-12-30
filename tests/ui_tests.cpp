@@ -11907,7 +11907,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),14);
+            QCOMPARE(op->count(),15);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));
@@ -12931,6 +12931,120 @@ private slots:
         QVERIFY(sample.remove());
         mime.reset(data());
         QVERIFY(!mime || !mime->hasUrls());
+    }
+
+    void superSearchFloatVisibility()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        QMap<QString,QString> ids;
+        for(const auto* key:{"hide","show","auto","toggle"}){
+            ap::Step step{ap::StepType::SearchControl};
+            step.parameters["operation"]="ToggleFloatButtons";
+            if(QString(key)!="auto")step.parameters["visibility"]=key;
+            ap::Action action{ap::newId(),QString("zzFloat_")+key,{},"F",{step}};
+            doc.actions.append(action);
+            ids[key]=action.id;
+        }
+        auto bad=doc.actions.last().steps.first();
+        bad.parameters["visibility"]="unknown";
+        QVERIFY(!ap::validateStep(bad).isEmpty());
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,ids["auto"]);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool saved=false;
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(3000,dialog,&QDialog::reject);
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* visibility=dialog->findChild<QComboBox*>("parameter_visibility");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(mode && visibility && buttons);
+            QVERIFY(visibility->isVisibleTo(dialog));
+            QCOMPARE(visibility->currentData().toString(),QString("auto"));
+            QCOMPARE(visibility->count(),4);
+            mode->setCurrentIndex(mode->findData("panel"));
+            QVERIFY(!visibility->isVisibleTo(dialog));
+            mode->setCurrentIndex(mode->findData("ToggleFloatButtons"));
+            visibility->setCurrentIndex(visibility->findData("toggle"));
+            buttons->button(QDialogButtonBox::Ok)->click();
+            saved=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(saved);
+        const auto stored=ap::findAction(designer.document(),ids["auto"])->steps.first();
+        QCOMPARE(stored.parameters.value("visibility"),QString("toggle"));
+        QCOMPARE(stored.parameters.size(),2);
+        designer.hide();
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("float-test.json");
+        QString error;
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::FloatingWidgetConfig button,grid,note,orb;
+        button.id="link";
+        button.actionId=doc.actions.first().id;
+        grid.id="page";
+        grid.kind=ap::FloatingKind::ActionGrid;
+        grid.actionIds={button.actionId};
+        grid.boundProcess="zzActionPanelMissingTarget.exe";
+        note.id="note";
+        note.kind=ap::FloatingKind::TextNote;
+        orb.id="orb";
+        orb.kind=ap::FloatingKind::TriggerOrb;
+        orb.boundProcess=grid.boundProcess;
+        const QVector<ap::FloatingWidgetConfig> widgets{button,grid,note,orb};
+        {
+            ap::Controller ctrl(path);
+            QVERIFY(ctrl.initialize(false,true));
+            const auto run=[&](const QString& key) {
+                auto reply=std::make_shared<ap::CommandReply>();
+                const auto start=ctrl.executeExternalAsync({"run",ids.value(key),{},0,2000},
+                    [reply](const auto& result){*reply=result;});
+                QVERIFY2(start.accepted,qPrintable(start.error));
+                QTRY_VERIFY(reply->completed);
+                QVERIFY2(reply->success,qPrintable(reply->error));
+            };
+            const auto check=[&](bool showButton,bool showGrid){
+                const auto& windows=ctrl.floatingWindows();
+                QCOMPARE(windows.size(),4);
+                QCOMPARE(windows.at(0)->isVisible(),showButton);
+                QCOMPARE(windows.at(1)->isVisible(),showGrid);
+                QVERIFY(windows.at(2)->isVisible() && !windows.at(3)->isVisible());
+                QCOMPARE(windows.at(1)->config().boundProcess,grid.boundProcess);
+            };
+            ctrl.settingsWindow().floatingConfigsChanged(widgets);
+            check(true,false);
+            QFile file(temp.filePath("floating-widgets.json"));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const auto original=file.readAll();
+            file.close();
+            run("hide");check(false,false);
+            run("toggle");check(true,false);
+            run("show");check(true,true);
+            ctrl.settingsWindow().floatingConfigsChanged(widgets);
+            check(true,true);
+            run("toggle");check(false,false);
+            run("auto");check(true,false);
+            run("toggle");check(false,false);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(),original);
+            ctrl.shutdown();
+        }
+        ap::Controller restored(path);
+        QVERIFY(restored.initialize(false,true));
+        QCOMPARE(restored.floatingWindows().size(),4);
+        QVERIFY(restored.floatingWindows().first()->isVisible());
+        QVERIFY(!restored.floatingWindows().at(1)->isVisible());
+        restored.shutdown();
     }
 
     void superSearchFloatPersists()

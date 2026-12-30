@@ -719,7 +719,13 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("加载指定应用程序的所有动作页（不锁定切换）"),"scene"},
             {QStringLiteral("锁定/解锁动作页自动切换"),"toggleLock"},
             {QStringLiteral("编辑动作"),"editAction"},
-            {QStringLiteral("根据ID获取动作信息"),"GetActionInfo"}}),
+            {QStringLiteral("根据ID获取动作信息"),"GetActionInfo"},
+            {QStringLiteral("切换所有悬浮按钮显示"),"ToggleFloatButtons"}}),
+        {QStringLiteral("visibility"),QStringLiteral("显示状态"),Kind::Choice,"auto",{
+            {QStringLiteral("隐藏全部"),"hide"},
+            {QStringLiteral("自动(按关联进程切换)"),"auto"},
+            {QStringLiteral("显示全部"),"show"},
+            {QStringLiteral("切换隐藏和自动"),"toggle"}},true},
         field("selector",QStringLiteral("动作 ID 或名称")),
         field("input",QStringLiteral("搜索词")),
         field("activateWindow",QStringLiteral("自动激活鼠标位置窗口"),Kind::Boolean,"false"),
@@ -1299,7 +1305,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"show",Mode::Show},{"close",Mode::Close},{"current",Mode::Current},{"specified",Mode::Specified},
                 {"panel",Mode::Panel},{"circle",Mode::Circle},{"settings",Mode::Settings},{"manager",Mode::Manager},
                 {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock},
-                {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo}
+                {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo},{"ToggleFloatButtons",Mode::ToggleFloatButtons}
             };
             const auto found=modes.constFind(op.raw("operation"));
             if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
@@ -1307,6 +1313,14 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
             request.target=services.targetWindow;
             request.mode=found.value();
             switch(request.mode){
+            case Mode::ToggleFloatButtons: {
+                using Visibility=ApplicationControlRequest::FloatVisibility;
+                const auto value=op.raw("visibility");
+                if(value=="hide")request.visibility=Visibility::Hidden;
+                else if(value=="show")request.visibility=Visibility::Shown;
+                else if(value=="toggle")request.visibility=Visibility::Toggle;
+                break;
+            }
             case Mode::Panel:
                 request.atCursor=op.flag("atCursor");
                 request.activateWindow=op.flag("activateWindow");

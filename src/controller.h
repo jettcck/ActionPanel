@@ -209,6 +209,7 @@ private:
     QPointer<QProgressDialog> updateProgress_;
     QPointer<TransferWindow> networkProgress_;
     bool silentUpdateCheck_ = false;
+    ApplicationControlRequest::FloatVisibility floatVisibility_=ApplicationControlRequest::FloatVisibility::Auto;
     QVector<FloatingWidgetConfig> floatingConfigs_;
     QVector<QPointer<FloatingWindow>> floatingWindows_;
     QString lastActiveProcess_;

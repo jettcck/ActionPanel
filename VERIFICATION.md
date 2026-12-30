@@ -2748,3 +2748,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 ea463f3，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.133.0。
 - ZIP 和 SHA256SUMS.txt 通过公开链接下载并逐字节比对，均与本地一致。包内 EXE 摘要及 CRC 通过。核验记录见 artifacts/v1.133.0-remote-verification.json。
+
+## v1.134.0 组合动作可切换所有悬浮按钮的显示状态
+
+- 完整 CTest 7/7 通过，耗时 123.20 秒。离屏搜索专项 117 项通过，含初始化与清理。日志见 artifacts/v1.134.0-package.log 和 artifacts/v1.134.0-search-offscreen.txt。
+- 完整 UI 测试 367 项通过、3 项跳过，见 artifacts/v1.134.0-full-ui.txt。新增 superSearchFloatVisibility，分别以 100%、125%、150% 的缩放比例离屏验证。数据模块测试捕获 Explorer 参数并验证启动成功、失败以及运行时目标消失，不启动真实资源管理器。见 artifacts/v1.134.0-explorer-quiet.txt。未执行真实 Windows 搜索窗口、输入法切换和浏览器前台联测。
+- 独立 ZIP 在清除 Qt 环境后启动，版本、PE 版本、配置创建、README、ALIGNMENT、CRC 与清单核对通过。记录见 artifacts/v1.134.0-package-smoke.json。本机 CTest 的 UI 超时设置为 360 秒。C、E 两个 NTFS 卷的普通文件移动回归通过。离屏缩放因子 1、1.25、1.5 的菜单、编辑和布局测试通过，见 artifacts/v1.134.0-scale-*.txt。词库与目录重新校验，见 artifacts/v1.134.0-lookup.json。Node 模拟浏览器权限、批量请求与撤销、拒绝授权、标签关闭和网址变化。独立包的本机消息程序通过离线版本、两个客户端握手、拆包和来源检查。为避免切换用户桌面，本轮未执行会呼出真实搜索窗口的 Chrome 和 Edge 联测。见 artifacts/v1.134.0-browser-host.txt 和 artifacts/v1.134.0-browser-node.txt。windeployqt 提示 Cannot open C:/Users/，未包含 Qt 翻译包。
+- ActionPanel-1.134.0-win-x64.zip 共 32,536,873 字节，SHA-256 为 b16c9b688b392e8a1a852df8452942502913899bd73665bb9fc2092f5fc32c41。EXE SHA-256 为 07d1ebbc450e3bc7e18bcca68a424d3ee2306e19fca623ee2bb5f7b7aaa360e2。

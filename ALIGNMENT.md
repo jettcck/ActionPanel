@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.134.0 依据[显示状态截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116334622-b4eb4b65-8b7f-4484-b44c-a71291f949fd.png)增加 ToggleFloatButtons 四个选项，默认自动。状态在进程切换和重建窗口时保留，不写入悬浮配置。显示全部后首次切换为隐藏、仅处理动作按钮和网格是本项目约定。
+
 v1.133.0 参考[操作类型下拉列表](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116555935-64d78e17-27f3-4e2c-b81f-be266df5b92e.png)对齐名称和浅灰代码、底部筛选框、帮助入口。支持鼠标、键盘和窄屏定位。保留既有配置键和默认类型。操作类型使用固定选项，变量或表达式与创建变量留待后续。
 
 v1.132.0 按[编辑动作](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724115260180-9417cb9a-1dfb-421e-974b-4cd4bc5a12ca.png)和[获取动作信息](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116555935-64d78e17-27f3-4e2c-b81f-be266df5b92e.png)补充 editAction、GetActionInfo。复用现有编辑路由，查询只认 ID。图标返回路径或文本是本项目约定。公共子程序 %% 选择器与操作类型检索尚未实现。

@@ -960,7 +960,8 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             line->addWidget(picker);
             if(key=="selector")box->addWidget(selectorHint);
             QObject::connect(edit,&QLineEdit::textChanged,footer.error,&QLabel::hide);
-        } else if(key=="operation")box->addWidget(hint(QStringLiteral("操作类型")));
+        } else if(key=="visibility")widget->setMaximumWidth(250);
+        else if(key=="operation")box->addWidget(hint(QStringLiteral("操作类型")));
         general->addRow(label,row);
     }
     const auto refresh=[=] {
@@ -974,6 +975,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         outputs->setRowVisible(rows.value("actionTitle"),info);
         outputs->setRowVisible(rows.value("actionIcon"),info);
         show("input",method=="show" || method=="specified" || method=="current");
+        show("visibility",method=="ToggleFloatButtons");
         show("atCursor",method=="panel");
         show("activateWindow",method=="panel");
         show("pageId",method=="page");

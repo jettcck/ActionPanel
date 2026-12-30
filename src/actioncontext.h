@@ -10,9 +10,11 @@ namespace ap {
 struct ApplicationControlRequest {
     enum class Mode {
         Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
-        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo
+        Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons
     };
+    enum class FloatVisibility { Auto, Hidden, Shown, Toggle };
     Mode mode=Mode::Show;
+    FloatVisibility visibility=FloatVisibility::Auto;
     QString selector;
     QString query;
     quintptr target=0;
