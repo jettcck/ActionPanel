@@ -13441,6 +13441,111 @@ private slots:
         restored.shutdown();
     }
 
+    void superSearchOperationTargets()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step step{ap::StepType::SearchControl};
+        step.parameters={{"operation","GetActionInfo"},{"selector","target-B"}};
+        doc.actions[0].steps={step};
+        doc.actions.append({"target-A","SameTitle",{},"A",{{ap::StepType::Wait,"1"}}});
+        doc.actions.append({"target-B","SameTitle",{},"B",{{ap::StepType::Wait,"1"}}});
+        doc.actions.last().supportsRealtimeSearch=true;
+        doc.pages.append(ap::Page{"page-local","TestPage"});
+        doc.pages.append(ap::Page{"page-remote","TestPage"});
+        doc.pages.last().hostName=QSysInfo::machineHostName()+"-other";
+        doc.profiles.append({"profile-local","TestProfile",{},{"page-local"}});
+        doc.profiles.append({"profile-remote","TestProfile",{},{"page-remote"}});
+        ap::WorkflowWindow designer;
+        designer.setDocument(doc,doc.actions.first().id);
+        designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        bool done=false;
+        QTimer::singleShot(0,&designer,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            QTimer::singleShot(6000,dialog,&QDialog::reject);
+            auto* mode=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(mode && buttons);
+            const auto browse=[&](QString method,QString key,QString query,QString expected,int count,bool accept){
+                mode->setCurrentIndex(mode->findData(method));
+                auto* button=dialog->findChild<QToolButton*>("operationBrowse_"+key);
+                auto* value=dialog->findChild<QLineEdit*>("parameter_"+key);
+                QVERIFY(button && value && button->isVisibleTo(dialog));
+                const auto previous=value->text();
+                bool inspected=false;
+                QTimer::singleShot(0,dialog,[&]{
+                    auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!picker || picker==dialog)return;
+                    QTimer::singleShot(2000,picker,&QDialog::reject);
+                    auto* filter=picker->findChild<QLineEdit*>("operationTargetFilter");
+                    auto* list=picker->findChild<QListWidget*>("operationTargets");
+                    auto* controls=picker->findChild<QDialogButtonBox*>();
+                    QVERIFY(filter && list && controls);
+                    if(method=="GetActionInfo")QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),previous);
+                    filter->setText("notFound-987654");
+                    QVERIFY(!controls->button(QDialogButtonBox::Ok)->isEnabled());
+                    filter->setText(query);
+                    int shown=0,match=-1;
+                    for(int i=0;i<list->count();++i){
+                        auto* row=list->item(i);
+                        if(row->isHidden())continue;
+                        ++shown;
+                        if(row->data(Qt::UserRole).toString()==expected)match=i;
+                    }
+                    QCOMPARE(shown,count);
+                    QVERIFY(match>=0);
+                    list->setCurrentRow(match);
+                    QVERIFY(controls->button(QDialogButtonBox::Ok)->isEnabled());
+                    controls->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                    inspected=true;
+                });
+                button->click();
+                QVERIFY(inspected);
+                QCOMPARE(value->text(),accept ? expected : previous);
+            };
+            browse("GetActionInfo","selector","sametitle","target-A",2,false);
+            browse("GetActionInfo","selector","sametitle","target-A",2,true);
+            browse("page","pageId","TestPage","page-local",1,true);
+            browse("scene","profile","TestProfile","profile-local",1,true);
+            browse("manager","profile","TestProfile","profile-remote",2,true);
+            browse("specified","selector","TARGET-","target-B",1,true);
+            auto* input=dialog->findChild<QLineEdit*>("parameter_input");
+            auto* expand=dialog->findChild<QToolButton*>("operationExpand_input");
+            QVERIFY(input && expand && expand->isVisibleTo(dialog));
+            input->setText("draft");
+            for(bool accept:{false,true}){
+                QTimer::singleShot(0,dialog,[&]{
+                    auto* form=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!form || form==dialog)return;
+                    QTimer::singleShot(2000,form,&QDialog::reject);
+                    auto* value=form->findChild<QLineEdit*>("operationParameterValue");
+                    auto* controls=form->findChild<QDialogButtonBox*>();
+                    QVERIFY(value && controls);
+                    QCOMPARE(value->text(),QString("draft"));
+                    value->setText("{quicker_in_param}");
+                    controls->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                });
+                expand->click();
+                QCOMPARE(input->text(),accept ? QString("{quicker_in_param}") : QString("draft"));
+            }
+            buttons->button(QDialogButtonBox::Ok)->click();
+            done=!dialog->isVisible();
+        });
+        edit->click();
+        QVERIFY(done);
+        const auto current=designer.document().actions.first().steps.first();
+        QCOMPARE(current.parameters.value("operation"),QString("specified"));
+        QCOMPARE(current.parameters.value("selector"),QString("target-B"));
+        QCOMPARE(current.parameters.value("input"),QString("{quicker_in_param}"));
+        QVERIFY(!current.parameters.contains("pageId") && !current.parameters.contains("profile"));
+        designer.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(designer.document()==doc);
+    }
+
     void superSearchOperationPoint()
     {
         auto doc=ap::starterDocument();

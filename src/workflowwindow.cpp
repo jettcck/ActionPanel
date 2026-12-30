@@ -49,6 +49,7 @@
 #include <QPersistentModelIndex>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QSysInfo>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTimer>
@@ -808,7 +809,9 @@ QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& tit
         QComboBox::down-arrow { image:none; }
         QToolButton#wsPick, QToolButton#wsExpand { color:#2487ed; font-weight:600; padding:1px; }
         QToolButton#wsPick:hover, QToolButton#wsExpand:hover { background:#eef6ff; }
-        QToolButton#wsPick::menu-indicator { image:none; }
+        QToolButton#wsPick::menu-indicator, QToolButton[operationMenu="true"]::menu-indicator { image:none; }
+        QToolButton[operationTool="true"] { color:#338ceb; padding:1px; }
+        QToolButton[operationTool="true"]:hover { background:#eef6ff; }
         QCheckBox { spacing:6px; }
         QCheckBox::indicator { width:14px; height:14px; border:1px solid #bfc8d4; border-radius:2px; background:white; }
         QCheckBox::indicator:checked { background:#376cfa; border-color:#376cfa; }
@@ -1249,8 +1252,127 @@ private:
     bool dragging_=false;
 };
 
+void editOperationParameter(QDialog* parent,QLineEdit* edit,const ModuleField& field,
+                            const QString& method,const Document& document,bool browse)
+{
+    QDialog dialog(parent);
+    dialog.setObjectName("operationParameterDialog");
+    dialog.setWindowTitle((browse ? QStringLiteral("选择") : QStringLiteral("编辑"))+field.label);
+    auto* layout=new QVBoxLayout(&dialog);
+    QString result=edit->text();
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    auto* ok=buttons->button(QDialogButtonBox::Ok);
+    ok->setDefault(true);
+    ok->setText(browse ? QStringLiteral("选择") : QStringLiteral("确定"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(browse){
+        auto* filter=new QLineEdit;
+        filter->setObjectName("operationTargetFilter");
+        filter->setPlaceholderText(QStringLiteral("按名称或 ID 筛选 (Ctrl+F)"));
+        filter->setClearButtonEnabled(true);
+        auto* find=new QShortcut(QKeySequence::Find,&dialog);
+        QObject::connect(find,&QShortcut::activated,filter,[filter]{filter->setFocus();filter->selectAll();});
+        layout->addWidget(filter);
+        auto* list=new QListWidget;
+        list->setObjectName("operationTargets");
+        list->setAccessibleName(field.label);
+        list->setItemDelegate(new OperationRow(list));
+        list->setMouseTracking(true);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        layout->addWidget(list,1);
+        auto* info=new QLabel;
+        info->setObjectName("wsHint");
+        info->setWordWrap(true);
+        info->setTextFormat(Qt::PlainText);
+        layout->addWidget(info);
+        const auto add=[&](const QString& title,const QString& id){
+            auto* row=new QListWidgetItem(title,list);
+            row->setData(Qt::UserRole,id);
+            row->setData(Qt::UserRole+1,id);
+            row->setToolTip(id);
+        };
+        const auto host=QSysInfo::machineHostName();
+        if(field.key=="selector"){
+            for(const auto& action:document.actions)
+                if(method!="specified" || action.supportsRealtimeSearch)add(action.title,action.id);
+        }else if(field.key=="pageId"){
+            for(const auto& page:document.pages)
+                if(page.hostName.trimmed().isEmpty() || page.hostName.compare(host,Qt::CaseInsensitive)==0)
+                    add(page.title,page.id);
+        }else{
+            for(const auto& profile:document.profiles){
+                if(method!="manager" && !isDynamicOperation(method)){
+                    if(profile.id=="global")continue;
+                    if(availablePageIds(document,profile,host).isEmpty() &&
+                       !(method=="circle" && (profile.id=="desktop" || profile.id=="taskbar")))continue;
+                }
+                add(profile.title,profile.id);
+            }
+        }
+        const auto update=[=]{
+            const auto* row=list->currentItem();
+            const bool valid=row && !row->isHidden();
+            ok->setEnabled(valid);
+            info->setText(valid ? row->data(Qt::UserRole).toString() :
+                method=="specified" ? QStringLiteral("没有匹配的实时搜索动作。") : QStringLiteral("没有匹配项。"));
+        };
+        const auto apply=[=]{
+            const auto query=filter->text().trimmed();
+            int first=-1,selected=-1;
+            const auto current=list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : edit->text();
+            for(int i=0;i<list->count();++i){
+                auto* row=list->item(i);
+                const auto id=row->data(Qt::UserRole).toString();
+                const bool match=row->text().contains(query,Qt::CaseInsensitive) || id.contains(query,Qt::CaseInsensitive);
+                row->setHidden(!match);
+                if(!match)continue;
+                if(first<0)first=i;
+                if(id==current)selected=i;
+            }
+            list->setCurrentRow(selected>=0 ? selected : first);
+            if(list->currentItem())list->scrollToItem(list->currentItem());
+            update();
+        };
+        QObject::connect(filter,&QLineEdit::textChanged,&dialog,apply);
+        QObject::connect(list,&QListWidget::currentRowChanged,&dialog,update);
+        QObject::connect(list,&QListWidget::itemActivated,ok,[ok]{ok->click();});
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[list,&result,&dialog]{
+            const auto* row=list->currentItem();
+            if(!row || row->isHidden())return;
+            result=row->data(Qt::UserRole).toString();
+            dialog.accept();
+        });
+        apply();
+        filter->setFocus();
+    }else{
+        auto* value=new QLineEdit(result);
+        value->setObjectName("operationParameterValue");
+        value->setMaxLength(edit->maxLength());
+        value->setAccessibleName(field.label);
+        value->setClearButtonEnabled(true);
+        layout->addWidget(new QLabel(field.label));
+        layout->addWidget(value);
+        auto* hint=new QLabel(QStringLiteral("支持 {变量}、$= 表达式和 $$ 插值。"));
+        hint->setObjectName("wsHint");
+        layout->addWidget(hint);
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[value,&result,&dialog]{
+            result=value->text();
+            dialog.accept();
+        });
+        value->setFocus();
+        value->selectAll();
+    }
+    layout->addWidget(buttons);
+    const auto area=parent->screen()->availableGeometry().size();
+    dialog.resize(std::min(620,area.width()-36),std::min(browse ? 420 : 148,area.height()-50));
+    if(dialog.exec()==QDialog::Accepted)edit->setText(result);
+    edit->setFocus();
+}
+
 void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
-                            const QMap<QString,QWidget*>& fields,Action& action,const QString& scope,Step& result)
+                            const QMap<QString,QWidget*>& fields,Action& action,const QString& scope,Step& result,
+                            const Document& document)
 {
     dialog->setObjectName("applicationOperationDialog");
     auto* stack=moduleHeader(dialog,layout,QStringLiteral("调用 ActionPanel 的某个功能"),
@@ -1326,7 +1448,43 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             check->setText(field.label);
             if(key=="stopIfFail")box->addWidget(hint(QStringLiteral("失败后是否停止动作")));
         } else if(auto* edit=qobject_cast<QLineEdit*>(widget)){
+            line->setSpacing(1);
+            const auto tool=[&](bool browse){
+                auto* button=new QToolButton;
+                button->setObjectName((browse ? "operationBrowse_" : "operationExpand_")+key);
+                button->setProperty("operationTool",true);
+                button->setFixedSize(25,26);
+                QPixmap icon(36,36);
+                icon.setDevicePixelRatio(2);
+                icon.fill(Qt::transparent);
+                QPainter painter(&icon);
+                painter.setRenderHint(QPainter::Antialiasing);
+                const QColor tint("#438fe2");
+                if(browse){
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(tint);
+                    for(const int x:{3,9,15})painter.drawEllipse(QPointF(x,9),1.55,1.55);
+                }else{
+                    painter.setPen(QPen(tint,1.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+                    painter.drawRoundedRect(QRectF(2,2,14,14),1,1);
+                    painter.drawLine(5,13,12,6);
+                    painter.drawLine(8,6,12,6);
+                    painter.drawLine(12,6,12,10);
+                }
+                painter.end();
+                button->setIcon(QIcon(icon));
+                button->setToolTip((browse ? QStringLiteral("从列表选择") : QStringLiteral("展开编辑"))+field.label);
+                button->setAccessibleName(button->toolTip());
+                QObject::connect(button,&QToolButton::clicked,dialog,[=,&document]{
+                    editOperationParameter(dialog,edit,field,mode->currentData().toString(),document,browse);
+                });
+                line->addWidget(button);
+            };
+            tool(false);
+            if(key=="selector" || key=="profile" || key=="pageId")tool(true);
             auto* picker=new QToolButton;
+            picker->setProperty("operationMenu",true);
+            picker->setFixedSize(25,26);
             picker->setObjectName("operationPick_"+key);
             picker->setToolTip(QStringLiteral("选择变量"));
             picker->setArrowType(Qt::DownArrow);
@@ -1466,7 +1624,7 @@ public:
             }
             if(source.type==StepType::SearchControl){
                 delete form;
-                setupApplicationDialog(this,layout,postDelay,fields,action,scope,result);
+                setupApplicationDialog(this,layout,postDelay,fields,action,scope,result,document);
                 return;
             }
             const auto refreshFields=[fields,form,type=source.type]{
