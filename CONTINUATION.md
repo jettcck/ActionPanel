@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.137.0 组合动作接入暂停恢复与停止运行
+
+- 已发布并回下载核验，提交 89c2c59。https://github.com/jettcck/ActionPanel/releases/tag/v1.137.0 无需重做。
+- 自 v1.60.0 后按标签计 77 轮，距 80 轮检查点还有 3 轮。第 77 轮后优先补剪贴板上下文菜单、面板启动参数和托盘操作。真实桌面、多屏和后台动作忽略选项待核。 默认离屏，测试不主动呼出桌面窗口，定位模块只验证参数，浏览器只做后台握手和 Node 测试。项目目录含 .git、build 控制在 3 GB 内，打包使用工作区外的 -PackageDirectory 和 -ArchiveDirectory，核验后清理临时副本。 额外离屏截图可临时设置 QT_QPA_FONTDIR 指向系统 Fonts 目录，避免字形显示为方框，毋须复制字体。
+
 ## v1.136.0 托盘与组合动作可关闭所有悬浮按钮
 
 - 已发布并回下载核验，提交 0edb9ba。https://github.com/jettcck/ActionPanel/releases/tag/v1.136.0 无需重做。
