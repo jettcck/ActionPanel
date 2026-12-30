@@ -736,7 +736,8 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("悬浮动作"),"FloatAction"},
             {QStringLiteral("关闭所有悬浮按钮"),"closeFloatButtons"},
             {QStringLiteral("禁用/启用"),"togglePause"},
-            {QStringLiteral("停止运行中的动作"),"stopAllActions"}}),
+            {QStringLiteral("停止运行中的动作"),"stopAllActions"},
+            {QStringLiteral("显示剪贴板上下文菜单"),"clipboardMenu"}}),
         {QStringLiteral("visibility"),QStringLiteral("显示状态"),Kind::Choice,"auto",{
             {QStringLiteral("隐藏全部"),"hide"},
             {QStringLiteral("自动(按关联进程切换)"),"auto"},
@@ -1330,7 +1331,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"page",Mode::Page},{"scene",Mode::Scene},{"lockedScene",Mode::LockedScene},{"toggleLock",Mode::ToggleLock},
                 {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo},{"ToggleFloatButtons",Mode::ToggleFloatButtons},
                 {"FloatAction",Mode::FloatAction},{"closeFloatButtons",Mode::CloseFloatButtons},
-                {"togglePause",Mode::TogglePause},{"stopAllActions",Mode::StopAllActions}
+                {"togglePause",Mode::TogglePause},{"stopAllActions",Mode::StopAllActions},{"clipboardMenu",Mode::ClipboardMenu}
             };
             const auto found=modes.constFind(op.raw("operation"));
             if(found==modes.cend())return op.fail(QStringLiteral("应用操作无效。"));
@@ -1376,7 +1377,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 }
                 request.query=op.text("input");
                 break;
-            case Mode::TogglePause: case Mode::StopAllActions:
+            case Mode::TogglePause: case Mode::StopAllActions: case Mode::ClipboardMenu:
             case Mode::Close: case Mode::Settings: case Mode::ToggleLock: case Mode::CloseFloatButtons:
                 break;
             }

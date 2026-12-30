@@ -133,6 +133,7 @@
 | 最近动作 | le:、li: 和搜索框菜单 | 当前文档差异、筛选词 | 最近修改或新增排序 | 去重、移除失效动作、不回填旧历史 | 按配置隔离的 .recent.json | src/supersearch.cpp、src/controller.cpp | superSearchRecentActions | 未连接云端安装记录 |
 | 搜索范围 | 触发词、后置 @、范围菜单 | 设置页、本地文件和程序、书签 | 文件类型、拼音首字母、页跳转 | 限定范围无匹配时不添加网页搜索 | 进程内索引 | src/supersearch.cpp、src/settingswindow.cpp | superSearchScopeTriggers、superSearchSettingsNavigation | Everything 和浏览器历史待接入 |
 | 搜索框位置与宽度 | 右边调整宽度、左边移动、Ctrl+拖动 | 屏幕工作区、拖动距离 | 固定位置与设置重置 | 写入失败回退，失效屏幕居中 | search-window.json | src/supersearch.cpp、src/settingswindow.cpp | superSearchPlacementAndReset、superSearchPlacementMissingMonitor | 物理多屏待核验 |
+| 工作流剪贴板上下文菜单 | ActionPanel 操作 | 已有文本、图像、文件或混合内容 | 按内容生成菜单，重复调用替换 | 空剪贴板支持失败继续及输出 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationClipboard | 真实桌面待核 |
 | 暂停恢复与停止动作 | 托盘与 ActionPanel 操作 | 禁用/启用、停止运行中的动作 | 共用面板触发器与中止命令 | 停止即取消，后续步骤不执行 | searchControl | src/controller.cpp、src/datamodules.cpp | superSearchOperationPauseStop | 后台忽略选项与功能快捷键待核 |
 | 关闭所有悬浮按钮 | 托盘、ActionPanel 操作 | 包含已隐藏的动作按钮与网格 | 持久移除按钮，保留原动作、便签和触发球 | 保存失败不改变状态，不覆盖其余未保存编辑 | searchControl | src/controller.cpp、src/settingswindow.cpp、src/datamodules.cpp | superSearchCloseFloatButtons | 实机托盘待核 |
 | 按坐标悬浮动作 | ActionPanel 操作 → 悬浮动作 | 唯一名称或 ID、左上角坐标 | 创建独立按钮，持久化并遵从显隐模式 | 拒绝重名、格式错误与屏幕外坐标，按钮边缘约束 | searchControl | src/datamodules.cpp、src/controller.cpp、src/workflowwindow.cpp | superSearchFloatAction | 取点工具、多屏待核 |

@@ -11339,6 +11339,73 @@ private slots:
         QCOMPARE(search.width(),640);
     }
 
+    void superSearchOperationClipboard()
+    {
+        if(QGuiApplication::platformName()!="offscreen")QSKIP("Isolated clipboard required");
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        doc.panel.autoCheckUpdates=false;
+        ap::Step menu{ap::StepType::SearchControl};
+        menu.parameters["operation"]="clipboardMenu";
+        const ap::Action open{ap::newId(),"zzClipboardMenu",{},"C",{menu}};
+        doc.actions.append(open);
+        menu.parameters["stopIfFail"]="false";
+        menu.parameters["errorMessage"]="reason";
+        ap::Action optional{ap::newId(),"zzClipboardOptional",{},"C",{menu,{ap::StepType::Return,"{reason}"}}};
+        optional.variables={{"reason",ap::VariableType::Text,"old"}};
+        doc.actions.append(optional);
+        QString error;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("clipboard-menu.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        const auto run=[&](const QString& id,bool ok=true) {
+            auto reply=std::make_shared<ap::CommandReply>();
+            const auto accepted=ctrl.executeExternalAsync({"run",id,{},0,2000},
+                [reply](const auto& result){*reply=result;});
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_VERIFY(reply->completed);
+            QVERIFY2(reply->success==ok,qPrintable(reply->error));
+            if(!ok)QVERIFY(reply->error.contains(QStringLiteral("剪贴板")));
+            if(id==optional.id)QVERIFY(reply->result.contains(QStringLiteral("剪贴板")));
+        };
+        const auto popup=[] {return qobject_cast<QMenu*>(QApplication::activePopupWidget());};
+        const auto contains=[&](const QString& text){
+            if(auto* current=popup())for(auto* item:current->actions())if(item->text()==text)return true;
+            return false;
+        };
+        auto* clipboard=QApplication::clipboard();
+        clipboard->clear();
+        run(open.id,false);
+        run(optional.id);
+        QVERIFY(!popup());
+        clipboard->setText("zzExample");
+        run(open.id);
+        QTRY_VERIFY(popup() && contains(QStringLiteral("文本处理")));
+        QPointer<QMenu> first=popup();
+        QCOMPARE(clipboard->text(),QString("zzExample"));
+        auto* data=new QMimeData;
+        QImage image(8,8,QImage::Format_ARGB32);
+        image.fill(Qt::green);
+        data->setImageData(image);
+        data->setText("mixed");
+        data->setUrls({QUrl::fromLocalFile(path)});
+        clipboard->setMimeData(data);
+        run(open.id);
+        QTRY_VERIFY(popup() && first.data()!=popup());
+        QVERIFY(contains(QStringLiteral("文本内容")));
+        QVERIFY(contains(QStringLiteral("图片内容")));
+        QVERIFY(contains(QStringLiteral("文件内容(1个)")));
+        QCOMPARE(clipboard->text(),QString("mixed"));
+        popup()->close();
+        clipboard->clear();
+        ctrl.shutdown();
+    }
+
     void superSearchOperationPauseStop()
     {
         auto doc=ap::starterDocument();
@@ -11960,7 +12027,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),19);
+            QCOMPARE(op->count(),20);
             QCOMPARE(op->findData("show"),0);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));

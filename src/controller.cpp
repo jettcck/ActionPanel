@@ -1738,19 +1738,20 @@ void Controller::cancelExecution()
     runner_.cancel();
 }
 
-void Controller::showClipboardMenu()
+bool Controller::showClipboardMenu()
 {
     if (clipboardMenu_) {
         clipboardMenu_->close();
         clipboardMenu_->deleteLater();
     }
     clipboardMenu_ = createClipboardContextMenu(&editor_);
-    if (!clipboardMenu_) return;
+    if (!clipboardMenu_) return false;
     const auto expected = clipboardMenu_;
     QTimer::singleShot(0, this, [this, expected] {
         if (!quitting_ && expected && clipboardMenu_ == expected)
             expected->popup(QCursor::pos());
     });
+    return true;
 }
 
 void Controller::runQuickAction(const QuickAction& action)
@@ -2419,6 +2420,11 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
 {
     using Mode=ApplicationControlRequest::Mode;
     if (quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
+    if (request.mode==Mode::ClipboardMenu) {
+        if(showClipboardMenu())return true;
+        error=QStringLiteral("剪贴板中没有可处理的文本、图片或本地文件。");
+        return false;
+    }
     if (request.mode==Mode::TogglePause) {
         if(!pauseAction_) { error=QStringLiteral("暂停命令不可用。");return false; }
         pauseAction_->toggle();

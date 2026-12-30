@@ -92,7 +92,7 @@ private:
     void setBusy(bool busy);
     void cancelExecution();
     void dispatchWebSocketClose();
-    void showClipboardMenu();
+    bool showClipboardMenu();
     void runQuickAction(const QuickAction& action);
     bool runApplicationOperation(const QuickAction& action, quint64 requestId, QString& error, bool& deferred);
     void toggleAutoDebug(const QString& id);

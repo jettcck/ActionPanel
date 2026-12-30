@@ -12,7 +12,7 @@ struct ApplicationControlRequest {
     enum class Mode {
         Show, Close, Current, Specified, Panel, Circle, Settings, Manager, Page,
         Scene, LockedScene, ToggleLock, EditAction, GetActionInfo, ToggleFloatButtons, FloatAction, CloseFloatButtons,
-        TogglePause, StopAllActions
+        TogglePause, StopAllActions, ClipboardMenu
     };
     enum class FloatVisibility { Auto, Hidden, Shown, Toggle };
     Mode mode=Mode::Show;
