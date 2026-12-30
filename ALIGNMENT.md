@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.145.0 参考[仪表盘视图](https://getquicker.net/KC/Manual/Doc/dashboard-view)和[操作参数](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724114459359-eb8d042b-a629-43b2-bb51-9f930595e8ae.png)，接入 showDashboardWindow、可选场景标识和快捷键。桌面仪表盘按页展示全局 4×3 与上下文 4×4 槽位，窄屏换行和滚动为本项目适配。真实触屏和多屏待核。
+
 v1.144.0 依据[变量手册](https://getquicker.net/KC/Help/Doc/variables)的步骤内创建与输出绑定说明，应用操作的四个输出框增加创建入口、类型说明和筛选。按变量类型、说明匹配是本项目交互。保留已有变量类型转换规则。
 
 v1.143.0 对照[应用操作参数截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2024/png/272392/1724116307958-e4908a15-226e-4a27-834f-f2ade34697a5.png)补文本参数旁的展开按钮、目标列表和单个下拉箭头。筛选与写入 ID 使用当前文档，场景和动作页按本机适用范围列出。动态类型沿用完整场景列表，运行时校验具体操作的适用范围。

@@ -789,6 +789,7 @@ QJsonObject serialize(const Document& document)
             {"webSocketCode",document.panel.webSocketCode},
             {"clipboardExcludedProcesses",document.panel.clipboardExcludedProcesses},
             {"superSearchHotkey",document.panel.superSearchHotkey},
+            {"dashboardHotkey",document.panel.dashboardHotkey},
             {"searchDefaultMode",document.panel.searchDefaultMode},
             {"searchDefaultAction",document.panel.searchDefaultAction},
             {"searchDefaultTemplate",document.panel.searchDefaultTemplate},
@@ -1133,11 +1134,12 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                 return fail(QStringLiteral("局域网遥控端口必须为 1024–65535 的整数。"));
             next.panel.remoteDashboardPort=static_cast<int>(p);
         }
-        for(const auto& key:{QString("syncFolder"),QString("remoteDashboardToken"),QString("clipboardExcludedProcesses"),QString("superSearchHotkey"),QString("updateMirrorMode"),QString("updateCustomMirror")})if(panel.contains(key)){
+        for(const auto& key:{QString("syncFolder"),QString("remoteDashboardToken"),QString("clipboardExcludedProcesses"),QString("superSearchHotkey"),QString("dashboardHotkey"),QString("updateMirrorMode"),QString("updateCustomMirror")})if(panel.contains(key)){
             if(!panel.value(key).isString()||panel.value(key).toString().size()>4096)return fail(QStringLiteral("扩展设置 %1 无效。").arg(key));
             if(key=="syncFolder")next.panel.syncFolder=panel.value(key).toString();
             else if(key=="remoteDashboardToken")next.panel.remoteDashboardToken=panel.value(key).toString();
             else if(key=="clipboardExcludedProcesses")next.panel.clipboardExcludedProcesses=panel.value(key).toString();
+            else if(key=="dashboardHotkey")next.panel.dashboardHotkey=panel.value(key).toString();
             else if(key=="superSearchHotkey")next.panel.superSearchHotkey=panel.value(key).toString();
             else if(key=="updateMirrorMode")next.panel.updateMirrorMode=panel.value(key).toString();
             else next.panel.updateCustomMirror=panel.value(key).toString();

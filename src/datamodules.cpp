@@ -753,6 +753,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
             {QStringLiteral("禁用/启用"),"togglePause"},
             {QStringLiteral("停止运行中的动作"),"stopAllActions"},
             {QStringLiteral("重置键盘状态"),"ResetKeyboard"},
+            {QStringLiteral("显示仪表盘窗口"),"showDashboardWindow"},
             {QStringLiteral("显示配置窗口"),"settings"},
             {QStringLiteral("显示场景与动作管理窗口"),"manager"},
             {QStringLiteral("关闭所有悬浮按钮"),"closeFloatButtons"},
@@ -1370,7 +1371,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 {"editAction",Mode::EditAction},{"GetActionInfo",Mode::GetActionInfo},{"ToggleFloatButtons",Mode::ToggleFloatButtons},
                 {"FloatAction",Mode::FloatAction},{"closeFloatButtons",Mode::CloseFloatButtons},
                 {"togglePause",Mode::TogglePause},{"stopAllActions",Mode::StopAllActions},{"clipboardMenu",Mode::ClipboardMenu},
-                {"ResetKeyboard",Mode::ResetKeyboard}
+                {"ResetKeyboard",Mode::ResetKeyboard},{"showDashboardWindow",Mode::Dashboard}
             };
             // A literal key always wins over a workflow variable of the same name.
             if(isDynamicOperation(operation)){
@@ -1400,7 +1401,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                 request.selector=op.text("pageId").trimmed();
                 if(request.selector.isEmpty())return op.fail(QStringLiteral("请填写动作页 ID。"));
                 break;
-            case Mode::Scene: case Mode::LockedScene: case Mode::Manager: case Mode::Circle:
+            case Mode::Scene: case Mode::LockedScene: case Mode::Manager: case Mode::Circle: case Mode::Dashboard:
                 request.selector=op.text("profile").trimmed();
                 if(request.selector.isEmpty() && (request.mode==Mode::Scene || request.mode==Mode::LockedScene))
                     return op.fail(QStringLiteral("请填写场景标识。"));

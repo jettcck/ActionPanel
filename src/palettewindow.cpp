@@ -34,6 +34,7 @@
 #include <QScreen>
 #include <QSysInfo>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -123,7 +124,9 @@ protected:
         p.setPen(QColor(appearance.iconColor));
         QFont iconFont("Segoe UI Symbol", empty ? 19 : 23); p.setFont(iconFont);
         const bool hideName=appearance.hideNames&&(!symbol.isEmpty()||!image.isNull())&&!empty;
-        const int iconHeight=hideName?height()-8:std::max(28,height()-34);
+        const bool compact=height()<62 && objectName()=="dashboardAction";
+        if(compact){iconFont.setPixelSize(20);p.setFont(iconFont);}
+        const int iconHeight=hideName?height()-8:compact ? height()-26 : std::max(28,height()-34);
         const QRect iconRect(0,4,width(),iconHeight);const auto glyph=empty?QStringLiteral("＋"):symbol;
         if(!empty&&!image.isNull()){
             const int side=std::max(1,std::min({32,iconRect.width()-8,iconRect.height()-4}));const QSize scaled=image.size().scaled(side,side,Qt::KeepAspectRatio);
@@ -151,7 +154,7 @@ protected:
         const auto label = empty ? QStringLiteral("添加动作") : caption;
         if(appearance.shrinkText)while(textFont.pixelSize()>9&&QFontMetrics(textFont).horizontalAdvance(label)>width()-6)textFont.setPixelSize(textFont.pixelSize()-1);
         p.setFont(textFont);p.setPen(QColor(appearance.textColor));
-        p.drawText(QRect(3,height()-28,width()-6,26), Qt::AlignHCenter | Qt::AlignTop, p.fontMetrics().elidedText(label, Qt::ElideRight, width()-6));
+        p.drawText(QRect(3,height()-(compact ? 21 : 28),width()-6,compact ? 20 : 26), Qt::AlignHCenter | Qt::AlignTop, p.fontMetrics().elidedText(label, Qt::ElideRight, width()-6));
     }
     void dragEnterEvent(QDragEnterEvent* event) override
     {
@@ -215,6 +218,185 @@ private:
     }
     QPointer<QLabel> zoom_;
 };
+// Keep every page in the layout, but only allocate buttons and decode icons
+// for pages in the viewport. Large profiles may contain hundreds of pages.
+class PageDashboard final : public QDialog {
+public:
+    PageDashboard(QWidget* parent,const Document& doc,const QMap<QString,ActionAdornment>& badges,
+                  const QStringList& global,const QStringList& local,const QRect& screen,
+                  bool busy,std::function<void(QString)> run)
+        : QDialog(parent,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint),
+          document_(doc),badges_(badges),busy_(busy),run_(std::move(run))
+    {
+        setObjectName("pageDashboard");
+        setWindowTitle(QStringLiteral("仪表盘视图"));
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_DeleteOnClose);
+        setGeometry(screen);
+        auto* layout=new QVBoxLayout(this);
+        layout->setContentsMargins(0,0,0,0);
+        scroll_=new QScrollArea;
+        scroll_->setObjectName("dashboardScroll");
+        scroll_->setFrameShape(QFrame::NoFrame);
+        scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll_->setStyleSheet("QScrollArea#dashboardScroll, QWidget#dashboardSurface, QWidget#dashboardViewport { background:transparent; border:none; }");
+        scroll_->viewport()->setObjectName("dashboardViewport");
+        scroll_->viewport()->setAutoFillBackground(false);
+        layout->addWidget(scroll_);
+        surface_=new QWidget;
+        surface_->setObjectName("dashboardSurface");
+        scroll_->setWidget(surface_);
+        surface_->setAutoFillBackground(false);
+        surface_->installEventFilter(this);
+        scroll_->viewport()->installEventFilter(this);
+        const int width=std::max(1,screen.width()-std::clamp(screen.width()/8,48,120));
+        // Four columns per page, three rows for global pages and four for context.
+        const int widest=std::max(int(global.size()),int(local.size()));
+        const int preferred=std::min(widest,std::max(1,(width+12)/(4*48+12)));
+        const int ideal=(width-(preferred-1)*12)/(4*std::max(1,preferred));
+        const int rows=(global.isEmpty() ? 0 : 3)+(local.isEmpty() ? 0 : 4);
+        const int fitHeight=std::max(52,(screen.height()-96)/std::max(1,rows));
+        const int side=std::clamp(ideal,48,std::min({76,fitHeight,std::max(48,document_.panel.tileWidth)}));
+        const int height=std::max(48,std::min(side,document_.panel.tileHeight));
+        cell_=QSize(side,height);
+        const int perRow=std::max(1,(width+12)/(side*4+12));
+        int y=0;
+        const auto place=[&](const QStringList& ids,bool top){
+            const int pageHeight=(top ? 3 : 4)*height;
+            for(int i=0;i<ids.size();i+=perRow){
+                const int count=std::min(perRow,int(ids.size())-i);
+                const int left=(width-count*(4*side+12)+12)/2;
+                for(int j=0;j<count;++j)
+                    pages_.append(PageBox{ids[i+j],top,QRect(left+j*(4*side+12),y,4*side,pageHeight)});
+                y+=pageHeight+12;
+            }
+        };
+        place(global,true);
+        if(!global.isEmpty() && !local.isEmpty())y+=20;
+        place(local,false);
+        const int total=std::max(screen.height(),y+20);
+        for(auto& page:pages_)page.rect.translate(0,(total-y+12)/2);
+        surface_->setFixedSize(width,total);
+        scroll_->setAlignment(Qt::AlignCenter);
+        connect(scroll_->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{refresh();});
+        setFocusPolicy(Qt::StrongFocus);
+    }
+
+    void setRunning(bool busy)
+    {
+        busy_=busy;
+        for(auto* button:surface_->findChildren<QPushButton*>("dashboardAction"))button->setEnabled(!busy);
+    }
+
+protected:
+    void showEvent(QShowEvent* event) override
+    {
+        QDialog::showEvent(event);
+        refresh();
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(rect(),QColor(0,0,0,143));
+    }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        event->accept();
+        reject();
+    }
+    bool eventFilter(QObject* obj,QEvent* event) override
+    {
+        if(event->type()==QEvent::MouseButtonPress){
+            reject();
+            return true;
+        }
+        if(event->type()==QEvent::Resize && isVisible())
+            QTimer::singleShot(0,this,[this]{refresh();});
+        return QDialog::eventFilter(obj,event);
+    }
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        auto* bar=scroll_->verticalScrollBar();
+        if(event->key()==Qt::Key_PageDown)bar->triggerAction(QAbstractSlider::SliderPageStepAdd);
+        else if(event->key()==Qt::Key_PageUp)bar->triggerAction(QAbstractSlider::SliderPageStepSub);
+        else QDialog::keyPressEvent(event);
+    }
+
+private:
+    struct PageBox {
+        QString id;
+        bool global;
+        QRect rect;
+        QWidget* widget=nullptr;
+    };
+    void refresh()
+    {
+        const QRect view(-surface_->pos(),scroll_->viewport()->size());
+        for(auto& page:pages_){
+            if(!view.intersects(page.rect)){
+                if(page.widget){
+                    page.widget->hide();
+                    page.widget->deleteLater();
+                    page.widget=nullptr;
+                }
+                continue;
+            }
+            if(page.widget)continue;
+            const auto* pageData=findPage(document_,page.id);
+            if(!pageData)continue;
+            auto* pane=new QWidget(surface_);
+            page.widget=pane;
+            pane->setObjectName("dashboardPage");
+            pane->setAccessibleName(pageData->title);
+            pane->setProperty("pageId",page.id);
+            pane->setProperty("region",page.global ? "global" : "context");
+            pane->setGeometry(page.rect);
+            pane->setStyleSheet("QWidget#dashboardPage { background:rgba(255,255,255,115); }");
+            pane->installEventFilter(this);
+            const int count=page.global ? GlobalSlots : PageSlots;
+            for(int i=0;i<count;++i){
+                const auto* action=findAction(document_,pageData->actionIds.value(i));
+                if(!action)continue; // Empty cells dismiss the dashboard like the gaps.
+                auto* button=new Tile(pane);
+                button->setObjectName("dashboardAction");
+                button->setAutoDefault(false);
+                button->setAcceptDrops(false);
+                button->setProperty("actionId",action->id);
+                button->setProperty("slot",i);
+                button->setAccessibleName(action->title);
+                button->setToolTip(action->title+'\n'+action->description);
+                button->appearance=document_.panel;
+                button->appearance.buttonSpacing=0;
+                button->appearance.cornerRadius=0;
+                button->appearance.hoverZoom=false;
+                button->setFixedSize(cell_);
+                button->move(i%4*cell_.width(),i/4*cell_.height());
+                button->caption=action->title;
+                button->symbol=action->icon;
+                button->image=loadActionIcon(action->iconFile);
+                button->setAdornment(badges_.value(action->id));
+                button->setEnabled(!busy_);
+                connect(button,&QPushButton::clicked,this,[this,id=action->id]{
+                    if(busy_ || !isVisible())return;
+                    const auto run=run_;
+                    accept();
+                    run(id);
+                });
+            }
+            pane->show();
+        }
+    }
+    Document document_;
+    QMap<QString,ActionAdornment> badges_;
+    bool busy_;
+    std::function<void(QString)> run_;
+    QScrollArea* scroll_;
+    QWidget* surface_;
+    QVector<PageBox> pages_;
+    QSize cell_;
+};
+
 enum class PanelSymbol { Settings, Phone, Guide, Menu, Sync, User, Pin, Close, Search, Lock, Tools, Back, Editor };
 
 enum class UserGlyph { Home, Phone, Connect, Disconnect, Send, State, Unknown };
@@ -787,6 +969,7 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
 
 void PaletteWindow::setDocument(const Document& doc)
 {
+    dismissDashboard();
     document_=doc; initializeLayout(document_);
     if (!document_.panel.showPinButton) pinButton_->setChecked(false);
     pinButton_->setEnabled(document_.panel.showPinButton);
@@ -808,6 +991,7 @@ void PaletteWindow::setDocument(const Document& doc)
 }
 void PaletteWindow::setHostName(const QString& hostName)
 {
+    dismissDashboard();
     hostName_=hostName.trimmed();
     if(!temporaryPage_.isEmpty()){
         const auto* page=findPage(document_,temporaryPage_);
@@ -1143,6 +1327,7 @@ void PaletteWindow::commit(){refreshTools();rebuild();emit documentEdited(docume
 void PaletteWindow::setBusy(bool busy)
 {
     busy_=busy; cancel_->setVisible(busy); applyAppearance();
+    if(dashboard_)static_cast<PageDashboard*>(dashboard_.data())->setRunning(busy);
     if(toolbox_)toolbox_->setBusy(busy);
     if(applications_)applications_->setBusy(busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
@@ -1202,8 +1387,46 @@ void PaletteWindow::showSearch(const QString& initialQuery,bool replaceQuery)
     search_->show();search_->setFocus();rebuild();
 }
 void PaletteWindow::toggleContextLock() { lock_->toggle(); }
+bool PaletteWindow::dismissDashboard()
+{
+    if(!dashboard_ || !dashboard_->isVisible())return false;
+    dashboard_->reject();
+    return true;
+}
+
+bool PaletteWindow::presentDashboard(const QString& profile,QString& error)
+{
+    const auto* global=findProfile(document_,"global");
+    const auto* current=findProfile(document_,profile);
+    if(!global || !current || profile=="global"){
+        error=QStringLiteral("未找到仪表盘场景。");
+        return false;
+    }
+    const auto top=availablePageIds(document_,*global,hostName_);
+    const auto bottom=availablePageIds(document_,*current,hostName_);
+    auto* screen=QGuiApplication::screenAt(QCursor::pos());
+    if(!screen)screen=QGuiApplication::primaryScreen();
+    if(!screen || (top.isEmpty() && bottom.isEmpty())){
+        error=QStringLiteral("没有可在本机显示的动作页。");
+        return false;
+    }
+    dismissDashboard();
+    if(!pinned_)hide();
+    auto* view=new PageDashboard(this,document_,adornments_,top,bottom,screen->geometry(),busy_,
+                                 [this](const QString& id){activateAction(id);});
+    dashboard_=view;
+    view->setProperty("profile",profile);
+    view->show();
+    view->raise();
+    view->activateWindow();
+    view->setFocus();
+    error.clear();
+    return true;
+}
+
 void PaletteWindow::present(bool atCursor)
 {
+    dismissDashboard();
     const auto* screen=QGuiApplication::screenAt(QCursor::pos()); if(!screen) screen=QGuiApplication::primaryScreen();
     for(const auto& profile:document_.profiles) if(profile.returnToFirst) currentPageIds_.remove(profile.id);
     search_->clear(); search_->hide(); rebuild();

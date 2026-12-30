@@ -175,6 +175,8 @@ QMap<QString, QString> documentHotkeys(const Document& document)
         result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
     if(!document.panel.superSearchHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
+    if(!document.panel.dashboardHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.trimmed().isEmpty())result.insert(it.key(),it->binding.combination);
@@ -189,6 +191,8 @@ QMap<QString, QString> eligibleHotkeys(const Document& document, const QString& 
         result.insert(QStringLiteral("__quick_capture_legacy__"),legacyHotkey);
     if(!document.panel.superSearchHotkey.trimmed().isEmpty())
         result.insert(QStringLiteral("__super_search__"),document.panel.superSearchHotkey.trimmed());
+    if(!document.panel.dashboardHotkey.trimmed().isEmpty())
+        result.insert(QStringLiteral("__dashboard__"),document.panel.dashboardHotkey.trimmed());
     const auto targets=actionHotkeyTargets(document);
     for(auto it=targets.cbegin();it!=targets.cend();++it)
         if(!it->binding.combination.isEmpty()&&hotkeyAllowed(it->binding,process))result.insert(it.key(),it->binding.combination);
@@ -637,6 +641,16 @@ Controller::Controller(QString configPath, QObject* parent)
         if(id.isEmpty()){log("HOTKEY");triggerPanel(false,foreground);return;}
         if(id==QStringLiteral("__quick_capture_legacy__")){startQuickCapture(foreground);return;}
         if(id==QStringLiteral("__super_search__")){showSuperSearch();return;}
+        if(id=="__dashboard__"){
+            if(palette_.dismissDashboard())return;
+            ApplicationControlRequest request;
+            request.mode=ApplicationControlRequest::Mode::Dashboard;
+            request.target=foreground;
+            ApplicationControlResult result;
+            QString error;
+            if(!controlApplication(request,result,error))status(error);
+            return;
+        }
         const auto targets=actionHotkeyTargets(document_);const auto entry=targets.constFind(id);
         if(entry==targets.cend()||!hotkeys_.bindings().contains(id)||!hotkeyAllowed(entry->binding,platform::processName(foreground)))return;
         const auto binding=entry->binding;const auto actionId=entry->actionId;
@@ -1948,6 +1962,7 @@ void Controller::shutdown()
     superSearch_.hide();
     cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
     quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
+    palette_.dismissDashboard();
     selectionAssist_.hide();
     pushClient_.stop();
     webSocketService_.stop();
@@ -2507,7 +2522,7 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
         palette_.toggleContextLock();
         return true;
     }
-    if (request.mode==Mode::Manager || request.mode==Mode::Circle ||
+    if (request.mode==Mode::Dashboard || request.mode==Mode::Manager || request.mode==Mode::Circle ||
         request.mode==Mode::Scene || request.mode==Mode::LockedScene) {
         // Management can open a page-less or host-specific profile by ID.
         QString profile;
@@ -2519,6 +2534,16 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
                 error=QStringLiteral("未找到可用场景：%1").arg(request.selector);
                 return false;
             }
+        }
+        if(request.mode==Mode::Dashboard){
+            if(profile.isEmpty()){
+                profile=palette_.contextLocked() ? palette_.contextProfile()
+                    : profileForContext(document_,platform::processName(request.target),
+                                        platform::windowSurface(request.target),detectBrowserUrl(request.target),QSysInfo::machineHostName());
+            }
+            if(!palette_.presentDashboard(profile,error))return false;
+            if(platform::isExternalWindow(request.target))target_=request.target;
+            return true;
         }
         if (request.mode==Mode::Manager) {
             showManager();

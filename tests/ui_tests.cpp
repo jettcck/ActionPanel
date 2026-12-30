@@ -11512,6 +11512,161 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchOperationDashboard()
+    {
+        auto doc=ap::starterDocument();
+        doc.hotkey="Ctrl+Alt+Shift+F19";
+        doc.panel.autoCheckUpdates=false;
+        doc.panel.middleButton=false;
+        doc.panel.ctrlTap=false;
+        const auto id=doc.actions.first().id;
+        doc.actions.first().steps={{ap::StepType::Wait,"5"}};
+        auto* global=ap::findProfile(doc,"global");
+        QVERIFY(global);
+        const auto first=global->pageIds.first();
+        ap::Page extra{ap::newId(),"Global two"};
+        extra.actionIds[11]=id;
+        doc.pages.append(extra);
+        global->pageIds.append(extra.id);
+        ap::Page local{ap::newId(),"Current"};
+        local.actionIds[15]=id;
+        doc.pages.append(local);
+        ap::Page other{ap::newId(),"Other"};
+        other.hostName=QSysInfo::machineHostName()+"-other";
+        doc.pages.append(other);
+        doc.profiles.append({"work","Office","dashboard-test",{local.id,other.id}});
+        ap::Step open{ap::StepType::SearchControl};
+        open.parameters={{"operation","showDashboardWindow"},{"profile","{quicker_in_param}"}};
+        const ap::Action launch{ap::newId(),"zzDashboard",{},"D",{open}};
+        doc.actions.append(launch);
+        QString error;
+        const auto visible=[]() -> QDialog* {
+            for(auto* widget:QApplication::topLevelWidgets())
+                if(widget->objectName()=="pageDashboard" && widget->isVisible())return qobject_cast<QDialog*>(widget);
+            return nullptr;
+        };
+        {
+            ap::SettingsWindow settings;
+            settings.setSettings(doc.panel,doc.hotkey);
+            auto* key=settings.findChild<QLineEdit*>("settingsDashboardHotkey");
+            QVERIFY(key && key->text().isEmpty());
+            settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+            key->setText(doc.hotkey);
+            QVERIFY(!settings.apply());
+            key->setText("Ctrl+Alt+Shift+F18");
+            QVERIFY(settings.apply());
+            QVERIFY(!doc.panel.dashboardHotkey.isEmpty());
+            ap::Document copy;
+            QVERIFY2(ap::deserialize(ap::serialize(doc),copy,error),qPrintable(error));
+            QCOMPARE(copy.panel.dashboardHotkey,doc.panel.dashboardHotkey);
+            key->clear();
+            QVERIFY(settings.apply());
+            QVERIFY(doc.panel.dashboardHotkey.isEmpty());
+        }
+        {
+            ap::PaletteWindow panel;
+            panel.setDocument(doc);
+            panel.setAdornment(id,{"42","#ff0000","#ffffff",""});
+            QSignalSpy activated(&panel,&ap::PaletteWindow::runRequested);
+            QVERIFY(!panel.presentDashboard("missing",error));
+            QVERIFY(!visible());
+            QVERIFY(panel.presentDashboard("work",error));
+            auto* view=visible();
+            QVERIFY(view);
+            QCOMPARE(view->geometry(),view->screen()->geometry());
+            QCOMPARE(panel.contextProfile(),QString("generic"));
+            const auto findPage=[&](QString pageId) -> QWidget* {
+                for(auto* w:view->findChildren<QWidget*>("dashboardPage"))
+                    if(w->isVisible() && w->property("pageId").toString()==pageId)return w;
+                return nullptr;
+            };
+            QTRY_VERIFY(findPage(first));
+            auto* top=findPage(first);
+            QCOMPARE(top->property("region").toString(),QString("global"));
+            QVERIFY(!findPage(other.id));
+            QVERIFY(view->grab().save(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
+                "../artifacts/ws-dashboard-"+QGuiApplication::platformName()+".png")));
+            auto* scroll=view->findChild<QScrollArea*>("dashboardScroll");
+            QVERIFY(scroll);
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            QTRY_VERIFY(findPage(local.id));
+            auto* bottom=findPage(local.id);
+            QCOMPARE(bottom->property("region").toString(),QString("context"));
+            auto* action=bottom->findChild<QPushButton*>("dashboardAction");
+            QVERIFY(action);
+            QCOMPARE(action->property("slot").toInt(),15);
+            QCOMPARE(action->property("badgeText").toString(),QString("42"));
+            panel.setBusy(true);
+            QVERIFY(!action->isEnabled());
+            panel.setBusy(false);
+            QTest::mouseClick(action,Qt::LeftButton);
+            QVERIFY(!visible());
+            QCOMPARE(activated.size(),1);
+            QCOMPARE(activated.first().first().toString(),id);
+            QVERIFY(panel.presentDashboard("work",error));
+            view=visible();
+            QVERIFY(view);
+            QTest::keyClick(view,Qt::Key_Escape);
+            QVERIFY(!visible());
+            QVERIFY(panel.presentDashboard("work",error));
+            view=visible();
+            QVERIFY(view && findPage(first));
+            QTest::mouseClick(findPage(first),Qt::LeftButton,Qt::NoModifier,findPage(first)->rect().bottomRight()-QPoint(5,5));
+            QVERIFY(!visible());
+            QCOMPARE(activated.size(),1);
+            for(int i=0;i<32;++i){
+                ap::Page page{ap::newId(),QString::number(i)};
+                page.actionIds[0]=id;
+                ap::findProfile(doc,"work")->pageIds.append(page.id);
+                doc.pages.append(page);
+            }
+            panel.setDocument(doc);
+            QVERIFY(panel.presentDashboard("work",error));
+            view=visible();
+            QVERIFY(view);
+            scroll=view->findChild<QScrollArea*>("dashboardScroll");
+            QVERIFY(scroll && scroll->verticalScrollBar()->maximum()>0);
+            QTest::keyClick(view,Qt::Key_PageDown);
+            QVERIFY(scroll->verticalScrollBar()->value()>0);
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            QTRY_VERIFY(findPage(doc.pages.last().id));
+            QVERIFY(!findPage(other.id));
+            QTest::mouseClick(view->findChild<QWidget*>("dashboardSurface"),Qt::LeftButton,Qt::NoModifier,QPoint(2,2));
+            QVERIFY(!visible());
+        }
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path=temp.filePath("dashboard.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        ap::Controller ctrl(path);
+        QVERIFY(ctrl.initialize(false,true));
+        const auto run=[&](const QString& profile,bool success){
+            auto reply=std::make_shared<ap::CommandReply>();
+            const auto accepted=ctrl.executeExternalAsync({"run",launch.id,profile,0,2500},
+                [reply](const auto& result){*reply=result;});
+            QVERIFY2(accepted.accepted,qPrintable(accepted.error));
+            QTRY_VERIFY(reply->completed);
+            QCOMPARE(reply->success,success);
+        };
+        run("not-a-local-profile",false);
+        QVERIFY(!visible());
+        run("Office",true);
+        QVERIFY(visible());
+        QCOMPARE(visible()->property("profile").toString(),QString("work"));
+        auto* bindings=ctrl.findChild<ap::HotkeyBindings*>();
+        QVERIFY(bindings);
+        bindings->activated("__dashboard__");
+        QVERIFY(!visible());
+        ctrl.palette().selectContext("work");
+        if(!ctrl.palette().contextLocked())ctrl.palette().toggleContextLock();
+        bindings->activated("__dashboard__");
+        QVERIFY(visible());
+        QCOMPARE(visible()->property("profile").toString(),QString("work"));
+        bindings->activated("__dashboard__");
+        QVERIFY(!visible());
+        ctrl.shutdown();
+    }
+
     void superSearchOperationBindings()
     {
         using Var=ap::VariableType;
@@ -11828,9 +11983,9 @@ private slots:
             QVERIFY(!find->icon().isNull() && !help->icon().isNull());
             QCOMPARE(mode->currentData().toString(),QString("show"));
             mode->showPopup();
-            QCOMPARE(list->count(),21);
+            QCOMPARE(list->count(),22);
             const QStringList first{"showPanel","showSearch","closeSearch","showCircleMenu","togglePause",
-                                    "stopAllActions","ResetKeyboard"};
+                                    "stopAllActions","ResetKeyboard","showDashboardWindow"};
             for(int row=0;row<first.size();++row)
                 QCOMPARE(list->item(row)->data(Qt::UserRole+1).toString(),first[row]);
             QTest::keyClick(filter,Qt::Key_Home,Qt::ControlModifier);
@@ -12435,7 +12590,7 @@ private slots:
             auto* term=dialog->findChild<QLineEdit*>("parameter_input");
             auto* target=dialog->findChild<QLineEdit*>("parameter_selector");
             QVERIFY(op && term && target);
-            QCOMPARE(op->count(),21);
+            QCOMPARE(op->count(),22);
             QCOMPARE(op->findData("show"),1);
             QVERIFY(term->isVisibleTo(dialog) && !target->isVisibleTo(dialog));
             op->setCurrentIndex(op->findData("close"));

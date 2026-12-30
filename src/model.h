@@ -280,6 +280,7 @@ struct PanelSettings {
     QString clipboardExcludedProcesses = QStringLiteral("keepass;keepassxc;1password;bitwarden;enpass;lastpass");
     SearchExtensions searchExtensions=defaultSearchExtensions();
     QString superSearchHotkey;
+    QString dashboardHotkey;
     QString searchImeMode = QStringLiteral("keep");
     int searchHintKey = 1; // F1..F12, 0 disables the hint
     int searchVisibleRows = 7;

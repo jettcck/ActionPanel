@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QHash>
 #include <QImage>
+#include <QPointer>
 #include <QDateTime>
 #include <optional>
 class QGridLayout;
@@ -43,6 +44,8 @@ public:
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
     void present(bool atCursor = false);
+    bool presentDashboard(const QString& profile,QString& error);
+    bool dismissDashboard();
     void showSearch(const QString& initialQuery = {}, bool replaceQuery = false);
     void toggleContextLock();
     void showActionMenu(const QString& id, const QPoint& position);
@@ -139,6 +142,7 @@ private:
     QPushButton* sceneHint_;
     QString contextId_ = QStringLiteral("generic");
     QString temporaryPage_;
+    QPointer<QDialog> dashboard_;
     QString process_;
     QString hostName_;
     QString surface_;

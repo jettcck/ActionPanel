@@ -1330,7 +1330,7 @@ void editOperationParameter(QDialog* parent,QLineEdit* edit,const ModuleField& f
                 if(method!="manager" && !isDynamicOperation(method)){
                     if(profile.id=="global")continue;
                     if(availablePageIds(document,profile,host).isEmpty() &&
-                       !(method=="circle" && (profile.id=="desktop" || profile.id=="taskbar")))continue;
+                       !((method=="circle" || method=="showDashboardWindow") && (profile.id=="desktop" || profile.id=="taskbar")))continue;
                 }
                 add(profile.title,profile.id);
             }
@@ -1552,7 +1552,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         show("atCursor",method=="panel");
         show("activateWindow",method=="panel");
         show("pageId",method=="page");
-        show("profile",scene || method=="circle" || method=="manager");
+        show("profile",scene || method=="circle" || method=="manager" || method=="showDashboardWindow");
         qobject_cast<QLineEdit*>(fields.value("profile"))->setPlaceholderText(scene
             ? QStringLiteral("场景 ID、名称或程序名") : QStringLiteral("留空使用当前场景，也可填写场景 ID、名称或程序名"));
         footer.error->hide();
