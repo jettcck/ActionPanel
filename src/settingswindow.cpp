@@ -478,7 +478,7 @@ public:
 };
 
 const PageInfo pageInfo[]={
-    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键或滚轮左击呼出面板。可在按键测试区查看鼠标键名。"},
+    {"弹出面板",0,"settings-panelpopupsettings","通过中键、侧键、Ctrl 组合键、长按、按右键移动或滚轮左击呼出面板。可在按键测试区查看鼠标键名。"},
     {"面板窗口外观",1,"settings-uisettingspage","自定义按钮尺寸、圆角、配色方案、背景图与 Win11 毛玻璃"},
     {"本地数据",2,"view-log","所有动作与配置以纯本地 JSON 保存，零数据库即开即用"},
     {"关于 ActionPanel",3,"define-quicker","桌面效率动作面板与 76 类组合工作流引擎"},
@@ -496,7 +496,7 @@ const PageInfo pageInfo[]={
     {"搜索框",0,"settings-searchsettings","搜索扩展、动作直达词、默认处理与基础设置"},
     {"功能快捷键",0,"settings-functionhotkeys","设置全局快捷键，快速停止动作、暂停触发或打开常用窗口"},
     {"黑名单",0,"settings-blacklistsettings","按应用或全屏状态禁用面板、轮盘和鼠标手势。功能快捷键仍然可用。"},
-    {"常规",0,"settings-basicinfo","开机启动、面板窗口的创建场景提示、文本悬浮窗与软件更新"}};
+    {"常规",0,"settings-basicinfo","开机启动、创建场景提示、滑动触发距离、长按触发时间、文本悬浮窗与软件更新"}};
 
 // Keep the content stack and external page IDs stable when changing the order in the sidebar.
 struct NavigationRow { int page; const char* path; };
@@ -811,6 +811,13 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     x2Panel_=option("settingsPanelX2",QStringLiteral("按下 X2 键"));
     ctrlMiddlePanel_=option("settingsPanelCtrlMiddle",QStringLiteral("Ctrl + 中键单击"));
     ctrlRightPanel_=option("settingsPanelCtrlRight",QStringLiteral("Ctrl + 右键单击"));
+    holdMiddle_=option("settingsHoldMiddle",QStringLiteral("长按中键"));
+    holdRight_=option("settingsHoldRight",QStringLiteral("长按右键"));
+    dragRight_=option("settingsDragRight",QStringLiteral("按右键移动"));
+    for(auto* field:{holdMiddle_,holdRight_,dragRight_})
+        field->setToolTip(QStringLiteral("在“常规 → 操作触发参数”中设置滑动距离和长按时间。已匹配的轮盘和手势优先。"));
+    connect(middle_,&QCheckBox::toggled,this,[this](bool on){if(on)holdMiddle_->setChecked(false);});
+    connect(holdMiddle_,&QCheckBox::toggled,this,[this](bool on){if(on)middle_->setChecked(false);});
     wheelLeftPanel_=option("settingsPanelWheelLeft",QStringLiteral("滚轮左击（需鼠标支持）"));
     top->addLayout(buttons,1);
     top->addWidget(new MouseTestArea,0,Qt::AlignTop);
@@ -1881,6 +1888,28 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
     showSceneHint_->setToolTip(QStringLiteral("为没有匹配动作页的应用显示底部提示条，可创建场景或加入黑名单。"));
     options->addWidget(showSceneHint_);
     options->addSpacing(18);
+    options->addWidget(heading(QStringLiteral("操作触发参数")));
+    const auto threshold=[options](const char* id,const QString& caption,int low,int high,const QString& unit){
+        auto* row=new QHBoxLayout;
+        auto* field=new QSpinBox;
+        field->setObjectName(id);
+        field->setAccessibleName(caption);
+        field->setRange(low,high);
+        field->setFixedWidth(90);
+        auto* label=new QLabel(caption);
+        label->setBuddy(field);
+        row->addWidget(label);
+        row->addWidget(field);
+        row->addWidget(new QLabel(unit));
+        row->addStretch();
+        options->addLayout(row);
+        return field;
+    };
+    triggerDistance_=threshold("settingsTriggerDistance",QStringLiteral("滑动触发距离"),1,100,QStringLiteral("像素"));
+    triggerHoldMs_=threshold("settingsTriggerHoldMs",QStringLiteral("长按触发时间"),100,5000,QStringLiteral("毫秒"));
+    triggerHoldMs_->setSingleStep(50);
+    triggerHoldMs_->setToolTip(QStringLiteral("也作为按住鼠标滑动呼出面板、轮盘或手势的超时时间。"));
+    options->addSpacing(18);
     options->addWidget(heading(QStringLiteral("悬浮功能")));
     options->addWidget(textFloatAtStartup_);
     options->addStretch();
@@ -2014,6 +2043,11 @@ void SettingsWindow::populateSettings(const PanelSettings& panel,const QString& 
     x2Panel_->setChecked(displayPanel.x2PanelTrigger);
     ctrlMiddlePanel_->setChecked(displayPanel.ctrlMiddlePanelTrigger);
     ctrlRightPanel_->setChecked(displayPanel.ctrlRightPanelTrigger);
+    holdMiddle_->setChecked(displayPanel.holdMiddlePanel);
+    holdRight_->setChecked(displayPanel.holdRightPanel);
+    dragRight_->setChecked(displayPanel.dragRightPanel);
+    triggerDistance_->setValue(displayPanel.triggerDistance);
+    triggerHoldMs_->setValue(displayPanel.triggerHoldMs);
     wheelLeftPanel_->setChecked(displayPanel.wheelLeftPanelTrigger);
     activateAtCursor_->setChecked(displayPanel.keyboardActivateAtCursor);
     runOnPanelRelease_->setChecked(displayPanel.runOnPanelRelease);
@@ -2226,6 +2260,11 @@ PanelSettings SettingsWindow::pending()const
     panel.x2PanelTrigger=x2Panel_->isChecked();
     panel.ctrlMiddlePanelTrigger=ctrlMiddlePanel_->isChecked();
     panel.ctrlRightPanelTrigger=ctrlRightPanel_->isChecked();
+    panel.holdMiddlePanel=holdMiddle_->isChecked();
+    panel.holdRightPanel=holdRight_->isChecked();
+    panel.dragRightPanel=dragRight_->isChecked();
+    panel.triggerDistance=triggerDistance_->value();
+    panel.triggerHoldMs=triggerHoldMs_->value();
     panel.wheelLeftPanelTrigger=wheelLeftPanel_->isChecked();
     panel.keyboardActivateAtCursor=activateAtCursor_->isChecked();
     panel.runOnPanelRelease=runOnPanelRelease_->isChecked();

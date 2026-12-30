@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.156.0 对照[弹出面板](https://getquicker.net/KC/Manual/Doc/settings-panelpopupsettings)与[常规设置截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616720487095-07f287c8-b3cc-45d7-bba1-73e4d8a099c2.png)。三个延迟触发选项初始关闭，阈值设为 7 像素与 400 毫秒，可调整为 1～100 像素与 100～5000 毫秒。普通轮盘和鼠标手势的起始滑动也使用上述阈值，高级手势的独立长按参数保留。移动和长按均未命中时，短按交回当前应用。暂停、禁用或切换窗口不向其他窗口补发点击。模拟测试替代系统鼠标输入，尚未实测硬件、跨进程拖放、管理员窗口与混合缩放。
+
 v1.155.0 对照[黑名单](https://getquicker.net/KC/Manual/Doc/settings-blacklistsettings)、[面板提示图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616821484084-5a99d0c6-e65c-473c-9ed5-9a96a5baf3bb.png)和[常规设置](https://getquicker.net/KC/Manual/Doc/settings-basicinfo)。按本机可用场景判定，已匹配动作页、临时页、搜索、锁定场景、桌面和任务栏不提供快捷禁用。直接写入成功后才刷新运行状态和打开的设置页。开关默认开启，关闭时面板高度减去底部栏的 24 个逻辑像素。常规页先接启动、场景提示、文本悬浮窗和更新，网络和其他选项未齐。真实跨应用切换与不同 DPI 仍待实测。
 
 v1.154.0 对照[黑名单](https://getquicker.net/KC/Manual/Doc/settings-blacklistsettings)、[截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1616819163264-3c84d315-db01-43ed-9bee-723eceecb782.png)、轮盘和扩展热键手册。按前台应用客户端区域是否覆盖所在屏幕判定全屏，直接禁用优先于全屏例外。默认关闭全屏与扩展热键联动。沿用 50 毫秒前台轮询，切换时可能有短暂延迟。独立动作快捷键、快速截图、划词和文本指令等沿用各自规则，未接面板底部快捷添加。拖动取窗、真实全屏与多屏仍待实测。

@@ -807,6 +807,11 @@ QJsonObject serialize(const Document& document)
             {"x2PanelTrigger",document.panel.x2PanelTrigger},
             {"ctrlMiddlePanelTrigger",document.panel.ctrlMiddlePanelTrigger},
             {"ctrlRightPanelTrigger",document.panel.ctrlRightPanelTrigger},
+            {"holdMiddlePanel",document.panel.holdMiddlePanel},
+            {"holdRightPanel",document.panel.holdRightPanel},
+            {"dragRightPanel",document.panel.dragRightPanel},
+            {"triggerDistance",document.panel.triggerDistance},
+            {"triggerHoldMs",document.panel.triggerHoldMs},
             {"wheelLeftPanelTrigger",document.panel.wheelLeftPanelTrigger},
             {"edgeHotCorner",document.panel.edgeHotCorner},
             {"syncFolder",document.panel.syncFolder},
@@ -985,14 +990,17 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         for (const auto* key : {"middleButton", "ctrlTap", "keyboardAtCursor"})
             if (!panel.value(QLatin1String(key)).isBool()) return fail(QStringLiteral("面板设置 %1 必须为布尔值。").arg(QLatin1String(key)));
         next.panel = {panel.value("middleButton").toBool(), panel.value("ctrlTap").toBool(), panel.value("keyboardAtCursor").toBool()};
-        for(const auto& entry:{qMakePair(QString("tileWidth"),qMakePair(64,128)),qMakePair(QString("tileHeight"),qMakePair(64,128)),
+        for(const auto& entry:{qMakePair(QString("triggerDistance"),qMakePair(1,100)),qMakePair(QString("triggerHoldMs"),qMakePair(100,5000)),
+                              qMakePair(QString("tileWidth"),qMakePair(64,128)),qMakePair(QString("tileHeight"),qMakePair(64,128)),
                               qMakePair(QString("fontSize"),qMakePair(9,24)),qMakePair(QString("opacity"),qMakePair(35,100)),
                               qMakePair(QString("buttonSpacing"),qMakePair(0,16)),qMakePair(QString("frameWidth"),qMakePair(0,12)),
                               qMakePair(QString("cornerRadius"),qMakePair(0,32)),qMakePair(QString("fontWeight"),qMakePair(100,900)),qMakePair(QString("backgroundImageOpacity"),qMakePair(0,100))}){
             if(!panel.contains(entry.first))continue;const auto value=panel.value(entry.first);const auto number=value.toDouble(-1);
             if(!value.isDouble()||number!=std::floor(number)||number<entry.second.first||number>entry.second.second)
                 return fail(QStringLiteral("面板设置 %1 超出范围。").arg(entry.first));
-            if(entry.first=="tileWidth")next.panel.tileWidth=static_cast<int>(number);else if(entry.first=="tileHeight")next.panel.tileHeight=static_cast<int>(number);
+            if(entry.first=="triggerDistance")next.panel.triggerDistance=static_cast<int>(number);
+            else if(entry.first=="triggerHoldMs")next.panel.triggerHoldMs=static_cast<int>(number);
+            else if(entry.first=="tileWidth")next.panel.tileWidth=static_cast<int>(number);else if(entry.first=="tileHeight")next.panel.tileHeight=static_cast<int>(number);
             else if(entry.first=="fontSize")next.panel.fontSize=static_cast<int>(number);else if(entry.first=="opacity")next.panel.opacity=static_cast<int>(number);
             else if(entry.first=="buttonSpacing")next.panel.buttonSpacing=static_cast<int>(number);else if(entry.first=="frameWidth")next.panel.frameWidth=static_cast<int>(number);
             else if(entry.first=="cornerRadius")next.panel.cornerRadius=static_cast<int>(number);else if(entry.first=="fontWeight")next.panel.fontWeight=static_cast<int>(number);else next.panel.backgroundImageOpacity=static_cast<int>(number);
@@ -1059,6 +1067,9 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
                                   std::pair{"x2PanelTrigger",&PanelSettings::x2PanelTrigger},
                                   std::pair{"ctrlMiddlePanelTrigger",&PanelSettings::ctrlMiddlePanelTrigger},
                                   std::pair{"ctrlRightPanelTrigger",&PanelSettings::ctrlRightPanelTrigger},
+                                  std::pair{"holdMiddlePanel",&PanelSettings::holdMiddlePanel},
+                                  std::pair{"holdRightPanel",&PanelSettings::holdRightPanel},
+                                  std::pair{"dragRightPanel",&PanelSettings::dragRightPanel},
                                   std::pair{"keyboardActivateAtCursor",&PanelSettings::keyboardActivateAtCursor},
                                   std::pair{"runOnPanelRelease",&PanelSettings::runOnPanelRelease},
                                   std::pair{"blockFullscreen",&PanelSettings::blockFullscreen},
@@ -1069,6 +1080,8 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
             if(!value.isBool())return fail(QStringLiteral("面板触发设置 %1 必须为布尔值。").arg(field.first));
             next.panel.*field.second=value.toBool();
         }
+        if(next.panel.middleButton && next.panel.holdMiddlePanel)
+            return fail(QStringLiteral("按下中键和长按中键不能同时启用。"));
         if (panel.contains("leftButtonAssistRulesConfigured") && !panel.value("leftButtonAssistRulesConfigured").isBool())
             return fail(QStringLiteral("左键辅助规则配置标志必须是布尔值。"));
         if (panel.contains("leftButtonAssistRules")) {

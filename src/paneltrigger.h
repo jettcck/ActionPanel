@@ -74,6 +74,18 @@ private:
     static int leftButtonAssistVirtualKey(const QString& key);
     void activate(bool mouse, POINT point = {}, quint64 releaseKey = 0);
     void releasePanelButton(quint64 releaseKey, POINT point);
+    bool startPanelPress(WPARAM message,POINT point);
+    bool trackPanelPress(WPARAM message,POINT point);
+    void resolvePanelPress(bool open,bool released);
+    void cancelPanelPress();
+    bool panelPressTargetCurrent() const;
+    QTimer panelPressTimer_;
+    WPARAM deferredRelease_=0;
+    POINT deferredOrigin_{},deferredPoint_{};
+    quintptr deferredForeground_=0,deferredWindow_=0;
+    ULONGLONG deferredTime_=0;
+    // Test input is delivered to a local recorder without injecting system events.
+    std::function<bool(bool,bool)> replayPanelMouse_;
     quint64 panelPress_=0;
     quint64 panelReleaseKey_=0;
     POINT panelOrigin_{};

@@ -11517,6 +11517,74 @@ private slots:
         ctrl.shutdown();
     }
 
+    void superSearchPanelHold()
+    {
+        auto doc=ap::starterDocument();
+        ap::SettingsWindow settings;
+        settings.resize(900,680);
+        settings.setSettings(doc.panel,doc.hotkey);
+        settings.setApplyHandler([&](const ap::PanelSettings& panel,const QString&,QString&){doc.panel=panel;return true;});
+        settings.show();
+        auto* distance=settings.findChild<QSpinBox*>("settingsTriggerDistance");
+        auto* hold=settings.findChild<QSpinBox*>("settingsTriggerHoldMs");
+        auto* middle=settings.findChild<QCheckBox*>("settingsMiddle");
+        auto* holdMiddle=settings.findChild<QCheckBox*>("settingsHoldMiddle");
+        auto* holdRight=settings.findChild<QCheckBox*>("settingsHoldRight");
+        auto* drag=settings.findChild<QCheckBox*>("settingsDragRight");
+        QVERIFY(distance && hold && middle && holdMiddle && holdRight && drag);
+        QVERIFY(distance->isVisible() && hold->isVisible());
+        QCOMPARE(distance->value(),7);
+        QCOMPARE(hold->value(),400);
+        const auto artifacts=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir();
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(artifacts.absoluteFilePath("../artifacts/settings-trigger-values-"+QGuiApplication::platformName()+".png")));
+        hold->setValue(650);
+        distance->setValue(14);
+        QVERIFY(settings.selectPageByIdentifier("settings-panelpopupsettings"));
+        QCOMPARE(doc.panel.triggerHoldMs,650);
+        QCOMPARE(doc.panel.triggerDistance,14);
+        QVERIFY(middle->isChecked() && holdMiddle->isVisible() && !holdMiddle->isChecked());
+        QVERIFY(!holdRight->isChecked() && !drag->isChecked());
+        holdMiddle->click();
+        QVERIFY(!middle->isChecked() && holdMiddle->isChecked());
+        middle->click();
+        QVERIFY(middle->isChecked() && !holdMiddle->isChecked());
+        holdMiddle->click();
+        holdRight->click();
+        drag->click();
+        QVERIFY(settings.apply());
+        QVERIFY(!doc.panel.middleButton && doc.panel.holdMiddlePanel && doc.panel.holdRightPanel && doc.panel.dragRightPanel);
+        QCoreApplication::processEvents();
+        QVERIFY(settings.grab().save(artifacts.absoluteFilePath("../artifacts/settings-hold-"+QGuiApplication::platformName()+".png")));
+        QString error;
+        auto json=ap::serialize(doc);
+        auto panel=json["panel"].toObject();
+        ap::Document copy;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QCOMPARE(copy.panel,doc.panel);
+        for(const auto& field:QStringList{"triggerDistance","triggerHoldMs","middleButton","dragRightPanel"}){
+            auto bad=panel;
+            if(field=="triggerDistance")bad[field]=0;
+            if(field=="triggerHoldMs")bad[field]=250.5;
+            if(field=="middleButton")bad[field]=true;
+            if(field=="dragRightPanel")bad[field]="yes";
+            json["panel"]=bad;
+            QVERIFY(!ap::deserialize(json,copy,error));
+            QVERIFY(copy.panel==doc.panel);
+        }
+        for(const auto* key:{"triggerDistance","triggerHoldMs","holdMiddlePanel","holdRightPanel","dragRightPanel"})
+            panel.remove(key);
+        json["panel"]=panel;
+        QVERIFY2(ap::deserialize(json,copy,error),qPrintable(error));
+        QCOMPARE(copy.panel.triggerDistance,7);
+        QCOMPARE(copy.panel.triggerHoldMs,400);
+        QVERIFY(!copy.panel.holdMiddlePanel && !copy.panel.holdRightPanel && !copy.panel.dragRightPanel);
+        settings.setSettings(copy.panel,copy.hotkey);
+        QVERIFY(!holdMiddle->isChecked() && !middle->isChecked());
+        settings.setSettings(doc.panel,doc.hotkey);
+        QVERIFY(holdMiddle->isChecked() && !middle->isChecked() && holdRight->isChecked() && drag->isChecked());
+    }
+
     void superSearchPanelBlacklist()
     {
         auto doc=ap::starterDocument();

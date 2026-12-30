@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.155.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.156.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.156.0 长按中键、长按右键和按右键移动
+
+从“弹出面板”页启用长按中键、长按右键或按右键移动。按下中键和长按中键互斥，长按右键与按右键移动可同时使用。达到移动距离就弹出面板，停在原地则等待长按时间。也可以继续按住，移到动作上松开执行。
+
+“常规 → 操作触发参数”提供滑动触发距离和长按触发时间，初始为 7 像素、400 毫秒。只启用移动时，超过这段时间再拖动会交回原应用。快捷截图、Ctrl 组合键和已匹配的轮盘或手势优先。
 
 ### v1.155.0 面板底部快捷添加黑名单与常规设置页
 
@@ -903,7 +909,7 @@ python -B examples/push_relay.py
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.155.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.156.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；在“设置 → 搜索框”中指定快捷键（如 `Ctrl+Alt+Space`）呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -996,7 +1002,7 @@ python -B examples/push_relay.py
 .\scripts\build.ps1 -Package -PackageDirectory "$env:TEMP\ActionPanelBuild\app" -ArchiveDirectory "$env:TEMP\ActionPanelBuild\dist"
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.155.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.156.0-win-x64.zip`。
 
 ---
 

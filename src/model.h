@@ -269,6 +269,11 @@ struct PanelSettings {
     bool x2PanelTrigger = false;
     bool ctrlMiddlePanelTrigger = false;
     bool ctrlRightPanelTrigger = false;
+    bool holdMiddlePanel = false;
+    bool holdRightPanel = false;
+    bool dragRightPanel = false;
+    int triggerDistance = 7;
+    int triggerHoldMs = 400;
     bool wheelLeftPanelTrigger = false;
     bool keyboardActivateAtCursor = false;
     bool runOnPanelRelease = false;

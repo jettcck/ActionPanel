@@ -34,6 +34,93 @@
 
 class CircleTests : public QObject {
     Q_OBJECT
+    Q_SLOT void panelHoldAndDragRespectThresholds()
+    {
+        ap::PanelTrigger trigger;
+        auto& settings=trigger.settings_;
+        settings.middleButton=false;
+        settings.holdMiddlePanel=true;
+        settings.holdRightPanel=true;
+        settings.dragRightPanel=true;
+        settings.runOnPanelRelease=true;
+        settings.triggerHoldMs=100;
+        settings.triggerDistance=12;
+        QStringList returned;
+        trigger.replayPanelMouse_=[&](bool middle,bool released){
+            returned.append(QString(middle?"middle":"right")+(released?"-click":"-down"));
+            return true;
+        };
+        QSignalSpy opened(&trigger,&ap::PanelTrigger::activated);
+        QSignalSpy released(&trigger,&ap::PanelTrigger::panelButtonReleased);
+        const auto send=[&](WPARAM message,int dx=0){
+            MSLLHOOKSTRUCT mouse{};
+            mouse.pt={-32000+dx,-32000};
+            const auto result=ap::PanelTrigger::mouseProc(HC_ACTION,message,reinterpret_cast<LPARAM>(&mouse));
+            QCoreApplication::processEvents();
+            return result;
+        };
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QVERIFY(trigger.panelPressTimer_.isActive());
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        QCOMPARE(returned,QStringList{"middle-click"});
+        QVERIFY(!trigger.panelPressTimer_.isActive() && opened.isEmpty());
+        QCOMPARE(send(WM_RBUTTONDOWN),LRESULT(1));
+        send(WM_MOUSEMOVE,11);
+        QVERIFY(opened.isEmpty());
+        send(WM_MOUSEMOVE,12);
+        QCOMPARE(opened.size(),1);
+        QVERIFY(!trigger.panelPressTimer_.isActive());
+        QCOMPARE(send(WM_RBUTTONUP,35),LRESULT(1));
+        QCOMPARE(released.size(),1);
+        QCOMPARE(released.first().first().toULongLong(),opened.first().last().toULongLong());
+        QCOMPARE(returned.size(),1);
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(),2,1200);
+        QCOMPARE(send(WM_MBUTTONUP,0),LRESULT(1));
+        QCOMPARE(released.size(),1);
+        QCOMPARE(send(WM_RBUTTONDOWN),LRESULT(1));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(),3,1200);
+        QCOMPARE(send(WM_RBUTTONUP,25),LRESULT(1));
+        QCOMPARE(released.size(),2);
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        send(WM_MOUSEMOVE,15);
+        QVERIFY(!trigger.deferredRelease_ && trigger.consumedMouseUps_.isEmpty());
+        QCOMPARE(returned.last(),QString("middle-down"));
+        send(WM_MBUTTONUP,22);
+        settings.holdRightPanel=false;
+        QCOMPARE(send(WM_RBUTTONDOWN),LRESULT(1));
+        trigger.deferredTime_=GetTickCount64()-200;
+        send(WM_MOUSEMOVE,15);
+        QCOMPARE(returned.last(),QString("right-down"));
+        send(WM_RBUTTONUP,16);
+        QCOMPARE(send(WM_RBUTTONDOWN),LRESULT(1));
+        QCOMPARE(send(WM_RBUTTONUP),LRESULT(1));
+        QCOMPARE(returned.last(),QString("right-click"));
+        QCOMPARE(returned.size(),4);
+        QCOMPARE(send(WM_RBUTTONDOWN),LRESULT(1));
+        trigger.setApplicationBlocked(true);
+        QVERIFY(!trigger.panelPressTimer_.isActive());
+        QCOMPARE(send(WM_RBUTTONUP),LRESULT(1));
+        send(WM_MBUTTONDOWN);
+        QVERIFY(!trigger.deferredRelease_);
+        trigger.setApplicationBlocked(false);
+        QCOMPARE(send(WM_MBUTTONDOWN),LRESULT(1));
+        trigger.setPaused(true);
+        QCOMPARE(send(WM_MBUTTONUP),LRESULT(1));
+        trigger.setPaused(false);
+        QCOMPARE(send(WM_RBUTTONDOWN),LRESULT(1));
+        KBDLLHOOKSTRUCT esc{};
+        esc.vkCode=VK_ESCAPE;
+        ap::PanelTrigger::keyboardProc(HC_ACTION,WM_KEYDOWN,reinterpret_cast<LPARAM>(&esc));
+        QCOMPARE(send(WM_RBUTTONUP),LRESULT(1));
+        QVERIFY(!trigger.deferredRelease_ && trigger.consumedMouseUps_.isEmpty());
+        trigger.setMouseTestArea([](POINT){return true;});
+        send(WM_RBUTTONDOWN);
+        QVERIFY(!trigger.deferredRelease_);
+        QCOMPARE(opened.size(),3);
+        QCOMPARE(returned.size(),4);
+    }
+
     Q_SLOT void blockedAppSuppressesNewPanelPressOnly()
     {
         ap::PanelTrigger trigger;
@@ -1098,7 +1185,7 @@ private slots:
         QCoreApplication::processEvents();QCOMPARE(started.size(),1);QVERIFY(trigger.circleActive_);
         mouse.flags=LLMHF_INJECTED;ap::PanelTrigger::mouseProc(HC_ACTION,WM_XBUTTONUP,reinterpret_cast<LPARAM>(&mouse));QVERIFY(trigger.circleCaptured_);
         mouse.flags=0;QCOMPARE(ap::PanelTrigger::mouseProc(HC_ACTION,WM_XBUTTONUP,reinterpret_cast<LPARAM>(&mouse)),LRESULT(1));QCoreApplication::processEvents();QCOMPARE(released.size(),1);QVERIFY(!trigger.circleActive_);
-        mouse.pt={100,100};ap::PanelTrigger::mouseProc(HC_ACTION,WM_XBUTTONDOWN,reinterpret_cast<LPARAM>(&mouse));trigger.circleTime_=GetTickCount64()-300;
+        mouse.pt={100,100};ap::PanelTrigger::mouseProc(HC_ACTION,WM_XBUTTONDOWN,reinterpret_cast<LPARAM>(&mouse));trigger.circleTime_=GetTickCount64()-trigger.settings_.triggerHoldMs-50;
         mouse.pt={150,100};ap::PanelTrigger::mouseProc(HC_ACTION,WM_MOUSEMOVE,reinterpret_cast<LPARAM>(&mouse));QCoreApplication::processEvents();QCOMPARE(started.size(),1);
         trigger.finishCircle();QVERIFY(!trigger.circleCandidate_);trigger.circleCaptured_=false;
     }
