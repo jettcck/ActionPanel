@@ -11994,6 +11994,160 @@ private slots:
         w.close();
     }
 
+    void superSearchEachParameters()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"items",ap::VariableType::List,"a\nb\nc",QStringLiteral("测试列表")},{"text"},
+                          {"index",ap::VariableType::Integer,"0"},{"joined"}};
+        ap::Step each{ap::StepType::Each,"{items}"};
+        ap::Step append{ap::StepType::Assign,"$= {joined}+{index}+{text}"};
+        append.output="joined";
+        each.children={append};
+        action.steps={each};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        LibraryUrlCapture urls;
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[](QDialog* d){
+            QCOMPARE(d->objectName(),QString("eachDialog"));
+            d->findChild<QPushButton*>("wsHelp")->click();
+            auto* source=d->findChild<QComboBox*>("workflowValueSource");
+            auto* item=d->findChild<QComboBox*>("workflowOutput");
+            auto* index=d->findChild<QComboBox*>("workflowIndexOutput");
+            auto* edit=d->findChild<QPlainTextEdit*>("workflowValue");
+            QVERIFY(source && item && index && edit);
+            QCOMPARE(source->count(),2);
+            QCOMPARE(source->currentData().toString(),QString("{items}"));
+            QVERIFY(!edit->isVisible() && index->findData("items")==-1);
+            item->setCurrentIndex(item->findData("text"));
+            index->setCurrentIndex(index->findData("index"));
+            d->findChild<QLineEdit*>("parameter_note")->setText(QStringLiteral("按序拼接"));
+            d->findChild<QSpinBox*>("stepPostDelay")->setValue(20);
+            const auto file=qEnvironmentVariable("ACTIONPANEL_EACH_PREVIEW");
+            if(!file.isEmpty())d->grab().save(file);
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls.front(),QUrl("https://getquicker.net/KC/Help/Doc/each"));
+        const auto saved=w.document().actions[0];
+        const auto step=saved.steps[0];
+        QCOMPARE(step.value,QString("{items}"));
+        QCOMPARE(step.output,QString("text"));
+        QCOMPARE(step.secondaryOutput,QString("index"));
+        QCOMPARE(step.postDelayMs,20);
+        QCOMPARE(step.parameters.value("note"),QStringLiteral("按序拼接"));
+        QVERIFY(step.children==each.children);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QVERIFY(tree->currentItem()->text(0).contains("index"));
+        QVERIFY(tree->currentItem()->text(1).contains(QStringLiteral("按序拼接")));
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(saved,0));
+        QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.variables().value("joined").toString(),QString("0a1b2c"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document().actions[0].steps[0]==each);
+        w.findChild<QPushButton*>("workflowRedo")->click();
+        QVERIFY(w.document().actions[0].steps[0]==step);
+    }
+
+    void superSearchEachListInput()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].steps={{ap::StepType::Each,"items"}};
+        doc.actions[0].variables={{"items",ap::VariableType::List,"aa\nbb"},{"line"}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* button=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(button,[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("workflowValueSource");
+            QCOMPARE(source->currentData().toString(),QString("items"));
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("items"));
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        inspectModal(button,[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("workflowValueSource");
+            auto* edit=d->findChild<QPlainTextEdit*>("workflowValue");
+            auto* save=d->findChild<QPushButton*>("wsSave");
+            auto* error=d->findChild<QLabel*>("wsError");
+            source->setCurrentIndex(0);
+            QVERIFY(edit->isVisible());
+            for(const auto& invalid:QStringList{"","unknown","line","json:{}","json:[1,"}){
+                edit->setPlainText(invalid);
+                save->click();
+                QVERIFY(d->isVisible() && error->isVisible() && !error->text().isEmpty());
+            }
+            edit->clear();
+            auto* more=d->findChild<QToolButton*>("workflowValueMore");
+            QVERIFY(more && more->menu());
+            for(auto* action:more->menu()->actions())if(action->text()=="[]")action->trigger();
+            QCOMPARE(edit->toPlainText(),QString("$= []"));
+            edit->insertPlainText("1,2,3");
+            QCOMPARE(edit->toPlainText(),QString("$= [1,2,3]"));
+            QVERIFY(!error->isVisible());
+            save->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("$= [1,2,3]"));
+        inspectModal(button,[](QDialog* d){
+            auto* edit=d->findChild<QPlainTextEdit*>("workflowValue");
+            QVERIFY(edit->isVisible());
+            edit->setPlainText("json:[]");
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("json:[]"));
+    }
+
+    void superSearchEachScope()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"outside",ap::VariableType::List,"abc"}};
+        action.subprograms={{"sub",{{ap::StepType::Each,"{local}",{},{},"item","n"}},
+            {{"local",ap::VariableType::List,"abc"},{"item"},{"n",ap::VariableType::Integer,"0"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QComboBox*>("workflowScope")->setCurrentIndex(1);
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* button=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(button,[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("workflowValueSource");
+            auto* item=d->findChild<QComboBox*>("workflowOutput");
+            auto* index=d->findChild<QComboBox*>("workflowIndexOutput");
+            QCOMPARE(source->count(),2);
+            QCOMPARE(source->currentData().toString(),QString("{local}"));
+            QCOMPARE(item->currentData().toString(),QString("item"));
+            QCOMPARE(index->currentData().toString(),QString("n"));
+            QVERIFY(source->findData("{outside}")==-1 && item->findData("outside")==-1);
+            source->setCurrentIndex(0);
+            item->setCurrentIndex(0);
+            index->setCurrentIndex(0);
+            d->reject();
+        });
+        QVERIFY(w.document()==doc);
+        inspectModal(button,[](QDialog* d){
+            d->findChild<QComboBox*>("workflowOutput")->setCurrentIndex(0);
+            d->findChild<QComboBox*>("workflowIndexOutput")->setCurrentIndex(0);
+            d->findChild<QCheckBox*>("wsDisabled")->setChecked(true);
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        const auto saved=w.document().actions[0].subprograms[0].steps[0];
+        QVERIFY(!saved.enabled && saved.output.isEmpty() && saved.secondaryOutput.isEmpty());
+        QCOMPARE(saved.value,QString("{local}"));
+    }
+
     void superSearchRepeatParameters()
     {
         auto doc=ap::starterDocument();

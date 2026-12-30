@@ -136,7 +136,9 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
         item->setIcon(0,ModuleToolbox::moduleIcon(step.type));
         item->setCheckState(0,step.enabled?Qt::Checked:Qt::Unchecked);
         const auto outputName=isDataModule(step.type)?step.parameters.value("result"):step.output;
-        const auto output=outputName.isEmpty()?QString():QStringLiteral(" → ")+outputName;
+        auto output=outputName.isEmpty()?QString():QStringLiteral(" → ")+outputName;
+        if(step.type==StepType::Each && !step.secondaryOutput.isEmpty())
+            output+=(output.isEmpty()?QStringLiteral(" → "):QStringLiteral("、"))+step.secondaryOutput;
         auto detail=step.value;
         if(isDataModule(step.type)){
             const auto fields=dataModuleFields(step.type);QString operation;
@@ -170,7 +172,8 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
             }
             if(!operation.isEmpty())detail=detail.isEmpty()?operation:(operation+QStringLiteral(" · ")+detail);
         }
-        if(isConditional(step.type) && !step.parameters.value("note").trimmed().isEmpty())
+        if((isConditional(step.type) || step.type==StepType::Each || step.type==StepType::Repeat)
+           && !step.parameters.value("note").trimmed().isEmpty())
             detail=step.parameters.value("note").trimmed()+"  "+detail;
         const auto delay=step.postDelayMs?QStringLiteral("  · 后续延迟 %1 ms").arg(step.postDelayMs):QString();
         item->setText(0,stepTypeLabel(step.type)+output);item->setText(1,detail.simplified().left(140)+delay);
@@ -1255,7 +1258,7 @@ class ModuleCheckBox final : public QCheckBox {
 QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& title,const QUrl& helpUrl)
 {
     dialog->setStyleSheet(QStringLiteral(R"(
-        QDialog#conditionDialog, QDialog#repeatDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
         QScrollArea { border: none; border-top: 1px solid #ededed; }
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
@@ -2073,6 +2076,63 @@ void setupConditionDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     dialog->resize(qMin(820,area.width()-36),qMin(414,area.height()-64));
 }
 
+QLabel* loopLabel(const QString& text,QWidget* field,bool output=false)
+{
+    auto* caption=new QLabel(text+QStringLiteral(" &nbsp;<span style='color:#53bcf5'>")+
+                             (output?QStringLiteral("→"):QStringLiteral("←"))+"</span>");
+    caption->setTextFormat(Qt::RichText);
+    caption->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    caption->setMinimumWidth(112);
+    caption->setBuddy(field);
+    return caption;
+}
+
+QLabel* loopHint(const QString& text)
+{
+    auto* widget=new QLabel(text);
+    widget->setObjectName("wsHint");
+    widget->setWordWrap(true);
+    return widget;
+}
+
+QComboBox* loopOutput(QFormLayout* outputs,const QVector<Variable>& variables,const QString& binding,
+                      const QString& id,const QString& field,const QString& description,bool counter,QLabel* error)
+{
+    auto* output=new ModuleCombo;
+    output->setObjectName(id);
+    output->setAccessibleName(field);
+    output->addItem(QStringLiteral("不输出"),QString());
+    for(const auto& v:variables){
+        if(!counter || v.type==VariableType::Integer || v.type==VariableType::Number ||
+           v.type==VariableType::Text || v.type==VariableType::Object || v.name==binding){
+            output->addItem(v.name+"   "+variableTypeLabel(v.type),v.name);
+            output->setItemData(output->count()-1,v.description,Qt::ToolTipRole);
+        }
+    }
+    // Preserve stale bindings until the user explicitly chooses a replacement.
+    if(!binding.isEmpty() && output->findData(binding)<0){
+        output->addItem(binding+QStringLiteral("（未定义）"),binding);
+        output->setItemData(output->count()-1,true,Qt::UserRole+1);
+    }
+    output->setCurrentIndex(qMax(0,output->findData(binding)));
+    output->setMaximumWidth(240);
+    auto* line=new QHBoxLayout;
+    line->setSpacing(8);
+    line->addWidget(output,1);
+    line->addWidget(loopHint(description),1);
+    outputs->addRow(loopLabel(field,output,true),line);
+    QObject::connect(output,&QComboBox::currentIndexChanged,error,&QWidget::hide);
+    return output;
+}
+
+void applyLoopOptions(Step& next,const ModuleFooter& footer,QSpinBox* delay)
+{
+    next.enabled=!footer.disabled->isChecked();
+    next.postDelayMs=delay->value();
+    if(footer.note->text().isEmpty())next.parameters.remove("note");
+    else next.parameters["note"]=footer.note->text();
+}
+
 void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                        const Action& action,Step& result,const QString& scope)
 {
@@ -2084,21 +2144,6 @@ void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     auto* other=moduleSection(stack,QStringLiteral("其他"),"repeatOther");
     stack->addStretch();
     const auto footer=moduleFooter(dialog,layout,other,delay,result);
-    const auto label=[](const QString& text,QWidget* field,bool output=false){
-        auto* caption=new QLabel(text+QStringLiteral(" &nbsp;<span style='color:#53bcf5'>")+
-                                 (output?QStringLiteral("→"):QStringLiteral("←"))+"</span>");
-        caption->setTextFormat(Qt::RichText);
-        caption->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
-        caption->setMinimumWidth(112);
-        caption->setBuddy(field);
-        return caption;
-    };
-    const auto hint=[](const QString& text){
-        auto* widget=new QLabel(text);
-        widget->setObjectName("wsHint");
-        widget->setWordWrap(true);
-        return widget;
-    };
     struct Parameter {
         QComboBox* selector;
         QPlainTextEdit* editor;
@@ -2129,8 +2174,8 @@ void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         column->setContentsMargins(0,0,0,4);
         column->addWidget(formulaInput(edit,selector,action.variables,scope.isEmpty(),
                                      condition?FormulaLayout::StackedCondition:FormulaLayout::StackedNumber));
-        column->addWidget(hint(description));
-        inputs->addRow(label(title,selector),row);
+        column->addWidget(loopHint(description));
+        inputs->addRow(loopLabel(title,selector),row);
         QObject::connect(selector,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
         QObject::connect(edit,&QPlainTextEdit::textChanged,footer.error,&QWidget::hide);
         return Parameter{selector,edit};
@@ -2144,36 +2189,15 @@ void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     count.editor->setPlaceholderText(QStringLiteral("输入 -1、非负整数或表达式"));
     stop.editor->setPlaceholderText(QStringLiteral("输入布尔值或 $= 表达式"));
     start.editor->setPlaceholderText("0");
-    auto* output=new ModuleCombo;
-    output->setObjectName("workflowOutput");
-    output->setAccessibleName(QStringLiteral("计数"));
-    output->addItem(QStringLiteral("不输出"),QString());
-    for(const auto& v:action.variables){
-        if(v.type==VariableType::Integer || v.type==VariableType::Number ||
-           v.type==VariableType::Text || v.type==VariableType::Object || v.name==result.output)
-            output->addItem(v.name+"   "+variableTypeLabel(v.type),v.name);
-    }
-    // Preserve stale bindings until the user explicitly chooses a replacement.
-    if(!result.output.isEmpty() && output->findData(result.output)<0)
-        output->addItem(result.output+QStringLiteral("（未定义）"),result.output);
-    output->setCurrentIndex(qMax(0,output->findData(result.output)));
-    output->setMaximumWidth(240);
-    auto* line=new QHBoxLayout;
-    line->setSpacing(8);
-    line->addWidget(output,1);
-    line->addWidget(hint(QStringLiteral("计数序号，表示第几次循环。")),1);
-    outputs->addRow(label(QStringLiteral("计数"),output,true),line);
-    QObject::connect(output,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
+    auto* output=loopOutput(outputs,action.variables,result.output,"workflowOutput",QStringLiteral("计数"),
+                            QStringLiteral("计数序号，表示第几次循环。"),true,footer.error);
     QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result,&action]{
         auto next=result;
         next.value=count.value();
         next.arguments=stop.value();
         next.workingDirectory=start.value();
         next.output=output->currentData().toString();
-        next.enabled=!footer.disabled->isChecked();
-        next.postDelayMs=delay->value();
-        if(footer.note->text().isEmpty())next.parameters.remove("note");
-        else next.parameters["note"]=footer.note->text();
+        applyLoopOptions(next,footer,delay);
         const auto reject=[&](QWidget* field,const QString& message){
             footer.error->setText(message);
             footer.error->show();
@@ -2199,8 +2223,7 @@ void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         bool ignored=false;
         if(!next.arguments.isEmpty() && !dynamic(next.arguments) && !ExecutionContext::boolean(next.arguments,ignored))
             return reject(stop.editor,QStringLiteral("中止条件需要布尔值、变量或表达式。"));
-        if(!next.output.isEmpty() && std::none_of(action.variables.cbegin(),action.variables.cend(),
-                [&](const Variable& var){return var.name==next.output;}))
+        if(output->currentData(Qt::UserRole+1).toBool())
             return reject(output,QStringLiteral("计数输出变量已不存在，请重新选择。"));
         const auto message=validateStep(next);
         if(!message.isEmpty())return reject(count.editor,message);
@@ -2209,6 +2232,78 @@ void setupRepeatDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     });
     const auto area=dialog->screen()->availableGeometry().size();
     dialog->resize(qMin(850,area.width()-36),qMin(650,area.height()-64));
+}
+
+void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
+                     const Action& action,Step& result,const QString& scope)
+{
+    dialog->setObjectName("eachDialog");
+    auto* stack=moduleHeader(dialog,layout,QStringLiteral("对列表的每项执行处理"),
+                             QUrl("https://getquicker.net/KC/Help/Doc/each"));
+    auto* inputs=moduleSection(stack,QStringLiteral("参数"),"eachInputs");
+    auto* outputs=moduleSection(stack,QStringLiteral("输出"),"eachOutputs");
+    auto* other=moduleSection(stack,QStringLiteral("其他"),"eachOther");
+    stack->addStretch();
+    const auto footer=moduleFooter(dialog,layout,other,delay,result);
+    auto* source=new ModuleCombo;
+    source->setObjectName("workflowValueSource");
+    source->addItem(QStringLiteral("输入列表表达式或 JSON 数组"),QString());
+    for(const auto& v:action.variables){
+        if(v.type!=VariableType::List)continue;
+        // A bare variable name is also valid. Opening and saving must preserve it.
+        const auto value=result.value==v.name?v.name:"{"+v.name+"}";
+        source->addItem(v.name+(v.description.isEmpty()?QString():"   "+v.description.simplified()),value);
+        source->setItemData(source->count()-1,v.description,Qt::ToolTipRole);
+    }
+    source->setCurrentIndex(qMax(0,source->findData(result.value)));
+    auto* edit=new QPlainTextEdit(result.value);
+    edit->setObjectName("workflowValue");
+    edit->setAccessibleName(QStringLiteral("列表"));
+    edit->setPlaceholderText(QStringLiteral("例如 $= [1,2,3] 或 json:[\"甲\",\"乙\"]"));
+    edit->setFixedHeight(58);
+    edit->setTabChangesFocus(true);
+    auto* input=formulaInput(edit,source,action.variables,scope.isEmpty(),FormulaLayout::StackedList);
+    inputs->addRow(loopLabel(QStringLiteral("列表"),source),input);
+    inputs->addRow(QString(),loopHint(QStringLiteral("要处理的列表。按列表顺序逐项执行子步骤。")));
+    QObject::connect(source,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
+    QObject::connect(edit,&QPlainTextEdit::textChanged,footer.error,&QWidget::hide);
+    auto* item=loopOutput(outputs,action.variables,result.output,"workflowOutput",QStringLiteral("项"),
+                          QStringLiteral("本次循环的列表元素。可在子步骤中读取或处理。"),false,footer.error);
+    auto* index=loopOutput(outputs,action.variables,result.secondaryOutput,"workflowIndexOutput",QStringLiteral("计数"),
+                           QStringLiteral("当前项在列表中的序号，从 0 开始。"),true,footer.error);
+    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result,&action]{
+        auto next=result;
+        next.value=source->currentIndex()>0?source->currentData().toString():edit->toPlainText().trimmed();
+        next.output=item->currentData().toString();
+        next.secondaryOutput=index->currentData().toString();
+        applyLoopOptions(next,footer,delay);
+        const auto reject=[&](QWidget* field,const QString& message){
+            footer.error->setText(message);
+            footer.error->show();
+            field->setFocus();
+        };
+        if(next.value.isEmpty())return reject(edit,QStringLiteral("请选择列表变量或填写列表表达式。"));
+        if(next.value.startsWith("json:")){
+            const auto json=QJsonDocument::fromJson(next.value.mid(5).toUtf8());
+            if(!json.isArray())return reject(edit,QStringLiteral("json: 后需要有效的 JSON 数组。"));
+        }else if(!next.value.startsWith("$=") && !next.value.startsWith("$$") &&
+                 !(next.value.startsWith('{') && next.value.endsWith('}'))){
+            const auto match=std::find_if(action.variables.cbegin(),action.variables.cend(),
+                                          [&](const auto& v){return v.name==next.value;});
+            if(match==action.variables.cend() || (match->type!=VariableType::List && match->type!=VariableType::Object))
+                return reject(edit,QStringLiteral("需要列表变量、表达式或 JSON 数组。"));
+        }
+        for(auto* output:{item,index}){
+            if(output->currentData(Qt::UserRole+1).toBool())
+                return reject(output,output->accessibleName()+QStringLiteral("输出变量已不存在，请重新选择。"));
+        }
+        const auto message=validateStep(next);
+        if(!message.isEmpty())return reject(edit,message);
+        result=std::move(next);
+        dialog->accept();
+    });
+    const auto area=dialog->screen()->availableGeometry().size();
+    dialog->resize(qMin(850,area.width()-36),qMin(514,area.height()-64));
 }
 
 class StepDialog:public QDialog {
@@ -2228,6 +2323,11 @@ public:
         if(source.type==StepType::Repeat){
             delete form;
             setupRepeatDialog(this,layout,postDelay,action,result,scope);
+            return;
+        }
+        if(source.type==StepType::Each){
+            delete form;
+            setupEachDialog(this,layout,postDelay,action,result,scope);
             return;
         }
         const bool socketDialog = source.type == StepType::WebSocketClient;
@@ -2581,12 +2681,12 @@ public:
             form->addRow(QStringLiteral("备用路径"), fallbackPath);
         }
         auto* output=new QComboBox;output->setObjectName("workflowOutput");output->addItem(QStringLiteral("不输出"),QString());
-        auto* second=new QComboBox;second->setObjectName("workflowIndexOutput");second->addItem(QStringLiteral("不输出"),QString());
-        for(const auto& variable:action.variables){output->addItem(variable.name,variable.name);second->addItem(variable.name,variable.name);}
-        output->setCurrentIndex(output->findData(source.output));second->setCurrentIndex(second->findData(source.secondaryOutput));form->addRow(QStringLiteral("输出变量"),output);form->addRow(QStringLiteral("序号变量"),second);
+        for(const auto& variable:action.variables)output->addItem(variable.name,variable.name);
+        output->setCurrentIndex(output->findData(source.output));
+        form->addRow(QStringLiteral("输出变量"),output);
         auto* choice=new QComboBox;choice->setObjectName("workflowChoice");form->addRow(QStringLiteral("选择"),choice);
-        const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard||type==StepType::Each;
-        output->setVisible(hasOutput);form->labelForField(output)->setVisible(hasOutput);second->setVisible(type==StepType::Each);form->labelForField(second)->setVisible(type==StepType::Each);
+        const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard;
+        output->setVisible(hasOutput);form->labelForField(output)->setVisible(hasOutput);
         args->setVisible(type==StepType::OpenProgram);form->labelForField(args)->setVisible(args->isVisibleTo(this));
         directory->setVisible(type==StepType::OpenProgram||type==StepType::RunScript);form->labelForField(directory)->setVisible(directory->isVisibleTo(this));
         choice->hide();form->labelForField(choice)->hide();
@@ -2631,7 +2731,6 @@ public:
             form->addRow(groupSkipDebugOutput);
         }
         parameterWidget->setVisible(type==StepType::CallSubprogram);form->addRow(parameterWidget);
-        if(type==StepType::Each){qobject_cast<QLabel*>(form->labelForField(value))->setText(QStringLiteral("列表变量或表达式"));qobject_cast<QLabel*>(form->labelForField(output))->setText(QStringLiteral("当前项变量"));}
         QComboBox* returnOperation=nullptr;QCheckBox* returnError=nullptr;
         if(type==StepType::Return){
             qobject_cast<QLabel*>(form->labelForField(value))->setText(QStringLiteral("返回值"));
@@ -2658,7 +2757,7 @@ public:
                 if (fallbackPath->text().isEmpty()) result.parameters.remove("fallbackPath");
                 else result.parameters.insert("fallbackPath", fallbackPath->text());
             }
-            result.output=hasOutput?output->currentData().toString():QString();result.secondaryOutput=type==StepType::Each?second->currentData().toString():QString();result.enabled=enabled->isChecked();
+            result.output=hasOutput?output->currentData().toString():QString();result.secondaryOutput.clear();result.enabled=enabled->isChecked();
             if(type==StepType::Return){result.parameters.insert("operation",returnOperation->currentData().toString());result.parameters.insert("markError",returnError->isChecked()?"true":"false");}
             if(type==StepType::Group){result.parameters.insert("ignoreErrors",groupIgnoreErrors->isChecked()?"true":"false");result.parameters.insert("skipDebugOutput",groupSkipDebugOutput->isChecked()?"true":"false");}
             if(type==StepType::CallSubprogram){result.inputs.clear();result.outputs.clear();
@@ -3462,7 +3561,26 @@ void WorkflowWindow::editStep()
         runtimeValues_.clear();
         refreshVariables();
     }
-    loading_=true;item->setData(0,StepRole,QVariant::fromValue(dialog.result));item->setCheckState(0,dialog.result.enabled?Qt::Checked:Qt::Unchecked);loading_=false;readTree();refreshTree();commit();
+    // Editing parameters leaves the branch structure intact. Refresh just the row
+    // so the selection, nested expansion state and scroll position survive a save.
+    auto display=dialog.result;
+    display.children.clear();
+    display.otherwise.clear();
+    QTreeWidgetItem temporary;
+    appendItems(&temporary,{display});
+    const auto* row=temporary.child(0);
+    loading_=true;
+    item->setData(0,StepRole,QVariant::fromValue(dialog.result));
+    item->setCheckState(0,dialog.result.enabled?Qt::Checked:Qt::Unchecked);
+    for(int column=0;column<2;++column){
+        item->setText(column,row->text(column));
+        item->setToolTip(column,row->toolTip(column));
+        item->setForeground(column,row->foreground(column));
+    }
+    loading_=false;
+    readTree();
+    refreshBreakpointMarkers();
+    commit();
 }
 void WorkflowWindow::deleteStep()
 {

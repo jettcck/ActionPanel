@@ -281,7 +281,7 @@ void writeFormula(QPlainTextEdit* editor,QString fragment,bool replace=false)
         cursor.insertText("$= ");
         position+=3;
     }
-    if(fragment=="()" || fragment=="$= ()")--position;
+    if(fragment=="()" || fragment=="$= ()" || fragment=="[]" || fragment=="$= []")--position;
     cursor.setPosition(position);
     cursor.endEditBlock();
     editor->setTextCursor(cursor);
@@ -576,6 +576,7 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
 {
     const bool stacked=mode!=FormulaLayout::InlineCondition;
     const bool number=mode==FormulaLayout::StackedNumber;
+    const bool list=mode==FormulaLayout::StackedList;
     if(mainProgram && std::none_of(variables.cbegin(),variables.cend(),[](const auto& v){return v.name=="quicker_in_param";}))
         variables.append({"quicker_in_param",VariableType::Text,{},QStringLiteral("动作参数")});
     auto* row=new QWidget;
@@ -635,10 +636,10 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
         bar->addWidget(button);
         return button;
     };
-    auto* pencil=number?nullptr:tool("conditionHelper",QStringLiteral("布尔判断表达式助手"));
-    const auto prefix=number?editor->objectName():QStringLiteral("condition");
+    auto* pencil=(number || list)?nullptr:tool("conditionHelper",QStringLiteral("布尔判断表达式助手"));
+    const auto prefix=(number || list)?editor->objectName():QStringLiteral("condition");
     auto* expand=tool(prefix+"Expand",QStringLiteral("展开编辑"));
-    auto* more=tool(prefix+"More",number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
+    auto* more=tool(prefix+"More",list?QStringLiteral("插入列表变量或表达式"):number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
     line->addWidget(tools,0,Qt::AlignTop);
     if(!stacked)line->addWidget(source);
     source->setAccessibleName(stacked?editor->accessibleName()+QStringLiteral("变量"):QStringLiteral("选择布尔变量或输入条件"));
@@ -668,12 +669,13 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     QObject::connect(expand,&QToolButton::clicked,row,[=]{expandFormula(editor);});
     auto* menu=new QMenu(more);
     for(const auto& v:variables){
+        if(list && v.type!=VariableType::List && v.type!=VariableType::Object && v.type!=VariableType::Text)continue;
         auto* action=menu->addAction(typeIcon(v.type),variableCaption(v).replace("&","&&"));
         action->setEnabled(safeName(v.name));
         QObject::connect(action,&QAction::triggered,row,[editor,name=v.name]{writeFormula(editor,"{"+name+"}");});
     }
-    if(!variables.isEmpty())menu->addSeparator();
-    const auto operators=number?QStringList{" + "," - "," * "," / ","()"}:QStringList{" && "," || ","!","()"};
+    if(!menu->isEmpty())menu->addSeparator();
+    const auto operators=list?QStringList{"[]",", ",".Split(\"\\n\")"}:number?QStringList{" + "," - "," * "," / ","()"}:QStringList{" && "," || ","!","()"};
     for(const auto& token:operators){
         auto* action=menu->addAction(token.trimmed().replace("&","&&"));
         QObject::connect(action,&QAction::triggered,row,[editor,token]{writeFormula(editor,token);});
