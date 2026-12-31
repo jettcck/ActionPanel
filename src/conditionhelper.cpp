@@ -242,6 +242,29 @@ QString variableCaption(const Variable& v)
     return v.name+(v.description.isEmpty()?QString():"   "+v.description.simplified());
 }
 
+// Plain return values use a single reference, mixed text needs interpolation.
+void insertTextVariable(QPlainTextEdit* editor,const QString& reference)
+{
+    const auto text=editor->toPlainText();
+    auto cursor=editor->textCursor();
+    const int start=cursor.selectionStart();
+    const int end=cursor.selectionEnd();
+    const int prefix=text.startsWith("$$")?2:0;
+    cursor.beginEditBlock();
+    cursor.setPosition(qMax(prefix,start));
+    cursor.setPosition(qMax(prefix,end),QTextCursor::KeepAnchor);
+    cursor.insertText(reference);
+    if(!prefix && editor->toPlainText()!=reference){
+        const int position=cursor.position();
+        cursor.setPosition(0);
+        cursor.insertText("$$");
+        cursor.setPosition(position+2);
+    }
+    cursor.endEditBlock();
+    editor->setTextCursor(cursor);
+    editor->setFocus();
+}
+
 // Protect the leading marker even when the selection begins in it. One undo restores
 // the original prefix, selection contents and line breaks together.
 void writeFormula(QPlainTextEdit* editor,QString fragment,bool replace=false)
@@ -577,6 +600,7 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     const bool stacked=mode!=FormulaLayout::InlineCondition;
     const bool number=mode==FormulaLayout::StackedNumber;
     const bool list=mode==FormulaLayout::StackedList;
+    const bool text=mode==FormulaLayout::StackedText;
     if(mainProgram && std::none_of(variables.cbegin(),variables.cend(),[](const auto& v){return v.name=="quicker_in_param";}))
         variables.append({"quicker_in_param",VariableType::Text,{},QStringLiteral("动作参数")});
     auto* row=new QWidget;
@@ -636,10 +660,10 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
         bar->addWidget(button);
         return button;
     };
-    auto* pencil=(number || list)?nullptr:tool("conditionHelper",QStringLiteral("布尔判断表达式助手"));
-    const auto prefix=(number || list)?editor->objectName():QStringLiteral("condition");
+    auto* pencil=(number || list || text)?nullptr:tool("conditionHelper",QStringLiteral("布尔判断表达式助手"));
+    const auto prefix=(number || list || text)?editor->objectName():QStringLiteral("condition");
     auto* expand=tool(prefix+"Expand",QStringLiteral("展开编辑"));
-    auto* more=tool(prefix+"More",list?QStringLiteral("插入列表变量或表达式"):number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
+    auto* more=tool(prefix+"More",text?QStringLiteral("插入变量"):list?QStringLiteral("插入列表变量或表达式"):number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
     line->addWidget(tools,0,Qt::AlignTop);
     if(!stacked)line->addWidget(source);
     source->setAccessibleName(stacked?editor->accessibleName()+QStringLiteral("变量"):QStringLiteral("选择布尔变量或输入条件"));
@@ -672,14 +696,19 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
         if(list && v.type!=VariableType::List && v.type!=VariableType::Object && v.type!=VariableType::Text)continue;
         auto* action=menu->addAction(typeIcon(v.type),variableCaption(v).replace("&","&&"));
         action->setEnabled(safeName(v.name));
-        QObject::connect(action,&QAction::triggered,row,[editor,name=v.name]{writeFormula(editor,"{"+name+"}");});
+        QObject::connect(action,&QAction::triggered,row,[editor,name=v.name,text]{
+            const auto reference="{"+name+"}";
+            if(text && !editor->toPlainText().startsWith("$="))insertTextVariable(editor,reference);
+            else writeFormula(editor,reference);
+        });
     }
-    if(!menu->isEmpty())menu->addSeparator();
-    const auto operators=list?QStringList{"[]",", ",".Split(\"\\n\")"}:number?QStringList{" + "," - "," * "," / ","()"}:QStringList{" && "," || ","!","()"};
+    if(!menu->isEmpty() && !text)menu->addSeparator();
+    const auto operators=text?QStringList{}:list?QStringList{"[]",", ",".Split(\"\\n\")"}:number?QStringList{" + "," - "," * "," / ","()"}:QStringList{" && "," || ","!","()"};
     for(const auto& token:operators){
         auto* action=menu->addAction(token.trimmed().replace("&","&&"));
         QObject::connect(action,&QAction::triggered,row,[editor,token]{writeFormula(editor,token);});
     }
+    more->setEnabled(!menu->isEmpty());
     more->setMenu(menu);
     more->setPopupMode(QToolButton::InstantPopup);
     more->setStyleSheet("QToolButton::menu-indicator { image:none; }");

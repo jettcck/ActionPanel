@@ -387,8 +387,8 @@ QString stepTypeLabel(StepType type)
     case StepType::Repeat: return QStringLiteral("重复");
     case StepType::Each: return QStringLiteral("每个");
     case StepType::Break: return QStringLiteral("跳出循环");
-    case StepType::Continue: return QStringLiteral("跳过本次循环");
-    case StepType::Return: return QStringLiteral("停止/返回");
+    case StepType::Continue: return QStringLiteral("跳过后续步骤");
+    case StepType::Return: return QStringLiteral("停止(return)");
     case StepType::Group: return QStringLiteral("步骤组");
     case StepType::Comment: return QStringLiteral("注释");
     case StepType::CallSubprogram: return QStringLiteral("调用子程序");

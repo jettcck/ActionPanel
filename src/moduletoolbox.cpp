@@ -185,6 +185,19 @@ QIcon glyph(int id,bool sidebar)
         p.setBrush(QColor("#eeb300"));p.setPen(Qt::NoPen);
         p.drawPolygon(QPolygonF{{5,2},{14,2},{20,8},{20,22},{5,22}});
         p.setPen(QPen(Qt::white,1.5));p.drawLine(8,12,17,12);p.drawLine(8,16,17,16);break;
+    case 13:
+        p.setPen(QPen(QColor("#f1a400"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        path({{11,5},{3,5},{3,19}});
+        path({{15,6},{21,12},{15,18}});
+        p.drawLine(8,12,21,12);break;
+    case 14:
+        p.drawLine(2,5,2,19);
+        path({{6,5},{14,12},{6,19},{6,5}});
+        path({{15,5},{22,12},{15,19}});break;
+    case 15:
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#f4421f"));
+        p.drawRoundedRect(QRectF(2,4,20,16),1.2,1.2);break;
     }
     p.end();
     return QIcon(canvas);
@@ -265,6 +278,9 @@ QIcon ModuleToolbox::moduleIcon(StepType type)
     int icon=int(categories.indexOf(stepTypeCategory(type)));
     if(type==StepType::Wait)icon=11;
     else if(type==StepType::Comment)icon=12;
+    else if(type==StepType::Break)icon=13;
+    else if(type==StepType::Continue)icon=14;
+    else if(type==StepType::Return)icon=15;
     else if(type==StepType::OpenUrl)icon=9;
     else if(type==StepType::SendKeys)icon=3;
     else if(type==StepType::OpenFile || type==StepType::OpenFolder)icon=6;
@@ -444,7 +460,11 @@ void ModuleToolbox::refresh()
         if(query.isEmpty()){
             if(selected==1 && !favorites_.contains(key))continue;
             if(selected>=2 && selected!=cat && !(selected==2 && alsoCommon(type)))continue;
-        }else if(!key.contains(query,Qt::CaseInsensitive) && !matchSearchWords(label,query))continue;
+        }else if(!key.contains(query,Qt::CaseInsensitive) && !matchSearchWords(label,query)){
+            const auto previous=type==StepType::Continue?QStringLiteral("跳过本次循环"):
+                                type==StepType::Return?QStringLiteral("停止/返回"):QString();
+            if(previous.isEmpty() || !matchSearchWords(previous,query))continue;
+        }
         auto* item=new QListWidgetItem(moduleIcon(type),label,list_);
         item->setData(Qt::UserRole,key);
         const auto help=moduleHelp(type);

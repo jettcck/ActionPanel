@@ -1310,6 +1310,29 @@ private slots:
         QCOMPARE(runner.variables().value("n").toLongLong(),9LL);
     }
 
+    void nestedFlowControlKeepsOuterIteration()
+    {
+        using T=ap::StepType;
+        auto skip=control(T::IfOnly,"$= {index} == 0",{control(T::Continue)});
+        auto leave=control(T::IfOnly,"$= {index} == 2",{control(T::Break)});
+        auto each=control(T::Each,"{items}",{skip,leave,assign("result","$= {result}+{i}+{item}")});
+        each.output="item";
+        each.secondaryOutput="index";
+        auto outer=control(T::Repeat,"3",{each,assign("after","$= {after}+1")});
+        outer.output="i";
+        auto test=action({{"items",ap::VariableType::List,"a\nb\nc\nd"},{"item"},{"result"},
+                          {"i",ap::VariableType::Integer,"0"},{"index",ap::VariableType::Integer,"0"},
+                          {"after",ap::VariableType::Integer,"0"}},{outer,control(T::Return,"{result}")});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.returnValue(),QString("0b1b2b"));
+        QCOMPARE(runner.variables().value("after").toInt(),3);
+        QCOMPARE(runner.variables().value("index").toInt(),2);
+    }
+
     void branchLoopsBreakContinueAndInterpolation()
     {
         auto skip=control(ap::StepType::If,"$= {i} == 2",{control(ap::StepType::Continue)});

@@ -174,7 +174,8 @@ class UiTests : public QObject {
     {
         QVERIFY(button && button->isVisible() && button->isEnabled());
         bool visited=false;
-        QTimer::singleShot(0,button,[&]{
+        QObject pending;
+        QTimer::singleShot(0,&pending,[&]{
             auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if(!dialog || dialog==button->window())return;
             const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
@@ -1588,28 +1589,48 @@ private slots:
     {
         auto doc=ap::starterDocument();ap::Step stop;stop.type=ap::StepType::Return;stop.value="original";doc.actions[0].steps={stop};
         ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
-        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool seen=false;
-        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
-            auto* operation=dialog->findChild<QComboBox*>("returnOperation");auto* mark=dialog->findChild<QCheckBox*>("returnMarkError");
-            QVERIFY(operation);QVERIFY(mark);QCOMPARE(operation->currentData().toString(),QString("default"));QVERIFY(!mark->isChecked());
-            operation->setCurrentIndex(operation->findData("action"));mark->setChecked(true);seen=true;
-            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
-        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(seen);QVERIFY(designer.document()==doc);
-        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
-            auto* operation=dialog->findChild<QComboBox*>("returnOperation");operation->setCurrentIndex(operation->findData("action"));
-            dialog->findChild<QCheckBox*>("returnMarkError")->setChecked(true);
-            dialog->findChild<QPlainTextEdit*>("workflowValue")->setPlainText("$$failure={quicker_in_param}");
-            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();});
-        designer.findChild<QPushButton*>("editWorkflowStep")->click();const auto changed=designer.document();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        const QString failure="$$failure={quicker_in_param}";
+        const auto changeReturn=[&](QDialog* dialog,QDialogButtonBox::StandardButton choice){
+            auto* operation=dialog->findChild<QComboBox*>("returnOperation");
+            auto* mark=dialog->findChild<QCheckBox*>("returnMarkError");
+            auto* value=dialog->findChild<QPlainTextEdit*>("workflowValue");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(operation && mark && value && buttons && buttons->button(choice));
+            QCOMPARE(operation->currentData().toString(),QString("default"));
+            QVERIFY(!mark->isChecked());
+            QCOMPARE(value->toPlainText(),stop.value);
+            operation->setCurrentIndex(operation->findData("action"));
+            mark->setChecked(true);
+            value->setPlainText(failure);
+            buttons->button(choice)->click();
+        };
+        inspectModal(edit,[&](QDialog* dialog){changeReturn(dialog,QDialogButtonBox::Cancel);});
+        QVERIFY(designer.document()==doc);
+        inspectModal(edit,[&](QDialog* dialog){changeReturn(dialog,QDialogButtonBox::Ok);});
+        const auto changed=designer.document();
         QCOMPARE(changed.actions[0].steps[0].parameters.value("operation"),QString("action"));
         QCOMPARE(changed.actions[0].steps[0].parameters.value("markError"),QString("true"));
+        QCOMPARE(changed.actions[0].steps[0].value,failure);
         designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==doc);
         designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==changed);
-        QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
-            QCOMPARE(dialog->findChild<QComboBox*>("returnOperation")->currentData().toString(),QString("action"));
-            QVERIFY(dialog->findChild<QCheckBox*>("returnMarkError")->isChecked());
-            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();});
-        designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(designer.document()==changed);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(edit,[&](QDialog* dialog){
+            auto* operation=dialog->findChild<QComboBox*>("returnOperation");
+            auto* mark=dialog->findChild<QCheckBox*>("returnMarkError");
+            auto* value=dialog->findChild<QPlainTextEdit*>("workflowValue");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(operation && mark && value && buttons && buttons->button(QDialogButtonBox::Cancel));
+            QCOMPARE(operation->currentData().toString(),QString("action"));
+            QVERIFY(mark->isChecked());
+            QCOMPARE(value->toPlainText(),failure);
+            mark->setChecked(false);
+            buttons->button(QDialogButtonBox::Cancel)->click();
+        });
+        QVERIFY(designer.document()==changed);
     }
     void externalActionCompletionSuccessFailureAndCancel()
     {
@@ -11992,6 +12013,154 @@ private slots:
         undo->click();
         QVERIFY(w.document()==dual);
         w.close();
+    }
+
+    void superSearchFlowControl()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        ap::Step loop{ap::StepType::Repeat,"2"};
+        loop.children={{ap::StepType::Continue},{ap::StepType::Break}};
+        action.steps={loop};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        auto* search=w.findChild<QLineEdit*>("moduleSearch");
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        QVERIFY(search && list);
+        search->setText(QStringLiteral("跳过本次循环"));
+        QVERIFY(!list->findItems(QStringLiteral("跳过后续步骤"),Qt::MatchExactly).isEmpty());
+        search->setText(QStringLiteral("停止/返回"));
+        QVERIFY(!list->findItems(QStringLiteral("停止(return)"),Qt::MatchExactly).isEmpty());
+        search->clear();
+        LibraryUrlCapture urls;
+        for(int i=0;i<2;++i){
+            auto* item=tree->topLevelItem(0)->child(0)->child(i);
+            tree->setCurrentItem(item);
+            const auto name=i==0?QStringLiteral("跳过后续步骤"):QStringLiteral("跳出循环");
+            QCOMPARE(item->text(0),name);
+            inspectModal(edit,[&](QDialog* d){
+                QCOMPARE(d->windowTitle(),name);
+                QVERIFY(!d->windowIcon().isNull());
+                QCOMPARE(d->windowIcon().cacheKey(),item->icon(0).cacheKey());
+                QVERIFY(!d->findChild<QPlainTextEdit*>("workflowValue"));
+                QVERIFY(!d->findChild<QComboBox*>("returnOperation"));
+                d->findChild<QPushButton*>("wsHelp")->click();
+                d->findChild<QLineEdit*>("parameter_note")->setText(name);
+                d->findChild<QCheckBox*>("wsDisabled")->setChecked(i==0);
+                d->findChild<QSpinBox*>("stepPostDelay")->setValue(10+i);
+                const auto file=qEnvironmentVariable("ACTIONPANEL_FLOW_PREVIEW");
+                if(!file.isEmpty())d->grab().save(file+QString::number(i)+".png");
+                d->findChild<QPushButton*>("wsSave")->click();
+            });
+            QCOMPARE(tree->currentItem(),item);
+            QVERIFY(item->text(1).contains(name));
+            const auto step=w.document().actions[0].steps[0].children[i];
+            QCOMPARE(step.enabled,i!=0);
+            QCOMPARE(step.postDelayMs,10+i);
+            QCOMPARE(step.parameters.value("note"),name);
+        }
+        QCOMPARE(urls.urls.size(),2);
+        QCOMPARE(urls.urls[0],QUrl("https://getquicker.net/KC/Help/Doc/continue"));
+        QCOMPARE(urls.urls[1],QUrl("https://getquicker.net/KC/Help/Doc/break"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+    }
+
+    void superSearchStopValue()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"n",ap::VariableType::Integer,"5"}};
+        action.steps={{ap::StepType::Return,"value="}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        LibraryUrlCapture urls;
+        inspectModal(edit,[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("returnSource");
+            auto* value=d->findChild<QPlainTextEdit*>("workflowValue");
+            auto* more=d->findChild<QToolButton*>("workflowValueMore");
+            QVERIFY(source && value && more && more->menu());
+            QCOMPARE(source->count(),3);
+            QVERIFY(source->findData("{quicker_in_param}")>0);
+            d->findChild<QPushButton*>("wsHelp")->click();
+            value->moveCursor(QTextCursor::End);
+            more->menu()->actions().first()->trigger();
+            QCOMPARE(value->toPlainText(),QString("$$value={n}"));
+            value->undo();
+            QCOMPARE(value->toPlainText(),QString("value="));
+            value->redo();
+            value->selectAll();
+            more->menu()->actions().first()->trigger();
+            QCOMPARE(value->toPlainText(),QString("$${n}"));
+            value->undo();
+            QCOMPARE(value->toPlainText(),QString("$$value={n}"));
+            d->findChild<QLineEdit*>("parameter_note")->setText(QStringLiteral("输出计数"));
+            const auto file=qEnvironmentVariable("ACTIONPANEL_FLOW_PREVIEW");
+            if(!file.isEmpty())d->grab().save(file+"-stop.png");
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls[0],QUrl("https://getquicker.net/KC/Help/Doc/stop"));
+        const auto saved=w.document().actions[0];
+        QCOMPARE(saved.steps[0].value,QString("$$value={n}"));
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(saved,0));
+        QVERIFY(done.wait(2000));
+        QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QString("value=5"));
+        inspectModal(edit,[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("returnSource");
+            source->setCurrentIndex(source->findData("{quicker_in_param}"));
+            QVERIFY(!d->findChild<QPlainTextEdit*>("workflowValue")->isVisible());
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("{quicker_in_param}"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QCOMPARE(w.document().actions[0].steps[0].value,QString("$$value={n}"));
+    }
+
+    void superSearchStopScope()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"outside"}};
+        action.steps={{ap::StepType::CallSubprogram,"sub"},{ap::StepType::Return,"wrong"}};
+        action.subprograms={{"sub",{{ap::StepType::Return,"{local}"}},{{"local",ap::VariableType::Text,"inside"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QComboBox*>("workflowScope")->setCurrentIndex(1);
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[](QDialog* d){
+            auto* source=d->findChild<QComboBox*>("returnSource");
+            QCOMPARE(source->count(),2);
+            QCOMPARE(source->currentData().toString(),QString("{local}"));
+            QVERIFY(source->findData("{quicker_in_param}")==-1 && source->findData("{outside}")==-1);
+            auto* op=d->findChild<QComboBox*>("returnOperation");
+            op->setCurrentIndex(op->findData("action"));
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        const auto saved=w.document().actions[0];
+        QCOMPARE(saved.subprograms[0].steps[0].parameters.value("operation"),QString("action"));
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(saved,0));
+        QVERIFY(done.wait(2000));
+        QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QString("inside"));
     }
 
     void superSearchEachParameters()
