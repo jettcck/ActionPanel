@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.173.0 赋值窗口与失败处理
+
+- 已发布并回下载核验，提交 d793573。https://github.com/jettcck/ActionPanel/releases/tag/v1.173.0 无需重做。
+- 自 v1.140.0 后按标签计 33 轮，距 80 轮检查点还有 47 轮。第 33 轮后按 reference/each.md 对照多线程、线程独立上下文和集合修改语义。默认离屏，测试不呼出桌面窗口，浏览器只做后台握手和 Node 测试。主项目含 .git 和 build 控制在 3 GB 内，部署打包放 E 盘，核验后清理临时副本。
+
 ## v1.172.0 跳出循环、跳过后续步骤与停止
 
 - 已发布并回下载核验，提交 62106cd。https://github.com/jettcck/ActionPanel/releases/tag/v1.172.0 无需重做。
