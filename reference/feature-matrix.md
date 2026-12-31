@@ -219,6 +219,7 @@
 
 | 功能模块 | 组件 / 类型 | 关键能力与参数 | 失败 / 保护策略 | 持久化格式 | 实现文件 | 测试名称 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 赋值 | `setupAssignmentDialog`、`executeAssignment` | 输入、失败后停止（默认开）、是否成功、输出、错误消息 | 求值或转换失败可保留原值继续，状态输出错误回滚，主程序和子程序分别创建变量 | `assign`、`stopIfFail`、`isSuccess`、`output`、`errorMessage` | src/workflowwindow.cpp、src/executioncontext.cpp、src/actionrunner.cpp | assignmentConvertsAndCopiesCollections、assignmentFailureAndOutputAtomicity、assignmentValidationAndRefactor、superSearchAssignmentDialog、superSearchAssignmentInput、superSearchAssignmentScope | 部分（原版异常细节和类型转换范围待对照） |
 | 跳出循环、跳过后续步骤和停止 | `setupFlowControlDialog`、`formulaInput` | 循环控制说明、注释与停用、停止操作、错误标志、变量与文本插入 | 内层循环跳转保留外层迭代，停止整个调用链可返回局部值 | `break`、`continue`、`return` | src/workflowwindow.cpp、src/moduletoolbox.cpp、src/conditionhelper.cpp | nestedFlowControlKeepsOuterIteration、superSearchFlowControl、superSearchStopValue、superSearchStopScope | 部分（保留本地延迟，外部错误处理待对照） |
 | 每个步骤参数 | `setupEachDialog`、`formulaInput` | 列表选择、表达式与 JSON 数组、项与计数输出 | 检查数组、变量和输出引用，计数从 0 开始 | `each` 原有步骤字段 | src/workflowwindow.cpp、src/conditionhelper.cpp | superSearchEachParameters、superSearchEachListInput、superSearchEachScope | 部分（顺序执行，缺多线程与独立上下文） |
 | 重复步骤参数 | `setupRepeatDialog`、`formulaInput` | 次数、中止条件、计数开始值、计数输出、变量选择、编辑助手 | 检查静态输入，动态值沿用运行时校验，取消和撤销保留子步骤 | `repeat` 原有步骤字段 | src/workflowwindow.cpp、src/conditionhelper.cpp | superSearchRepeatParameters、superSearchRepeatBindings、superSearchRepeatValidation | 部分（变量筛选、布局和错误提示为本地规则） |

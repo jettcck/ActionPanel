@@ -13,6 +13,29 @@
 
 namespace ap {
 namespace {
+bool parseCollectionText(VariableType type,const QString& text,QVariant& value,QString& error)
+{
+    if(type==VariableType::List){
+        QVariantList list;
+        if(!text.isEmpty())for(const auto& line:text.split('\n'))
+            list.append(line.endsWith('\r')?line.chopped(1):line);
+        value=list;
+        return true;
+    }
+    QVariantMap map;
+    for(const auto& line:text.split('\n',Qt::SkipEmptyParts)){
+        if(line.trimmed().isEmpty())continue;
+        const auto colon=line.indexOf(':');
+        if(colon<0){
+            error=QStringLiteral("词典每行需要 key:value。");
+            return false;
+        }
+        map.insert(line.left(colon).trimmed(),line.mid(colon+1).trimmed());
+    }
+    value=map;
+    return true;
+}
+
 class Expression {
 public:
     Expression(QString source, const QVariantMap& variables):source_(std::move(source)),variables_(variables) { next(); }
@@ -294,11 +317,8 @@ bool ExecutionContext::initialize(const QVector<Variable>& variables,QString& er
         }else if(variable.type==VariableType::DateTime){
             const auto raw=variable.initial.trimmed();bool numeric=false;const auto days=raw.isEmpty()?0:raw.toDouble(&numeric);if(raw.isEmpty())numeric=true;
             if(numeric){QString message;initial=temporalMethod(QDateTime::currentDateTime(),"AddDays",{days},message);if(!message.isEmpty()){error=QStringLiteral("变量 %1 默认值：%2").arg(variable.name,message);return false;}}
-        }else if(variable.type==VariableType::List && !variable.initial.startsWith("json:")){
-            QVariantList list;if(!variable.initial.isEmpty())for(const auto& line:variable.initial.split('\n'))list.append(line.endsWith('\r')?line.left(line.size()-1):line);initial=list;
-        }else if(variable.type==VariableType::Dictionary && !variable.initial.startsWith("json:")){
-            QVariantMap map;
-            for(const auto& line:variable.initial.split('\n',Qt::SkipEmptyParts)){const auto colon=line.indexOf(':');if(colon<0){error=QStringLiteral("词典默认值需要 key:value。");return false;}map.insert(line.left(colon).trimmed(),line.mid(colon+1).trimmed());}initial=map;
+        }else if((variable.type==VariableType::List || variable.type==VariableType::Dictionary) && !variable.initial.startsWith("json:")){
+            if(!parseCollectionText(variable.type,variable.initial,initial,error))return false;
         }else if(variable.initial.startsWith("json:")){if(!next.resolve(variable.initial,initial,error))return false;}
         if(!next.assign(variable.name,initial,error))return false;
     }*this=std::move(next);error.clear();return true;
@@ -335,6 +355,29 @@ bool ExecutionContext::applyActionParameters(const QString& parameters,QString& 
     }
     *this=std::move(next);error.clear();return true;
 }
+bool ExecutionContext::executeAssignment(const Step& step,QString& error)
+{
+    // Stage all outputs together so a failed status conversion cannot leak a new value.
+    auto next=*this;
+    QVariant value;
+    bool ok=resolve(step.value,value,error);
+    const auto type=types_.value(step.output);
+    if(ok && value.metaType().id()==QMetaType::QString &&
+       (type==VariableType::List || type==VariableType::Dictionary)){
+        ok=parseCollectionText(type,value.toString(),value,error);
+    }
+    if(ok)ok=next.assign(step.output,value,error);
+    if(!ok && step.parameters.value("stopIfFail","true")=="true")return false;
+    const auto reason=error;
+    const auto success=step.parameters.value("isSuccess");
+    const auto message=step.parameters.value("errorMessage");
+    if(!success.isEmpty() && !next.assign(success,ok,error))return false;
+    if(!message.isEmpty() && !next.assign(message,reason,error))return false;
+    *this=std::move(next);
+    error.clear();
+    return true;
+}
+
 bool ExecutionContext::assign(const QString& name,const QVariant& input,QString& error)
 {
     if(!types_.contains(name)){error=QStringLiteral("输出变量未定义：%1").arg(name);return false;}

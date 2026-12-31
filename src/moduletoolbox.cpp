@@ -47,7 +47,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::SendKeys: return {"sendkeys",QStringLiteral("向当前窗口发送按键或组合键。")};
     case StepType::RunScript: return {"runscript",QStringLiteral("选择脚本类型并运行脚本。")};
     case StepType::LoadPage: return {"quickeroperations",QStringLiteral("切换到指定的动作页。")};
-    case StepType::Assign: return {"assign",QStringLiteral("为变量设置一个值。")};
+    case StepType::Assign: return {"assign",QStringLiteral("为变量赋值。")};
     case StepType::IfOnly: return {"if",QStringLiteral("满足条件时执行子步骤，否则跳过。")};
     case StepType::If: return {"if",QStringLiteral("根据条件选择执行哪个分支。")};
     case StepType::Repeat: return {"repeat",QStringLiteral("按指定次数执行子步骤。")};
@@ -198,6 +198,10 @@ QIcon glyph(int id,bool sidebar)
         p.setPen(Qt::NoPen);
         p.setBrush(QColor("#f4421f"));
         p.drawRoundedRect(QRectF(2,4,20,16),1.2,1.2);break;
+    case 16:
+        path({{12,5},{3,5},{3,21},{19,21},{19,12}});
+        path({{8,16},{9,12},{19,2},{22,5},{12,15},{8,16}});
+        p.drawLine(17,4,20,7);break;
     }
     p.end();
     return QIcon(canvas);
@@ -281,6 +285,7 @@ QIcon ModuleToolbox::moduleIcon(StepType type)
     else if(type==StepType::Break)icon=13;
     else if(type==StepType::Continue)icon=14;
     else if(type==StepType::Return)icon=15;
+    else if(type==StepType::Assign)icon=16;
     else if(type==StepType::OpenUrl)icon=9;
     else if(type==StepType::SendKeys)icon=3;
     else if(type==StepType::OpenFile || type==StepType::OpenFolder)icon=6;

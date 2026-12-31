@@ -11,6 +11,7 @@ public:
     bool resolve(const QString& input, QVariant& value, QString& error) const;
     bool evaluate(const QString& expression, QVariant& value, QString& error) const;
     bool assign(const QString& name, const QVariant& value, QString& error);
+    bool executeAssignment(const Step& step, QString& error);
     const QVariantMap& values() const { return values_; }
     const QSet<QString>& assignedVariables() const { return assigned_; }
     void clearAssignments() { assigned_.clear(); }

@@ -1371,7 +1371,16 @@ QString validateStep(const Step& step, bool allowDynamic)
     }
     if(allowDynamic && dynamic(step.value) && (step.type==StepType::OpenProgram||step.type==StepType::OpenFolder||step.type==StepType::OpenFile||step.type==StepType::OpenUrl||step.type==StepType::Wait||step.type==StepType::SendKeys))return {};
     switch (step.type) {
-    case StepType::Assign:
+    case StepType::Assign: {
+        if(!QStringList{"true","false"}.contains(step.parameters.value("stopIfFail","true")))
+            return QStringLiteral("失败后停止选项无效。");
+        QStringList bindings{step.output,step.parameters.value("isSuccess"),step.parameters.value("errorMessage")};
+        bindings.removeAll(QString());
+        if(bindings.removeDuplicates())return QStringLiteral("每个输出需要使用不同的变量。");
+        for(const auto& name:bindings)if(!validVariableName(name))return QStringLiteral("请选择有效的输出变量。");
+        if(step.output.isEmpty())return QStringLiteral("请选择有效的输出变量。");
+        break;
+    }
     case StepType::GetClipboard:
         if(!validVariableName(step.output))return QStringLiteral("请选择有效的输出变量。");
         break;
@@ -1527,6 +1536,10 @@ QString validateAction(const Action& action)
                         if(kind==1&&!names.contains(it.value()))return QStringLiteral("子程序输出目标未定义：%1").arg(it.value());
                     }
                 }
+            }
+            if(step.type==StepType::Assign)for(const auto* key:{"isSuccess","errorMessage"}){
+                const auto name=step.parameters.value(key);
+                if(!name.isEmpty()&&!names.contains(name))return QStringLiteral("输出变量未定义：%1").arg(name);
             }
             for(const auto& output:{step.output,step.secondaryOutput})if(!output.isEmpty()&&!names.contains(output))return QStringLiteral("输出变量未定义：%1").arg(output);
             if(isDataModule(step.type))for(const auto& field:dataModuleFields(step.type)){

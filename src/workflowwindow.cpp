@@ -765,7 +765,9 @@ public:
         painter->setFont(option.font);
         if(option.state & (QStyle::State_Selected|QStyle::State_MouseOver))
             painter->fillRect(option.rect.adjusted(2,1,-2,-1),QColor("#f2f4f7"));
-        paintOperation(*painter,option.rect.adjusted(10,0,-8,0),index.data().toString(),
+        const auto icon=index.data(Qt::DecorationRole).value<QIcon>();
+        if(!icon.isNull())icon.paint(painter,QRect(option.rect.left()+8,option.rect.center().y()-8,16,16));
+        paintOperation(*painter,option.rect.adjusted(icon.isNull()?10:30,0,-8,0),index.data().toString(),
                        index.data(Qt::UserRole+1).toString());
         painter->restore();
     }
@@ -1056,7 +1058,9 @@ protected:
         if(!output_)painter.drawEllipse(QPoint(14,height()/2),4,4);
         const auto code=output_ ? currentData(Qt::UserRole+1).toString()
             : currentIndex()==custom_ ? QString() : applicationOperationCode(currentData().toString());
-        paintOperation(painter,rect().adjusted(output_ ? 10 : 25,0,-28,0),currentText(),code);
+        const auto icon=itemIcon(currentIndex());
+        if(!icon.isNull())icon.paint(&painter,QRect(9,(height()-16)/2,16,16));
+        paintOperation(painter,rect().adjusted(!icon.isNull()?31:output_?10:25,0,-28,0),currentText(),code);
         painter.setPen(QPen(QColor("#68717c"),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         const QPoint c(width()-14,height()/2);
         painter.drawLine(c+QPoint(-4,-2),c+QPoint(0,2));
@@ -1172,7 +1176,7 @@ private:
             if(!name.contains(text,Qt::CaseInsensitive) && !code.contains(text,Qt::CaseInsensitive) &&
                !key.contains(text,Qt::CaseInsensitive) && !note.contains(text,Qt::CaseInsensitive))continue;
             if(restore && i==currentIndex())selected=list_->count();
-            auto* row=new QListWidgetItem(name,list_);
+            auto* row=new QListWidgetItem(itemIcon(i),name,list_);
             row->setData(Qt::UserRole,i);
             row->setData(Qt::UserRole+1,code);
             row->setToolTip((name+"  "+code+"\n"+note).trimmed());
@@ -1260,7 +1264,7 @@ class ModuleCheckBox final : public QCheckBox {
 QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& title,const QUrl& helpUrl)
 {
     dialog->setStyleSheet(QStringLiteral(R"(
-        QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
         QScrollArea { border: none; border-top: 1px solid #ededed; }
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
@@ -2310,6 +2314,167 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     dialog->resize(qMin(850,area.width()-36),qMin(514,area.height()-64));
 }
 
+void setupAssignmentDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
+                           Action& action,Step& result,const QString& scope)
+{
+    dialog->setObjectName("assignmentDialog");
+    dialog->setWindowIcon(ModuleToolbox::moduleIcon(result.type));
+    auto* stack=moduleHeader(dialog,layout,QStringLiteral("为变量赋值。"),
+                             QUrl("https://getquicker.net/KC/Help/Doc/assign"));
+    auto* general=moduleSection(stack,QStringLiteral("常规"),"assignmentGeneral");
+    stack->addSpacing(9);
+    auto* outputs=moduleSection(stack,QStringLiteral("输出到变量"),"assignmentOutputs");
+    stack->addSpacing(9);
+    auto* other=moduleSection(stack,QStringLiteral("其它"),"assignmentOther");
+    stack->addStretch();
+    const auto footer=moduleFooter(dialog,layout,other,delay,result);
+    if(dialog->screen()->availableSize().width()>620)
+        footer.disabled->parentWidget()->layout()->setContentsMargins(150,12,15,12);
+    const auto addField=[dialog](QFormLayout* section,const QString& title,QWidget* field,const QString& description){
+        auto* label=new QLabel(title);
+        label->setMinimumWidth(112);
+        label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        label->setBuddy(field);
+        auto* row=new QHBoxLayout;
+        row->setSpacing(10);
+        row->addWidget(field,1);
+        auto* help=new QToolButton;
+        help->setObjectName(field->objectName()+"Help");
+        help->setText("?");
+        help->setAutoRaise(true);
+        help->setFixedSize(17,17);
+        help->setStyleSheet("QToolButton {border:1px solid #999; border-radius:8px; padding:0; color:#888;} "
+                            "QToolButton:hover {color:#356bfa; border-color:#356bfa;}");
+        help->setAccessibleName((title.isEmpty()?field->accessibleName():title)+QStringLiteral("帮助"));
+        help->setToolTip(description);
+        QObject::connect(help,&QToolButton::clicked,dialog,[help,description]{
+            QToolTip::showText(help->mapToGlobal(QPoint(0,help->height())),description,help);
+        });
+        row->addWidget(help);
+        if(field->maximumWidth()<QWIDGETSIZE_MAX)row->addStretch();
+        section->addRow(label,row);
+    };
+    auto* value=new QPlainTextEdit(result.value);
+    value->setObjectName("workflowValue");
+    value->setAccessibleName(QStringLiteral("输入"));
+    value->setPlaceholderText(QStringLiteral("文本、{变量}、$= 表达式、$$ 插值或 json: 数据"));
+    value->setFixedHeight(51);
+    auto* source=new ModuleCombo;
+    source->setObjectName("assignSource");
+    source->addItem(QStringLiteral("输入内容（值或表达式）"),QString());
+    const auto addSource=[source](const Variable& var,const QString& original){
+        const auto token=original==var.name?var.name:"{"+var.name+"}";
+        const auto title=var.name+(var.description.isEmpty()?QString():"   "+var.description.simplified());
+        source->addItem(formulaVariableIcon(var.type),title,token);
+        source->setItemData(source->count()-1,variableTypeLabel(var.type)+"  "+title,Qt::ToolTipRole);
+    };
+    const auto variables=*variablesInScope(action,scope);
+    for(const auto& var:variables)addSource(var,result.value);
+    if(scope.isEmpty() && std::none_of(variables.cbegin(),variables.cend(),[](const auto& v){return v.name=="quicker_in_param";}))
+        addSource({"quicker_in_param",VariableType::Text,{},QStringLiteral("动作参数")},result.value);
+    source->setCurrentIndex(qMax(0,source->findData(result.value)));
+    auto* input=formulaInput(value,source,variables,scope.isEmpty(),FormulaLayout::InlineText);
+    input->setObjectName("assignmentInput");
+    input->setAttribute(Qt::WA_StyledBackground);
+    const auto updateInput=[input,source,value]{
+        input->setFocusProxy(source->currentIndex()>0?static_cast<QWidget*>(source):value);
+        const auto border=value->hasFocus() || source->hasFocus()?"#356bfa":"#dedede";
+        input->setStyleSheet(QStringLiteral("QWidget#assignmentInput { border:1px solid %1; border-radius:4px; background:white; }").arg(border));
+    };
+    updateInput();
+    QObject::connect(source,&QComboBox::currentIndexChanged,input,updateInput);
+    QObject::connect(qApp,&QApplication::focusChanged,input,[=](QWidget* old,QWidget* now){
+        if(old==value || old==source || now==value || now==source)updateInput();
+    });
+    addField(general,QStringLiteral("输入"),input,
+             QStringLiteral("选择变量或输入文本、插值、表达式。列表每行一项，词典每行使用 key:value。"));
+    auto* stop=new ModuleCheckBox;
+    stop->setObjectName("parameter_stopIfFail");
+    stop->setText(QStringLiteral("失败后停止"));
+    stop->setAccessibleName(stop->text());
+    stop->setChecked(result.parameters.value("stopIfFail","true")=="true");
+    addField(general,{},stop,QStringLiteral("关闭后，输入求值或类型转换失败会保留原值并继续。"));
+
+    const auto output=[&](const QString& id,const QString& title,const QString& binding,const QString& description){
+        auto* box=new OperationCombo(true);
+        box->setObjectName(id);
+        box->setAccessibleName(title);
+        box->setMaximumWidth(266);
+        box->setMinimumHeight(28);
+        box->addItem("-",QString());
+        box->setOutputVariables(variables);
+        if(!binding.isEmpty() && box->findData(binding)<0)
+            box->addItem(binding+QStringLiteral("（未定义）"),binding);
+        box->setCurrentIndex(qMax(0,box->findData(binding)));
+        addField(outputs,title,box,description);
+        QObject::connect(box,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
+        return box;
+    };
+    auto* success=output("parameter_isSuccess",QStringLiteral("是否成功"),result.parameters.value("isSuccess"),
+                         QStringLiteral("赋值成功时输出 true，失败后继续时输出 false。"));
+    auto* target=output("workflowOutput",QStringLiteral("输出"),result.output,
+                        QStringLiteral("按目标变量类型转换并写入值。列表和词典赋值后可独立修改。"));
+    auto* message=output("parameter_errorMessage",QStringLiteral("错误消息"),result.parameters.value("errorMessage"),
+                         QStringLiteral("失败后继续时输出错误原因，成功时清空。"));
+    const QList<OperationCombo*> boxes{success,target,message};
+    const auto decorate=[boxes](const Variable& var){
+        for(auto* box:boxes){
+            const auto index=box->findData(var.name);
+            box->setItemText(index,var.name);
+            box->setItemIcon(index,formulaVariableIcon(var.type));
+        }
+    };
+    for(const auto& var:variables)decorate(var);
+    for(auto* box:boxes)box->createVariable=[=,&action]()->QString{
+        Variable prototype;
+        prototype.type=box==success?VariableType::Boolean:VariableType::Text;
+        if(!editVariableDialog(dialog,action,scope,-1,&prototype))return {};
+        const auto* current=variablesInScope(action,scope);
+        const auto& added=current->last();
+        for(auto* output:boxes)output->setOutputVariables(*current);
+        decorate(added);
+        if(added.name!="quicker_in_param" || !scope.isEmpty()){
+            addSource(added,{});
+            auto* more=input->findChild<QToolButton*>("workflowValueMore");
+            appendFormulaVariable(more->menu(),value,added,true);
+            more->setEnabled(true);
+        }
+        return added.name;
+    };
+    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&action,&result]{
+        auto next=result;
+        next.value=source->currentIndex()>0?source->currentData().toString():value->toPlainText();
+        next.output=target->currentData().toString();
+        next.parameters["stopIfFail"]=stop->isChecked()?"true":"false";
+        for(const auto* box:{success,message}){
+            const auto key=box==success?"isSuccess":"errorMessage";
+            const auto name=box->currentData().toString();
+            if(name.isEmpty())next.parameters.remove(key);
+            else next.parameters[key]=name;
+        }
+        applyFlowOptions(next,footer,delay);
+        auto error=validateStep(next);
+        const auto* vars=variablesInScope(action,scope);
+        for(auto* box:boxes){
+            const auto name=box->currentData().toString();
+            if(name.isEmpty() || !error.isEmpty())continue;
+            if(std::none_of(vars->cbegin(),vars->cend(),[&](const auto& v){return v.name==name;}))
+                error=QStringLiteral("输出变量未定义：%1").arg(name);
+        }
+        if(!error.isEmpty()){
+            dialog->findChild<QToolButton*>("assignmentOutputs")->setChecked(true);
+            footer.error->setText(error);
+            footer.error->show();
+            target->setFocus();
+            return;
+        }
+        result=std::move(next);
+        dialog->accept();
+    });
+    const auto area=dialog->screen()->availableGeometry().size();
+    dialog->resize(qMin(865,area.width()-36),qMin(520,area.height()-64));
+}
+
 void setupFlowControlDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                             const Action& action,Step& result,const QString& scope)
 {
@@ -2426,6 +2591,11 @@ public:
     {
         setWindowTitle(stepTypeLabel(source.type));resize(590,430);auto* layout=new QVBoxLayout(this);auto* form=new QFormLayout;
         auto* postDelay=new QSpinBox;postDelay->setObjectName("stepPostDelay");postDelay->setRange(0,60000);postDelay->setSingleStep(50);postDelay->setSuffix(QStringLiteral(" ms"));postDelay->setValue(source.postDelayMs);
+        if(source.type==StepType::Assign){
+            delete form;
+            setupAssignmentDialog(this,layout,postDelay,action,result,scope);
+            return;
+        }
         if(isConditional(source.type)){
             delete form;
             setupConditionDialog(this,layout,postDelay,action,result,scope);
@@ -2801,7 +2971,7 @@ public:
         output->setCurrentIndex(output->findData(source.output));
         form->addRow(QStringLiteral("输出变量"),output);
         auto* choice=new QComboBox;choice->setObjectName("workflowChoice");form->addRow(QStringLiteral("选择"),choice);
-        const bool hasOutput=type==StepType::Assign||type==StepType::GetClipboard;
+        const bool hasOutput=type==StepType::GetClipboard;
         output->setVisible(hasOutput);form->labelForField(output)->setVisible(hasOutput);
         args->setVisible(type==StepType::OpenProgram);form->labelForField(args)->setVisible(args->isVisibleTo(this));
         directory->setVisible(type==StepType::OpenProgram||type==StepType::RunScript);form->labelForField(directory)->setVisible(directory->isVisibleTo(this));

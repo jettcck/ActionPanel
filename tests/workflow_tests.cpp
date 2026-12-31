@@ -1310,6 +1310,100 @@ private slots:
         QCOMPARE(runner.variables().value("n").toLongLong(),9LL);
     }
 
+    void assignmentConvertsAndCopiesCollections()
+    {
+        using V=ap::VariableType;
+        auto changeMap=control(ap::StepType::DictionaryOperation);
+        changeMap.parameters={{"dictionary","copy"},{"operation","set"},{"key","abc"},{"value","changed"}};
+        auto append=control(ap::StepType::ListOperation);
+        append.parameters={{"list","second"},{"operation","add"},{"value","extra"},{"result","second"}};
+        auto test=action({{"source",V::Dictionary},{"copy",V::Dictionary},{"first",V::List},{"second",V::List},
+                          {"n",V::Integer},{"flag",V::Boolean},{"msg",V::Text},{"nested",V::Dictionary}},
+                         {assign("source","abc:A:B\r\nxyz:C"),assign("copy","{source}"),changeMap,
+                          assign("first","a\r\nb"),assign("second","first"),append,
+                          assign("n","31"),assign("flag","$= {n}>30"),assign("msg","$$n={n},flag={flag}"),
+                          assign("nested",R"(json:{"k":[1,true]})")});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));
+        QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        const auto values=runner.variables();
+        QCOMPARE(values.value("source").toMap().value("abc").toString(),QString("A:B"));
+        QCOMPARE(values.value("copy").toMap().value("abc").toString(),QString("changed"));
+        QCOMPARE(values.value("copy").toMap().value("xyz").toString(),QString("C"));
+        QCOMPARE(values.value("first").toList(),QVariantList({"a","b"}));
+        QCOMPARE(values.value("second").toList(),QVariantList({"a","b","extra"}));
+        QCOMPARE(values.value("msg").toString(),QString("n=31,flag=true"));
+        QCOMPARE(values.value("nested").toMap().value("k").toList().size(),2);
+    }
+    void assignmentFailureAndOutputAtomicity()
+    {
+        using V=ap::VariableType;
+        auto step=assign("n","$= 1/0");
+        step.parameters={{"isSuccess","ok"},{"errorMessage","reason"}};
+        auto test=action({{"n",V::Integer,"8"},{"ok",V::Boolean,"true"},{"reason",V::Text,"old"},
+                          {"bad",V::List,"keep"},{"followed",V::Boolean}}, {});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&](const ap::Step& next,bool expected){
+            done.clear();
+            test.steps={next,assign("followed","true")};
+            QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+            QVERIFY(done.wait(2000));
+            QCOMPARE(done[0][0].toBool(),expected);
+            QCOMPARE(runner.variables().value("followed").toBool(),expected);
+        };
+        run(step,false);
+        QCOMPARE(runner.variables().value("reason").toString(),QString("old"));
+        step.parameters["stopIfFail"]="false";
+        for(const auto& input:QStringList{"$= 1/0","{missing}","not a number","json:{"}){
+            step.value=input;
+            run(step,true);
+            QCOMPARE(runner.variables().value("n").toInt(),8);
+            QVERIFY(!runner.variables().value("ok").toBool());
+            const auto reason=runner.variables().value("reason").toString();
+            QVERIFY(!reason.isEmpty() && reason!="old");
+        }
+        auto group=control(ap::StepType::Group,{}, {step,assign("n","17")});
+        group.parameters["executionMode"]="parallel";
+        run(group,true);
+        QVERIFY(!runner.variables().value("ok").toBool());
+        QCOMPARE(runner.variables().value("n").toInt(),17);
+        step.value="35";
+        run(step,true);
+        QCOMPARE(runner.variables().value("n").toInt(),35);
+        QVERIFY(runner.variables().value("ok").toBool());
+        QVERIFY(runner.variables().value("reason").toString().isEmpty());
+        step.parameters["errorMessage"]="bad";
+        run(step,false);
+        QCOMPARE(runner.variables().value("n").toInt(),8);
+        QCOMPARE(runner.variables().value("bad").toList(),QVariantList({"keep"}));
+    }
+    void assignmentValidationAndRefactor()
+    {
+        auto step=assign("n","$= {n}+1");
+        step.parameters={{"isSuccess","ok"},{"errorMessage","reason"},{"note","reason"}};
+        auto test=action({{"n",ap::VariableType::Integer,"1"},{"ok",ap::VariableType::Boolean},{"reason"}},{step});
+        QVERIFY(ap::validateAction(test).isEmpty());
+        QVERIFY(ap::unusedWorkflowVariables(test,{}).isEmpty());
+        QString error;
+        QVERIFY(ap::renameWorkflowVariable(test,{},"reason","why",error));
+        QVERIFY(ap::renameWorkflowVariable(test,{},"ok","good",error));
+        QCOMPARE(test.steps[0].parameters.value("errorMessage"),QString("why"));
+        QCOMPARE(test.steps[0].parameters.value("isSuccess"),QString("good"));
+        QCOMPARE(test.steps[0].parameters.value("note"),QString("reason"));
+        QVERIFY(ap::validateAction(test).isEmpty());
+        test.steps[0].parameters["errorMessage"]="missing";
+        QVERIFY(!ap::validateAction(test).isEmpty());
+        step.parameters["stopIfFail"]="invalid";
+        QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters["stopIfFail"]="false";
+        step.parameters["errorMessage"]="ok";
+        QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters["errorMessage"]="n";
+        QVERIFY(!ap::validateStep(step).isEmpty());
+    }
     void nestedFlowControlKeepsOuterIteration()
     {
         using T=ap::StepType;

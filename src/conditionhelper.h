@@ -3,6 +3,8 @@
 #include <QVector>
 
 class QComboBox;
+class QIcon;
+class QMenu;
 class QPlainTextEdit;
 class QWidget;
 
@@ -20,7 +22,9 @@ bool acceptsConditionOperand(ConditionOperand kind, VariableType type);
 QString buildCondition(const Variable& variable, const QString& rule, const QString& literal,
                        const Variable* other, const QString& upper, QString& error);
 
-enum class FormulaLayout { InlineCondition, StackedCondition, StackedNumber, StackedList, StackedText };
+QIcon formulaVariableIcon(VariableType type);
+void appendFormulaVariable(QMenu* menu, QPlainTextEdit* editor, const Variable& variable, bool text);
+enum class FormulaLayout { InlineCondition, StackedCondition, StackedNumber, StackedList, StackedText, InlineText };
 QWidget* formulaInput(QPlainTextEdit* editor, QComboBox* source,
                       QVector<Variable> variables, bool mainProgram,
                       FormulaLayout mode=FormulaLayout::InlineCondition);

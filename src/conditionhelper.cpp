@@ -185,20 +185,31 @@ QString buildCondition(const Variable& variable,const QString& rule,const QStrin
 namespace {
 class FormulaColors final : public QSyntaxHighlighter {
 public:
-    explicit FormulaColors(QPlainTextEdit* editor):QSyntaxHighlighter(editor->document()){}
+    explicit FormulaColors(QPlainTextEdit* editor):QSyntaxHighlighter(editor->document()),
+        assignment_(editor->property("assignmentInput").toBool()) { rehighlight(); }
 private:
     void highlightBlock(const QString& line) override
     {
         static const QRegularExpression tokens(
             R"rx("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\{[\p{L}\p{N}_]+\}|\$=|&&|\|\||!=|==|<=|>=|[!<>]|\b(?:true|false|null)\b)rx");
-        auto matches=tokens.globalMatch(line);
+        static const QRegularExpression assignmentTokens(
+            R"rx("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\{[\p{L}\p{N}_]+\}|\$[=$]|\b\d+(?:\.\d+)?\b|\b(?:true|false|null)\b)rx");
+        auto matches=(assignment_?assignmentTokens:tokens).globalMatch(line);
         while(matches.hasNext()){
             const auto match=matches.next();
             const auto first=match.capturedView().front();
             const QColor color(first=='{'?"#006e78":first=='"' || first=='\''?"#ac422f":"#3259c9");
-            setFormat(int(match.capturedStart()),int(match.capturedLength()),color);
+            if(assignment_){
+                const auto word=match.capturedView();
+                QTextCharFormat format;
+                format.setForeground(QColor(word=="$="?"#008600":first=='{'?"#ee1616":
+                                             first=='"' || first=='\''?"#c41a16":"#1423ca"));
+                if(first=='{' || first=='$')format.setFontWeight(QFont::Bold);
+                setFormat(int(match.capturedStart()),int(match.capturedLength()),format);
+            }else setFormat(int(match.capturedStart()),int(match.capturedLength()),color);
         }
     }
+    const bool assignment_;
 };
 
 QIcon typeIcon(VariableType type)
@@ -242,7 +253,7 @@ QString variableCaption(const Variable& v)
     return v.name+(v.description.isEmpty()?QString():"   "+v.description.simplified());
 }
 
-// Plain return values use a single reference, mixed text needs interpolation.
+// A single reference preserves the original type. Mixed text needs interpolation.
 void insertTextVariable(QPlainTextEdit* editor,const QString& reference)
 {
     const auto text=editor->toPlainText();
@@ -567,6 +578,7 @@ void expandFormula(QPlainTextEdit* editor)
     auto* layout=new QVBoxLayout(&dialog);
     auto* large=new QPlainTextEdit(editor->toPlainText());
     large->setObjectName("conditionLargeEditor");
+    large->setProperty("assignmentInput",editor->property("assignmentInput"));
     new FormulaColors(large);
     auto cursor=large->textCursor();
     cursor.setPosition(editor->textCursor().anchor());
@@ -594,13 +606,29 @@ void expandFormula(QPlainTextEdit* editor)
 }
 }
 
+QIcon formulaVariableIcon(VariableType type)
+{
+    return typeIcon(type);
+}
+
+void appendFormulaVariable(QMenu* menu, QPlainTextEdit* editor,const Variable& variable,bool text)
+{
+    auto* action=menu->addAction(typeIcon(variable.type),variableCaption(variable).replace("&","&&"));
+    action->setEnabled(safeName(variable.name));
+    QObject::connect(action,&QAction::triggered,editor,[editor,name=variable.name,text]{
+        const auto reference="{"+name+"}";
+        if(text && !editor->toPlainText().startsWith("$="))insertTextVariable(editor,reference);
+        else writeFormula(editor,reference);
+    });
+}
+
 QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable> variables,
                       bool mainProgram,FormulaLayout mode)
 {
-    const bool stacked=mode!=FormulaLayout::InlineCondition;
+    const bool stacked=mode!=FormulaLayout::InlineCondition && mode!=FormulaLayout::InlineText;
     const bool number=mode==FormulaLayout::StackedNumber;
     const bool list=mode==FormulaLayout::StackedList;
-    const bool text=mode==FormulaLayout::StackedText;
+    const bool text=mode==FormulaLayout::StackedText || mode==FormulaLayout::InlineText;
     if(mainProgram && std::none_of(variables.cbegin(),variables.cend(),[](const auto& v){return v.name=="quicker_in_param";}))
         variables.append({"quicker_in_param",VariableType::Text,{},QStringLiteral("动作参数")});
     auto* row=new QWidget;
@@ -621,6 +649,7 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     font.setFamilies({"Microsoft YaHei UI","Segoe UI","Arial"});
     editor->setFont(font);
     editor->moveCursor(QTextCursor::End);
+    editor->setProperty("assignmentInput",mode==FormulaLayout::InlineText);
     new FormulaColors(editor);
     auto* tools=new QWidget;
     auto* bar=new QHBoxLayout(tools);
@@ -664,11 +693,17 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     const auto prefix=(number || list || text)?editor->objectName():QStringLiteral("condition");
     auto* expand=tool(prefix+"Expand",QStringLiteral("展开编辑"));
     auto* more=tool(prefix+"More",text?QStringLiteral("插入变量"):list?QStringLiteral("插入列表变量或表达式"):number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
-    line->addWidget(tools,0,Qt::AlignTop);
+    line->addWidget(tools,0,mode==FormulaLayout::InlineText?Qt::AlignBottom:Qt::AlignTop);
     if(!stacked)line->addWidget(source);
-    source->setAccessibleName(stacked?editor->accessibleName()+QStringLiteral("变量"):QStringLiteral("选择布尔变量或输入条件"));
+    source->setAccessibleName(stacked || text?editor->accessibleName()+QStringLiteral("变量"):QStringLiteral("选择布尔变量或输入条件"));
     source->setToolTip(source->accessibleName());
-    source->setStyleSheet("QComboBox#conditionSource { padding:0px 28px 0px 6px; } QComboBox::drop-down { border:none; }");
+    source->setStyleSheet("QComboBox#conditionSource, QComboBox#assignSource { padding:0px 28px 0px 6px; } QComboBox::drop-down { border:none; }");
+    if(mode==FormulaLayout::InlineText){
+        column->setContentsMargins(1,1,1,1);
+        editor->setStyleSheet("QPlainTextEdit#workflowValue { border:none; padding:2px 7px; }");
+        source->setStyleSheet("QComboBox#assignSource { border:none; padding:0px 28px 0px 6px; background:#f9f9f9; } "
+                              "QComboBox::drop-down { border:none; }");
+    }
     const auto update=[=]{
         const bool input=source->currentIndex()==0;
         editor->setVisible(input);
@@ -694,13 +729,7 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     auto* menu=new QMenu(more);
     for(const auto& v:variables){
         if(list && v.type!=VariableType::List && v.type!=VariableType::Object && v.type!=VariableType::Text)continue;
-        auto* action=menu->addAction(typeIcon(v.type),variableCaption(v).replace("&","&&"));
-        action->setEnabled(safeName(v.name));
-        QObject::connect(action,&QAction::triggered,row,[editor,name=v.name,text]{
-            const auto reference="{"+name+"}";
-            if(text && !editor->toPlainText().startsWith("$="))insertTextVariable(editor,reference);
-            else writeFormula(editor,reference);
-        });
+        appendFormulaVariable(menu,editor,v,text);
     }
     if(!menu->isEmpty() && !text)menu->addSeparator();
     const auto operators=text?QStringList{}:list?QStringList{"[]",", ",".Split(\"\\n\")"}:number?QStringList{" + "," - "," * "," / ","()"}:QStringList{" && "," || ","!","()"};

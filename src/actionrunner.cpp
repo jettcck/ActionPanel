@@ -514,7 +514,12 @@ void ActionRunner::executeNext()
     case StepType::Wait:
         timer_.disconnect(this);connect(&timer_,&QTimer::timeout,this,&ActionRunner::advance);timer_.start(step.value.toInt());return;
     case StepType::Assign: {
-        QVariant value;if(!context_.resolve(source_->value,value,error)||!storeOutput(step.output,value,error)){fail(error);return;}break;
+        auto next=context_;
+        if(!next.executeAssignment(*source_,error) || !commitOutputs(std::move(next),error,calls_.isEmpty())){
+            fail(error);
+            return;
+        }
+        break;
     }
     case StepType::GetClipboard:
         if(!storeOutput(step.output,QApplication::clipboard()->text(),error)){fail(error);return;}break;
@@ -610,8 +615,7 @@ void ActionRunner::executeNext()
                         return out;
                     }
                     if (child.type == StepType::Assign) {
-                        QVariant val;
-                        if (!ctx.resolve(child.value, val, out.error) || !ctx.assign(child.output, val, out.error)) {
+                        if (!ctx.executeAssignment(child, out.error)) {
                             out.ok = false;
                             return out;
                         }
