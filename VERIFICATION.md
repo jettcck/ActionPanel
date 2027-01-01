@@ -3247,3 +3247,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 439 项通过、3 项跳过。在 100%、125%、150% 缩放下验证步骤组参数、两个输出框的对齐、作用域、撤销与网络取消。工作流专项 21 项、网络模块专项 5 项通过，覆盖直接子组、条件、循环、子程序、结果输出、并行 HTTP、WaitAny 嵌套与后台写入、取消、重新启动及 SSE 和 WebSocket 收尾。日志见 v1.175.0-group-ui-*.txt、v1.175.0-Workflow-group.log 及 v1.175.0-DataModule-parallel.log。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
 - 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
 - ActionPanel-1.175.0-win-x64.zip 共 32,822,472 字节，SHA-256 为 97133ee5bd71cd18a4747caf314c31d942b442264551ac86d3be38d9ccdd78e1。EXE SHA-256 为 0ad937b1526862e929720964fa7ddc2900ce2c0ad958e67acba250ebd02fb689。
+
+### v1.175.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 cd8b286，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.175.0。
+- ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.175.0-remote-verification.json。

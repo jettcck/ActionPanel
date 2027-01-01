@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.175.0 步骤组参数与 WaitAny
+
+- 已发布并回下载核验，提交 cd8b286。https://github.com/jettcck/ActionPanel/releases/tag/v1.175.0 无需重做。
+- 自 v1.140.0 后按标签计 35 轮，距 80 轮检查点还有 45 轮。下一轮对照 reference/subprogram.md 和 reference/call-failure.md 的动作内子程序调用、输入输出映射、失败状态和编辑窗口。保持离屏并隐藏启动，项目控制在 3 GB 内，复用项目外的部署和验证目录。
+
 ## v1.174.0 每个步骤的多线程与独立上下文
 
 - 已发布并回下载核验，提交 a781ec3。https://github.com/jettcck/ActionPanel/releases/tag/v1.174.0 无需重做。
