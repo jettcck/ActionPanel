@@ -3343,3 +3343,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 456 项通过、3 项跳过。工作流专项 32 项、数据模块专项 5 项。日志打开、步骤编辑和参数窗口在 100%、125%、150% 缩放下各 14 项通过。Chrome 和 Edge 无头验证表达式原文属性、原文筛选和 4 个已提交输出，以及嵌套日志交互。见 v1.183.0-Workflow-io.log、v1.183.0-DataModule-io.log、v1.183.0-io-ui-*.txt、v1.183.0-debug-browser.json。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
 - 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
 - ActionPanel-1.183.0-win-x64.zip 共 32,928,820 字节，SHA-256 为 bfd5a752911a7bb9a86b435f5eba9cd39d5aed8127c4ac117a903764f5429331。EXE SHA-256 为 277577dc47f7eed6fc3bc8dfa3e3f497edca8a42d0a3f9c4f926b74e11eb7653。
+
+### v1.183.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 69a6d81，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.183.0。
+- ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.183.0-remote-verification.json。
