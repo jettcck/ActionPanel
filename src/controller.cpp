@@ -906,7 +906,7 @@ Controller::Controller(QString configPath, QObject* parent)
             const auto folder=QFileInfo(store_.filePath()).absolutePath()+"/debug-logs";
             const auto path=folder+"/"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")+"-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".html";
             QString error;
-            if(QDir().mkpath(folder)&&runner_.debugLog().save(path,error)){
+            if(QDir().mkpath(folder)&&runner_.debugLog().save(path,error,commandProfileKey(store_.filePath()))){
                 workflow_.setDebugLogPath(path);log("DEBUG_LOG "+path);
                 if(!quitting_&&!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))status(QStringLiteral("调试日志已保存：")+path);
             }else{
@@ -1860,6 +1860,32 @@ CommandReply Controller::executeExternal(const ExternalCommand& command)
     ExternalCommand checked;QString error;
     if(!decodeCommand(encodeCommand(command),checked,error))return {false,{},error};
     if(quitting_)return {false,{},QStringLiteral("ActionPanel 正在退出。")};
+    if(command.command=="debugfile"){
+        DebugFileLink link;
+        if(!decodeDebugFile(command.selector,link))return {false,{},QStringLiteral("调试文件链接无效。")};
+        const auto respond=[this](bool success,const QString& message){
+            status(message);
+            if(workflow_.isVisible())workflow_.statusBar()->showMessage(message);
+            return CommandReply{success,{},success?QString():message};
+        };
+        const auto path=resolveDebugFile(store_.filePath(),link);
+        if(path.isEmpty())return respond(false,QStringLiteral("未找到当前配置的原始调试日志。"));
+        if(link.operation==DebugFileLink::Copy){
+            const QList<QUrl> files{QUrl::fromLocalFile(path)};
+            auto* mime=new QMimeData;
+            mime->setUrls(files);
+            auto* clipboard=QApplication::clipboard();
+            clipboard->setMimeData(mime);
+            const auto* current=clipboard->mimeData();
+            if(!current || current->urls()!=files)return respond(false,QStringLiteral("复制调试日志失败。"));
+            return respond(true,QStringLiteral("已复制调试日志文件。"));
+        }
+        const QStringList args{QStringLiteral("/select,")+QDir::toNativeSeparators(path)};
+        const bool launched=debugExplorerLauncher_?debugExplorerLauncher_(args)
+            :QProcess::startDetached(QStringLiteral("explorer.exe"),args);
+        if(!launched)return respond(false,QStringLiteral("无法打开日志所在目录。"));
+        return respond(true,QStringLiteral("已请求在资源管理器中查看调试日志。"));
+    }
     if(command.command=="debugstep"){
         DebugLocation link;
         if(!decodeDebugStep(command.selector,link) || link.profile!=commandProfileKey(store_.filePath()))

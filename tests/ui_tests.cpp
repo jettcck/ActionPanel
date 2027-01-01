@@ -1241,6 +1241,69 @@ private slots:
         logButton->click();QCOMPARE(urls.urls.size(),2);QCOMPARE(urls.urls[0],urls.urls[1]);
         ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);QVERIFY(!designer->findChild<QPushButton*>("workflowUndo")->isEnabled());
     }
+    void workflowDebugFileToolsCopyAndRevealOnlyOriginalLog()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("文件 #1")));
+        const auto config=dir.filePath(QStringLiteral("文件 #1/测试配置.json"));
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& action=doc.actions.first();action.steps={{ap::StepType::Comment,"hello"}};
+        QString error;ap::ActionStore store(config);QVERIFY(store.save(doc,error));
+        DebugUrlCapture urls;ap::Controller controller(config);QVERIFY(controller.initialize(false,true));
+        QStringList selected;int launches=0;bool launchOk=true;
+        controller.setDebugExplorerLauncher([&](const QStringList& args){
+            ++launches;selected=args;return launchOk;
+        });
+        ap::ExternalCommand run{"run",action.id};run.debug=true;run.waitMilliseconds=1500;
+        bool done=false;ap::CommandReply result;
+        QVERIFY(controller.executeExternalAsync(run,[&](const auto& reply){done=true;result=reply;}).accepted);
+        QTRY_VERIFY(done);QVERIFY2(result.success,qPrintable(result.error));QCOMPARE(urls.urls.size(),1);
+        const auto url=urls.urls.first();const auto path=url.toLocalFile();
+        QVERIFY(path.contains(QStringLiteral("文件 #1/debug-logs/")));
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto html=QString::fromUtf8(file.readAll());file.close();
+        const auto profile=ap::commandProfileKey(config);
+        const auto name=QFileInfo(path).fileName();
+        ap::ExternalCommand reveal,copy;
+        QVERIFY(ap::parseRunCommand(ap::debugFileUri({profile,name}),reveal,error));
+        QVERIFY(ap::parseRunCommand(ap::debugFileUri({profile,name,ap::DebugFileLink::Copy}),copy,error));
+        for(const auto& link:{reveal,copy})QVERIFY(html.contains("href=\""+link.selector+"\""));
+        QCOMPARE(launches,0);QVERIFY(controller.executeExternal(reveal).accepted);
+        QCOMPARE(launches,1);QCOMPARE(selected,QStringList{QStringLiteral("/select,")+QDir::toNativeSeparators(path)});
+        launchOk=false;QVERIFY(!controller.executeExternal(reveal).accepted);QCOMPARE(launches,2);
+        // The offscreen platform keeps its own clipboard, isolated from the desktop.
+        auto* clipboard=QApplication::clipboard();
+        if(QGuiApplication::platformName()=="offscreen"){
+            clipboard->setText("before");
+            QVERIFY(controller.executeExternal(copy).accepted);
+            QVERIFY(clipboard->mimeData()->hasUrls());QCOMPARE(clipboard->mimeData()->urls(),QList<QUrl>{url});
+            clipboard->setText("stay");
+        }
+        auto other=copy;other.selector=ap::debugFileUri({ap::commandProfileKey(config+".other"),name,ap::DebugFileLink::Copy});
+        QVERIFY(!controller.executeExternal(other).accepted);
+        if(qEnvironmentVariableIsSet("ACTIONPANEL_LAUNCHER_CHECK")){
+            ap::LocalCommandServer server;
+            QVERIFY(server.listen("ActionPanel-"+profile,[&](const auto& cmd){return controller.executeExternal(cmd);},error));
+            launchOk=true;QProcess launcher;launcher.setProgram(QCoreApplication::applicationDirPath()+"/ActionPanel.exe");
+            launcher.setArguments({reveal.selector});launcher.start();
+            QTRY_COMPARE_WITH_TIMEOUT(launcher.state(),QProcess::NotRunning,6000);
+            QCOMPARE(launcher.exitCode(),0);QCOMPARE(launches,3);
+            QVERIFY(QJsonDocument::fromJson(launcher.readAllStandardOutput()).object().value("accepted").toBool());
+        }
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_JUMP_PREVIEW");
+        if(!preview.isEmpty()){
+            QFile copyOfLog(preview+".files.html");
+            QVERIFY(copyOfLog.open(QIODevice::WriteOnly));QCOMPARE(copyOfLog.write(html.toUtf8()),html.toUtf8().size());
+        }
+        const auto count=launches;
+        QVERIFY(file.remove());
+        QVERIFY(!controller.executeExternal(copy).accepted);QVERIFY(!controller.executeExternal(reveal).accepted);
+        QVERIFY(file.open(QIODevice::WriteOnly));file.write("<html>unrelated</html>");file.close();
+        QVERIFY(!controller.executeExternal(copy).accepted);QVERIFY(!controller.executeExternal(reveal).accepted);
+        if(QGuiApplication::platformName()=="offscreen")QCOMPARE(clipboard->text(),QString("stay"));
+        QCOMPARE(launches,count);QCOMPARE(urls.urls.size(),1);
+        ap::Document after;QVERIFY(store.load(after,error));QVERIFY(after==doc);
+    }
+
     void workflowDebugLinksNavigateMainLocalAndPublicWithoutRunning()
     {
         QTemporaryDir dir;QVERIFY(dir.isValid());

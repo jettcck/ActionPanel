@@ -52,8 +52,9 @@ public:
     bool truncated() const { return truncated_; }
     const QVector<DebugRecord>& records() const { return records_; }
     QString html() const;
-    bool save(const QString& path, QString& error) const;
+    bool save(const QString& path, QString& error,const QString& profile = {}) const;
 private:
+    QString render(const QString& fileName,const QString& profile) const;
     QString bounded(const QString& value);
     QMap<QString,QString> snapshot(const ExecutionContext& context);
     bool enabled_ = false;

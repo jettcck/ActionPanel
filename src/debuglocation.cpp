@@ -1,5 +1,7 @@
 #include "debuglocation.h"
 #include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -25,6 +27,48 @@ QString root(const QString& scope)
 QString commandProfileKey(const QString& configPath)
 {
     return digest(QFileInfo(configPath).absoluteFilePath().toLower().toUtf8());
+}
+
+bool decodeDebugFile(const QString& uri,DebugFileLink& link)
+{
+    // Only a generated basename is accepted. No native path or command line
+    // is taken from the browser, even for logs copied to another computer.
+    static const QRegularExpression format(QStringLiteral(
+        R"(^actionpanel://debugfile/([0-9a-f]{32})/([0-9]{8}-[0-9]{6}-[0-9]{3}-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.html)/(copy|reveal)\z)"));
+    if(uri.size()>150)return false;
+    const auto match=format.match(uri);
+    if(!match.hasMatch())return false;
+    link={match.captured(1),match.captured(2),match.captured(3)=="copy"?DebugFileLink::Copy:DebugFileLink::Reveal};
+    return true;
+}
+
+QString debugFileUri(const DebugFileLink& link)
+{
+    const auto uri=QStringLiteral("actionpanel://debugfile/")+link.profile+'/'+link.fileName+
+                   (link.operation==DebugFileLink::Copy?"/copy":"/reveal");
+    DebugFileLink checked;
+    return decodeDebugFile(uri,checked)?uri:QString();
+}
+
+QString debugFileMarker(const DebugFileLink& link)
+{
+    if(debugFileUri(link).isEmpty())return {};
+    return QStringLiteral("<meta name=\"actionpanel-log\" content=\"")+link.profile+'/'+link.fileName+"\">";
+}
+
+QString resolveDebugFile(const QString& configPath,const DebugFileLink& link)
+{
+    if(commandProfileKey(configPath)!=link.profile)return {};
+    const auto marker=debugFileMarker(link);
+    if(marker.isEmpty())return {};
+    const QFileInfo folder(QFileInfo(configPath).absolutePath()+"/debug-logs");
+    if(!folder.isDir() || folder.isSymLink() || folder.isJunction())return {};
+    const QFileInfo target(QDir(folder.absoluteFilePath()).filePath(link.fileName));
+    if(!target.isFile() || target.isSymLink() || target.isJunction() ||
+       target.canonicalPath()!=folder.canonicalFilePath())return {};
+    QFile file(target.absoluteFilePath());
+    if(!file.open(QIODevice::ReadOnly) || !file.read(512).contains(marker.toUtf8()))return {};
+    return target.absoluteFilePath();
 }
 
 QString debugScopeRevision(const QVector<Step>& steps)

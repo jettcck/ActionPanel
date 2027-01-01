@@ -7,6 +7,15 @@
         if (/^\/[a-z]:\//i.test(name)) name = name.slice(1).replaceAll('/', '\\');
         if (location.hostname) name = '//' + location.hostname + name;
         file.textContent = 'Log文件路径：' + name;
+        const tools = document.getElementById('file-tools');
+        const marker = document.querySelector('meta[name="actionpanel-log"]');
+        if (tools && marker) {
+            // A renamed or exported copy is only a viewer. The commands
+            // belong to the original file in the profile's log folder.
+            const source = marker.content.split('/')[1];
+            const parts = name.split(/[\\/]/);
+            tools.hidden = parts.at(-2) !== 'debug-logs' || parts.at(-1) !== source;
+        }
     }
     const root = document.querySelector('main');
     const steps = [...root.querySelectorAll('.step')];

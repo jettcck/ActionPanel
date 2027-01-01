@@ -104,11 +104,18 @@ int main(int argc, char* argv[])
     if(!ap::decodeCommand(ap::encodeCommand(command),checked,error))return printReply({false,{},error},2);
     const auto configPath = parser.isSet("config")
         ? QFileInfo(parser.value("config")).absoluteFilePath() : ap::ActionStore::defaultPath();
-    if(command.command=="debugstep"){
-        ap::DebugLocation link;
-        if(!ap::decodeDebugStep(command.selector,link))return printReply({false,{},QStringLiteral("调试步骤链接无效。")},2);
+    if(command.command=="debugstep" || command.command=="debugfile"){
+        QString profile;
+        if(command.command=="debugfile"){
+            ap::DebugFileLink link;
+            if(ap::decodeDebugFile(command.selector,link))profile=link.profile;
+        }else{
+            ap::DebugLocation link;
+            if(ap::decodeDebugStep(command.selector,link))profile=link.profile;
+        }
+        if(profile.isEmpty())return printReply({false,{},QStringLiteral("调试日志链接无效。")},2);
         ap::CommandReply reply;
-        if(!ap::sendLocalCommand(QStringLiteral("ActionPanel-")+link.profile,command,reply,error))
+        if(!ap::sendLocalCommand(QStringLiteral("ActionPanel-")+profile,command,reply,error))
             return printReply({false,{},QStringLiteral("请先打开生成日志的 ActionPanel 配置。")},3);
         return printReply(reply,reply.accepted?0:2);
     }

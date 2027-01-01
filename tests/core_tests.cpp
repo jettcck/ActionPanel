@@ -284,6 +284,33 @@ private slots:
         QFile broken(states.filePath("A"));QVERIFY(broken.open(QIODevice::WriteOnly|QIODevice::Truncate));broken.write("{broken-state");broken.close();
         QVERIFY(data.clear("A",error));QVERIFY(!QFile::exists(states.filePath("A")));QVERIFY(!QJsonDocument::fromJson(bytes(badges.filePath())).object().contains("A"));
     }
+    void debugFileCommandsAcceptOnlyLocalGeneratedNames()
+    {
+        const auto profile=ap::commandProfileKey("C:/panel/custom.json");
+        const QString name="20270101-104555-321-627c9014-83d2-4ea0-989a-4b8fe8016321.html";
+        for(auto operation:{ap::DebugFileLink::Reveal,ap::DebugFileLink::Copy}){
+            const auto uri=ap::debugFileUri({profile,name,operation});
+            QVERIFY(uri.startsWith("actionpanel://debugfile/"));QVERIFY(!uri.contains("custom"));
+            ap::DebugFileLink link;QVERIFY(ap::decodeDebugFile(uri,link));
+            QCOMPARE(link.profile,profile);QCOMPARE(link.fileName,name);QCOMPARE(link.operation,operation);
+            ap::ExternalCommand decoded,parsed;QString error;
+            QVERIFY(ap::parseRunCommand(uri,parsed,error));QCOMPARE(parsed.command,QString("debugfile"));
+            QVERIFY(ap::decodeCommand(ap::encodeCommand(parsed),decoded,error));QCOMPARE(decoded.selector,uri);
+            auto bad=parsed;bad.waitMilliseconds=30;QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+            bad=parsed;bad.parameters="extra";QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+            bad=parsed;bad.debug=true;QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+            bad=parsed;bad.command="debugstep";QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+            for(const auto& invalid:QStringList{uri+"?x",uri+"#run",uri+"/copy",uri+"\n",
+                    QString(uri).replace(name,"../"+name),QString(uri).replace(name,"%2e%2e%2f"+name),
+                    QString(uri).replace(name,"test.html"),QString(uri).replace(".html",".txt"),
+                    QString(uri).replace(profile,"other"),QString(uri).replace("actionpanel:","quicker:")}){
+                QVERIFY2(!ap::parseRunCommand(invalid,decoded,error),qPrintable(invalid));
+                QCOMPARE(decoded.selector,uri);
+            }
+        }
+        QVERIFY(ap::debugFileUri({profile,"../"+name}).isEmpty());
+        QVERIFY(ap::debugFileUri({profile,name+"/more"}).isEmpty());
+    }
     void debugLocationCommandsAreStrictAndNeverRunActions()
     {
         const auto profile=ap::commandProfileKey("C:/panel/custom.json");

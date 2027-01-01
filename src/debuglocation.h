@@ -10,6 +10,17 @@ struct DebugLocation {
     QString revision;
 };
 
+struct DebugFileLink {
+    QString profile;
+    QString fileName;
+    enum Operation { Reveal, Copy } operation = Reveal;
+};
+
+QString debugFileUri(const DebugFileLink& link);
+bool decodeDebugFile(const QString& uri, DebugFileLink& link);
+QString debugFileMarker(const DebugFileLink& link);
+QString resolveDebugFile(const QString& configPath,const DebugFileLink& link);
+
 // Links address a running profile without embedding a file path or executable action.
 QString commandProfileKey(const QString& configPath);
 QString debugScopeRevision(const QVector<Step>& steps);

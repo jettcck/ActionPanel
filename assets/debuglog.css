@@ -7,6 +7,8 @@ body {
 header, footer, .group, time, .elapsed { color: #818894 }
 nav { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 8px }
 nav label { margin-left: 8px }
+#file-tools a { color: #0000ee; white-space: nowrap }
+#file-tools a:focus-visible { outline: 2px solid #3079be }
 button, input { font: inherit; padding: 1px 7px }
 input { max-width: 40vw }
 summary { cursor: pointer }

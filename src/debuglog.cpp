@@ -4,6 +4,7 @@
 #include "stepdescription.h"
 #include "appversion.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -324,10 +325,15 @@ void DebugLog::endRun(bool success,const QString& message,const QString& result)
 }
 QString DebugLog::html() const
 {
+    return render({},{});
+}
+QString DebugLog::render(const QString& fileName,const QString& profile) const
+{
     if(!enabled_)return {};
     const auto time=started_.toString("yyyy-MM-dd HH:mm:ss.zzz");
     const auto title=title_.toHtmlEscaped()+" "+time;
-    QString result=QStringLiteral(R"html(<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    const auto marker=debugFileMarker({profile,fileName});
+    QString result=QStringLiteral(R"html(<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">)html")+marker+QStringLiteral(R"html(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>)html")+title+"</title><style>"+asset("debuglog.css")+"</style></head><body>";
@@ -337,7 +343,15 @@ QString DebugLog::html() const
 <span id="count" role="status"></span></nav><div>)html");
     result+=QSysInfo::prettyProductName().toHtmlEscaped()+" &nbsp; ActionPanel-"+QStringLiteral(ACTIONPANEL_VERSION_STRING)+
             QStringLiteral(" &nbsp; 动作ID：")+actionId_.toHtmlEscaped()+
-            QStringLiteral("</div><div id=\"path\"></div><div>开始执行动作：")+title+"</div></header><main>";
+            QStringLiteral("</div><div><span id=\"path\"></span>");
+    if(!marker.isEmpty()){
+        const auto reveal=debugFileUri({profile,fileName,DebugFileLink::Reveal});
+        const auto copy=debugFileUri({profile,fileName,DebugFileLink::Copy});
+        result+=QStringLiteral(" <span id=\"file-tools\" hidden><a href=\"")+reveal+
+                QStringLiteral("\" title=\"在资源管理器中选中原日志\">在资源管理器中查看</a> <a href=\"")+copy+
+                QStringLiteral("\" title=\"将原日志文件复制到剪贴板\">复制文件</a></span>");
+    }
+    result+=QStringLiteral("</div><div>开始执行动作：")+title+"</div></header><main>";
     qsizetype cursor=0;
     while(cursor<records_.size())appendBranch(result,records_,cursor);
     result+="</main><footer>";
@@ -348,10 +362,12 @@ QString DebugLog::html() const
     if(!result_.isEmpty())result+=QStringLiteral("<div>返回值：<pre>")+result_.toHtmlEscaped()+"</pre></div>";
     return result+"</footer><script>"+asset("debuglog.js")+"</script></body></html>";
 }
-bool DebugLog::save(const QString& path,QString& error) const
+bool DebugLog::save(const QString& path,QString& error,const QString& profile) const
 {
     error.clear();if(!enabled_){error=QStringLiteral("本次运行未开启调试记录。");return false;}
     QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)){error=file.errorString();return false;}
-    const auto bytes=html().toUtf8();if(file.write(bytes)!=bytes.size()||!file.commit()){error=file.errorString();return false;}return true;
+    const auto bytes=render(QFileInfo(path).fileName(),profile).toUtf8();
+    if(file.write(bytes)!=bytes.size()||!file.commit()){error=file.errorString();return false;}
+    return true;
 }
 } // namespace ap

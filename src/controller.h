@@ -63,6 +63,9 @@ public:
     bool importActionFromShareCode(const QString& code, QString& outActionId, QString& error);
     QString exportActionToShareCode(const QString& actionId, QString& error) const;
     void setStartupRegSubKey(const QString& subKey) { startupRegSubKey_ = subKey; }
+    void setDebugExplorerLauncher(std::function<bool(const QStringList&)> launcher) {
+        debugExplorerLauncher_=std::move(launcher);
+    }
     bool exportActionsToPackage(const QString& packagePath, QString& error);
     bool importActionsFromPackage(const QString& packagePath, PackageConflictPolicy policy, QStringList& importedIds, QString& error);
     void activate(bool editorFirst, bool settingsFirst = false);
@@ -163,6 +166,7 @@ private:
     void status(const QString& message);
     void log(const QString& message);
     ActionStore store_;
+    std::function<bool(const QStringList&)> debugExplorerLauncher_;
     Document document_;
     EditorWindow editor_;
     PaletteWindow palette_;

@@ -13,6 +13,12 @@ namespace ap {
 namespace {
 bool validCommand(const ExternalCommand& command, QString& error)
 {
+    if(command.command=="debugfile"){
+        DebugFileLink link;
+        if(!command.debug && command.waitMilliseconds==0 && command.parameters.isEmpty() &&
+           decodeDebugFile(command.selector,link)){error.clear();return true;}
+        error=QStringLiteral("调试文件链接无效。");return false;
+    }
     if(command.command=="debugstep"){
         DebugLocation link;
         if(!command.debug && command.waitMilliseconds==0 && command.parameters.isEmpty() &&
@@ -50,8 +56,8 @@ QByteArray encodeReply(const CommandReply& reply)
 }
 bool parseRunCommand(const QString& text, ExternalCommand& result, QString& error)
 {
-    if(text.startsWith("actionpanel://debugstep/")){
-        ExternalCommand link{"debugstep",text};
+    if(text.startsWith("actionpanel://debugstep/") || text.startsWith("actionpanel://debugfile/")){
+        ExternalCommand link{text.startsWith("actionpanel://debugfile/")?"debugfile":"debugstep",text};
         if(!validCommand(link,error))return false;
         result=std::move(link);return true;
     }

@@ -718,6 +718,39 @@ private slots:
         }
     }
 
+    void debugLogFileToolsRequireOriginalNameAndProfile()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QVERIFY(QDir(dir.path()).mkdir("debug-logs"));
+        const auto config=dir.filePath(QStringLiteral("调试 #2.json"));
+        const auto profile=ap::commandProfileKey(config);
+        const QString name="20270101-104555-321-627c9014-83d2-4ea0-989a-4b8fe8016321.html";
+        const auto path=dir.filePath("debug-logs/"+name);
+        ap::DebugLog log;ap::Action test;test.id="test";test.title=QStringLiteral("调试 & <日志>");
+        log.beginRun(test,true);log.endRun(false,"error",{});
+        QString error;const ap::DebugFileLink reveal{profile,name};
+        QVERIFY(!log.html().contains("href=\"actionpanel://debugfile/"));
+        QVERIFY(log.save(path,error));QVERIFY(ap::resolveDebugFile(config,reveal).isEmpty());
+        QVERIFY(log.save(path,error,profile));
+        QCOMPARE(ap::resolveDebugFile(config,reveal),path);
+        QCOMPARE(ap::resolveDebugFile(config,{profile,name,ap::DebugFileLink::Copy}),path);
+        QVERIFY(ap::resolveDebugFile(config+".other",reveal).isEmpty());
+        QVERIFY(ap::resolveDebugFile(config,{profile,"../"+name}).isEmpty());
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto html=QString::fromUtf8(file.readAll());file.close();
+        QVERIFY(!html.contains(config));QVERIFY(!html.contains(dir.path()));QVERIFY(html.contains(ap::debugFileMarker(reveal)));
+        QCOMPARE(html.count("href=\"actionpanel://debugfile/"),2);
+        QVERIFY(html.contains(QStringLiteral("在资源管理器中查看")));QVERIFY(html.contains(QStringLiteral("复制文件")));
+        QVERIFY(html.contains(ap::debugFileUri(reveal)));
+        QVERIFY(html.contains(ap::debugFileUri({profile,name,ap::DebugFileLink::Copy})));
+        const auto secondName=QString(name).replace("104555","104556");
+        QVERIFY(file.rename(dir.filePath("debug-logs/"+secondName)));
+        QVERIFY(ap::resolveDebugFile(config,reveal).isEmpty());
+        QVERIFY(ap::resolveDebugFile(config,{profile,secondName}).isEmpty());
+        QVERIFY(log.save(path,error,ap::commandProfileKey(config+".other")));
+        QVERIFY(ap::resolveDebugFile(config,reveal).isEmpty());
+        QVERIFY(log.save(path,error,"bad-profile"));QFile again(path);QVERIFY(again.open(QIODevice::ReadOnly));
+        QVERIFY(!again.readAll().contains("href=\"actionpanel://debugfile/"));
+    }
+
     void debugLogEscapesSummaryScopeAndFileHeader()
     {
         ap::ExecutionContext context;QString error;QVERIFY(context.initialize({},error));
