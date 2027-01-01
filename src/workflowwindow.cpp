@@ -1287,7 +1287,7 @@ QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& tit
                           QWidget* selection=nullptr)
 {
     dialog->setStyleSheet(QStringLiteral(R"(
-        QDialog#callDialog, QDialog#groupDialog, QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QDialog#runActionDialog, QDialog#callDialog, QDialog#groupDialog, QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
         QScrollArea { border: none; border-top: 1px solid #ededed; }
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
@@ -1402,7 +1402,7 @@ ModuleFooter moduleFooter(QDialog* dialog,QVBoxLayout* layout,QFormLayout* other
     disabled->setChecked(!result.enabled);
     if(groupedOptions)other->addRow(QString(),disabled);
     else bottom->addWidget(disabled);
-    bottom->addWidget(new QLabel(result.type==StepType::Group || result.type==StepType::CallSubprogram
+    bottom->addWidget(new QLabel(result.type==StepType::Group || result.type==StepType::CallSubprogram || result.type==StepType::RunAction
                                   ?QStringLiteral("运行后延迟:"):QStringLiteral("运行延迟")));
     delay->setMaximumWidth(105);
     bottom->addWidget(delay);
@@ -1842,6 +1842,18 @@ void editOperationParameter(QDialog* parent,QLineEdit* edit,const ModuleField& f
         });
         apply();
         filter->setFocus();
+    }else if(field.kind==ModuleFieldKind::Multiline){
+        auto* value=new QPlainTextEdit(result);
+        value->setObjectName("operationParameterText");
+        value->setAccessibleName(field.label);
+        value->setTabChangesFocus(true);
+        layout->addWidget(new QLabel(field.label));
+        layout->addWidget(value);
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[value,&result,&dialog]{
+            result=value->toPlainText();
+            dialog.accept();
+        });
+        value->setFocus();
     }else{
         auto* value=new QLineEdit(result);
         value->setObjectName("operationParameterValue");
@@ -1862,7 +1874,7 @@ void editOperationParameter(QDialog* parent,QLineEdit* edit,const ModuleField& f
     }
     layout->addWidget(buttons);
     const auto area=parent->screen()->availableGeometry().size();
-    dialog.resize(std::min(620,area.width()-36),std::min(browse ? 420 : 148,area.height()-50));
+    dialog.resize(std::min(620,area.width()-36),std::min(browse ? 420 : field.kind==ModuleFieldKind::Multiline ? 320 : 148,area.height()-50));
     if(dialog.exec()==QDialog::Accepted)edit->setText(result);
     edit->setFocus();
 }
@@ -1871,23 +1883,35 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                             const QMap<QString,QWidget*>& fields,Action& action,const QString& scope,Step& result,
                             const Document& document)
 {
-    dialog->setObjectName("applicationOperationDialog");
-    auto* stack=moduleHeader(dialog,layout,QStringLiteral("调用 ActionPanel 的某个功能"),
-                             QUrl("https://getquicker.net/KC/Help/Doc/quickeroperations"));
+    const auto type=result.type;
+    const bool invoke=type==StepType::RunAction;
+    dialog->setObjectName(invoke?"runActionDialog":"applicationOperationDialog");
+    if(invoke){
+        dialog->setWindowTitle(stepTypeLabel(type)+QStringLiteral(" - 编辑步骤"));
+        dialog->setWindowIcon(ModuleToolbox::moduleIcon(type));
+    }
+    auto* stack=moduleHeader(dialog,layout,invoke?QStringLiteral("执行指定的其他动作"):QStringLiteral("调用 ActionPanel 的某个功能"),
+                             QUrl(invoke?"https://getquicker.net/KC/Help/Doc/runaction":"https://getquicker.net/KC/Help/Doc/quickeroperations"));
     auto* general=moduleSection(stack,QStringLiteral("常规"),"operationGeneral");
     auto* outputs=moduleSection(stack,QStringLiteral("输出到变量"),"operationOutputs");
     auto* other=moduleSection(stack,QStringLiteral("其它"),"operationOther");
     stack->addStretch();
     const auto footer=moduleFooter(dialog,layout,other,delay,result);
-    auto* mode=static_cast<OperationCombo*>(fields.value("operation"));
+    auto* mode=qobject_cast<QComboBox*>(fields.value("operation"));
+    if(invoke){
+        mode->setMaximumWidth(260);
+        delay->setMaximumWidth(84);
+        if(dialog->screen()->availableGeometry().width()>700)
+            footer.disabled->parentWidget()->layout()->setContentsMargins(150,13,18,13);
+    }
     const auto syncVariables=[=,&action]{
         const auto* variables=variablesInScope(action,scope);
         QStringList names;
         for(const auto& variable:*variables)names.append(variable.name);
         const bool addInput=scope.isEmpty() && !names.contains("quicker_in_param");
         if(addInput)names.append("quicker_in_param");
-        mode->setVariables(names,variables->size()<500);
-        for(const auto& field:dataModuleFields(StepType::SearchControl)){
+        if(!invoke)static_cast<OperationCombo*>(mode)->setVariables(names,variables->size()<500);
+        for(const auto& field:dataModuleFields(type)){
             auto* widget=fields.value(field.key);
             if(field.kind==ModuleFieldKind::Output){
                 static_cast<OperationCombo*>(widget)->setOutputVariables(*variables);
@@ -1904,7 +1928,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         syncVariables();
         return variablesInScope(action,scope)->last().name;
     };
-    mode->createVariable=[createVariable]{return createVariable(VariableType::Text);};
+    if(!invoke)static_cast<OperationCombo*>(mode)->createVariable=[createVariable]{return createVariable(VariableType::Text);};
     const auto hint=[](const QString& text) {
         auto* label=new QLabel(text);
         label->setObjectName("wsHint");
@@ -1928,25 +1952,36 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         box->setSpacing(3);
         auto* line=new QHBoxLayout;
         line->setSpacing(5);
-        line->addWidget(widget,1);
+        if(invoke && key=="operation"){
+            line->addWidget(widget);
+            line->addStretch();
+        }else line->addWidget(widget,1);
         box->addLayout(line);
         if(field.kind==ModuleFieldKind::Output){
             widget->setMaximumWidth(260);
             static_cast<OperationCombo*>(widget)->createVariable=[createVariable,key]{
-                return createVariable(key=="isSuccess" ? VariableType::Boolean : VariableType::Text);
+                return createVariable(key=="isSuccess" ? VariableType::Boolean :
+                                      key=="count" ? VariableType::Integer : VariableType::Text);
             };
             const auto description=key=="isSuccess" ? QStringLiteral("步骤是否成功完成") :
+                                   key=="count" ? QStringLiteral("正在运行的实例数") :
+                                   key=="actionName" ? QStringLiteral("运行的动作名称") :
+                                   key=="result" ? QStringLiteral("被调用动作的输出") :
                                    key=="actionTitle" ? QStringLiteral("指定动作的标题") :
                                    key=="actionIcon" ? QStringLiteral("图标文件路径或图标文本") :
                                    QStringLiteral("步骤执行出错时的消息");
             line->addWidget(hint(description),1);
             outputs->addRow(label,row);
+            QObject::connect(static_cast<QComboBox*>(widget),&QComboBox::currentIndexChanged,footer.error,&QLabel::hide);
             continue;
         }
         if(auto* check=qobject_cast<QCheckBox*>(widget)){
             label->clear();
             check->setText(field.label);
-            if(key=="stopIfFail")box->addWidget(hint(QStringLiteral("失败后是否停止动作")));
+            if(key=="wait")box->addWidget(hint(QStringLiteral("等待目标动作执行结束后再继续。需要读取动作输出时请勾选。")));
+            if(key=="debug")box->addWidget(hint(QStringLiteral("以调试模式运行目标动作并保存调试日志。")));
+            if(key=="silent")box->addWidget(hint(QStringLiteral("停止目标动作时隐藏提示。")));
+            if(key=="stopIfFail")box->addWidget(hint(invoke?QStringLiteral("操作失败时停止当前动作的后续步骤。"):QStringLiteral("失败后是否停止动作")));
         } else if(auto* edit=qobject_cast<QLineEdit*>(widget)){
             line->setSpacing(1);
             const auto tool=[&](bool browse){
@@ -1989,6 +2024,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             picker->createVariable=[createVariable]{return createVariable(VariableType::Text);};
             line->addWidget(picker);
             if(key=="selector")box->addWidget(selectorHint);
+            if(key=="arguments")box->addWidget(hint(QStringLiteral("传给目标动作的参数，保存在其 quicker_in_param 变量中。")));
             if(key=="position"){
                 edit->setPlaceholderText("200,200");
                 auto* guide=hint(QStringLiteral("坐标，格式为：left,top"));
@@ -2004,6 +2040,18 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     syncVariables();
     const auto refresh=[=] {
         const auto method=mode->currentData().toString();
+        if(invoke){
+            const bool running=method=="run";
+            const bool waiting=static_cast<QCheckBox*>(fields.value("wait"))->isChecked();
+            for(const auto* key:{"arguments","wait","debug"})general->setRowVisible(rows.value(key),running);
+            general->setRowVisible(rows.value("silent"),method=="stop");
+            outputs->setRowVisible(rows.value("actionName"),running);
+            outputs->setRowVisible(rows.value("result"),running && waiting);
+            outputs->setRowVisible(rows.value("count"),method=="count");
+            selectorHint->setText(QStringLiteral("填写动作 ID 或唯一名称。名称必须完全匹配，同名时请使用 ID。"));
+            footer.error->hide();
+            return;
+        }
         const bool dynamic=isDynamicOperation(method);
         const bool scene=method=="scene" || method=="lockedScene";
         const auto show=[&](const QString& key,bool on) { general->setRowVisible(rows.value(key),dynamic || on); };
@@ -2025,12 +2073,16 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         footer.error->hide();
     };
     QObject::connect(mode,&QComboBox::currentIndexChanged,dialog,refresh);
+    if(invoke)QObject::connect(static_cast<QCheckBox*>(fields.value("wait")),&QCheckBox::toggled,dialog,refresh);
     refresh();
-    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result] {
+    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result,&action] {
         auto next=result;
         next.enabled=!footer.disabled->isChecked();
         next.postDelayMs=delay->value();
-        next.parameters.clear();
+        if(invoke){
+            for(auto it=fields.cbegin();it!=fields.cend();++it)next.parameters.remove(it.key());
+            next.parameters.remove("note");
+        }else next.parameters.clear();
         for(auto it=fields.cbegin();it!=fields.cend();++it){
             // A collapsed section does not disable its active fields.
             if(rows.value(it.key())->isHidden())continue;
@@ -2040,7 +2092,23 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             next.parameters.insert(it.key(),value);
         }
         if(!footer.note->text().isEmpty())next.parameters["note"]=footer.note->text();
-        const auto issue=validateDataModule(next);
+        auto issue=validateDataModule(next);
+        if(invoke){
+            const auto* variables=variablesInScope(action,scope);
+            for(const auto& field:dataModuleFields(type)){
+                const auto binding=next.parameters.value(field.key);
+                if(field.kind!=ModuleFieldKind::Output || binding.isEmpty())continue;
+                if(std::none_of(variables->cbegin(),variables->cend(),[&](const auto& var){return var.name==binding;})){
+                    issue=QStringLiteral("输出变量未定义：%1").arg(binding);
+                    break;
+                }
+            }
+            if(!issue.isEmpty()){
+                const bool missing=next.parameters.value("selector").trimmed().isEmpty();
+                dialog->findChild<QToolButton*>(missing?"operationGeneral":"operationOutputs")->setChecked(true);
+                fields.value(missing?"selector":"isSuccess")->setFocus();
+            }
+        }
         if(!issue.isEmpty()){
             footer.error->setText(issue);
             footer.error->show();
@@ -2050,7 +2118,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         dialog->accept();
     });
     const auto area=dialog->screen()->availableGeometry().size();
-    dialog->resize(std::min(850,area.width()-36),std::min(563,area.height()-72));
+    dialog->resize(std::min(850,area.width()-36),std::min(invoke?720:563,area.height()-72));
 }
 
 void setupConditionDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
@@ -3151,7 +3219,8 @@ public:
             return;
         }
         const bool socketDialog = source.type == StepType::WebSocketClient;
-        const bool grouped=socketDialog || source.type==StepType::SearchControl;
+        const bool invoke=source.type==StepType::RunAction;
+        const bool grouped=socketDialog || source.type==StepType::SearchControl || invoke;
         if (!grouped) form->addRow(QStringLiteral("后续延迟"),postDelay);
         if(isDataModule(source.type)){
             QCheckBox* enabled = nullptr;
@@ -3182,23 +3251,29 @@ public:
                     widget=choice;
                 }else if(f.kind==ModuleFieldKind::Choice||f.kind==ModuleFieldKind::Variable||f.kind==ModuleFieldKind::Output){
                     QComboBox* choice=nullptr;
-                    if(source.type==StepType::SearchControl && (f.key=="operation" || f.kind==ModuleFieldKind::Output))
+                    if((source.type==StepType::SearchControl && f.key=="operation") ||
+                       ((invoke || source.type==StepType::SearchControl) && f.kind==ModuleFieldKind::Output))
                         choice=new OperationCombo(f.kind==ModuleFieldKind::Output);
                     else choice=grouped ? new ModuleCombo : new QComboBox;
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
                     else {
-                        choice->addItem(source.type==StepType::SearchControl ? QStringLiteral("-") : QStringLiteral("不选择"),QString());
-                        for (const auto& v : action.variables) {
+                        choice->addItem((invoke || source.type==StepType::SearchControl) ? QStringLiteral("-") : QStringLiteral("不选择"),QString());
+                        for (const auto& v : (invoke ? *variablesInScope(action,scope) : action.variables)) {
                             if (source.type==StepType::HttpRequest && f.key=="imageOutput" && v.type!=VariableType::Object)
                                 continue;
                             choice->addItem(v.name,v.name);
                         }
+                        if(invoke && !initial.isEmpty() && choice->findData(initial)<0)
+                            choice->addItem(initial+QStringLiteral("（未定义）"),initial);
                     }
                     if(source.type==StepType::SearchControl && f.key=="operation")
                         static_cast<OperationCombo*>(choice)->setOperation(initial);
                     else choice->setCurrentIndex(std::max(0,choice->findData(initial)));
                     widget=choice;
                 }else if(f.kind==ModuleFieldKind::Boolean){auto* check=grouped?new ModuleCheckBox:new QCheckBox;check->setChecked(initial=="true");widget=check;}
+                else if(invoke && f.kind==ModuleFieldKind::Multiline){
+                    auto* text=new QLineEdit;text->setMaxLength(65536);text->setText(initial);widget=text;
+                }
                 else if(f.kind==ModuleFieldKind::Multiline){auto* text=new QPlainTextEdit(initial);text->setMaximumHeight(90);widget=text;}
                 else widget=new QLineEdit(initial);
                 widget->setObjectName("parameter_"+f.key);fields.insert(f.key,widget);if(!grouped)form->addRow(f.label,widget);
@@ -3208,7 +3283,7 @@ public:
                 setupWebSocketDialog(this,layout,postDelay,fields,action,result);
                 return;
             }
-            if(source.type==StepType::SearchControl){
+            if(source.type==StepType::SearchControl || invoke){
                 delete form;
                 setupApplicationDialog(this,layout,postDelay,fields,action,scope,result,document);
                 return;

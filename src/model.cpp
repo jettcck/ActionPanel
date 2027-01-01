@@ -201,7 +201,7 @@ const QVector<StepType>& stepTypes()
         StepType::OpenUrl, StepType::CopyText, StepType::PasteText, StepType::Wait,
         StepType::OpenFile, StepType::SendKeys, StepType::RunScript, StepType::LoadPage,
         StepType::Assign, StepType::If, StepType::IfOnly, StepType::Repeat, StepType::Each, StepType::Break, StepType::Continue,
-        StepType::Return, StepType::Group, StepType::Comment, StepType::CallSubprogram, StepType::GetClipboard,
+        StepType::Return, StepType::RunAction, StepType::Group, StepType::Comment, StepType::CallSubprogram, StepType::GetClipboard,
         StepType::GetClipboardText, StepType::GetClipboardImage, StepType::GetClipboardFiles, StepType::GetSelectedFiles,
         StepType::SplitText, StepType::JoinList, StepType::ReplaceText, StepType::ProcessText, StepType::ListOperation,
         StepType::DictionaryOperation, StepType::ReadTextFile, StepType::WriteTextFile,StepType::GetDateTime,StepType::StateStorage,
@@ -297,6 +297,7 @@ QString stepTypeKey(StepType type)
     case StepType::Group: return QStringLiteral("group");
     case StepType::Comment: return QStringLiteral("comment");
     case StepType::CallSubprogram: return QStringLiteral("callSubprogram");
+    case StepType::RunAction: return QStringLiteral("runAction");
     case StepType::GetClipboard: return QStringLiteral("getClipboard");
     case StepType::GetClipboardText: return QStringLiteral("getClipboardText");
     case StepType::GetClipboardImage: return QStringLiteral("getClipboardImage");
@@ -392,6 +393,7 @@ QString stepTypeLabel(StepType type)
     case StepType::Group: return QStringLiteral("步骤组");
     case StepType::Comment: return QStringLiteral("注释");
     case StepType::CallSubprogram: return QStringLiteral("运行子程序");
+    case StepType::RunAction: return QStringLiteral("运行或停止动作");
     case StepType::GetClipboard: return QStringLiteral("获取剪贴板文本");
     case StepType::GetClipboardText: return QStringLiteral("获取剪贴板文本");
     case StepType::GetClipboardImage: return QStringLiteral("获取剪贴板图片");
@@ -420,6 +422,7 @@ QString stepTypeCategory(StepType type)
     if(type==StepType::ListOperation||type==StepType::DictionaryOperation||type==StepType::GetDateTime
         ||type==StepType::GenerateGuid||type==StepType::RandomValue||type==StepType::NumberCompare
         ||type==StepType::NumberConvert||type==StepType::ColorOperation)return QStringLiteral("计算与变量");
+    if(type==StepType::RunAction)return QStringLiteral("程序流控制");
     if(isDataModule(type))return QStringLiteral("文本与剪贴板");
     if(isContainer(type)||type==StepType::Break||type==StepType::Continue||type==StepType::Return||type==StepType::CallSubprogram)return QStringLiteral("程序流控制");
     if(type==StepType::Assign)return QStringLiteral("计算与变量");

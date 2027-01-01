@@ -717,7 +717,7 @@ bool isDataModule(StepType type)
     case StepType::GetWindowTitle: case StepType::GetClipboardText: case StepType::GetClipboardImage:
     case StepType::GetClipboardFiles: case StepType::GetSelectedFiles: case StepType::WriteClipboard: case StepType::FileToClipboard: case StepType::ReadFile:
     case StepType::GetImageInfo: case StepType::WriteImageFile: case StepType::ImageBase64: case StepType::ImageProcess:
-    case StepType::SearchControl:
+    case StepType::SearchControl: case StepType::RunAction:
     case StepType::ZipArchive: case StepType::SelectFileInExplorer: case StepType::SelectFile: case StepType::SelectFolder:return true;
     default:return isUtilityModule(type)||isSystemModule(type)||isNetworkModule(type)||isVisionModule(type)||isHostModule(type)||isUiAutomationModule(type);
     }
@@ -743,6 +743,20 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("showProgress",QStringLiteral("显示进度条"),Kind::Boolean,"false"),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),field("result",QStringLiteral("结果路径"),Kind::Output)};
+    if(type==StepType::RunAction)return {
+        choices("operation",QStringLiteral("类型"),{{QStringLiteral("运行动作"),"run"},
+            {QStringLiteral("停止动作"),"stop"},{QStringLiteral("获取动作运行个数"),"count"}}),
+        field("selector",QStringLiteral("目标动作"),Kind::Text,{},true),
+        field("arguments",QStringLiteral("命令参数"),Kind::Multiline),
+        field("wait",QStringLiteral("等待运行结束"),Kind::Boolean,"true"),
+        field("debug",QStringLiteral("调试模式运行"),Kind::Boolean,"false"),
+        field("silent",QStringLiteral("不显示提示消息"),Kind::Boolean,"false"),
+        field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
+        field("isSuccess",QStringLiteral("是否成功"),Kind::Output),
+        field("errorMessage",QStringLiteral("错误消息"),Kind::Output),
+        field("actionName",QStringLiteral("动作名称"),Kind::Output),
+        field("result",QStringLiteral("动作输出"),Kind::Output),
+        field("count",QStringLiteral("运行个数"),Kind::Output)};
     if(type==StepType::SearchControl)return {
         // List order follows the manual. Missing operation keys retain the legacy search default.
         {QStringLiteral("operation"),QStringLiteral("操作类型"),Kind::Choice,"show",{
@@ -1040,6 +1054,23 @@ QString validateDataModule(const Step& step)
             if(step.parameters.value("targetPath").trimmed().isEmpty())return QStringLiteral("请填写解压目标路径。");
         }
     }
+    if(step.type==StepType::RunAction){
+        if(step.parameters.value("selector").trimmed().isEmpty())return QStringLiteral("请填写目标动作。");
+        const auto op=step.parameters.value("operation","run");
+        QStringList outputs;
+        for(const auto& f:dataModuleFields(step.type)){
+            const auto value=step.parameters.value(f.key,f.initial);
+            if(f.kind==Kind::Boolean && value!="true" && value!="false")
+                return QStringLiteral("选项需要布尔值：%1").arg(f.label);
+            if(f.kind==Kind::Output && !value.isEmpty()){
+                if((f.key=="count" && op!="count") || (f.key=="actionName" && op!="run") ||
+                   (f.key=="result" && (op!="run" || step.parameters.value("wait")=="false")))
+                    return QStringLiteral("当前操作不支持输出：%1").arg(f.label);
+                outputs.append(value);
+            }
+        }
+        if(outputs.removeDuplicates())return QStringLiteral("每个输出需要使用不同的变量。");
+    }
     if(step.type==StepType::SearchControl){
         const auto mode=applicationOperationKey(step.parameters.value("operation","show"));
         const bool dynamic=isDynamicOperation(mode);
@@ -1296,6 +1327,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     if(isHostModule(step.type))return executeHostModule(step,context,error,services);
     if(isUiAutomationModule(step.type))return executeUiAutomationModule(step,context,error,services);
     error.clear();Operation op(step,context,error);QVariant result;const auto kind=step.type;
+    if(kind==StepType::RunAction)return op.fail(QStringLiteral("请在组合动作执行器中运行此步骤。"));
     if(kind==StepType::ZipArchive){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
         const auto operation=op.raw("operation");const auto tool=zipToolPath();

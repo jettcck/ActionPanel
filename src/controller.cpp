@@ -473,6 +473,17 @@ Controller::Controller(QString configPath, QObject* parent)
     const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
     runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
     runner_.setDebugProfile(commandProfileKey(store_.filePath()));
+    runner_.setActionCatalog([this]() -> const Document& {return document_;},
+                             [this](const QString& id){return autoDebugActionId_==id;});
+    connect(&runner_,&ActionRunner::invokedDebugLog,this,&Controller::saveDebugLog);
+    connect(&runner_,&ActionRunner::invokedActionFinished,this,[this](const QString& id,bool ok,const QString& message){
+        log((ok?"INVOKED_OK ":"INVOKED_STOP ")+id+' '+message);
+    });
+    connect(&runner_,&ActionRunner::actionStopped,this,[this](const QString& title){
+        const auto message=QStringLiteral("动作已停止：%1").arg(title);
+        status(message);
+        if(!quitting_ && tray_.isVisible())tray_.showMessage("ActionPanel",message,QSystemTrayIcon::Information,1800);
+    });
     runner_.setWebSocketService(&webSocketService_);
     connect(&webSocketService_, &WebSocketService::fileReceived, this, [this](const QString& path) {
         status(QStringLiteral("已接收文件 %1").arg(path));
@@ -902,18 +913,7 @@ Controller::Controller(QString configPath, QObject* parent)
         hideTransfer(-1);
         setBusy(busy());
         status(message); log((success ? "OK " : "STOP ") + message);
-        if(runner_.debugLog().enabled()){
-            const auto folder=QFileInfo(store_.filePath()).absolutePath()+"/debug-logs";
-            const auto path=folder+"/"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")+"-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".html";
-            QString error;
-            if(QDir().mkpath(folder)&&runner_.debugLog().save(path,error,commandProfileKey(store_.filePath()))){
-                workflow_.setDebugLogPath(path);log("DEBUG_LOG "+path);
-                if(!quitting_&&!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))status(QStringLiteral("调试日志已保存：")+path);
-            }else{
-                if(error.isEmpty())error=QStringLiteral("创建日志目录失败：")+folder;
-                status(QStringLiteral("调试日志保存失败：")+error);log("DEBUG_LOG_ERROR "+error);
-            }
-        }
+        saveDebugLog(runner_.debugLog());
         const bool external=externalRun_;externalRun_=false;
         auto completion=std::move(externalCompletion_);externalCompletion_={};
         const auto actionId=std::exchange(externalActionId_,{});
@@ -1830,6 +1830,21 @@ void Controller::showWorkflow(const QString& id)
     if(!findAction(document_,id))return;
     palette_.hide();workflow_.setDocument(document_,id);
     workflow_.show();workflow_.raise();workflow_.activateWindow();
+}
+
+void Controller::saveDebugLog(const DebugLog& debug)
+{
+    if(!debug.enabled())return;
+    const auto folder=QFileInfo(store_.filePath()).absolutePath()+"/debug-logs";
+    const auto path=folder+"/"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")+"-"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".html";
+    QString error;
+    if(QDir().mkpath(folder)&&debug.save(path,error,commandProfileKey(store_.filePath()))){
+        workflow_.setDebugLogPath(path);log("DEBUG_LOG "+path);
+        if(!quitting_&&!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))status(QStringLiteral("调试日志已保存：")+path);
+    }else{
+        if(error.isEmpty())error=QStringLiteral("创建日志目录失败：")+folder;
+        status(QStringLiteral("调试日志保存失败：")+error);log("DEBUG_LOG_ERROR "+error);
+    }
 }
 
 void Controller::runWorkflow(const QString& id, bool debug)

@@ -88,6 +88,7 @@ private:
     void showCircleManager();
     void showGestureManager();
     void showWorkflow(const QString& id);
+    void saveDebugLog(const DebugLog& log);
     void runWorkflow(const QString& id, bool debug);
     void runWorkflowSelection(const QString& id, const QVector<Step>& steps, const QString& scope,
                               const QVariantMap& values, bool debug, const QStringList& locations);

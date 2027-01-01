@@ -58,6 +58,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::Group: return {"group",QStringLiteral("将多条步骤组织成一组。")};
     case StepType::Comment: return {"comment",QStringLiteral("为步骤添加说明，运行时跳过。")};
     case StepType::CallSubprogram: return {"subprogram",QStringLiteral("调用动作内子程序或本地公共子程序。")};
+    case StepType::RunAction: return {"runaction",QStringLiteral("运行或停止指定的动作，获取正在运行的实例数。")};
     case StepType::GetClipboard: return {"getclipboardtext",QStringLiteral("读取剪贴板里的文本。")};
     case StepType::GetClipboardText: return {"getclipboardtext",QStringLiteral("将剪贴板文本写入变量。")};
     case StepType::GetClipboardImage: return {"getclipboardimage",QStringLiteral("读取剪贴板中的图片。")};

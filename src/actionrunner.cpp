@@ -60,7 +60,7 @@ ActionRunner::~ActionRunner()
 
 bool ActionRunner::setStateDirectory(const QString& directory)
 {
-    if(busy_)return false;
+    if(busy_ || !invoked_.isEmpty())return false;
     if(stateStore_){if(directory==stateDirectory_)return true;QString error;if(!stateStore_->flush(error)){emit stateFlushFailed(error);return false;}}
     stopGroups();
     if (webSockets_) webSockets_->clear();
@@ -69,7 +69,7 @@ bool ActionRunner::setStateDirectory(const QString& directory)
 }
 bool ActionRunner::clearActionData(const QString& id,QString& error)
 {
-    if(busy_){error=QStringLiteral("动作正在运行，结束后可删除动作数据。");return false;}
+    if(busy_ || runningInstances(id)){error=QStringLiteral("动作正在运行，结束后可删除动作数据。");return false;}
     if(id==action_.id)stopGroups();
     bool removed=false;const bool success=ActionDataStore(stateDirectory_).clear(id,error,&removed);
     if(removed)stateStore_->invalidateAction(id);return success;
@@ -98,6 +98,8 @@ bool ActionRunner::repeatAction(const Action& previous,const QString& parameters
     child.socketOwner_=socketOwner_;
     child.webSocketService_=webSocketService_;
     child.controlApplication_=controlApplication_;
+    child.inheritInvocationScope(*this);
+    child.callers_.append(action_.id);
     child.shellLauncher_=shellLauncher_;
     child.pageLoader_=pageLoader_;
     connect(&child,&ActionRunner::adornmentChanged,this,&ActionRunner::adornmentChanged);
@@ -241,6 +243,7 @@ bool ActionRunner::runSseLine(const QString& name, const QString& line,
     child.stateDirectory_ = stateDirectory_;
     child.pageLoader_ = pageLoader_;
     child.controlApplication_ = controlApplication_;
+    child.inheritInvocationScope(*this);
     child.shellLauncher_ = shellLauncher_;
     child.streamDepth_ = streamDepth_ + 1;
     child.socketOwner_ = socketOwner_;
@@ -266,6 +269,7 @@ bool ActionRunner::runSseLine(const QString& name, const QString& line,
 
 void ActionRunner::cancel()
 {
+    if(this==invocationHost_)cancelInvocations();
     if(!busy_){stopGroups();return;}
     endTrace("cancelled");
     closeFrameTrace(0,"cancelled");
@@ -288,6 +292,12 @@ void ActionRunner::closeFrameTrace(qsizetype first,const QString& status,const Q
 void ActionRunner::finish(bool success, const QString& message)
 {
     const auto generation=runId_;
+    if(waitingFor_){
+        auto child=waitingFor_;
+        waitingFor_.clear();
+        child->cancel();
+        if(!busy_ || generation!=runId_)return;
+    }
     stopGroups(success && eachExit_!=Exit::StopAction);
     if (!busy_ || runId_ != generation) return;
     stopEach();
@@ -423,6 +433,7 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
         child->stateDirectory_ = owner->stateDirectory_;
         child->pageLoader_ = owner->pageLoader_;
         child->controlApplication_ = owner->controlApplication_;
+        child->inheritInvocationScope(*owner);
         child->shellLauncher_ = owner->shellLauncher_;
         connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
         connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);
@@ -473,6 +484,7 @@ void ActionRunner::executeNext()
     if (!busy_ || runId_ != executingRun) return;
     const auto fail=[this](const QString& message){this->fail(location_+": "+message);};
     const auto validation=validateStep(step,false);if(!validation.isEmpty()){fail(validation);return;}
+    if(step.type==StepType::RunAction){invokeActionStep(step);return;}
     if((eachParent_ || groupBranch_) && startBranchJob(step))return;
     if(isDataModule(step.type)){
         const auto run=runId_;AdornmentStore adornments(stateDirectory_);ModuleServices services{stateStore_.get(),action_.id,

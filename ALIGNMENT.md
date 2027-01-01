@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.186.0 新增“运行或停止动作”的运行、停止、实例计数和调试。本地动作按 ID 或完整唯一名称查找，支持后台运行和独立日志，见 `reference/run-action.md`。原版动作库 ID、菜单、重新运行当前动作与停止其它实例待补。
+
 v1.185.0 调试日志按照[手册文件头](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1631449989529-8df225ed-7ac4-4fd4-aec0-2c25f0d4554f.png)在路径旁显示查看与复制文件。处理见 `src/debuglocation.cpp` 和 `src/controller.cpp`。用例 `workflowDebugFileToolsCopyAndRevealOnlyOriginalLog` 覆盖隔离剪贴板和启动器。原版动作库来源 ID、版本和前台资源管理器交互仍待核实。
 
 v1.184.0 调试日志中的序号可定位编辑器，覆盖分支、重复步骤、选中执行和本地公共子程序。实现见 `src/debuglocation.cpp` 和 `src/controller.cpp`，用例见 `workflowDebugLinksNavigateMainLocalAndPublicWithoutRunning`。链接需匹配正在运行的配置。原版序号格式、文件管理及跨实例行为待核实。

@@ -8,6 +8,7 @@
 #include "actioncontext.h"
 #include "variablestate.h"
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QObject>
 #include <QTimer>
 #include <QProcess>
@@ -27,6 +28,12 @@ public:
     explicit ActionRunner(QObject* parent = nullptr);
     ~ActionRunner() override;
     bool busy() const { return busy_; }
+    void setActionCatalog(std::function<const Document&()> catalog,
+                          std::function<bool(const QString&)> autoDebug = {}) {
+        actionCatalog_=std::move(catalog);
+        autoDebug_=std::move(autoDebug);
+    }
+    int runningInstances(const QString& id) const;
     bool start(const Action& action, platform::Window target, const QString& parameters = {},
                const ActionExtraContextData& extraContext = {});
     bool canRepeatFrom(const QString& id) const { return busy_ && action_.id==id && !repeating_; }
@@ -67,6 +74,9 @@ signals:
     void networkProgress(int current, int total, const QString& label, qint64 transferred, qint64 totalBytes, int branch);
     void networkProgressEnded(int branch);
     void finished(bool success, const QString& message);
+    void invokedActionFinished(const QString& id,bool success,const QString& message);
+    void invokedDebugLog(const ap::DebugLog& log);
+    void actionStopped(const QString& title);
     void debugPaused(const QString& location, const QVariantMap& variables);
     void variablesChanged(const QVariantMap& variables);
     void adornmentChanged(const QString& actionId, const ap::ActionAdornment& adornment);
@@ -78,6 +88,18 @@ private:
                        const QString& parameters, bool writeParameterVariables, bool persistState,
                        const ActionExtraContextData& extraContext);
     void executeNext();
+    void invokeActionStep(const Step& step);
+    void finishInvocation(const Step& step,const QString& title,const QString& value,
+                          int count,const QString& failure);
+    void cancelInvocations();
+    void inheritInvocationScope(const ActionRunner& parent);
+    // Detached actions belong to the profile runner, not the calling branch.
+    ActionRunner* invocationHost_=this;
+    QSet<ActionRunner*> invoked_;
+    QPointer<ActionRunner> waitingFor_;
+    QStringList callers_;
+    std::function<const Document&()> actionCatalog_;
+    std::function<bool(const QString&)> autoDebug_;
     struct EachRun;
     std::shared_ptr<EachRun> eachRun_;
     // All runner/context access stays on the owner thread. Jobs only own snapshots.

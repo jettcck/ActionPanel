@@ -35,6 +35,7 @@ ActionRunner* ActionRunner::createBranch(const QVector<Step>& steps, ExecutionCo
     child->extraContext_ = extraContext_;
     child->pageLoader_ = pageLoader_;
     child->controlApplication_ = controlApplication_;
+    child->inheritInvocationScope(*this);
     child->shellLauncher_ = shellLauncher_;
     child->socketOwner_ = socketOwner_;
     child->webSocketService_ = webSocketService_;

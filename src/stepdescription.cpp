@@ -46,6 +46,19 @@ StepDescription describeStep(const Step& step)
             step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
             step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
             step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
+        if(step.type==StepType::RunAction){
+            detail=step.parameters.value("selector");
+            if(step.parameters.value("operation","run")=="run"){
+                if(step.parameters.value("wait")=="false")detail+=QStringLiteral(" · 不等待");
+                if(step.parameters.value("debug")=="true")detail+=QStringLiteral(" · 调试");
+            }
+            const auto note=step.parameters.value("note").trimmed();
+            if(!note.isEmpty())detail=note+"  "+detail;
+            QStringList names;
+            for(const auto& f:fields)if(f.kind==ModuleFieldKind::Output && !step.parameters.value(f.key).isEmpty())
+                names.append(step.parameters.value(f.key));
+            if(!names.isEmpty())output=QStringLiteral(" → ")+names.join(QStringLiteral("、"));
+        }
         if (step.type == StepType::SearchControl) {
             const auto mode=applicationOperationKey(step.parameters.value("operation","show"));
             if (isDynamicOperation(mode)){operation=mode;detail.clear();}
