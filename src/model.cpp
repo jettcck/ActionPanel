@@ -1409,6 +1409,8 @@ QString validateStep(const Step& step, bool allowDynamic)
         if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopOnError","true")))
             return QStringLiteral("失败后停止选项需要 true 或 false。");
+        if(!QStringList{"true","false"}.contains(step.parameters.value("skipDebugOutput","false")))
+            return QStringLiteral("跳过调试输出选项需要 true 或 false。");
         const auto success=step.parameters.value("isSuccess");
         if(!success.isEmpty()){
             if(!validVariableName(success))return QStringLiteral("请选择有效的输出变量。");

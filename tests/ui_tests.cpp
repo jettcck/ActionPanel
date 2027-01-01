@@ -13250,6 +13250,83 @@ private slots:
         QVERIFY(w.document().actions[0].steps[0]==step);
     }
 
+    void superSearchCallSkipDebugOutput()
+    {
+        using ap::StepType;
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        const auto common=ap::publicTarget("shared");
+        ap::Step call{StepType::CallSubprogram,"local"};
+        action.steps={call,call};
+        action.subprograms={{"local",{{StepType::Comment,"inside-local"}}}};
+        doc.publicSubprograms={{"shared",{{StepType::Comment,"inside-shared"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        for(const bool save:{false,true}){
+            inspectModal(edit,[&](QDialog* d){
+                auto* toggle=d->findChild<QToolButton*>("callAdvanced");
+                auto* skip=d->findChild<QComboBox*>("callSkipDebugOutput");
+                auto* target=d->findChild<QComboBox*>("workflowChoice");
+                auto* stop=d->findChild<QCheckBox*>("callStopOnError");
+                auto* outputs=d->findChild<QToolButton*>("callOutputs");
+                auto* ok=d->findChild<QComboBox*>("parameter_isSuccess");
+                QVERIFY(toggle && skip && target && stop && outputs && ok);
+                QCOMPARE(toggle->text(),QStringLiteral("高级"));
+                QCOMPARE(skip->accessibleName(),QStringLiteral("跳过调试输出"));
+                QCOMPARE(skip->currentData().toString(),QString("false"));
+                QCOMPARE(skip->count(),2);
+                QCoreApplication::processEvents();
+                auto* scroll=d->findChild<QScrollArea*>();
+                QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
+                QCOMPARE(skip->mapTo(d,QPoint()).x(),ok->mapTo(d,QPoint()).x());
+                QCOMPARE(skip->mapTo(d,QPoint()).x(),stop->mapTo(d,QPoint()).x());
+                QVERIFY(skip->width()>=ok->width());
+                const auto preview=qEnvironmentVariable("ACTIONPANEL_CALL_PREVIEW");
+                if(!preview.isEmpty())QVERIFY(d->grab().save(preview+".simple.png"));
+                skip->setCurrentIndex(skip->findData("true"));
+                toggle->click();
+                QVERIFY(!skip->isVisible() && toggle->arrowType()==Qt::RightArrow);
+                QVERIFY(outputs->isVisible() && ok->isVisible() && stop->isChecked());
+                target->setCurrentIndex(target->findData(common));
+                QCOMPARE(skip->currentData().toString(),QString("true"));
+                if(save)d->findChild<QPushButton*>("wsSave")->click();
+                else d->reject();
+            });
+            if(!save)QVERIFY(w.document()==doc);
+        }
+        auto changed=w.document();
+        const auto& steps=changed.actions[0].steps;
+        QCOMPARE(steps[0].value,common);
+        QCOMPARE(steps[0].parameters.value("skipDebugOutput"),QString("true"));
+        QVERIFY(steps[1]==call);
+        ap::ActionRunner runner;
+        runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(ap::withPublicSubprograms(changed,changed.actions[0]),0));
+        QVERIFY(done.wait(1500));
+        QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.debugLog().records().size(),3);
+        QVERIFY(!runner.debugLog().html().contains("inside-shared"));
+        QVERIFY(runner.debugLog().html().contains("inside-local"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+        w.findChild<QPushButton*>("workflowRedo")->click();
+        QVERIFY(w.document()==changed);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(edit,[](QDialog* d){
+            auto* skip=d->findChild<QComboBox*>("callSkipDebugOutput");
+            QCOMPARE(skip->currentData().toString(),QString("true"));
+            skip->setCurrentIndex(0);
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].parameters.value("skipDebugOutput"),QString("false"));
+    }
+
     void superSearchCallParameters()
     {
         auto doc=ap::starterDocument();
@@ -13283,7 +13360,10 @@ private slots:
             QCOMPARE(d->objectName(),QString("callDialog"));
             QCOMPARE(d->windowTitle(),QStringLiteral("运行子程序"));
             QVERIFY(!d->windowIcon().isNull());
-            for(const auto id:{"callParameters","callOutputs","callOther"})QVERIFY(d->findChild<QGroupBox*>(id));
+            for(const auto id:{"callParameters","callAdvanced","callOutputs","callOther"}){
+                auto* section=d->findChild<QToolButton*>(id);
+                QVERIFY(section && section->isChecked() && section->arrowType()==Qt::DownArrow);
+            }
             d->findChild<QPushButton*>("wsHelp")->click();
             auto* input=d->findChild<QPlainTextEdit*>(QStringLiteral("subInput_提示信息"));
             auto* source=d->findChild<QComboBox*>(QStringLiteral("subSource_提示信息"));
@@ -13316,7 +13396,10 @@ private slots:
             stop->click();
             ok->setCurrentIndex(ok->findData("select"));
             auto* save=d->findChild<QPushButton*>("wsSave");
+            d->findChild<QToolButton*>("callOutputs")->click();
+            QVERIFY(!ok->isVisible());
             save->click();
+            QVERIFY(ok->isVisible());
             QVERIFY(d->isVisible() && d->findChild<QLabel*>("wsError")->isVisible());
             ok->setCurrentIndex(ok->findData("isSuccess"));
             d->findChild<QLineEdit*>("parameter_note")->setText("comment");
@@ -13403,7 +13486,11 @@ private slots:
             auto* stale=d->findChild<QCheckBox*>("callDiscardStale");
             auto* save=d->findChild<QPushButton*>("wsSave");
             QVERIFY(choice && stale && save && stale->isVisible() && stale->toolTip().contains("old"));
+            auto* general=d->findChild<QToolButton*>("callParameters");
+            general->click();
+            QVERIFY(!stale->isVisible());
             save->click();
+            QVERIFY(stale->isVisible() && general->isChecked());
             QVERIFY(d->findChild<QLabel*>("wsError")->isVisible());
             auto* source=d->findChild<QComboBox*>("subSource_value");
             QCOMPARE(source->currentData().toString(),QString("one"));

@@ -1464,7 +1464,8 @@ ModuleFooter moduleFooter(QDialog* dialog,QVBoxLayout* layout,QFormLayout* other
     disabled->setChecked(!result.enabled);
     if(groupedOptions)other->addRow(QString(),disabled);
     else bottom->addWidget(disabled);
-    bottom->addWidget(new QLabel(result.type==StepType::Group?QStringLiteral("运行后延迟:"):QStringLiteral("运行延迟")));
+    bottom->addWidget(new QLabel(result.type==StepType::Group || result.type==StepType::CallSubprogram
+                                  ?QStringLiteral("运行后延迟:"):QStringLiteral("运行延迟")));
     delay->setMaximumWidth(105);
     bottom->addWidget(delay);
     bottom->addStretch();
@@ -2862,12 +2863,34 @@ public:
         choice_->setCurrentIndex(qMax(0,choice_->findData(result.value)));
         auto* stack=moduleHeader(dialog,layout,QStringLiteral("运行子程序："),
                                  QUrl("https://getquicker.net/KC/Help/Doc/subprogram"),choice_);
-        styleFlowDialog(dialog);
-        inputs_=flowSection(stack,"callParameters",QStringLiteral("参数"));
-        outputs_=flowSection(stack,"callOutputs",QStringLiteral("输出"));
-        auto* other=flowSection(stack,"callOther",QStringLiteral("其他"));
+        inputs_=moduleSection(stack,QStringLiteral("常规"),"callParameters");
+        auto* advanced=moduleSection(stack,QStringLiteral("高级"),"callAdvanced");
+        skipDebug_=new ModuleCombo;
+        skipDebug_->setObjectName("callSkipDebugOutput");
+        skipDebug_->setAccessibleName(QStringLiteral("跳过调试输出"));
+        skipDebug_->setMinimumHeight(28);
+        skipDebug_->addItem(QStringLiteral("●  否   false"),"false");
+        skipDebug_->addItem(QStringLiteral("●  是   true"),"true");
+        skipDebug_->setCurrentIndex(result.parameters.value("skipDebugOutput")=="true"?1:0);
+        const auto hint=QStringLiteral("调试运行动作时，不输出子程序内部调试信息");
+        skipDebug_->setAccessibleDescription(hint);
+        auto* debugOptions=new QVBoxLayout;
+        debugOptions->setSpacing(2);
+        debugOptions->addWidget(skipDebug_);
+        debugOptions->addWidget(flowHint(hint));
+        auto* debugLabel=new QLabel(skipDebug_->accessibleName());
+        debugLabel->setMinimumWidth(112);
+        debugLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        debugLabel->setFixedHeight(skipDebug_->minimumHeight());
+        debugLabel->setBuddy(skipDebug_);
+        advanced->addRow(debugLabel,debugOptions);
+        advanced->setAlignment(debugLabel,Qt::AlignTop);
+        outputs_=moduleSection(stack,QStringLiteral("输出到变量"),"callOutputs");
+        auto* other=moduleSection(stack,QStringLiteral("其它"),"callOther");
         stack->addStretch();
-        footer_=moduleFooter(dialog,layout,other,delay,result,true);
+        footer_=moduleFooter(dialog,layout,other,delay,result);
+        footer_.note->setMinimumHeight(28);
+        delay->setMaximumWidth(84);
         stop_=new ModuleCheckBox;
         stop_->setObjectName("callStopOnError");
         stop_->setText(QStringLiteral("失败后停止"));
@@ -2895,12 +2918,13 @@ public:
         if(area.height()<600){
             stack->setContentsMargins(10,3,10,3);
             stack->setSpacing(3);
-            for(auto* section:{inputs_,outputs_,other}){
-                section->setContentsMargins(8,16,8,7);
+            for(auto* section:{inputs_,advanced,outputs_,other}){
+                section->setContentsMargins(8,0,8,4);
                 section->setVerticalSpacing(4);
             }
+            footer_.disabled->parentWidget()->layout()->setContentsMargins(10,8,10,8);
         }
-        dialog->resize(qMin(850,area.width()-36),qMin(514,area.height()-48));
+        dialog->resize(qMin(850,area.width()-36),qMin(615,area.height()-48));
     }
 
 private:
@@ -3087,6 +3111,11 @@ private:
         const auto invalid=[this](const QString& message,QWidget* field){
             footer_.error->setText(message);
             footer_.error->show();
+            if(field!=choice_){
+                const auto section=field==stale_?"callParameters":"callOutputs";
+                dialog_->findChild<QToolButton*>(section)->setChecked(true);
+                dialog_->findChild<QScrollArea*>()->ensureWidgetVisible(field);
+            }
             field->setFocus();
         };
         if(current_.isEmpty() || std::none_of(action_.subprograms.cbegin(),action_.subprograms.cend(),
@@ -3099,6 +3128,8 @@ private:
         applyFlowOptions(next,footer_,delay_);
         next.value=current_;
         next.parameters["stopOnError"]=stop_->isChecked()?"true":"false";
+        if(skipDebug_->currentIndex()>0 || result_.parameters.contains("skipDebugOutput"))
+            next.parameters["skipDebugOutput"]=skipDebug_->currentData().toString();
         const auto status=success_->currentData().toString();
         if(status.isEmpty())next.parameters.remove("isSuccess");
         else next.parameters["isSuccess"]=status;
@@ -3129,7 +3160,7 @@ private:
     Action& action_;
     Step& result_;
     QString scope_,current_;
-    ModuleCombo* choice_;
+    ModuleCombo *choice_,*skipDebug_;
     ModuleCheckBox *stop_,*stale_;
     OperationCombo* success_;
     QFormLayout *inputs_,*outputs_;

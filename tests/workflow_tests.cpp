@@ -378,6 +378,145 @@ private slots:
         runner.stepOnce();QVERIFY(paused.wait(1000));QCOMPARE(runner.variables().value("n").toLongLong(),5LL);
         QCOMPARE(paused.last()[0].toString(),QStringLiteral("主程序/2"));runner.resume();QVERIFY(done.wait(1000));QCOMPARE(runner.debugLog().records().size(),2);
     }
+    void callSkipsNestedDebugRecordsAndPreservesMappedOutputs()
+    {
+        using ap::StepType;
+        auto call=control(StepType::CallSubprogram,"outer");
+        call.inputs={{"local","{n}"}};
+        call.outputs={{"local","n"}};
+        call.parameters={{"skipDebugOutput","true"},{"isSuccess","ok"}};
+        auto child=control(StepType::CallSubprogram,"inner");
+        child.parameters["skipDebugOutput"]="false";
+        child.inputs={{"value","{local}"}};
+        child.outputs={{"value","local"}};
+        auto visible=call;
+        visible.parameters.remove("skipDebugOutput");
+        auto entry=action({{"n",ap::VariableType::Integer,"1"},{"ok",ap::VariableType::Boolean}},
+                          {call,visible,control(StepType::Return,"{n}")});
+        entry.subprograms={{"outer",{control(StepType::Group,{}, {child}),control(StepType::Return)},
+                            {{"local",ap::VariableType::Integer,"0",{},true,true}}},
+                           {"inner",{assign("value","$= value+3")},
+                            {{"value",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::ActionRunner runner;
+        runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(entry,0));
+        QVERIFY(done.wait(1500));
+        QVERIFY2(done.first()[0].toBool(),qPrintable(done.first()[1].toString()));
+        QCOMPARE(runner.returnValue(),QString("7"));
+        const auto& records=runner.debugLog().records();
+        QCOMPARE(records.size(),7);
+        QCOMPARE(records[0].location,QStringLiteral("主程序/1"));
+        QCOMPARE(records[0].before.value("n"),QString("1"));
+        QCOMPARE(records[0].after.value("n"),QString("4"));
+        QVERIFY(!records[0].after.contains("local"));
+        QCOMPARE(records[0].status,QString("ok"));
+        QCOMPARE(records[1].location,QStringLiteral("主程序/2"));
+        QCOMPARE(records[1].after.value("n"),QString("7"));
+        QCOMPARE(records[4].location,QStringLiteral("子程序/inner/1"));
+        QCOMPARE(records.last().location,QStringLiteral("主程序/3"));
+        QVERIFY(runner.variables().value("ok").toBool());
+        auto doc=ap::starterDocument();
+        entry.id=doc.actions[0].id;
+        doc.actions[0]=entry;
+        ap::Document restored;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        QVERIFY(restored==doc);
+        call.parameters["skipDebugOutput"]="sometimes";
+        QVERIFY(ap::validateStep(call).contains(QStringLiteral("跳过调试输出")));
+        entry.steps={call};
+        QVERIFY(!runner.start(entry,0));
+    }
+
+    void callSkipsDebugRestoresOnFailureAndCancellation()
+    {
+        using ap::StepType;
+        auto call=control(StepType::CallSubprogram,"bad");
+        call.parameters={{"skipDebugOutput","true"},{"stopOnError","false"},{"isSuccess","ok"}};
+        auto reject=control(StepType::Return,"deliberate");
+        reject.parameters["markError"]="true";
+        auto entry=action({{"ok",ap::VariableType::Boolean,"true"}},
+                          {call,control(StepType::Comment,"after")});
+        entry.subprograms={{"bad",{control(StepType::Comment,"internal only"),reject},{}}};
+        ap::ActionRunner runner;
+        runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(entry,0));
+        QVERIFY(done.wait(1500));
+        QVERIFY(done.first()[0].toBool());
+        QVERIFY(!runner.variables().value("ok").toBool());
+        const auto& log=runner.debugLog();
+        QCOMPARE(log.records().size(),2);
+        QCOMPARE(log.records().first().status,QString("error"));
+        QVERIFY(log.records().first().message.contains("deliberate"));
+        QCOMPARE(log.records().last().location,QStringLiteral("主程序/2"));
+        QVERIFY(!log.html().contains("internal only"));
+
+        done.clear();
+        entry.steps[0].parameters["stopOnError"]="true";
+        QVERIFY(runner.start(entry,0));
+        QVERIFY(done.wait(1500));
+        QVERIFY(!done.first()[0].toBool());
+        QCOMPARE(log.records().size(),1);
+        QCOMPARE(log.records().first().status,QString("error"));
+
+        done.clear();
+        entry.subprograms[0].steps={control(StepType::Wait,"10000")};
+        QVERIFY(runner.start(entry,0));
+        QTRY_COMPARE(runner.activeScope(),QString("bad"));
+        runner.cancel();
+        QCOMPARE(done.size(),1);
+        QCOMPARE(log.records().size(),1);
+        QCOMPARE(log.records().first().status,QString("cancelled"));
+        entry.steps={control(StepType::Comment,"fresh")};
+        done.clear();
+        QVERIFY(runner.start(entry,0));
+        QVERIFY(done.wait(1500));
+        QCOMPARE(log.records().size(),1);
+        QCOMPARE(log.records().first().status,QString("ok"));
+        QVERIFY(log.html().contains("fresh"));
+    }
+
+    void callSkipsPublicDebugButHonorsBreakpointsAndSingleStep()
+    {
+        using ap::StepType;
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget("increment");
+        auto call=control(StepType::CallSubprogram,target);
+        call.parameters["skipDebugOutput"]="true";
+        call.outputs={{"value","n"}};
+        auto& entry=doc.actions[0];
+        entry.variables={{"n",ap::VariableType::Integer,"0"}};
+        entry.steps={call,control(StepType::Return,"{n}")};
+        doc.publicSubprograms={{"increment",{assign("value","5"),assign("value","$= value+2")},
+                                {{"value",ap::VariableType::Integer,"1",{},false,true}}}};
+        const auto base=QStringLiteral("子程序/")+target+"/";
+        ap::ActionRunner runner;
+        runner.setDebugMode(true,false);
+        runner.setBreakpoints({base+"1"});
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),paused(&runner,&ap::ActionRunner::debugPaused);
+        QVERIFY(runner.start(ap::withPublicSubprograms(doc,entry),0));
+        QVERIFY(paused.wait(1500));
+        QCOMPARE(paused.last()[0].toString(),base+"1");
+        QCOMPARE(runner.activeScope(),target);
+        QCOMPARE(runner.debugLog().records().size(),1);
+        runner.stepOnce();
+        QVERIFY(paused.wait(1500));
+        QCOMPARE(paused.last()[0].toString(),base+"2");
+        QCOMPARE(runner.variables().value("value").toLongLong(),5LL);
+        QCOMPARE(runner.debugLog().records().size(),1);
+        runner.stepOut();
+        QVERIFY(paused.wait(1500));
+        QCOMPARE(paused.last()[0].toString(),QStringLiteral("主程序/2"));
+        QCOMPARE(runner.variables().value("n").toLongLong(),7LL);
+        runner.resume();
+        QVERIFY(done.wait(1500));
+        QCOMPARE(runner.returnValue(),QString("7"));
+        QCOMPARE(runner.debugLog().records().size(),2);
+        QCOMPARE(runner.debugLog().records().first().after.value("n"),QString("7"));
+    }
+
     void debugLogContinuousModeCollectsWithoutPausingAndRestoresStepMode()
     {
         auto test=action({{"n",ap::VariableType::Integer,"3",{}}},{assign("n","$= n+2"),control(ap::StepType::Wait,"40")});

@@ -671,7 +671,9 @@ void ActionRunner::executeNext()
         local.clearAssignments();
         calls_.append({frames_.size(),context_,source_->outputs,sub->name,stopOnError,++nextScope_,successOutput});
         context_=std::move(local);
-        frames_.append(Frame{&sub->steps,0,nullptr,0,0,{},true,QStringLiteral("子程序/")+sub->name,false,step.postDelayMs,traceStep_});traceStep_=-1;nextDelayMs_=0;break;
+        frames_.append(Frame{&sub->steps,0,nullptr,0,0,{},true,QStringLiteral("子程序/")+sub->name,
+                             false,step.postDelayMs,traceStep_,step.parameters.value("skipDebugOutput")=="true"});
+        traceStep_=-1;nextDelayMs_=0;break;
     }
     case StepType::Comment:break;
     default:fail(QStringLiteral("模块未实现。"));return;
