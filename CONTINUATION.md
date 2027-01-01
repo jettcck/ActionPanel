@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.180.0 动作内子程序使用情况与定位
+
+- 已发布并回下载核验，提交 6dbad96。https://github.com/jettcck/ActionPanel/releases/tag/v1.180.0 无需重做。
+- 自 v1.140.0 后按标签计 40 轮，距 80 轮检查点还有 40 轮。下一轮对照官方调试手册的步骤组和运行子程序选项，核对跳过内部调试、外部断点和运行结果。继续离屏验证与外置打包。
+
 ## v1.179.0 网络共享子程序查询与参数预览
 
 - 已发布并回下载核验，提交 febfad0。https://github.com/jettcck/ActionPanel/releases/tag/v1.179.0 无需重做。
