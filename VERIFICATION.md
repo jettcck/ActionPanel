@@ -3403,3 +3403,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 467 项通过、3 项跳过。工作流专项 53 项通过，三档缩放各 33 项通过，覆盖选项编辑、预览、缩进、兼容标记、原文传参、右 Shift 调试、取消、过期回调与实时搜索菜单。详见 v1.188.0-Workflow-menu.log 和 v1.188.0-menu-ui-*.txt。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
 - 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
 - ActionPanel-1.188.0-win-x64.zip 共 32,978,644 字节，SHA-256 为 ba6d77d501c67022c3e5c44799a6715dab813327273aed935bcd898e69444232。EXE SHA-256 为 b06c90aea58e2554f0182a2ace91dce95aa9c89a1d50b276f229664bf973a01e。
+
+### v1.188.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 9b5a41a，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.188.0。
+- ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.188.0-remote-verification.json。
