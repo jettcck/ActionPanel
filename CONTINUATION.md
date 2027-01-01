@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.186.0 在组合动作中运行或停止本地动作
+
+- 已发布并回下载核验，提交 01492e5。https://github.com/jettcck/ActionPanel/releases/tag/v1.186.0 无需重做。
+- 自 v1.140.0 后按标签计 46 轮，距 80 轮检查点还有 34 轮。继续对照 runaction 手册，支持运行当前动作和停止当前动作的其他实例，验证递归边界、不同参数的实例隔离以及后台调用的生命周期。
+
 ## v1.185.0 在调试日志中查看和复制文件
 
 - 已发布并回下载核验，提交 0f0d97d。https://github.com/jettcck/ActionPanel/releases/tag/v1.185.0 无需重做。
