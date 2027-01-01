@@ -202,6 +202,10 @@ QIcon glyph(int id,bool sidebar)
         path({{12,5},{3,5},{3,21},{19,21},{19,12}});
         path({{8,16},{9,12},{19,2},{22,5},{12,15},{8,16}});
         p.drawLine(17,4,20,7);break;
+    case 17:
+        path({{2,7},{12,2},{22,7},{12,12},{2,7}});
+        path({{7,10},{2,12},{12,17},{22,12},{17,10}});
+        path({{7,15},{2,17},{12,22},{22,17},{17,15}});break;
     }
     p.end();
     return QIcon(canvas);
@@ -286,6 +290,7 @@ QIcon ModuleToolbox::moduleIcon(StepType type)
     else if(type==StepType::Continue)icon=14;
     else if(type==StepType::Return)icon=15;
     else if(type==StepType::Assign)icon=16;
+    else if(type==StepType::Group)icon=17;
     else if(type==StepType::OpenUrl)icon=9;
     else if(type==StepType::SendKeys)icon=3;
     else if(type==StepType::OpenFile || type==StepType::OpenFolder)icon=6;

@@ -93,7 +93,26 @@ private:
     void endEach(ActionRunner* child, bool success, const QString& message);
     void refreshEachContext();
     bool publishEachOutputs(const ExecutionContext& next, QString& error, const QString& mutation);
-    bool startEachJob(const Step& step);
+    ActionRunner* createBranch(const QVector<Step>& steps, ExecutionContext context, const QString& path);
+    void retireBranch();
+    bool startBranchJob(const Step& step);
+    bool rebaseAssignments(ExecutionContext& next, QString& error) const;
+    struct GroupRun;
+    QVector<std::shared_ptr<GroupRun>> groups_;
+    int executing_ = 0;
+    bool retired_ = false;
+    bool groupBranch_ = false;
+    QVariantMap branchOutputs_;
+    int nextTransfer_ = 0;
+    quint64 nextScope_ = 0;
+    quint64 backgroundRevision_ = 0;
+    void launchGroup(bool waitAny);
+    void attachGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRunner* child, int branch);
+    void adoptBackgroundGroups(ActionRunner* child, quint64 scope);
+    void stopGroups(bool keepBackground = false);
+    void endGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRunner* child, int branch,
+                        bool success, const QString& message);
+    void mergeBackgroundOutputs(const GroupRun& run, const QVariantMap& outputs);
     void handleReturn(const Step& step);
     void configureWebSockets(ModuleServices& services);
     bool runSseLine(const QString& name, const QString& line,
@@ -111,7 +130,8 @@ private:
     bool commitOutputs(ExecutionContext next, QString& error, bool mainScope, const QString& mutation = {});
     bool saveOutputs(const ExecutionContext& next, QString& error, bool mainScope);
     bool returnFromSubprogram();
-    bool leaveIgnoringGroup();
+    bool leaveIgnoringGroup(const Step& stop);
+    bool commitGroupResult(const Step& group, const QString& failure, QString& error);
     void endTrace(const QString& status = QStringLiteral("ok"), const QString& message = {});
     void closeFrameTrace(qsizetype first, const QString& status, const QString& message = {});
     struct Frame {
@@ -127,6 +147,7 @@ private:
         int postDelayMs = 0;
         int trace = -1;
         bool skipDebugOutput = false;
+        const Step* group = nullptr;
     };
     QVector<Frame> frames_;
     struct CallState {
@@ -135,6 +156,7 @@ private:
         QMap<QString,QString> outputs;
         QString scope;
         bool stopOnError = true;
+        quint64 serial = 0;
     };
     QVector<CallState> calls_;
     const Step* source_ = nullptr;

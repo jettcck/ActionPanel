@@ -141,6 +141,18 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
         if(step.type==StepType::Each && !step.secondaryOutput.isEmpty())
             output+=(output.isEmpty()?QStringLiteral(" → "):QStringLiteral("、"))+step.secondaryOutput;
         auto detail=step.value;
+        if(step.type==StepType::Group){
+            const auto mode=step.parameters.value("executionMode");
+            QStringList flags;
+            if(mode=="parallel")flags<<QStringLiteral("多线程");
+            if(mode=="waitAny")flags<<QStringLiteral("多线程 WaitAny");
+            if(step.parameters.value("ignoreErrors")=="true")flags<<QStringLiteral("忽略错误");
+            if(!flags.isEmpty())detail+=(detail.isEmpty()?QString():QStringLiteral(" · "))+flags.join(QStringLiteral(" · "));
+            for(const auto* key:{"isSuccess","errorMessage"}){
+                const auto name=step.parameters.value(key);
+                if(!name.isEmpty())output+=(output.isEmpty()?QStringLiteral(" → "):QStringLiteral("、"))+name;
+            }
+        }
         if(step.type==StepType::Each && step.parameters.value("useThreads")=="true"){
             detail+=(step.parameters.value("independentContext")=="true"
                      ?QStringLiteral("  · 多线程，独立上下文"):QStringLiteral("  · 多线程，共享上下文"));
@@ -177,7 +189,7 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
             }
             if(!operation.isEmpty())detail=detail.isEmpty()?operation:(operation+QStringLiteral(" · ")+detail);
         }
-        if((isConditional(step.type) || step.type==StepType::Each || step.type==StepType::Repeat
+        if((isConditional(step.type) || step.type==StepType::Each || step.type==StepType::Repeat || step.type==StepType::Group
             || step.type==StepType::Break || step.type==StepType::Continue || step.type==StepType::Return)
            && !step.parameters.value("note").trimmed().isEmpty())
             detail=step.parameters.value("note").trimmed()+"  "+detail;
@@ -781,6 +793,25 @@ public:
     }
 };
 
+QIcon moduleHelpIcon(QFont type)
+{
+    QPixmap badge(36,36);
+    badge.setDevicePixelRatio(2);
+    badge.fill(Qt::transparent);
+    QPainter painter(&badge);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor("#487aff"));
+    painter.drawEllipse(QRectF(1,1,16,16));
+    type.setBold(true);
+    type.setPixelSize(13);
+    painter.setFont(type);
+    painter.setPen(Qt::white);
+    painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,"?");
+    painter.end();
+    return QIcon(badge);
+}
+
 class OperationCombo final : public QComboBox {
 public:
     explicit OperationCombo(bool output=false,QLineEdit* editor=nullptr)
@@ -889,23 +920,7 @@ public:
         layout->addWidget(filter_,1,0);
         auto* help=new QPushButton(QStringLiteral("帮助"));
         help->setMinimumWidth(84);
-        QPixmap badge(36,36);
-        badge.setDevicePixelRatio(2);
-        badge.fill(Qt::transparent);
-        {
-            QPainter painter(&badge);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor("#386fff"));
-            painter.drawEllipse(QRectF(1,1,16,16));
-            auto type=font();
-            type.setBold(true);
-            type.setPixelSize(13);
-            painter.setFont(type);
-            painter.setPen(Qt::white);
-            painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,"?");
-        }
-        help->setIcon(QIcon(badge));
+        help->setIcon(moduleHelpIcon(font()));
         help->setObjectName(output_ ? "outputHelp" : "operationHelp");
         help->setAutoDefault(false);
         layout->addWidget(help,1,1);
@@ -1268,7 +1283,7 @@ class ModuleCheckBox final : public QCheckBox {
 QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& title,const QUrl& helpUrl)
 {
     dialog->setStyleSheet(QStringLiteral(R"(
-        QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QDialog#groupDialog, QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
         QScrollArea { border: none; border-top: 1px solid #ededed; }
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
@@ -1303,7 +1318,7 @@ QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& tit
     heading->setObjectName("wsHeading");
     top->addWidget(heading);
     top->addStretch();
-    auto* help = new QPushButton(QStringLiteral("❔ 查看帮助"));
+    auto* help = new QPushButton(moduleHelpIcon(dialog->font()),QStringLiteral("查看帮助"));
     help->setObjectName("wsHelp");
     help->setAutoDefault(false);
     QObject::connect(help,&QPushButton::clicked,dialog,[helpUrl]{
@@ -1382,7 +1397,7 @@ ModuleFooter moduleFooter(QDialog* dialog,QVBoxLayout* layout,QFormLayout* other
     disabled->setChecked(!result.enabled);
     if(groupedOptions)other->addRow(QString(),disabled);
     else bottom->addWidget(disabled);
-    bottom->addWidget(new QLabel(QStringLiteral("运行延迟")));
+    bottom->addWidget(new QLabel(result.type==StepType::Group?QStringLiteral("运行后延迟:"):QStringLiteral("运行延迟")));
     delay->setMaximumWidth(105);
     bottom->addWidget(delay);
     bottom->addStretch();
@@ -2345,6 +2360,141 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     dialog->resize(qMin(850,area.width()-36),qMin(585,area.height()-64));
 }
 
+void setupGroupDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
+                      Action& action,Step& result,const QString& scope)
+{
+    dialog->setObjectName("groupDialog");
+    dialog->setWindowIcon(ModuleToolbox::moduleIcon(result.type));
+    auto* stack=moduleHeader(dialog,layout,QStringLiteral("一组有关的模块（方便整体禁用、删除等）"),
+                            QUrl("https://getquicker.net/KC/Help/Doc/group"));
+    const auto area=dialog->screen()->availableGeometry().size();
+    const bool compact=area.height()<650;
+    if(compact){
+        stack->setSpacing(4);
+        stack->setContentsMargins(12,4,8,4);
+    }
+    auto* general=moduleSection(stack,QStringLiteral("常规"),"groupGeneral");
+    general->setVerticalSpacing(compact?5:10);
+    stack->addSpacing(compact?3:20);
+    auto* outputs=moduleSection(stack,QStringLiteral("输出到变量"),"groupOutputs");
+    outputs->setVerticalSpacing(compact?4:6);
+    stack->addSpacing(compact?3:16);
+    auto* other=moduleSection(stack,QStringLiteral("其它"),"groupOther");
+    stack->addStretch();
+    const auto footer=moduleFooter(dialog,layout,other,delay,result);
+    footer.note->setMinimumHeight(28);
+    delay->setMaximumWidth(84);
+    if(area.width()>700)footer.disabled->parentWidget()->layout()->setContentsMargins(150,13,18,13);
+    else footer.disabled->parentWidget()->layout()->setContentsMargins(12,8,12,8);
+
+    const auto option=[general,compact](const QString& id,const QString& title,const QString& hint,bool checked){
+        auto* check=new ModuleCheckBox;
+        check->setObjectName(id);
+        check->setText(title);
+        check->setAccessibleName(title);
+        check->setAccessibleDescription(hint);
+        check->setChecked(checked);
+        auto* column=new QVBoxLayout;
+        column->setSpacing(compact?1:3);
+        column->addWidget(check,0,Qt::AlignLeft);
+        column->addWidget(flowHint(hint));
+        auto* indent=new QLabel;
+        indent->setMinimumWidth(112);
+        general->addRow(indent,column);
+        return check;
+    };
+    auto* ignore=option("groupIgnoreErrors",QStringLiteral("忽略错误"),
+        QStringLiteral("忽略内部步骤的错误，继续执行后续代码"),result.parameters.value("ignoreErrors")=="true");
+    auto* skip=option("groupSkipDebugOutput",QStringLiteral("调试运行时不输出调试内容"),
+        QStringLiteral("用以减少不必要的调试输出"),result.parameters.value("skipDebugOutput")=="true");
+    const auto mode=result.parameters.value("executionMode","sequential");
+    auto* threads=option("parameter_useThreads",QStringLiteral("使用多线程"),
+        QStringLiteral("⚠ 通常不要选择！请阅读文档详细了解后再使用。"),mode=="parallel" || mode=="waitAny");
+    auto* any=option("parameter_waitAny",QStringLiteral("多线程使用WaitAny模式"),
+        QStringLiteral("任意一个线程结束即可。"),mode=="waitAny");
+    QObject::connect(any,&QCheckBox::toggled,dialog,[threads](bool on){if(on)threads->setChecked(true);});
+    QObject::connect(threads,&QCheckBox::toggled,dialog,[any](bool on){if(!on)any->setChecked(false);});
+
+    const auto successHint=QStringLiteral("内部步骤是否运行成功");
+    const auto output=[&](const QString& key,const QString& title,const QString& hint){
+        auto* box=new OperationCombo(true);
+        box->setObjectName("parameter_"+key);
+        box->setAccessibleName(title);
+        box->setMaximumWidth(260);
+        box->setMinimumHeight(28);
+        box->addItem("-",QString());
+        const auto binding=result.parameters.value(key);
+        box->setOutputVariables(*variablesInScope(action,scope));
+        if(!binding.isEmpty() && box->findData(binding)<0)
+            box->addItem(binding+QStringLiteral("（未定义）"),binding);
+        box->setCurrentIndex(qMax(0,box->findData(binding)));
+        auto* label=new QLabel(title);
+        label->setMinimumWidth(112);
+        label->setBuddy(box);
+        label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        auto* row=new QHBoxLayout;
+        row->setSpacing(13);
+        row->addWidget(box,2);
+        auto* description=flowHint(hint);
+        if(area.width()>=520)description->setMinimumWidth(description->fontMetrics().horizontalAdvance(successHint)+4);
+        row->addWidget(description,1);
+        outputs->addRow(label,row);
+        QObject::connect(box,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
+        return box;
+    };
+    auto* success=output("isSuccess",QStringLiteral("是否成功"),successHint);
+    auto* message=output("errorMessage",QStringLiteral("错误消息"),{});
+    const auto refresh=[success,message,scope,&action]{
+        const auto& variables=*variablesInScope(action,scope);
+        for(auto* box:{success,message}){
+            box->setOutputVariables(variables);
+            for(const auto& var:variables)box->setItemIcon(box->findData(var.name),formulaVariableIcon(var.type));
+        }
+    };
+    refresh();
+    for(auto* box:{success,message})box->createVariable=[=,&action]()->QString{
+        Variable prototype;
+        prototype.type=box==success?VariableType::Boolean:VariableType::Text;
+        if(!editVariableDialog(dialog,action,scope,-1,&prototype))return {};
+        refresh();
+        return variablesInScope(action,scope)->last().name;
+    };
+    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&action,&result]{
+        auto next=result;
+        applyFlowOptions(next,footer,delay);
+        next.parameters["ignoreErrors"]=ignore->isChecked()?"true":"false";
+        next.parameters["skipDebugOutput"]=skip->isChecked()?"true":"false";
+        if(threads->isChecked())next.parameters["executionMode"]=any->isChecked()?"waitAny":"parallel";
+        else next.parameters.remove("executionMode");
+        const auto* vars=variablesInScope(action,scope);
+        QString error;
+        OperationCombo* focus=message;
+        for(auto* box:{success,message}){
+            const auto key=box==success?"isSuccess":"errorMessage";
+            const auto name=box->currentData().toString();
+            if(name.isEmpty())next.parameters.remove(key);
+            else if(std::none_of(vars->cbegin(),vars->cend(),[&](const auto& var){return var.name==name;})){
+                error=QStringLiteral("输出变量未定义：%1").arg(name);
+                focus=box;
+                break;
+            }else next.parameters[key]=name;
+        }
+        auto checked=next;
+        checked.enabled=true;
+        if(error.isEmpty())error=validateStep(checked);
+        if(!error.isEmpty()){
+            dialog->findChild<QToolButton*>("groupOutputs")->setChecked(true);
+            footer.error->setText(error);
+            footer.error->show();
+            focus->setFocus();
+            return;
+        }
+        result=std::move(next);
+        dialog->accept();
+    });
+    dialog->resize(qMin(850,area.width()-36),qMin(585,area.height()-48));
+}
+
 void setupAssignmentDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                            Action& action,Step& result,const QString& scope)
 {
@@ -2622,6 +2772,11 @@ public:
     {
         setWindowTitle(stepTypeLabel(source.type));resize(590,430);auto* layout=new QVBoxLayout(this);auto* form=new QFormLayout;
         auto* postDelay=new QSpinBox;postDelay->setObjectName("stepPostDelay");postDelay->setRange(0,60000);postDelay->setSingleStep(50);postDelay->setSuffix(QStringLiteral(" ms"));postDelay->setValue(source.postDelayMs);
+        if(source.type==StepType::Group){
+            delete form;
+            setupGroupDialog(this,layout,postDelay,action,result,scope);
+            return;
+        }
         if(source.type==StepType::Assign){
             delete form;
             setupAssignmentDialog(this,layout,postDelay,action,result,scope);
@@ -3036,17 +3191,6 @@ public:
             callStopOnError->setToolTip(QStringLiteral("取消勾选后，子程序运行失败时回到调用方继续，不复制失败子程序的输出。"));
             form->addRow(callStopOnError);
         }
-        QCheckBox* groupIgnoreErrors=nullptr;QCheckBox* groupSkipDebugOutput=nullptr;
-        if(type==StepType::Group){
-            groupIgnoreErrors=new QCheckBox(QStringLiteral("忽略错误"));groupIgnoreErrors->setObjectName("groupIgnoreErrors");
-            groupIgnoreErrors->setChecked(source.parameters.value("ignoreErrors","false")=="true");
-            groupIgnoreErrors->setToolTip(QStringLiteral("内部步骤失败或默认停止时，跳过本组剩余步骤并继续组后的步骤。已完成的修改保留。"));
-            form->addRow(groupIgnoreErrors);
-            groupSkipDebugOutput=new QCheckBox(QStringLiteral("调试运行时不输出调试内容"));groupSkipDebugOutput->setObjectName("groupSkipDebugOutput");
-            groupSkipDebugOutput->setChecked(source.parameters.value("skipDebugOutput","false")=="true");
-            groupSkipDebugOutput->setToolTip(QStringLiteral("不记录组内步骤（包含嵌套流程和调用）的调试日志；保留组的前后变量和结果，不改变执行与单步暂停。"));
-            form->addRow(groupSkipDebugOutput);
-        }
         parameterWidget->setVisible(type==StepType::CallSubprogram);form->addRow(parameterWidget);
         const bool noInput=type==StepType::GetClipboard;
         if(noInput){value->hide();form->labelForField(value)->hide();}
@@ -3063,7 +3207,6 @@ public:
                 else result.parameters.insert("fallbackPath", fallbackPath->text());
             }
             result.output=hasOutput?output->currentData().toString():QString();result.secondaryOutput.clear();result.enabled=enabled->isChecked();
-            if(type==StepType::Group){result.parameters.insert("ignoreErrors",groupIgnoreErrors->isChecked()?"true":"false");result.parameters.insert("skipDebugOutput",groupSkipDebugOutput->isChecked()?"true":"false");}
             if(type==StepType::CallSubprogram){result.inputs.clear();result.outputs.clear();
                 result.parameters.insert("stopOnError",callStopOnError->isChecked()?"true":"false");
                 for(auto it=inputFields.cbegin();it!=inputFields.cend();++it)if(!it.value()->text().isEmpty())result.inputs.insert(it.key(),it.value()->text());

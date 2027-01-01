@@ -58,7 +58,7 @@ void renameSteps(QVector<Step>& steps,bool local,const QString& targetScope,cons
     for(auto& step:steps){
         if(local){
             renameExact(step.output,oldName,newName);renameExact(step.secondaryOutput,oldName,newName);
-            if(step.type==StepType::Assign)for(const auto* key:{"isSuccess","errorMessage"}){
+            if(step.type==StepType::Assign || step.type==StepType::Group)for(const auto* key:{"isSuccess","errorMessage"}){
                 auto binding=step.parameters.find(key);
                 if(binding!=step.parameters.end())renameExact(binding.value(),oldName,newName);
             }

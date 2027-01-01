@@ -12426,6 +12426,147 @@ private slots:
         QVERIFY(w.document().actions[0].steps[0]==step);
     }
 
+    void superSearchGroupParameters()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"ok",ap::VariableType::Boolean},{"reason"}};
+        ap::Step group{ap::StepType::Group,"label"};
+        group.children={{ap::StepType::Comment,"child"}};
+        group.parameters={{"custom","keep"}};
+        action.steps={group};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(edit,[](QDialog* d){
+            QCOMPARE(d->objectName(),QString("groupDialog"));
+            QVERIFY(!d->windowIcon().isNull());
+            auto* ignore=d->findChild<QCheckBox*>("groupIgnoreErrors");
+            auto* skip=d->findChild<QCheckBox*>("groupSkipDebugOutput");
+            auto* threads=d->findChild<QCheckBox*>("parameter_useThreads");
+            auto* any=d->findChild<QCheckBox*>("parameter_waitAny");
+            auto* ok=d->findChild<QComboBox*>("parameter_isSuccess");
+            auto* why=d->findChild<QComboBox*>("parameter_errorMessage");
+            auto* disabled=d->findChild<QCheckBox*>("wsDisabled");
+            auto* save=d->findChild<QPushButton*>("wsSave");
+            auto* error=d->findChild<QLabel*>("wsError");
+            QVERIFY(ignore && skip && threads && any && ok && why && disabled && save && error);
+            for(auto* box:{ignore,skip,threads,any})QVERIFY(!box->isChecked() && box->isVisible());
+            QCOMPARE(ok->count(),3);
+            QCOMPARE(why->currentIndex(),0);
+            QCoreApplication::processEvents();
+            QCOMPARE(ok->width(),why->width());
+            QCOMPARE(ok->mapTo(d,QPoint()).x(),why->mapTo(d,QPoint()).x());
+            const auto preview=qEnvironmentVariable("ACTIONPANEL_GROUP_PREVIEW");
+            if(!preview.isEmpty())QVERIFY(d->grab().save(preview));
+            auto* general=d->findChild<QToolButton*>("groupGeneral");
+            QVERIFY(general && general->isChecked());
+            general->click();
+            QVERIFY(!ignore->isVisible());
+            general->click();
+            ignore->click();
+            skip->click();
+            any->click();
+            QVERIFY(threads->isChecked());
+            ok->setCurrentIndex(ok->findData("ok"));
+            why->setCurrentIndex(why->findData("ok"));
+            d->findChild<QToolButton*>("groupOutputs")->click();
+            save->click();
+            QVERIFY(why->isVisible() && error->isVisible() && error->text().contains(QStringLiteral("不同")));
+            why->setCurrentIndex(why->findData("reason"));
+            QVERIFY(!error->isVisible());
+            d->findChild<QLineEdit*>("parameter_note")->setText("note");
+            d->findChild<QSpinBox*>("stepPostDelay")->setValue(175);
+            disabled->click();
+            save->click();
+        });
+        const auto saved=w.document().actions[0].steps[0];
+        QCOMPARE(saved.parameters.value("executionMode"),QString("waitAny"));
+        QCOMPARE(saved.parameters.value("custom"),QString("keep"));
+        QCOMPARE(saved.parameters.value("note"),QString("note"));
+        QCOMPARE(saved.parameters.value("isSuccess"),QString("ok"));
+        QCOMPARE(saved.parameters.value("errorMessage"),QString("reason"));
+        QCOMPARE(saved.postDelayMs,175);
+        QVERIFY(!saved.enabled && saved.children==group.children && saved.value==group.value);
+        QVERIFY(tree->currentItem()->text(1).contains("WaitAny"));
+        QVERIFY(tree->currentItem()->text(0).contains("reason"));
+        ap::Document restored;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(w.document()),restored,error),qPrintable(error));
+        QVERIFY(restored.actions[0].steps[0]==saved);
+        inspectModal(edit,[](QDialog* d){
+            auto* any=d->findChild<QCheckBox*>("parameter_waitAny");
+            QVERIFY(any->isChecked());
+            any->click();
+            d->findChild<QCheckBox*>("wsDisabled")->click();
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].parameters.value("executionMode"),QString("parallel"));
+        inspectModal(edit,[](QDialog* d){
+            auto* any=d->findChild<QCheckBox*>("parameter_waitAny");
+            any->click();
+            d->findChild<QCheckBox*>("parameter_useThreads")->click();
+            QVERIFY(!any->isChecked());
+            d->findChild<QComboBox*>("parameter_errorMessage")->setCurrentIndex(0);
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        const auto normal=w.document().actions[0].steps[0];
+        QVERIFY(!normal.parameters.contains("executionMode") && !normal.parameters.contains("errorMessage"));
+        for(int i=0;i<3;++i)w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+    }
+
+    void superSearchGroupDialogScope()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"outside"}};
+        action.steps={{ap::StepType::CallSubprogram,"work"}};
+        ap::Step group{ap::StepType::Group};
+        group.parameters={{"errorMessage","missing"}};
+        action.subprograms={{"work",{group},{{"local"}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QComboBox*>("workflowScope")->setCurrentIndex(1);
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        for(const bool save:{false,true}){
+            inspectModal(edit,[save](QDialog* d){
+                auto* ok=d->findChild<QComboBox*>("parameter_isSuccess");
+                auto* why=d->findChild<QComboBox*>("parameter_errorMessage");
+                QVERIFY(ok && why);
+                QCOMPARE(ok->findData("outside"),-1);
+                QCOMPARE(why->currentData().toString(),QString("missing"));
+                d->findChild<QPushButton*>("wsSave")->click();
+                QVERIFY(d->findChild<QLabel*>("wsError")->text().contains("missing"));
+                why->setCurrentIndex(why->findData("local"));
+                ok->showPopup();
+                inspectModal(ok->findChild<QPushButton*>("outputCreate"),[](QDialog* form){
+                    QCOMPARE(form->findChild<QComboBox*>("variableType")->currentData().toInt(),int(ap::VariableType::Boolean));
+                    form->findChild<QLineEdit*>("variableName")->setText("success");
+                    form->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+                });
+                QCOMPARE(ok->currentData().toString(),QString("success"));
+                QVERIFY(why->findData("success")>0);
+                if(save)d->findChild<QPushButton*>("wsSave")->click();
+            });
+            if(!save)QVERIFY(w.document()==doc);
+        }
+        const auto changed=w.document().actions[0];
+        QCOMPARE(changed.variables.size(),1);
+        QCOMPARE(changed.subprograms[0].variables.size(),2);
+        QCOMPARE(changed.subprograms[0].steps[0].parameters.value("isSuccess"),QString("success"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+    }
+
     void superSearchEachThreadModes()
     {
         auto doc=ap::starterDocument();

@@ -1410,12 +1410,19 @@ QString validateStep(const Step& step, bool allowDynamic)
         if(!QStringList{"true","false"}.contains(step.parameters.value("markError","false")))
             return QStringLiteral("标记为出错选项需要 true 或 false。");
         break;
-    case StepType::Group:
+    case StepType::Group: {
         if(!QStringList{"true","false"}.contains(step.parameters.value("ignoreErrors","false")))
             return QStringLiteral("忽略错误选项需要 true 或 false。");
         if(!QStringList{"true","false"}.contains(step.parameters.value("skipDebugOutput","false")))
             return QStringLiteral("跳过调试输出选项需要 true 或 false。");
+        if(!QStringList{"sequential","parallel","waitAny"}.contains(step.parameters.value("executionMode","sequential")))
+            return QStringLiteral("步骤组执行方式无效。");
+        QStringList bindings{step.parameters.value("isSuccess"),step.parameters.value("errorMessage")};
+        bindings.removeAll(QString());
+        if(bindings.removeDuplicates())return QStringLiteral("每个输出需要使用不同的变量。");
+        for(const auto& name:bindings)if(!validVariableName(name))return QStringLiteral("请选择有效的输出变量。");
         break;
+    }
     case StepType::Break:case StepType::Continue:case StepType::Comment:break;
     case StepType::OpenProgram:
         if (step.value.trimmed().isEmpty()) return QStringLiteral("请填写程序路径或程序名。");
@@ -1544,7 +1551,7 @@ QString validateAction(const Action& action)
                     }
                 }
             }
-            if(step.type==StepType::Assign)for(const auto* key:{"isSuccess","errorMessage"}){
+            if(step.type==StepType::Assign || step.type==StepType::Group)for(const auto* key:{"isSuccess","errorMessage"}){
                 const auto name=step.parameters.value(key);
                 if(!name.isEmpty()&&!names.contains(name))return QStringLiteral("输出变量未定义：%1").arg(name);
             }

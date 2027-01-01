@@ -44,16 +44,11 @@ void ActionRunner::dispatchEach()
 
     // The parent already validated the entire tree, including the enclosing loop
     // for break/continue. Do not re-evaluate defaults or reload persisted state.
-    auto* child = new ActionRunner(this);
+    const auto path = location_ + QStringLiteral("/每个[%1]").arg(index);
+    auto* child = createBranch(source_->children, std::move(next), path);
     run->active.insert(child);
     child->eachParent_ = this;
     child->independent_ = independent;
-    child->inheritedDepth_ = inheritedDepth_ + static_cast<int>(frames_.size());
-    child->action_ = action_;
-    child->action_.steps = source_->children;
-    child->rootScope_ = activeScope();
-    child->context_ = std::move(next);
-    child->context_.clearAssignments();
     if (independent) {
         const auto& values = context_.values();
         for (auto it = values.cbegin(); it != values.cend(); ++it) {
@@ -63,23 +58,8 @@ void ActionRunner::dispatchEach()
                 child->sharedCollections_.insert(it.key());
         }
     }
-    child->stateStore_ = stateStore_;
-    child->stateDirectory_ = stateDirectory_;
-    child->target_ = target_;
-    child->extraContext_ = extraContext_;
-    child->pageLoader_ = pageLoader_;
-    child->controlApplication_ = controlApplication_;
-    child->shellLauncher_ = shellLauncher_;
-    child->socketOwner_ = socketOwner_;
-    child->webSocketService_ = webSocketService_;
-    child->streamDepth_ = streamDepth_;
-    const auto path = location_ + QStringLiteral("/每个[%1]").arg(index);
-    child->frames_.append(Frame{&child->action_.steps, 0, nullptr, 0, 0, {}, false, path});
-    child->busy_ = true;
-    ++child->runId_;
-    connect(child, &ActionRunner::adornmentChanged, this, &ActionRunner::adornmentChanged);
     connect(child, &ActionRunner::progress, this, &ActionRunner::progress);
-    const int branch = static_cast<int>(index + 1);
+    const int branch = ++nextTransfer_;
     connect(child, &ActionRunner::networkProgress, this,
             [this, branch](int step, int total, const QString& label, qint64 n, qint64 size, int) {
                 if (!eachRun_) return;
@@ -108,7 +88,7 @@ void ActionRunner::stopEach()
         child->disconnect(this);
         child->eachParent_ = nullptr;
         child->cancel();
-        child->deleteLater();
+        child->retireBranch();
     }
     // An interrupted request never posts its normal completion to the watcher.
     // Clear its progress row even if a surrounding group will keep running.
@@ -125,8 +105,9 @@ void ActionRunner::endEach(ActionRunner* child, bool success, const QString& mes
     if (!run || !run->active.remove(child)) return;
     const auto exit = child->eachExit_;
     const auto value = child->returnValue_;
+    adoptBackgroundGroups(child, calls_.isEmpty() ? 0 : calls_.last().serial);
     child->eachParent_ = nullptr;
-    child->deleteLater();
+    child->retireBranch();
     if (exit == Exit::Done && success &&
         (!run->active.isEmpty() || run->next < run->items.size())) return;
 
@@ -220,7 +201,7 @@ bool canRunInPool(const Step& step)
 }
 } // namespace
 
-bool ActionRunner::startEachJob(const Step& step)
+bool ActionRunner::startBranchJob(const Step& step)
 {
     if (!canRunInPool(step)) return false;
     const auto stopped = jobCancelled_ = std::make_shared<std::atomic_bool>(false);
@@ -233,7 +214,8 @@ bool ActionRunner::startEachJob(const Step& step)
             emit networkProgress(static_cast<int>(index_ + 1), static_cast<int>(action_.steps.size()),
                                  report.phase, report.transferred, report.total, 0);
     });
-    connect(watcher, &QFutureWatcher<EachResult>::finished, this, [this, watcher, stopped] {
+    const auto revision=backgroundRevision_;
+    connect(watcher, &QFutureWatcher<EachResult>::finished, this, [this, watcher, stopped, revision] {
         watcher->deleteLater();
         if (!busy_ || stopped->load() || jobCancelled_ != stopped) return;
         jobCancelled_.reset();
@@ -242,7 +224,8 @@ bool ActionRunner::startEachJob(const Step& step)
         if (!busy_) return;
         if (!count) { fail(location_ + QStringLiteral("：线程任务已中断。")); return; }
         auto result = watcher->resultAt(count - 1);
-        if (!result.ok || !commitOutputs(std::move(result.outputs), result.error, calls_.isEmpty())) {
+        if (!result.ok || (revision!=backgroundRevision_ && !rebaseAssignments(result.outputs,result.error)) ||
+            !commitOutputs(std::move(result.outputs), result.error, calls_.isEmpty())) {
             fail(location_ + ": " + result.error);
             return;
         }
