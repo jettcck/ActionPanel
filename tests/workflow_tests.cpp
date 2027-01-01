@@ -803,6 +803,49 @@ private slots:
         auto doc=ap::starterDocument();test.id=doc.actions[0].id;doc.actions[0]=test;ap::Document restored;
         QVERIFY(ap::deserialize(ap::serialize(doc),restored,error));QVERIFY(restored==doc);
     }
+    void subprogramUsagesIncludeDisabledBranchesRecursionAndHandlers()
+    {
+        using ap::StepType;
+        auto call=control(StepType::CallSubprogram,"reader");
+        call.parameters["note"]=QStringLiteral("读取文本");
+        auto sse=control(StepType::HttpRequest);
+        sse.parameters={{"useSse","true"},{"sseHandler","reader"}};
+        auto ws=control(StepType::WebSocketClient);
+        ws.parameters={{"operation","connect"},{"messageHandler","reader"}};
+        auto disabled=control(StepType::Group,{}, {call,ws});
+        disabled.enabled=false;
+        auto branch=control(StepType::If,"true",{sse});
+        branch.otherwise={disabled};
+        auto ignoredWs=ws,ignoredSse=sse;
+        ignoredWs.parameters["operation"]="close";
+        ignoredSse.parameters["useSse"]="false";
+        auto a=action({}, {branch,control(StepType::Comment,"reader"),ignoredWs,ignoredSse,
+                          control(StepType::CallSubprogram,"reader2"),
+                          control(StepType::CallSubprogram,ap::publicTarget("reader"))});
+        auto recursive=call;
+        recursive.enabled=false;
+        a.subprograms={{"reader",{recursive}},{"reader2",{control(StepType::IfOnly,"true",{call})}},{"unused",{}}};
+        const auto original=a;
+        const auto uses=ap::localSubprogramUsages(a,"reader");
+        QCOMPARE(uses.size(),5);
+        QCOMPARE(uses[0].location,QStringLiteral("主程序/1/如果/1"));
+        QVERIFY(uses[0].scope.isEmpty() && uses[0].enabled && uses[0].type==StepType::HttpRequest);
+        QCOMPARE(uses[1].location,QStringLiteral("主程序/1/否则/1/1"));
+        QCOMPARE(uses[1].note,QStringLiteral("读取文本"));
+        QCOMPARE(uses[2].location,QStringLiteral("主程序/1/否则/1/2"));
+        QVERIFY(!uses[1].enabled && !uses[2].enabled && uses[2].type==StepType::WebSocketClient);
+        QCOMPARE(uses[3].location,QStringLiteral("子程序/reader/1"));
+        QVERIFY(uses[3].scope=="reader" && !uses[3].enabled);
+        QCOMPARE(uses[4].location,QStringLiteral("子程序/reader2/1/如果/1"));
+        QVERIFY(uses[4].scope=="reader2" && uses[4].enabled);
+        for(const auto& name:QStringList{"","unknown","unused",ap::publicTarget("reader")})
+            QVERIFY(ap::localSubprogramUsages(a,name).isEmpty());
+        QVERIFY(original==a);
+        QString error;
+        QVERIFY(ap::renameWorkflowSubprogram(a,"reader","next",error));
+        QVERIFY(ap::localSubprogramUsages(a,"reader").isEmpty());
+        QCOMPARE(ap::localSubprogramUsages(a,"next").size(),5);
+    }
     void subprogramRenameUpdatesAllCallsAndPreservesLiterals()
     {
         auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"child","child"}};call.outputs={{"child","child"}};

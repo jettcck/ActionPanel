@@ -87,6 +87,8 @@ private:
     void showSubprogramMenu();
     void showSubprogramMenu(const QString& name, const QPoint& position);
     void highlightSubprogram(const QString& name);
+    void findSubprogramUsages(const QString& name);
+    bool selectStepLocation(const QString& scope,const QString& location);
     void nameSubprogram(bool duplicate);
     void deleteSubprogram(const QString& name);
     void updateSubprogramTools();
@@ -164,6 +166,7 @@ private:
     QLineEdit* publicSearch_;
     QPushButton* createPublic_;
     QPushButton *editListed_,*createListed_,*deleteListed_,*importListed_,*cleanListed_;
+    QPushButton* browseShared_;
     QLineEdit* subprogramSearch_;
     QLabel* subprogramCount_;
     QLineEdit* title_;

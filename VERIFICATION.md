@@ -3300,3 +3300,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 febfad0，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.179.0。
 - ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.179.0-remote-verification.json。
+
+## v1.180.0 动作内子程序使用情况与定位
+
+- 完整 CTest 7/7 通过，耗时 192.15 秒。离屏搜索专项 204 项通过，含初始化与清理。外置日志为 v1.180.0-package.log 和 v1.180.0-search-offscreen.txt。
+- 完整 UI 测试 455 项通过、3 项跳过。子程序查找、文件操作和公共库界面专项在 100%、125%、150% 下各 25 项通过，工作流专项 9 项通过。见 v1.180.0-usage-ui-*.txt 和 v1.180.0-Workflow-usage.log。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
+- 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
+- ActionPanel-1.180.0-win-x64.zip 共 32,911,905 字节，SHA-256 为 77fa3782516335938e2cfb01448a495a63f5104cb88f38fd32fa821227449130。EXE SHA-256 为 8b75463406fd495b7e071c3303ab9e9bba3b845dd00e1e76e82d2f359a04086e。

@@ -16,6 +16,15 @@ bool renameWorkflowVariable(Action& action, const QString& scope, const QString&
                             const QString& newName, QString& error);
 bool renameWorkflowSubprogram(Action& action, const QString& oldName, const QString& newName, QString& error);
 bool duplicateWorkflowSubprogram(Action& action, const QString& sourceName, const QString& newName, QString& error);
+struct SubprogramUsage {
+    QString scope;       // Empty for the main program.
+    QString location;    // Same path as a debugger breakpoint.
+    StepType type;
+    QString note;
+    bool enabled;        // Also false inside a disabled container.
+};
+// One row for each direct call or handler, including recursive references.
+QVector<SubprogramUsage> localSubprogramUsages(const Action& action,const QString& name);
 // Rejects calls from other scopes, including disabled steps; self calls are removed with the program.
 bool removeWorkflowSubprogram(Action& action, const QString& name, QString& error);
 // Execution snapshots contain only referenced public programs. The editor and

@@ -14,6 +14,7 @@
 #include "datamodules.h"
 #include "uipicker.h"
 #include "workflowrefactor.h"
+#include "subprogramusage.h"
 #include "conditionhelper.h"
 #include "modulecombo.h"
 #include <QApplication>
@@ -57,6 +58,7 @@
 #include <QFrame>
 #include <QStyle>
 #include <QPainter>
+#include <QPainterPath>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -69,6 +71,7 @@
 #include <QTabBar>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -827,6 +830,51 @@ QIcon moduleHelpIcon(QFont type,bool information=false)
     painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,information?"i":"?");
     painter.end();
     return QIcon(badge);
+}
+
+enum class ProgramTool { Create, Online, Import, Clean, Edit, Remove, Usage, Highlight, Copy };
+QIcon programToolIcon(ProgramTool kind)
+{
+    QPixmap image(48,48);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2.,2.);
+    const bool red=kind==ProgramTool::Remove || kind==ProgramTool::Clean || kind==ProgramTool::Highlight;
+    p.setPen(QPen(QColor(red?"#ee3f39":"#4b8af5"),1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    switch(kind){
+    case ProgramTool::Create:
+        p.drawLine(4,12,20,12);p.drawLine(12,4,12,20);break;
+    case ProgramTool::Online:{
+        QPainterPath path;
+        path.moveTo(6,20);path.cubicTo(0,20,0,11,5,11);path.cubicTo(5,2,17,2,18,10);
+        path.cubicTo(24,10,24,20,18,20);path.closeSubpath();
+        p.drawPath(path);
+        p.drawLine(12,9,12,17);p.drawPolyline(QPolygonF{{9,14},{12,17},{15,14}});
+        break;
+    }
+    case ProgramTool::Import:
+        p.drawPolyline(QPolygonF{{3,19},{3,5},{9,5},{11,8},{19,8},{19,11}});
+        p.drawPolygon(QPolygonF{{3,19},{7,11},{22,11},{18,19}});break;
+    case ProgramTool::Clean:
+        p.drawLine(3,5,21,5);p.drawPolyline(QPolygonF{{8,5},{9,2},{15,2},{16,5}});
+        p.drawPolyline(QPolygonF{{5,5},{7,21},{17,21},{19,5}});break;
+    case ProgramTool::Edit:case ProgramTool::Highlight:
+        if(kind==ProgramTool::Edit)p.drawPolyline(QPolygonF{{19,13},{19,21},{3,21},{3,5},{12,5}});
+        p.drawPolygon(QPolygonF{{7,17},{8,13},{18,3},{21,6},{11,16}});
+        p.drawLine(16,5,19,8);break;
+    case ProgramTool::Remove:
+        p.drawLine(5,5,19,19);p.drawLine(19,5,5,19);break;
+    case ProgramTool::Usage:
+        p.drawPolyline(QPolygonF{{9,20},{3,20},{3,2},{12,2},{17,7},{17,9}});
+        p.drawPolyline(QPolygonF{{12,2},{12,7},{17,7}});
+        p.drawEllipse(QPointF(14,15),4,4);p.drawLine(17,18,21,22);break;
+    case ProgramTool::Copy:
+        p.drawPolyline(QPolygonF{{8,17},{3,17},{3,3},{13,3},{13,7}});
+        p.drawRect(QRectF(8,7,11,14));break;
+    }
+    p.end();
+    return QIcon(image);
 }
 
 class OperationCombo final : public QComboBox {
@@ -3565,13 +3613,54 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(toolbox_,&ModuleToolbox::preferencesError,this,[this](const QString& error){
         statusBar()->showMessage(error);
     });
-    auto* subprogramPane=new QWidget;auto* subprogramLayout=new QVBoxLayout(subprogramPane);subprogramLayout->setContentsMargins(4,5,4,0);
-    subprogramLayout->addWidget(new QLabel(QStringLiteral("动作内子程序")));
-    subprogramSearch_=new QLineEdit;subprogramSearch_->setObjectName("workflowSubprogramSearch");subprogramSearch_->setPlaceholderText(QStringLiteral("筛选子程序…"));subprogramSearch_->setClearButtonEnabled(true);subprogramLayout->addWidget(subprogramSearch_);
-    subprogramCount_=new QLabel;subprogramCount_->setObjectName("workflowSubprogramCount");subprogramLayout->addWidget(subprogramCount_);
+    auto* subprogramPane=new QWidget;
+    subprogramPane->setObjectName("workflowLocalPane");
+    subprogramPane->setStyleSheet(QStringLiteral(
+        "QWidget#workflowLocalPane{background:white;}"
+        "QLabel#localProgramTitle{color:#929292;font-weight:600;font-size:15px;}"
+        "QLabel#workflowSubprogramCount{color:#708095;font-size:11px;}"
+        "QLineEdit#workflowSubprogramSearch{border:1px solid #aaaeb5;background:white;border-radius:0;padding:4px 6px;}"
+        "QLineEdit#workflowSubprogramSearch:focus{border-color:#4389de;}"
+        "QListWidget#workflowSubprogramList{border:1px solid #aaaeb5;background:white;outline:none;}"
+        "QListWidget#workflowSubprogramList::item{margin:0;padding:0 0 0 4px;border:1px solid transparent;border-radius:0;color:#111;}"
+        "QListWidget#workflowSubprogramList::item:hover{background:#f5f6f8;border-color:#d8d8d8;}"
+        "QListWidget#workflowSubprogramList::item:selected{background:#e5f2ff;color:#152131;border-color:#c7def6;}"
+        "QWidget#workflowLocalPane QPushButton{padding:0;background:white;border:1px solid #669bff;border-radius:0;}"
+        "QWidget#workflowLocalPane QPushButton:hover{background:#eef5ff;}"
+        "QWidget#workflowLocalPane QPushButton:disabled{border-color:#d3dce6;}"));
+    auto* subprogramLayout=new QVBoxLayout(subprogramPane);
+    subprogramLayout->setContentsMargins(3,6,4,4);
+    subprogramLayout->setSpacing(6);
+    auto* localHeading=new QHBoxLayout;
+    auto* localTitle=new QLabel(QStringLiteral("动作内子程序"));
+    localTitle->setObjectName("localProgramTitle");
+    localHeading->addWidget(localTitle);
+    auto* localHelp=new QToolButton;
+    localHelp->setObjectName("workflowLocalHelp");
+    localHelp->setIcon(moduleHelpIcon(font(),true));
+    localHelp->setIconSize(QSize(18,18));
+    localHelp->setAutoRaise(true);
+    localHelp->setToolTip(QStringLiteral("查看动作内子程序使用说明"));
+    localHelp->setAccessibleName(localHelp->toolTip());
+    localHeading->addWidget(localHelp);
+    localHeading->addStretch();
+    subprogramCount_=new QLabel;
+    subprogramCount_->setObjectName("workflowSubprogramCount");
+    subprogramCount_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    localHeading->addWidget(subprogramCount_,1,Qt::AlignRight);
+    subprogramLayout->addLayout(localHeading);
+    subprogramSearch_=new QLineEdit;
+    subprogramSearch_->setObjectName("workflowSubprogramSearch");
+    subprogramSearch_->setPlaceholderText(QStringLiteral("筛选子程序…"));
+    subprogramSearch_->setAccessibleName(QStringLiteral("筛选动作内子程序"));
+    subprogramSearch_->setClearButtonEnabled(true);
+    subprogramSearch_->setMinimumHeight(30);
+    subprogramLayout->addWidget(subprogramSearch_);
     auto* programs=new SubprogramList;
     subprograms_=programs;
     programs->setObjectName("workflowSubprogramList");
+    programs->setAccessibleName(QStringLiteral("动作内子程序"));
+    programs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     programs->setEditTriggers(QAbstractItemView::NoEditTriggers);
     programs->setDragEnabled(true);
     programs->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -3581,16 +3670,27 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     programs->open=[this]{openListedSubprogram();};
     subprogramLayout->addWidget(programs,1);
     auto* subprogramTools=new QHBoxLayout;
-    editListed_=button(QStringLiteral("编辑"),"openListedSubprogram",subprogramTools);
-    createListed_=button(QStringLiteral("创建"),"createListedSubprogram",subprogramTools);
-    deleteListed_=button(QStringLiteral("删除"),"deleteListedSubprogram",subprogramTools);
-    deleteListed_->setToolTip(QStringLiteral("删除选中的子程序 (Delete)"));
+    subprogramTools->setSpacing(5);
+    const auto tool=[subprogramTools](ProgramTool kind,const char* name,const QString& tip){
+        auto* b=button({},name,subprogramTools);
+        b->setToolTip(tip);
+        b->setAccessibleName(tip);
+        b->setIcon(programToolIcon(kind));
+        b->setIconSize(QSize(21,21));
+        b->setMinimumWidth(26);
+        b->setMaximumWidth(46);
+        b->setFixedHeight(34);
+        b->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        return b;
+    };
+    createListed_=tool(ProgramTool::Create,"createListedSubprogram",QStringLiteral("创建动作内子程序"));
+    browseShared_=tool(ProgramTool::Online,"browseSharedSubprogram",QStringLiteral("查询网络共享子程序（可先复制子程序网址）"));
+    importListed_=tool(ProgramTool::Import,"importListedSubprogram",QStringLiteral("从文件导入子程序"));
+    cleanListed_=tool(ProgramTool::Clean,"cleanListedSubprogram",QStringLiteral("清理未使用子程序"));
+    subprogramTools->addSpacing(4);
+    editListed_=tool(ProgramTool::Edit,"openListedSubprogram",QStringLiteral("编辑选中的子程序 (Enter)"));
+    deleteListed_=tool(ProgramTool::Remove,"deleteListedSubprogram",QStringLiteral("删除选中的子程序 (Delete)"));
     subprogramLayout->addLayout(subprogramTools);
-    auto* subprogramFiles=new QHBoxLayout;
-    importListed_=button(QStringLiteral("导入…"),"importListedSubprogram",subprogramFiles);
-    cleanListed_=button(QStringLiteral("清理…"),"cleanListedSubprogram",subprogramFiles);
-    subprogramLayout->addLayout(subprogramFiles);
-    auto* subprogramHint=new QLabel(QStringLiteral("拖入步骤添加调用；双击编辑；右键管理。"));subprogramHint->setWordWrap(true);subprogramLayout->addWidget(subprogramHint);
     addToolPage(subprogramPane,ModuleToolbox::moduleIcon(StepType::CallSubprogram),QStringLiteral("动作内子程序"));
     auto* publicPane=new QWidget;
     publicPane->setObjectName("workflowPublicPane");
@@ -3614,7 +3714,8 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     heading->addWidget(publicTitle);
     auto* publicHelp=new QToolButton;
     publicHelp->setObjectName("workflowPublicHelp");
-    publicHelp->setIcon(moduleHelpIcon(font()));
+    publicHelp->setIcon(moduleHelpIcon(font(),true));
+    publicHelp->setIconSize(QSize(18,18));
     publicHelp->setAutoRaise(true);
     publicHelp->setToolTip(QStringLiteral("公共子程序可在当前配置的所有动作中调用。查看子程序使用说明"));
     publicHelp->setAccessibleName(QStringLiteral("公共子程序帮助"));
@@ -3659,7 +3760,11 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     online->open=[sharedPane]{sharedPane->openCurrent();};
     addToolPage(sharedPane,ModuleToolbox::sharedProgramIcon(),QStringLiteral("网络共享子程序"));
     split->addWidget(tabs);
-    connect(publicHelp,&QToolButton::clicked,this,[]{
+    connect(browseShared_,&QPushButton::clicked,this,[tabs,sharedPane]{
+        tabs->setCurrentWidget(sharedPane);
+        sharedPane->focusSearchFromClipboard();
+    });
+    for(auto* help:{localHelp,publicHelp})connect(help,&QToolButton::clicked,this,[]{
         QDesktopServices::openUrl(QUrl("https://getquicker.net/KC/Help/Doc/subprogram"));
     });
     connect(publicSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshSubprograms);
@@ -4433,7 +4538,7 @@ void WorkflowWindow::refreshSubprograms()
     if(a)for(const auto& sub:a->subprograms){++total;if(!sub.name.contains(query,Qt::CaseInsensitive))continue;
         auto* item=new QListWidgetItem(ModuleToolbox::moduleIcon(StepType::CallSubprogram),sub.name,subprograms_);
         item->setData(Qt::UserRole,sub.name);
-        item->setToolTip(QStringLiteral("%1 个顶层步骤 · %2 个变量").arg(sub.steps.size()).arg(sub.variables.size()));
+        item->setToolTip(QStringLiteral("%1 个顶层步骤 · %2 个变量\n拖入步骤添加调用，双击编辑，右键查看调用位置。").arg(sub.steps.size()).arg(sub.variables.size()));
         if(sub.name==scope_->currentData().toString()){auto font=item->font();font.setBold(true);item->setFont(font);}
         if(sub.name==selected)subprograms_->setCurrentItem(item);++shown;
     }
@@ -4926,6 +5031,39 @@ void WorkflowWindow::copyPublicToLocal(const QString& target,bool replaceStep)
     statusBar()->showMessage(QStringLiteral("已创建独立的动作内子程序“%1”。").arg(name));
 }
 
+bool WorkflowWindow::selectStepLocation(const QString& scope,const QString& location)
+{
+    const int index=scope_->findData(scope);
+    if(index<0 || location.isEmpty())return false;
+    scope_->setCurrentIndex(index);
+    for(QTreeWidgetItemIterator it(tree_);*it;++it){
+        auto* item=*it;
+        if(itemLocation(item)!=location)continue;
+        for(auto* parent=item->parent();parent;parent=parent->parent())parent->setExpanded(true);
+        tree_->setCurrentItem(item,0,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+        tree_->scrollToItem(item,QAbstractItemView::PositionAtCenter);
+        tree_->setFocus(Qt::ShortcutFocusReason);
+        return true;
+    }
+    return false;
+}
+
+void WorkflowWindow::findSubprogramUsages(const QString& name)
+{
+    if(busy_ || !action() || scope_->findData(name)<=0 || isPublicTarget(name))return;
+    const auto snapshot=*action();
+    const auto usage=chooseSubprogramUsage(this,name,localSubprogramUsages(snapshot,name));
+    if(!usage || busy_)return;
+    if(!action() || *action()!=snapshot || !selectStepLocation(usage->scope,usage->location)){
+        statusBar()->showMessage(QStringLiteral("动作已变更，请重新查找使用情况。"));
+        return;
+    }
+    clearHighlights();
+    highlightSubprogram(name);
+    refreshBreakpointMarkers();
+    statusBar()->showMessage(QStringLiteral("已定位 %1 · %2").arg(name,usage->location));
+}
+
 void WorkflowWindow::findPublicUsers(const QString& target)
 {
     if(!action() || busy_ || !isPublicTarget(target))return;
@@ -5036,18 +5174,23 @@ void WorkflowWindow::showSubprogramMenu(const QString& name,const QPoint& positi
     if(isPublicTarget(name)){showPublicMenu(name,position);return;}
     if(busy_||!action())return;const bool selected=!name.isEmpty()&&scope_->findData(name)>0;
     const auto inScope=[this,name](const std::function<void()>& callback){const int index=scope_->findData(name);if(index>0){scope_->setCurrentIndex(index);callback();}};
-    QMenu menu(this);menu.addAction(QStringLiteral("高亮调用步骤"),this,[this,name]{highlightSubprogram(name);})->setEnabled(selected);
+    QMenu menu(this);
+    menu.setObjectName("workflowLocalMenu");
+    menu.addAction(programToolIcon(ProgramTool::Highlight),QStringLiteral("高亮调用步骤"),this,[this,name]{highlightSubprogram(name);})->setEnabled(selected);
+    menu.addAction(programToolIcon(ProgramTool::Usage),QStringLiteral("查找使用情况(&U)"),this,
+        [this,name]{findSubprogramUsages(name);})->setEnabled(selected);
+    menu.addSeparator();
+    menu.addAction(programToolIcon(ProgramTool::Edit),QStringLiteral("重命名子程序"),this,[this,inScope]{inScope([this]{nameSubprogram(false);});})->setEnabled(selected);
     menu.addAction(ModuleToolbox::publicProgramIcon(),QStringLiteral("转换为公共子程序"),this,
         [this,name]{convertToPublic(name);})->setEnabled(selected && document_.publicSubprograms.size()<100);
-    menu.addAction(QStringLiteral("重命名子程序"),this,[this,inScope]{inScope([this]{nameSubprogram(false);});})->setEnabled(selected);
-    menu.addAction(QStringLiteral("创建副本"),this,[this,inScope]{inScope([this]{nameSubprogram(true);});})->setEnabled(selected);
-    menu.addAction(QStringLiteral("复制子程序"),this,[this,inScope]{inScope([this]{copySubprogram();});})->setEnabled(selected);
+    menu.addAction(programToolIcon(ProgramTool::Copy),QStringLiteral("创建副本"),this,[this,inScope]{inScope([this]{nameSubprogram(true);});})->setEnabled(selected);
+    menu.addAction(programToolIcon(ProgramTool::Copy),QStringLiteral("复制子程序"),this,[this,inScope]{inScope([this]{copySubprogram();});})->setEnabled(selected);
+    menu.addAction(programToolIcon(ProgramTool::Copy),QStringLiteral("复制名称"),this,[name]{QApplication::clipboard()->setText(name);})->setEnabled(selected);
     menu.addAction(QStringLiteral("粘贴子程序"),this,&WorkflowWindow::pasteSubprogram)->setEnabled(!clipboardSubprogramBundle().isEmpty());
-    menu.addAction(QStringLiteral("复制名称"),this,[name]{QApplication::clipboard()->setText(name);})->setEnabled(selected);
     menu.addSeparator();menu.addAction(QStringLiteral("导出子程序…"),this,[this,inScope]{inScope([this]{exportSubprogram();});})->setEnabled(selected);
-    menu.addAction(QStringLiteral("从文件导入…"),this,&WorkflowWindow::importSubprogram);
-    menu.addAction(QStringLiteral("清理未使用子程序…"),this,&WorkflowWindow::cleanSubprograms)->setEnabled(!action()->subprograms.isEmpty());
-    menu.addSeparator();menu.addAction(QStringLiteral("删除子程序"),this,[this,name]{deleteSubprogram(name);})->setEnabled(selected);
+    menu.addAction(programToolIcon(ProgramTool::Import),QStringLiteral("从文件导入…"),this,&WorkflowWindow::importSubprogram);
+    menu.addAction(programToolIcon(ProgramTool::Clean),QStringLiteral("清理未使用子程序…"),this,&WorkflowWindow::cleanSubprograms)->setEnabled(!action()->subprograms.isEmpty());
+    menu.addSeparator();menu.addAction(programToolIcon(ProgramTool::Remove),QStringLiteral("删除子程序"),this,[this,name]{deleteSubprogram(name);})->setEnabled(selected);
     menu.exec(position);
 }
 void WorkflowWindow::copySubprogram()
@@ -5136,6 +5279,7 @@ void WorkflowWindow::updateSubprogramTools()
     const bool editable=!busy_ && action();
     const bool selected=editable && current && current->isSelected();
     createPublic_->setEnabled(editable && document_.publicSubprograms.size()<100);
+    browseShared_->setEnabled(editable);
     editListed_->setEnabled(selected);
     deleteListed_->setEnabled(selected);
     createListed_->setEnabled(editable && action()->subprograms.size()<100);
@@ -5215,7 +5359,7 @@ QString WorkflowWindow::itemLocation(QTreeWidgetItem* item) const
     while(cur){
         if(cur->data(0,BranchRole).isValid()){
             const QString branch=cur->data(0,BranchRole).toString();
-            if(auto* owner=cur->parent(); owner && isConditional(itemStep(owner).type)){
+            if(auto* owner=cur->parent(); owner && isConditional(owner->data(0,StepRole).value<Step>().type)){
                 segments.prepend(branch==QStringLiteral("otherwise")?QStringLiteral("否则"):QStringLiteral("如果"));
             }
             cur=cur->parent();

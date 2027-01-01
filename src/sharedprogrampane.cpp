@@ -148,6 +148,17 @@ SharedProgramPane::SharedProgramPane(QListWidget* list,const QIcon& icon,const Q
     });
 }
 
+void SharedProgramPane::focusSearchFromClipboard()
+{
+    const auto text=QApplication::clipboard()->text().trimmed();
+    if(text.size()<=shared::maxQueryLength){
+        const auto id=shared::programId(QUrl(text,QUrl::StrictMode));
+        if(!id.isEmpty())query_->setText(shared::programUrl(id).toString());
+    }
+    query_->setFocus(Qt::ShortcutFocusReason);
+    query_->selectAll();
+}
+
 void SharedProgramPane::hideEvent(QHideEvent* event)
 {
     cancel();

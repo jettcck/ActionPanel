@@ -17,6 +17,7 @@ public:
     SharedProgramPane(QListWidget* list, const QIcon& icon, const QIcon& helpIcon,
                       QNetworkAccessManager* network=nullptr, QWidget* parent=nullptr);
     void openCurrent();
+    void focusSearchFromClipboard();
 protected:
     void hideEvent(QHideEvent* event) override;
 private:

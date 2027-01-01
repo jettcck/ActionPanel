@@ -11789,6 +11789,187 @@ private slots:
         return invoked && (!inspect || visited);
     }
 
+    void superSearchSubprogramUsageNavigation()
+    {
+        using ap::StepType;
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        const QString name=QStringLiteral("整理文本");
+        ap::Step call{StepType::CallSubprogram,name};
+        call.parameters["note"]=QStringLiteral("去掉首尾空格");
+        ap::Step branch{StepType::If,"true"};
+        branch.children={call};
+        auto group=ap::Step{StepType::Group};
+        group.enabled=false;
+        group.children={{StepType::Comment,name},call};
+        branch.otherwise={group};
+        ap::Step http{StepType::HttpRequest};
+        http.parameters={{"useSse","true"},{"sseHandler",name},{"note",QStringLiteral("分行处理")}};
+        ap::Step socket{StepType::WebSocketClient};
+        socket.parameters={{"operation","connect"},{"messageHandler",name}};
+        action.steps={branch,{StepType::CallSubprogram,ap::publicTarget(name)}};
+        action.subprograms={{name,{call}},{QStringLiteral("处理消息"),{http,socket}},{QStringLiteral("提取标题"),{}}};
+        doc.publicSubprograms={{name,{}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);w.show();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        auto* list=w.findChild<QListWidget*>("workflowSubprogramList");
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        QVERIFY(tabs && list && tree && scope);
+        tabs->setCurrentIndex(1);
+        list->setCurrentRow(0);
+        QCoreApplication::processEvents();
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_USAGE_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(w.grab().save(preview));
+        tree->collapseAll();
+        const auto label=QStringLiteral("查找使用情况(&U)");
+        QSignalSpy edited(&w,&ap::WorkflowWindow::documentEdited);
+        QVERIFY(programListMenu(list,0,label,[&](QDialog* dialog){
+            QCOMPARE(dialog->objectName(),QString("subprogramUsageDialog"));
+            auto* results=dialog->findChild<QTreeWidget*>("usageResults");
+            auto* filter=dialog->findChild<QLineEdit*>("usageFilter");
+            auto* count=dialog->findChild<QLabel*>("usageCount");
+            auto* go=dialog->findChild<QPushButton*>("openUsage");
+            QVERIFY(results && filter && count && go && go->isEnabled());
+            QCOMPARE(results->topLevelItemCount(),5);
+            QCOMPARE(results->topLevelItem(0)->text(0),QStringLiteral("主程序/1/如果/1"));
+            QCOMPARE(results->topLevelItem(1)->text(0),QStringLiteral("主程序/1/否则/1/2"));
+            QCOMPARE(results->topLevelItem(1)->text(2),QStringLiteral("停用"));
+            QCOMPARE(results->topLevelItem(2)->text(1),QStringLiteral("递归调用"));
+            QCOMPARE(results->topLevelItem(3)->text(1),QStringLiteral("SSE 回调"));
+            QCOMPARE(results->topLevelItem(4)->text(1),QStringLiteral("WebSocket 回调"));
+            QVERIFY(results->visualItemRect(results->topLevelItem(0)).height()>=31);
+            if(!preview.isEmpty())QVERIFY(dialog->grab().save(preview+".usage.png"));
+            filter->setText("unknown");
+            QVERIFY(!go->isEnabled() && count->text().contains("0 / 5"));
+            filter->setText(QStringLiteral(" 空格 "));
+            QVERIFY(go->isEnabled());
+            QCOMPARE(count->text(),QStringLiteral("3 / 5 处引用"));
+            QVERIFY(!results->topLevelItem(2)->isHidden());
+            filter->setText(QStringLiteral("停用"));
+            QCOMPARE(results->currentItem(),results->topLevelItem(1));
+            go->click();
+        }));
+        auto* target=tree->topLevelItem(0)->child(1)->child(0)->child(0)->child(1);
+        QVERIFY(tree->currentItem()==target && target->isSelected());
+        for(auto* parent=target->parent();parent;parent=parent->parent())QVERIFY(parent->isExpanded());
+        QVERIFY(tree->visualItemRect(target).isValid());
+        QCOMPARE(scope->currentIndex(),0);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("主程序/1/否则/1/2")));
+        QVERIFY(programListMenu(list,0,label,[&](QDialog* dialog){
+            auto* results=dialog->findChild<QTreeWidget*>("usageResults");
+            dialog->findChild<QLineEdit*>("usageFilter")->setText("websocket");
+            QCOMPARE(results->currentItem(),results->topLevelItem(4));
+            QTest::keyClick(results,Qt::Key_Return);
+        }));
+        QCOMPARE(scope->currentData().toString(),QStringLiteral("处理消息"));
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(1));
+        QVERIFY(programListMenu(list,0,label,[&](QDialog* dialog){
+            auto* results=dialog->findChild<QTreeWidget*>("usageResults");
+            const auto pos=results->visualItemRect(results->topLevelItem(2)).center();
+            QTest::mouseClick(results->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
+            QTest::mouseDClick(results->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
+        }));
+        QCOMPARE(scope->currentData().toString(),name);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QVERIFY(edited.isEmpty() && w.document()==doc && !w.findChild<QPushButton*>("workflowUndo")->isEnabled());
+    }
+
+    void superSearchSubprogramUsageCancelAndRefresh()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.steps={{ap::StepType::CallSubprogram,"Check"}};
+        action.subprograms={{"Check",{}},{"Empty",{}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* list=w.findChild<QListWidget*>("workflowSubprogramList");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tabs->setCurrentIndex(1);
+        scope->setCurrentIndex(2);
+        QSignalSpy edited(&w,&ap::WorkflowWindow::documentEdited);
+        const auto label=QStringLiteral("查找使用情况(&U)");
+        QVERIFY(programListMenu(list,1,label,[&](QDialog* dialog){
+            QVERIFY(!dialog->findChild<QPushButton*>("openUsage")->isEnabled());
+            QCOMPARE(dialog->findChild<QTreeWidget*>("usageResults")->topLevelItemCount(),0);
+            QVERIFY(dialog->findChild<QLabel*>("usageHint")->text().contains(QStringLiteral("没有调用")));
+        }));
+        QVERIFY(programListMenu(list,0,label,[](QDialog* dialog){dialog->reject();}));
+        QCOMPARE(scope->currentData().toString(),QString("Empty"));
+        QVERIFY(programListMenu(list,0,label,[&](QDialog* dialog){
+            w.setBusy(true);
+            dialog->accept();
+        }));
+        QCOMPARE(scope->currentData().toString(),QString("Empty"));
+        w.setBusy(false);
+        auto fresh=doc;
+        fresh.actions[0].steps={{ap::StepType::Comment,"Check"}};
+        QVERIFY(programListMenu(list,0,label,[&](QDialog* dialog){
+            w.setDocument(fresh,action.id);
+            dialog->accept();
+        }));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("重新查找")));
+        QCOMPARE(scope->currentData().toString(),QString("Empty"));
+        QVERIFY(!tree->currentItem());
+        QVERIFY(programListMenu(list,0,label,[](QDialog* dialog){
+            QVERIFY(!dialog->findChild<QPushButton*>("openUsage")->isEnabled());
+        }));
+        QVERIFY(edited.isEmpty() && w.document()==fresh);
+    }
+
+    void superSearchSubprogramLocalTools()
+    {
+        auto doc=ap::starterDocument();
+        doc.actions[0].subprograms={{"local",{}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);w.show();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QSignalSpy edited(&w,&ap::WorkflowWindow::documentEdited);
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* search=w.findChild<QLineEdit*>("workflowSharedSearch");
+        auto* browse=w.findChild<QPushButton*>("browseSharedSubprogram");
+        auto* help=w.findChild<QToolButton*>("workflowLocalHelp");
+        QVERIFY(tabs && search && browse && help);
+        tabs->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        int last=-1;
+        for(const auto* key:{"createListedSubprogram","browseSharedSubprogram","importListedSubprogram",
+                            "cleanListedSubprogram","openListedSubprogram","deleteListedSubprogram"}){
+            auto* button=w.findChild<QPushButton*>(key);
+            QVERIFY(button && button->isVisible() && !button->icon().isNull() && !button->accessibleName().isEmpty());
+            QCOMPARE(button->y(),browse->y());
+            QVERIFY(button->x()>last && button->width()>=26);
+            last=button->geometry().right();
+            QVERIFY(last<button->parentWidget()->width());
+        }
+        LibraryUrlCapture capture;
+        help->click();
+        QTRY_COMPARE(capture.urls.size(),1);
+        QCOMPARE(capture.urls.first(),QUrl("https://getquicker.net/KC/Help/Doc/subprogram"));
+        w.setBusy(true);QVERIFY(!browse->isEnabled());w.setBusy(false);
+        const auto old=QApplication::clipboard()->text();
+        const auto restore=qScopeGuard([old]{QApplication::clipboard()->setText(old);});
+        search->setText("keep");
+        QApplication::clipboard()->setText("https://elsewhere.invalid/SubProgram?id=not-a-guid");
+        browse->click();
+        QCOMPARE(tabs->currentIndex(),3);
+        QCOMPARE(search->text(),QString("keep"));
+        QTRY_VERIFY(search->hasFocus());
+        tabs->setCurrentIndex(1);
+        const auto url=ap::shared::programUrl("38ec2bf6-04d2-41d4-bc88-663bf6ac7c23").toString();
+        QApplication::clipboard()->setText(url+"&utm_source=example");
+        browse->click();
+        QCOMPARE(tabs->currentIndex(),3);
+        QCOMPARE(search->selectedText(),url);
+        QVERIFY(!tabs->widget(3)->findChild<QNetworkAccessManager*>());
+        QVERIFY(edited.isEmpty() && w.document()==doc);
+    }
+
     void superSearchSubprogramSharedMetadata()
     {
         SharedCatalogNetwork mock;

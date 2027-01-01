@@ -250,6 +250,29 @@ bool duplicateWorkflowSubprogram(Action& action,const QString& sourceName,const 
     auto copy=action.subprograms[index];copy.name=newName;renameCalls(copy.steps,sourceName,newName);
     action.subprograms.append(copy);return true;
 }
+QVector<SubprogramUsage> localSubprogramUsages(const Action& action,const QString& name)
+{
+    QVector<SubprogramUsage> result;
+    if(name.isEmpty() || isPublicTarget(name) || subprogramIndex(action,name)<0)return result;
+    const auto visit=[&](const auto& self,const QVector<Step>& steps,const QString& scope,
+                         const QString& parent,bool parentEnabled)->void{
+        for(qsizetype i=0;i<steps.size();++i){
+            const auto& step=steps.at(i);
+            const auto path=parent+'/'+QString::number(i+1);
+            const bool enabled=parentEnabled && step.enabled;
+            if(referencedSubprogram(step)==name)
+                result.append({scope,path,step.type,step.parameters.value("note"),enabled});
+            if(!step.children.isEmpty())
+                self(self,step.children,scope,isConditional(step.type)?path+QStringLiteral("/如果"):path,enabled);
+            if(!step.otherwise.isEmpty())
+                self(self,step.otherwise,scope,path+QStringLiteral("/否则"),enabled);
+        }
+    };
+    visit(visit,action.steps,{},QStringLiteral("主程序"),true);
+    for(const auto& sub:action.subprograms)
+        visit(visit,sub.steps,sub.name,QStringLiteral("子程序/")+sub.name,true);
+    return result;
+}
 bool removeWorkflowSubprogram(Action& action,const QString& name,QString& error)
 {
     error.clear();const auto index=subprogramIndex(action,name);
