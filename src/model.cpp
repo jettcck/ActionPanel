@@ -1389,8 +1389,15 @@ QString validateStep(const Step& step, bool allowDynamic)
         [[fallthrough]];
     case StepType::If:
     case StepType::Repeat:
+        if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");
+        break;
     case StepType::Each:
         if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");
+        for(const auto* option:{"useThreads","independentContext"})
+            if(!QStringList{"true","false"}.contains(step.parameters.value(option,"false")))
+                return QStringLiteral("多线程与独立上下文选项需要 true 或 false。");
+        if(step.parameters.value("useThreads")=="true" && !step.output.isEmpty() && step.output==step.secondaryOutput)
+            return QStringLiteral("多线程的项和计数需要不同的输出变量。");
         break;
     case StepType::CallSubprogram:
         if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");

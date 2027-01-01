@@ -14,6 +14,10 @@
 #include <QFileInfo>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThreadPool>
+#include <QScopeGuard>
 #include <QJsonDocument>
 #include <QDir>
 #include <QUrl>
@@ -1403,6 +1407,279 @@ private slots:
         QVERIFY(!ap::validateStep(step).isEmpty());
         step.parameters["errorMessage"]="n";
         QVERIFY(!ap::validateStep(step).isEmpty());
+    }
+    void threadedEachIsolatesScalarsButSharesListAndDictionaryChanges()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto append=control(T::ListOperation);
+        append.parameters={{"list","out"},{"operation","add"},{"value","$$[{index}]{local}"}};
+        auto set=control(T::DictionaryOperation);
+        set.parameters={{"dictionary","dict"},{"operation","set"},{"key","{item}"},{"value","{index}"}};
+        auto upper=control(T::ProcessText);
+        upper.parameters={{"input","{item}"},{"operation","upper"},{"result","local"}};
+        auto each=control(T::Each,"{items}",{control(T::Wait,"175"),upper,append,set});
+        each.output="item"; each.secondaryOutput="index";
+        each.parameters={{"useThreads","true"},{"independentContext","true"}};
+        auto test=action({{"items",V::List,"a\nb\nc"},{"item",V::Text,"original"},{"index",V::Integer,"-1"},
+                          {"out",V::List,"json:[]"},{"dict",V::Dictionary,"json:{}"},{"local",V::Text,"unchanged"}},
+                         {each,control(T::Return,"$$done:{item}:{index}:{local}")});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QElapsedTimer clock;
+        QVector<qint64> starts;
+        int activeAtFirstResult=0;
+        connect(&runner,&ap::ActionRunner::progress,&runner,[&](int,int,const QString& label){
+            if(label==ap::stepTypeLabel(T::Wait))starts.append(clock.elapsed());
+            if(label==ap::stepTypeLabel(T::ProcessText) && !activeAtFirstResult)activeAtFirstResult=starts.size();
+        });
+        clock.start();
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(done.wait(3000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(starts.size(),3);
+        QVERIFY(starts[1]-starts[0]>=45 && starts[2]-starts[1]>=45);
+        QCOMPARE(activeAtFirstResult,3);
+        QCOMPARE(runner.returnValue(),QString("done:original:-1:unchanged"));
+        auto list=runner.variables().value("out").toStringList();
+        list.sort();
+        QCOMPARE(list,QStringList({"[0]A","[1]B","[2]C"}));
+        QCOMPARE(runner.variables().value("dict").toMap(),QVariantMap({{"a",0},{"b",1},{"c",2}}));
+
+        // Replacing a local collection and then editing it must not mutate the original.
+        each.children={assign("out","json:[1]"),append,assign("dict","json:{}"),set};
+        test.steps={each};
+        done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QVERIFY(runner.variables().value("out").toList().isEmpty());
+        QVERIFY(runner.variables().value("dict").toMap().isEmpty());
+
+        // A projection into the source name is a private replacement, even when it
+        // looks like an in-place update and subsequent operations modify the result.
+        auto sort=control(T::ListOperation);
+        sort.parameters={{"list","items"},{"operation","sortDescending"},{"result","items"}};
+        auto invert=control(T::DictionaryOperation);
+        invert.parameters={{"dictionary","dict"},{"operation","invert"},{"result","dict"}};
+        append.parameters["list"]="items";
+        each.children={sort,append,invert,set};
+        test.steps={assign("dict","json:{\"before\":\"original\"}"),each};
+        done.clear();
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.variables().value("items").toStringList(),QStringList({"a","b","c"}));
+        QCOMPARE(runner.variables().value("dict").toMap(),QVariantMap({{"before","original"}}));
+    }
+    void threadedEachNestedStateAndReload()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        auto append=control(T::ListOperation);
+        append.parameters={{"list","out"},{"operation","add"},{"value","$= {outer} * 10 + {inner}"}};
+        auto inner=control(T::Each,"json:[1,2]",{control(T::Wait,"80"),append,assign("n","99")});
+        inner.parameters={{"useThreads","true"},{"independentContext","true"}};
+        inner.output="inner";
+        auto outer=control(T::Each,"json:[3,4]",{inner,assign("n","77")});
+        outer.parameters=inner.parameters;
+        outer.output="outer";
+        auto test=action({{"outer",V::Integer,"-1"},{"inner",V::Integer,"-1"},
+                          {"n",V::Integer,"5",{},false,false,true},{"out",V::List,"json:[]",{},false,false,true}},
+                         {outer,control(T::Return,"$$after:{outer}:{inner}:{n}")});
+        for(int pass=0;pass<2;++pass){
+            ap::ActionRunner runner;
+            QVERIFY(runner.setStateDirectory(directory.path()));
+            QSignalSpy done(&runner,&ap::ActionRunner::finished);
+            QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+            QVERIFY(done.wait(3000));
+            QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+            QCOMPARE(runner.returnValue(),QString("after:-1:-1:5"));
+            auto list=runner.variables().value("out").toStringList();
+            list.sort();
+            QCOMPARE(list,QStringList({"31","32","41","42"}));
+            QString error;
+            QVERIFY2(runner.flushState(error),qPrintable(error));
+            test.steps.removeFirst();
+        }
+    }
+    void threadedEachHttpOverlapAndCancellation()
+    {
+        using T=ap::StepType;
+        auto* pool=QThreadPool::globalInstance();
+        const auto previous=pool->maxThreadCount();
+        pool->setMaxThreadCount(std::max(2,previous));
+        const auto restore=qScopeGuard([=]{pool->setMaxThreadCount(previous);});
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QTcpSocket*> pending;
+        bool answer=true;
+        int disconnected=0;
+        connect(&server,&QTcpServer::newConnection,&server,[&]{
+            auto* socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::disconnected,&server,[&]{++disconnected;});
+            connect(socket,&QTcpSocket::readyRead,&server,[&,socket]{
+                if(!socket->peek(8192).contains("\r\n\r\n"))return;
+                socket->readAll();
+                pending.append(socket);
+                // Neither request can finish unless the two actually overlap.
+                if(!answer || pending.size()!=2)return;
+                for(auto* client:std::as_const(pending)){
+                    client->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+                    client->disconnectFromHost();
+                }
+            });
+        });
+        auto request=control(T::HttpRequest);
+        request.parameters={{"url",QString("http://127.0.0.1:%1/").arg(server.serverPort())},
+                            {"bodyOut","body"},{"showProgress","true"},{"timeoutMs","3500"}};
+        auto append=control(T::ListOperation);
+        append.parameters={{"list","out"},{"operation","add"},{"value","$$[{item}]{body}"}};
+        auto each=control(T::Each,"json:[1,2]",{request,append});
+        each.parameters={{"useThreads","true"},{"independentContext","true"}};
+        each.output="item";
+        auto test=action({{"item"},{"body"},{"out",ap::VariableType::List,"json:[]"}},{each});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QSignalSpy progress(&runner,&ap::ActionRunner::networkProgress);
+        QSignalSpy ended(&runner,&ap::ActionRunner::networkProgressEnded);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(done.wait(5000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        auto results=runner.variables().value("out").toStringList();
+        results.sort();
+        QCOMPARE(results,QStringList({"[1]OK","[2]OK"}));
+        QVERIFY(runner.variables().value("body").toString().isEmpty());
+        QSet<int> branches;
+        for(const auto& event:std::as_const(progress))branches.insert(event.last().toInt());
+        QCOMPARE(branches,QSet<int>({1,2}));
+        QCOMPARE(ended.size(),2);
+        answer=false;
+        pending.clear();
+        done.clear();
+        ended.clear();
+        progress.clear();
+        QVERIFY(runner.start(test,0));
+        QTRY_COMPARE_WITH_TIMEOUT(pending.size(),2,2500);
+        QTRY_VERIFY_WITH_TIMEOUT(progress.size()>=2,1000);
+        runner.cancel();
+        QCOMPARE(done.size(),1);
+        QVERIFY(!done[0][0].toBool());
+        QCOMPARE(ended.size(),2);
+        test.steps={assign("body","new run")};
+        done.clear();
+        QVERIFY(runner.start(test,0));
+        QVERIFY(done.wait(1000));
+        QTRY_COMPARE_WITH_TIMEOUT(disconnected,4,2000);
+        QCOMPARE(done.size(),1);
+        QCOMPARE(runner.variables().value("body").toString(),QString("new run"));
+        QVERIFY(runner.variables().value("out").toList().isEmpty());
+    }
+    void threadedEachSharedValuesAndSubprogramOutputs()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto append=control(T::ListOperation);
+        append.parameters={{"list","out"},{"operation","add"},{"value","$= {index}+{item}"}};
+        auto call=control(T::CallSubprogram,"echo");
+        call.inputs={{"x","{item}"}};call.outputs={{"x","saved"}};
+        auto each=control(T::Each,"items",{call,control(T::Wait,"175"),append});
+        each.output="item";each.secondaryOutput="index";
+        each.parameters={{"useThreads","true"}};
+        auto test=action({{"items",V::List,"a\nb\nc"},{"item"},{"saved"},{"index",V::Integer,"-1"},{"out",V::List,"json:[]"}},
+                         {each,control(T::Return,"$$done:{saved}:{item}:{index}")});
+        test.subprograms={{"echo",{assign("x","$= {x}+\"!\""),control(T::Return),assign("x","bad")},
+                                     {{"x",V::Text,"",{},true,true}}}};
+        ap::ActionRunner runner;
+        runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(done.wait(2500));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.returnValue(),QString("done:c!:c:2"));
+        QCOMPARE(runner.variables().value("out").toList(),QVariantList({"2c","2c","2c"}));
+        QCOMPARE(runner.debugLog().records().size(),2);
+        // Existing actions keep the sequential behaviour without either option.
+        test.steps[0].parameters.clear();
+        test.steps[0].children.removeAt(1);
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(2000));
+        QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("out").toList(),QVariantList({"0a","1b","2c"}));
+    }
+    void threadedEachExitScopesAndRecovery()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto skip=control(T::IfOnly,"$= {item} == 1",{control(T::Continue)});
+        auto stop=control(T::IfOnly,"$= {item} == 3",{control(T::Break)});
+        auto inner=control(T::Repeat,"2",{assign("n","$= {n}+{item}"),control(T::Break),assign("n","999")});
+        auto each=control(T::Each,"json:[1,2,3,4]",{skip,stop,inner});
+        each.parameters={{"useThreads","true"}};
+        each.output="item";
+        auto test=action({{"n",V::Integer,"0"},{"item",V::Integer,"0"}},
+                         {each,assign("n","$= {n}+10")});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&]{done.clear();return runner.start(test,0)&&done.wait(2500);};
+        QVERIFY(run());QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.variables().value("n").toInt(),12);
+        QCOMPARE(runner.variables().value("item").toInt(),3);
+
+        each.children={assign("n","7"),control(T::Return,"$$returned:{item}")};
+        auto call=control(T::CallSubprogram,"child");
+        call.outputs={{"n","n"}};
+        test.subprograms={{"child",{each,assign("n","777")},{{"n",V::Integer,"0",{},false,true},{"item",V::Integer,"0"}}}};
+        test.steps={call,assign("n","$= {n}+10")};
+        QVERIFY(run());QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toInt(),17);
+        QVERIFY(runner.returnValue().isEmpty());
+        auto& exit=test.subprograms[0].steps[0].children[1];
+        exit.parameters["operation"]="action";
+        QVERIFY(run());QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toInt(),0);
+        QCOMPARE(runner.returnValue(),QString("returned:1"));
+        exit.parameters["markError"]="true";
+        test.steps[0].parameters["stopOnError"]="false";
+        QVERIFY(run());QVERIFY(!done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QString("returned:1"));
+        exit.parameters.remove("operation");
+        QVERIFY(run());QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toInt(),10);
+        QVERIFY(runner.returnValue().isEmpty());
+    }
+    void threadedEachCancellationErrorAndRestart()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto each=control(T::Each,"json:[1,2,3,4]",{control(T::Wait,"300"),assign("n","999")});
+        each.parameters={{"useThreads","true"}};
+        each.output="item";
+        auto test=action({{"n",V::Integer,"0"},{"item",V::Integer,"0"}},{each,assign("n","666")});
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));
+        QTRY_VERIFY_WITH_TIMEOUT(runner.variables().value("item").toInt()>=2,1500);
+        runner.cancel();QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());
+        test.steps={assign("n","9")};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QTest::qWait(350);QCOMPARE(done.size(),1);QCOMPARE(runner.variables().value("n").toInt(),9);
+        each.value="json:[1,\"bad\",3]";
+        test.steps={each,assign("n","666")};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!done[0][0].toBool());
+        QVERIFY(done[0][1].toString().contains("[1]"));
+        QCOMPARE(runner.variables().value("item").toInt(),1);
+        each.value="json:[1,2,3]";each.children={assign("n","invalid")};
+        auto group=control(T::Group,{}, {each,assign("n","777")});
+        group.parameters={{"ignoreErrors","true"}};
+        test.steps={group,assign("n","$= {n}+1")};
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.variables().value("n").toInt(),1);
+        each.value="json:[]";each.postDelayMs=80;
+        test.steps={each,assign("n","3")};
+        QElapsedTimer elapsed;elapsed.start();
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(done[0][0].toBool());
+        QVERIFY(elapsed.elapsed()>=75);
+        QCOMPARE(runner.variables().value("n").toInt(),3);
     }
     void nestedFlowControlKeepsOuterIteration()
     {

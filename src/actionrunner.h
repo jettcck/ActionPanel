@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -76,6 +77,24 @@ private:
                        const QString& parameters, bool writeParameterVariables, bool persistState,
                        const ActionExtraContextData& extraContext);
     void executeNext();
+    struct EachRun;
+    std::shared_ptr<EachRun> eachRun_;
+    // All runner/context access stays on the owner thread. Jobs only own snapshots.
+    ActionRunner* eachParent_ = nullptr;
+    bool independent_ = false;
+    QSet<QString> sharedCollections_;
+    std::shared_ptr<std::atomic_bool> jobCancelled_;
+    enum class Exit { Done, Break, Return, StopAction };
+    Exit eachExit_ = Exit::Done;
+    int inheritedDepth_ = 0;
+    void launchEach(const QVariantList& items);
+    void dispatchEach();
+    void stopEach();
+    void endEach(ActionRunner* child, bool success, const QString& message);
+    void refreshEachContext();
+    bool publishEachOutputs(const ExecutionContext& next, QString& error, const QString& mutation);
+    bool startEachJob(const Step& step);
+    void handleReturn(const Step& step);
     void configureWebSockets(ModuleServices& services);
     bool runSseLine(const QString& name, const QString& line,
                     const std::function<bool()>& cancelled, QString& error);
@@ -89,7 +108,7 @@ private:
     bool startIteration();
     bool resolveStep(const Step& source, Step& resolved, QString& error);
     bool storeOutput(const QString& name, const QVariant& value, QString& error);
-    bool commitOutputs(ExecutionContext next, QString& error, bool mainScope);
+    bool commitOutputs(ExecutionContext next, QString& error, bool mainScope, const QString& mutation = {});
     bool saveOutputs(const ExecutionContext& next, QString& error, bool mainScope);
     bool returnFromSubprogram();
     bool leaveIgnoringGroup();

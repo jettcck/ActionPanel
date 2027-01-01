@@ -1287,8 +1287,10 @@ QString validateDataModule(const Step& step)
         }
     }return {};
 }
-bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services)
+bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services,
+                       QString* mutatedCollection)
 {
+    if(mutatedCollection)mutatedCollection->clear();
     if(isUtilityModule(step.type))return executeUtilityModule(step,context,error,services);
     if(isSystemModule(step.type))return executeSystemModule(step,context,error,services);
     if(isNetworkModule(step.type))return executeNetworkModule(step,context,error,services);
@@ -2497,7 +2499,11 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
             for(const auto& item:list){const auto text=ExecutionContext::text(item);const bool match=method=="filter"?text.contains(pattern,Qt::CaseInsensitive):regex.match(text).hasMatch();if(match!=(method=="removeRegex"))filtered.append(item);}
             list=filtered;result=list;mutate=method=="removeRegex"||method=="keepRegex";
         }else if(method!="info")return op.fail(QStringLiteral("列表操作无效。"));
-        if(mutate){if(!op.ok||!context.assign(name,list,error))return false;result=list;}
+        if(mutate){
+            if(!op.ok||!context.assign(name,list,error))return false;
+            if(mutatedCollection)*mutatedCollection=name;
+            result=list;
+        }
         if(!op.ok)return false;return op.output("result",result)&&op.output("empty",list.isEmpty())&&op.output("count",list.size());
     }else if(kind==StepType::DictionaryOperation){
         const auto method=op.raw("operation"),name=op.raw("dictionary");QVariantMap map;bool success=true;
@@ -2507,8 +2513,16 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
             const auto input=context.values().value(name);if(input.metaType().id()!=QMetaType::QVariantMap)return op.fail(QStringLiteral("请选择词典变量。"));map=input.toMap();
             auto key=op.text("key");if(op.flag("ignoreCase")){for(auto it=map.cbegin();it!=map.cend();++it)if(it.key().compare(key,Qt::CaseInsensitive)==0){key=it.key();break;}}
             if(method=="get"){success=map.contains(key);result=map.value(key);}
-            else if(method=="set"||method=="setText"){const auto value=op.value("value");map.insert(key,method=="setText"?QVariant(ExecutionContext::text(value)):value);if(!op.ok||!context.assign(name,map,error))return false;result=map;}
-            else if(method=="remove"){success=map.remove(key)>0;if(!op.ok||!context.assign(name,map,error))return false;result=map;}
+            else if(method=="set"||method=="setText"||method=="remove"){
+                if(method=="remove")success=map.remove(key)>0;
+                else{
+                    const auto value=op.value("value");
+                    map.insert(key,method=="setText"?QVariant(ExecutionContext::text(value)):value);
+                }
+                if(!op.ok||!context.assign(name,map,error))return false;
+                if(mutatedCollection)*mutatedCollection=name;
+                result=map;
+            }
             else if(method=="keys"){QVariantList keys;for(const auto& k:map.keys())keys.append(k);result=keys;}
             else if(method=="values"){QVariantList values;for(const auto& v:map)values.append(v);result=values;}
             else if(method=="invert"){QVariantMap inverted;for(auto it=map.cbegin();it!=map.cend();++it){if(it.value().metaType().id()!=QMetaType::QString||inverted.contains(it.value().toString())){success=false;break;}inverted.insert(it.value().toString(),it.key());}if(success)result=inverted;}

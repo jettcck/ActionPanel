@@ -141,6 +141,10 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
         if(step.type==StepType::Each && !step.secondaryOutput.isEmpty())
             output+=(output.isEmpty()?QStringLiteral(" → "):QStringLiteral("、"))+step.secondaryOutput;
         auto detail=step.value;
+        if(step.type==StepType::Each && step.parameters.value("useThreads")=="true"){
+            detail+=(step.parameters.value("independentContext")=="true"
+                     ?QStringLiteral("  · 多线程，独立上下文"):QStringLiteral("  · 多线程，共享上下文"));
+        }
         if(isDataModule(step.type)){
             const auto fields=dataModuleFields(step.type);QString operation;
             for(const auto& field:fields){
@@ -2113,7 +2117,7 @@ QComboBox* loopOutput(QFormLayout* outputs,const QVector<Variable>& variables,co
     for(const auto& v:variables){
         if(!counter || v.type==VariableType::Integer || v.type==VariableType::Number ||
            v.type==VariableType::Text || v.type==VariableType::Object || v.name==binding){
-            output->addItem(v.name+"   "+variableTypeLabel(v.type),v.name);
+            output->addItem(formulaVariableIcon(v.type),v.name+"   "+variableTypeLabel(v.type),v.name);
             output->setItemData(output->count()-1,v.description,Qt::ToolTipRole);
         }
     }
@@ -2252,7 +2256,7 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     auto* outputs=moduleSection(stack,QStringLiteral("输出"),"eachOutputs");
     auto* other=moduleSection(stack,QStringLiteral("其他"),"eachOther");
     stack->addStretch();
-    const auto footer=moduleFooter(dialog,layout,other,delay,result);
+    const auto footer=moduleFooter(dialog,layout,other,delay,result,true);
     auto* source=new ModuleCombo;
     source->setObjectName("workflowValueSource");
     source->addItem(QStringLiteral("输入列表表达式或 JSON 数组"),QString());
@@ -2260,7 +2264,7 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         if(v.type!=VariableType::List)continue;
         // A bare variable name is also valid. Opening and saving must preserve it.
         const auto value=result.value==v.name?v.name:"{"+v.name+"}";
-        source->addItem(v.name+(v.description.isEmpty()?QString():"   "+v.description.simplified()),value);
+        source->addItem(formulaVariableIcon(v.type),v.name+(v.description.isEmpty()?QString():"   "+v.description.simplified()),value);
         source->setItemData(source->count()-1,v.description,Qt::ToolTipRole);
     }
     source->setCurrentIndex(qMax(0,source->findData(result.value)));
@@ -2272,7 +2276,30 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     edit->setTabChangesFocus(true);
     auto* input=formulaInput(edit,source,action.variables,scope.isEmpty(),FormulaLayout::StackedList);
     inputs->addRow(flowLabel(QStringLiteral("列表"),source),input);
-    inputs->addRow(QString(),flowHint(QStringLiteral("要处理的列表。按列表顺序逐项执行子步骤。")));
+    inputs->addRow(QString(),flowHint(QStringLiteral("要处理的列表")));
+    auto* threaded=new ModuleCheckBox;
+    threaded->setObjectName("parameter_useThreads");
+    threaded->setText(QStringLiteral("使用多线程"));
+    threaded->setChecked(result.parameters.value("useThreads")=="true");
+    inputs->addRow(QString(),threaded);
+    auto* isolated=new ModuleCheckBox;
+    isolated->setObjectName("parameter_independentContext");
+    isolated->setText(QStringLiteral("为线程创建独立上下文"));
+    isolated->setChecked(result.parameters.value("independentContext")=="true");
+    auto* hint=flowHint({});
+    hint->setAccessibleName(QStringLiteral("多线程说明"));
+    inputs->addRow(QString(),isolated);
+    inputs->addRow(QString(),hint);
+    const auto refresh=[=]{
+        inputs->setRowVisible(isolated,threaded->isChecked());
+        if(!threaded->isChecked())hint->setText(QStringLiteral("通常无需勾选。请先阅读帮助，了解并发执行的影响。"));
+        else if(isolated->isChecked())hint->setText(QStringLiteral("每隔 50 毫秒启动一项。各线程独立读写项、计数和普通变量，修改原列表和词典的内容仍会共享。"));
+        else hint->setText(QStringLiteral("每隔 50 毫秒启动一项。下一项会覆盖共享的项和计数，需要保留时请使用独立上下文。"));
+        footer.error->hide();
+    };
+    QObject::connect(threaded,&QCheckBox::toggled,dialog,refresh);
+    QObject::connect(isolated,&QCheckBox::toggled,dialog,refresh);
+    refresh();
     QObject::connect(source,&QComboBox::currentIndexChanged,footer.error,&QWidget::hide);
     QObject::connect(edit,&QPlainTextEdit::textChanged,footer.error,&QWidget::hide);
     auto* item=loopOutput(outputs,action.variables,result.output,"workflowOutput",QStringLiteral("项"),
@@ -2284,6 +2311,10 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
         next.value=source->currentIndex()>0?source->currentData().toString():edit->toPlainText().trimmed();
         next.output=item->currentData().toString();
         next.secondaryOutput=index->currentData().toString();
+        if(threaded->isChecked())next.parameters["useThreads"]="true";
+        else next.parameters.remove("useThreads");
+        if(threaded->isChecked() && isolated->isChecked())next.parameters["independentContext"]="true";
+        else next.parameters.remove("independentContext");
         applyFlowOptions(next,footer,delay);
         const auto reject=[&](QWidget* field,const QString& message){
             footer.error->setText(message);
@@ -2306,12 +2337,12 @@ void setupEachDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                 return reject(output,output->accessibleName()+QStringLiteral("输出变量已不存在，请重新选择。"));
         }
         const auto message=validateStep(next);
-        if(!message.isEmpty())return reject(edit,message);
+        if(!message.isEmpty())return reject(index,message);
         result=std::move(next);
         dialog->accept();
     });
     const auto area=dialog->screen()->availableGeometry().size();
-    dialog->resize(qMin(850,area.width()-36),qMin(514,area.height()-64));
+    dialog->resize(qMin(850,area.width()-36),qMin(585,area.height()-64));
 }
 
 void setupAssignmentDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,

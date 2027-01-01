@@ -12426,6 +12426,77 @@ private slots:
         QVERIFY(w.document().actions[0].steps[0]==step);
     }
 
+    void superSearchEachThreadModes()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"items",ap::VariableType::List,"A\nB"},{"text"},{"index",ap::VariableType::Integer,"0"}};
+        ap::Step each{ap::StepType::Each,"{items}"};
+        each.output="text";
+        each.secondaryOutput="index";
+        each.children={{ap::StepType::Comment,"keep"}};
+        action.steps={each};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(edit,[](QDialog* d){
+            auto* threaded=d->findChild<QCheckBox*>("parameter_useThreads");
+            auto* isolated=d->findChild<QCheckBox*>("parameter_independentContext");
+            auto* count=d->findChild<QComboBox*>("workflowIndexOutput");
+            auto* save=d->findChild<QPushButton*>("wsSave");
+            auto* error=d->findChild<QLabel*>("wsError");
+            QVERIFY(threaded && isolated && count && save && error);
+            QVERIFY(!threaded->isChecked() && !isolated->isVisible());
+            threaded->click();
+            QVERIFY(isolated->isVisible() && !isolated->isChecked());
+            isolated->click();
+            count->setCurrentIndex(count->findData("text"));
+            save->click();
+            QVERIFY(error->isVisible() && error->text().contains(QStringLiteral("不同")));
+            count->setCurrentIndex(count->findData("index"));
+            QVERIFY(!error->isVisible());
+            QCoreApplication::processEvents();
+            const auto preview=qEnvironmentVariable("ACTIONPANEL_EACH_THREADS_PREVIEW");
+            if(!preview.isEmpty())QVERIFY(d->grab().save(preview));
+            save->click();
+        });
+        const auto saved=w.document().actions[0].steps[0];
+        QCOMPARE(saved.parameters.value("useThreads"),QString("true"));
+        QCOMPARE(saved.parameters.value("independentContext"),QString("true"));
+        QVERIFY(saved.children==each.children);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QVERIFY(tree->currentItem()->text(1).contains(QStringLiteral("独立上下文")));
+        ap::Document restored;
+        QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(w.document()),restored,error),qPrintable(error));
+        QVERIFY(restored.actions[0].steps[0]==saved);
+        inspectModal(edit,[](QDialog* d){
+            auto* isolated=d->findChild<QCheckBox*>("parameter_independentContext");
+            QVERIFY(isolated->isVisible() && isolated->isChecked());
+            isolated->click();
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QVERIFY(tree->currentItem()->text(1).contains(QStringLiteral("共享上下文")));
+        inspectModal(edit,[](QDialog* d){
+            auto* isolated=d->findChild<QCheckBox*>("parameter_independentContext");
+            isolated->click();
+            d->findChild<QCheckBox*>("parameter_useThreads")->click();
+            QVERIFY(!isolated->isVisible());
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QVERIFY(w.document().actions[0].steps[0]==each);
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QCOMPARE(tree->topLevelItemCount(),1);
+        QVERIFY(tree->topLevelItem(0)->text(1).contains(QStringLiteral("共享上下文")));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document().actions[0].steps[0]==saved);
+    }
+
     void superSearchEachListInput()
     {
         auto doc=ap::starterDocument();

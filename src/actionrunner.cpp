@@ -54,6 +54,8 @@ ActionRunner::ActionRunner(QObject* parent) : QObject(parent)
 }
 ActionRunner::~ActionRunner()
 {
+    busy_=false;
+    stopEach();
     script_.disconnect(this);
     if(script_.state()!=QProcess::NotRunning){script_.kill();script_.waitForFinished(1000);}
 }
@@ -162,6 +164,7 @@ bool ActionRunner::startPrepared(const Action& action,platform::Window target,co
     if (busy_ || script_.state() != QProcess::NotRunning) return false;
     debugLog_.beginRun(action,false);traceStep_=-1;
     returnValue_.clear();
+    eachExit_=Exit::Done;
     const auto error = validateAction(action);
     if (!error.isEmpty()) { emit finished(false, error); return false; }
     ExecutionContext next;if(!next.initialize(action.variables,errorBuffer_)){emit finished(false,errorBuffer_);return false;}
@@ -257,6 +260,9 @@ void ActionRunner::closeFrameTrace(qsizetype first,const QString& status,const Q
 
 void ActionRunner::finish(bool success, const QString& message)
 {
+    const auto generation=runId_;
+    stopEach();
+    if (!busy_ || runId_ != generation) return;
     QString finalMessage=message;
     const auto& rootContext=calls_.isEmpty()?context_:calls_.first().caller;
     if(success&&persistState_){QString error;if(!stateStore_->save(action_,rootContext,error)){
@@ -354,6 +360,7 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
 void ActionRunner::executeNext()
 {
     if (!busy_) return;
+    refreshEachContext();
     if(!source_ && !selectNext())return;
     if(debugMode_ && !debugPermit_){
         const bool hitBreakpoint = !breakpoints_.isEmpty() && breakpoints_.contains(location_);
@@ -382,6 +389,7 @@ void ActionRunner::executeNext()
     if (!busy_ || runId_ != executingRun) return;
     const auto fail=[this](const QString& message){this->fail(location_+": "+message);};
     const auto validation=validateStep(step,false);if(!validation.isEmpty()){fail(validation);return;}
+    if(eachParent_ && startEachJob(step))return;
     if(isDataModule(step.type)){
         const auto run=runId_;AdornmentStore adornments(stateDirectory_);ModuleServices services{stateStore_.get(),action_.id,
             [this](const QString& title,QString& value){QInputDialog dialog;
@@ -404,11 +412,12 @@ void ActionRunner::executeNext()
         services.targetWindow=target_;
         services.controlApplication=controlApplication_;
         services.extraContext=&extraContext_;
-        auto next=context_;const bool success=executeDataModule(step,next,error,services);
+        QString mutation;
+        auto next=context_;const bool success=executeDataModule(step,next,error,services,&mutation);
         if (!busy_ || runId_ != run) return;
         if (reported) emit networkProgressEnded(0);
         if (!busy_ || runId_ != run) return;
-        if(!success||!commitOutputs(std::move(next),error,calls_.isEmpty())){fail(error);return;}advance();return;
+        if(!success||!commitOutputs(std::move(next),error,calls_.isEmpty(),mutation)){fail(error);return;}advance();return;
     }
     if ((step.type == StepType::OpenProgram || step.type == StepType::OpenFile) &&
         step.parameters.value("activateExisting") == "true") {
@@ -731,7 +740,13 @@ void ActionRunner::executeNext()
         if(step.type==StepType::Repeat){bool ok=false;const double number=value.toDouble(&ok);
             if(!ok||!std::isfinite(number)||std::floor(number)!=number||number<-1||number>9007199254740991.0){fail(QStringLiteral("循环次数需要 -1 或非负整数。"));return;}frame.total=static_cast<qint64>(number);
         }else{
-            if(value.metaType().id()!=QMetaType::QVariantList){fail(QStringLiteral("每个模块需要列表变量。"));return;}frame.items=value.toList();frame.total=frame.items.size();
+            if(value.metaType().id()!=QMetaType::QVariantList){fail(QStringLiteral("每个模块需要列表变量。"));return;}
+            if(step.parameters.value("useThreads")=="true"){
+                if(inheritedDepth_+frames_.size()>=64){fail(QStringLiteral("多线程循环调用深度超过 64。"));return;}
+                launchEach(value.toList());
+                return;
+            }
+            frame.items=value.toList();frame.total=frame.items.size();
         }
         frame.trace=traceStep_;traceStep_=-1;frames_.append(frame);nextDelayMs_=0;if(!startIteration())return;break;
     }
@@ -739,31 +754,25 @@ void ActionRunner::executeNext()
     case StepType::Continue: {
         int loop=-1;
         for(int i=static_cast<int>(frames_.size())-1;i>=0;--i){if(frames_[i].call)break;if(frames_[i].loop){loop=i;break;}}
+        if(loop<0 && eachParent_ && calls_.isEmpty()){
+            if(step.type==StepType::Break)eachExit_=Exit::Break;
+            closeFrameTrace(0,"stopped");
+            frames_.clear();
+            break;
+        }
         if(loop<0){fail(QStringLiteral("当前步骤没有所在循环。"));return;}
         if(step.type==StepType::Break)nextDelayMs_+=frames_[loop].postDelayMs;
         closeFrameTrace(step.type==StepType::Break?loop:loop+1,"stopped");
         frames_.resize(step.type==StepType::Break?loop:loop+1);
         if(step.type==StepType::Continue)frames_.last().next=frames_.last().steps->size();break;
     }
-    case StepType::Return: {
-        if(step.parameters.value("operation","default")!="action"&&leaveIgnoringGroup())return;
-        int call=-1;for(int i=static_cast<int>(frames_.size())-1;i>=0;--i)if(frames_[i].call){call=i;break;}
-        const bool stopAction=call<0||step.parameters.value("operation","default")=="action";
-        const bool markError=step.parameters.value("markError","false")=="true";
-        if(stopAction)returnValue_=step.value;
-        if(markError){
-            const auto message=step.value.isEmpty()?QStringLiteral("停止模块标记为出错。"):step.value;
-            if(stopAction)finish(false,location_+": "+message);else fail(message);return;
-        }
-        if(stopAction){finish(true,QStringLiteral("“%1”已返回").arg(action_.title));return;}
-        endTrace();if(!returnFromSubprogram())return;break;
-    }
+    case StepType::Return:handleReturn(step);return;
     case StepType::CallSubprogram: {
         const bool stopOnError=step.parameters.value("stopOnError","true")=="true";
         const auto failCall=[&](const QString& message){if(stopOnError)fail(message);else{endTrace("error",message);advance();}};
         const Subprogram* sub=nullptr;for(const auto& candidate:action_.subprograms)if(candidate.name==source_->value){sub=&candidate;break;}
         if(!sub){failCall(QStringLiteral("子程序不存在。"));return;}
-        if(frames_.size()>=64){failCall(QStringLiteral("子程序调用深度超过 64。"));return;}
+        if(inheritedDepth_+frames_.size()>=64){failCall(QStringLiteral("子程序调用深度超过 64。"));return;}
         ExecutionContext local;if(!local.initialize(sub->variables,error)){failCall(error);return;}
         for(auto it=source_->inputs.cbegin();it!=source_->inputs.cend();++it){QVariant value;
             if(!context_.resolve(it.value(),value,error)||!local.assign(it.key(),value,error)){failCall(error);return;}
@@ -776,6 +785,25 @@ void ActionRunner::executeNext()
     }
     advance();
 }
+void ActionRunner::handleReturn(const Step& step)
+{
+    const bool stopAction=step.parameters.value("operation","default")=="action";
+    if(!stopAction && leaveIgnoringGroup())return;
+    const bool stopHere=stopAction || calls_.isEmpty();
+    if(stopHere){
+        returnValue_=step.value;
+        eachExit_=stopAction?Exit::StopAction:Exit::Return;
+    }
+    if(step.parameters.value("markError","false")=="true"){
+        const auto message=step.value.isEmpty()?QStringLiteral("停止模块标记为出错。"):step.value;
+        if(stopHere)finish(false,location_+": "+message);else fail(location_+": "+message);
+        return;
+    }
+    if(stopHere){finish(true,QStringLiteral("“%1”已返回").arg(action_.title));return;}
+    endTrace();
+    if(returnFromSubprogram())advance();
+}
+
 void ActionRunner::advance()
 {
     endTrace();
@@ -808,6 +836,7 @@ bool ActionRunner::returnFromSubprogram()
     for(auto it=call.outputs.cbegin();it!=call.outputs.cend();++it){
         if(!restored.assign(it.value(),context_.values().value(it.key()),error)){fail(error);return false;}
     }
+    if(calls_.size()==1 && eachParent_ && !publishEachOutputs(restored,error,{})){fail(error);return false;}
     if(!saveOutputs(restored,error,calls_.size()==1)){fail(error);return false;}
     nextDelayMs_+=frames_[call.frameIndex].postDelayMs;
     closeFrameTrace(call.frameIndex+1,"stopped");
@@ -820,8 +849,9 @@ bool ActionRunner::storeOutput(const QString& name,const QVariant& value,QString
     auto next=context_;if(!next.assign(name,value,error))return false;
     return commitOutputs(std::move(next),error,calls_.isEmpty());
 }
-bool ActionRunner::commitOutputs(ExecutionContext next,QString& error,bool mainScope)
+bool ActionRunner::commitOutputs(ExecutionContext next,QString& error,bool mainScope,const QString& mutation)
 {
+    if(mainScope && eachParent_ && !publishEachOutputs(next,error,mutation))return false;
     if(!saveOutputs(next,error,mainScope))return false;
     next.clearAssignments();context_=std::move(next);return true;
 }
