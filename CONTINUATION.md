@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.179.0 网络共享子程序查询与参数预览
+
+- 已发布并回下载核验，提交 febfad0。https://github.com/jettcck/ActionPanel/releases/tag/v1.179.0 无需重做。
+- 自 v1.140.0 后按标签计 39 轮，距 80 轮检查点还有 41 轮。下一轮对照 reference/subprogram.md 的动作内子程序与右键菜单，补齐查找使用情况和定位实际引用。公开网页仅提供参数与客户端入口，继续核对可执行定义来源，保留离屏验证与外置打包。
+
 ## v1.178.0 本地公共子程序与跨动作调用
 
 - 已发布并回下载核验，提交 a07b186。https://github.com/jettcck/ActionPanel/releases/tag/v1.178.0 无需重做。
