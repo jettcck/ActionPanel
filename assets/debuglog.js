@@ -49,7 +49,8 @@
             if (snapshots) snapshots.open = snapshots.textContent.toLowerCase().includes(query);
             const own = step.querySelector(':scope > summary').textContent + ' ' +
                         step.dataset.location + ' ' + info.textContent;
-            const hit = own.toLowerCase().includes(query);
+            const hit = own.toLowerCase().includes(query) ||
+                [...info.querySelectorAll('.expression')].some(item => item.title.toLowerCase().includes(query));
             if (hit) ++matches;
             step.hidden = !hit && !visible.has(step);
             step.open = !step.hidden;

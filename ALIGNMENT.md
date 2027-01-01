@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.183.0 调试日志补充输入来源、原文提示、列表序号和实际写入的输出变量。实现见 `src/debuglog.cpp` 和 `src/actionrunner.cpp`，测试见 `debugLogInputSourcesAndCommittedDataModuleOutputs`、`debugLogOnlyReportsPublishedBindingsOnFailure`、`debugLogLoopBindingsPrecedeBodyAndCallScopeConversion`。各模块的运行时转换、并行子步骤、步骤定位和文件管理仍待核对。
+
 v1.182.0 HTML 调试页按执行栈分组，补充启动后毫秒数、步骤序号、摘要、折叠灰底、黄线和循环轮次。筛选保留上级路径，变量快照可独立查看。实现见 `src/debuglog.cpp`、`src/stepdescription.cpp` 和 `assets/debuglog.*`，测试见 `debugLogGroupsIterationsBranchesAndNestedCalls`、`debugLogEscapesSummaryScopeAndFileHeader`。本地执行路径采用 1 起始编号。序号定位编辑器、参数来源、输出映射和文件管理仍待补齐。
 
 v1.181.0 按[调试手册](https://getquicker.net/KC/Help/Doc/debug)和[子程序调用截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2023/png/272392/1684986232862-14216b9a-6413-44ea-bc75-5db327733bc6.png)增加“高级 → 跳过调试输出”。调用窗口改用可折叠分区，底部并列显示停用、运行后延迟、保存和取消。沿用本地目标下拉框，提供是、否两项固定值。原版动态输入、子程序网页入口和日志记录边界尚未实测。

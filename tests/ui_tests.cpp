@@ -1232,6 +1232,8 @@ private slots:
         QVERIFY(html.contains(QStringLiteral("折叠全部")));QVERIFY(html.contains(QStringLiteral("展开全部")));
         QVERIFY(html.contains(QStringLiteral("执行前后变量")));QVERIFY(html.contains("id=\"path\""));
         QVERIFY(html.contains("class=\"number\">1</span>"));QVERIFY(html.contains("data-location=\"主程序/1\""));
+        QVERIFY(html.contains(QStringLiteral("[out] 结果=&gt;n <pre>5</pre>")));
+        QVERIFY(html.contains(QStringLiteral("title=\"$= {n}+2\">【值/表达式】")));
         QCOMPARE(html.count("<details open class=\"step\""),1);
         logButton->click();QCOMPARE(urls.urls.size(),2);QCOMPARE(urls.urls[0],urls.urls[1]);
         ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);QVERIFY(!designer->findChild<QPushButton*>("workflowUndo")->isEnabled());

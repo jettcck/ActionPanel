@@ -4,6 +4,22 @@
 #include <QElapsedTimer>
 
 namespace ap {
+struct DebugInput {
+    enum class Source { Unset, Variable, Expression, Hidden };
+    QString label;
+    Source source = Source::Unset;
+    QString raw;
+    QString value;
+};
+
+struct DebugOutput {
+    QString label;
+    QString variable;
+    QString value;
+    bool committed = false;
+    qsizetype charged = 0;
+};
+
 struct DebugRecord {
     QString location;
     QString scope;
@@ -13,7 +29,8 @@ struct DebugRecord {
     qint64 iteration = -1;
     QString status;
     QString message;
-    QMap<QString,QString> inputs;
+    QVector<DebugInput> inputs;
+    QVector<DebugOutput> outputs;
     QMap<QString,QString> before;
     QMap<QString,QString> after;
     qint64 startedMs = 0;
@@ -26,6 +43,7 @@ public:
     void beginRun(const Action& action, bool enabled);
     int beginStep(const Step& step, const ExecutionContext& context, const QString& location,
                   const QString& scope, int depth, qint64 iteration = -1);
+    void captureOutputs(int id, const ExecutionContext& committed);
     void endStep(int id, const ExecutionContext& context, const QString& status, const QString& message = {});
     void endRun(bool success, const QString& message, const QString& result);
     bool enabled() const { return enabled_; }

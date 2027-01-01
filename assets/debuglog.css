@@ -40,6 +40,10 @@ th, td { text-align: left; vertical-align: top; padding: 3px 7px; border: 1px so
 th { width: 24%; font-weight: 400; background: #f7f8fa }
 caption { text-align: left }
 .line { margin: 3px 0 }
+.source { color: #8e949c }
+.expression { cursor: help }
+.expression:hover, .expression:focus-visible { color: #465c73; text-decoration: underline dotted }
+.output { color: #46596e }
 footer { margin-top: 10px }
 @media(max-width: 700px) {
     body { margin: 8px }

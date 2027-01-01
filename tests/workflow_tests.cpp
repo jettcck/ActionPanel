@@ -528,6 +528,112 @@ private slots:
         runner.resume();QVERIFY(done.wait(1000));QCOMPARE(paused.size(),1);
         runner.setDebugMode(false);done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!runner.debugLog().enabled());
     }
+    void debugLogInputSourcesAndCommittedDataModuleOutputs()
+    {
+        using Source=ap::DebugInput::Source;
+        auto read=control(ap::StepType::ListOperation);
+        read.parameters={{"list","items"},{"operation","get"},{"index","{index}"},{"result","url"},{"count","size"}};
+        auto same=assign("url","{url}");
+        auto expression=assign("text","$$<a title=\"x\">{url}</a>");
+        expression.parameters={{"note","test-expression"}};
+        auto test=action({{"items",ap::VariableType::List,"one\ntwo"},{"index",ap::VariableType::Integer,"1"},
+                          {"url",ap::VariableType::Text,"two"},{"size",ap::VariableType::Integer,"0"},{"text",ap::VariableType::Text}},
+                         {read,same,expression});
+        test.title=QStringLiteral("列表测试");
+        ap::ActionRunner runner;runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1500));QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        const auto& records=runner.debugLog().records();QCOMPARE(records.size(),3);
+        const auto& inputs=records.first().inputs;
+        QCOMPARE(inputs.size(),5);
+        QCOMPARE(inputs[0].source,Source::Variable);QCOMPARE(inputs[0].raw,QString("items"));
+        QCOMPARE(inputs[0].value,QString("0: \"one\"\n1: \"two\""));
+        QCOMPARE(records.first().before.value("items"),QString("[\"one\",\"two\"]"));
+        QCOMPARE(inputs[1].source,Source::Expression);QCOMPARE(inputs[1].raw,QString("get"));
+        QCOMPARE(inputs[2].source,Source::Variable);QCOMPARE(inputs[2].raw,QString("index"));QCOMPARE(inputs[2].value,QString("1"));
+        QCOMPARE(inputs[3].source,Source::Unset);QCOMPARE(inputs[3].value,QString("0"));
+        QCOMPARE(records[0].outputs.size(),2);
+        QVERIFY(records[0].outputs[0].committed);QCOMPARE(records[0].outputs[0].variable,QString("url"));
+        QCOMPARE(records[0].outputs[0].value,QString("two"));QCOMPARE(records[0].outputs[1].value,QString("2"));
+        QCOMPARE(records[1].before,records[1].after);QVERIFY(records[1].outputs[0].committed);
+        QCOMPARE(records[2].inputs.first().raw,expression.value);
+        QCOMPARE(records[2].outputs[0].value,QString("<a title=\"x\">two</a>"));
+        const auto html=runner.debugLog().html();
+        QVERIFY(html.contains(QStringLiteral("【变量 items】")));QVERIFY(html.contains(QStringLiteral("【无输入】")));
+        QVERIFY(html.contains(QStringLiteral("[out] 结果=&gt;url <pre>two</pre>")));
+        QVERIFY(html.contains("title=\"$$&lt;a title=&quot;x&quot;&gt;{url}&lt;/a&gt;\""));
+        QVERIFY(!html.contains("<a title="));
+        const auto file=qEnvironmentVariable("ACTIONPANEL_LOG_PREVIEW");
+        if(!file.isEmpty()){
+            QString error;QVERIFY2(runner.debugLog().save(file+".inputs.html",error),qPrintable(error));
+        }
+    }
+
+    void debugLogOnlyReportsPublishedBindingsOnFailure()
+    {
+        auto failed=assign("n","bad");
+        failed.parameters={{"stopIfFail","false"},{"isSuccess","ok"},{"errorMessage","why"}};
+        auto call=control(ap::StepType::CallSubprogram,"convert");
+        call.parameters={{"stopOnError","false"},{"isSuccess","ok"},{"skipDebugOutput","true"}};
+        call.outputs={{"a","text"},{"b","n"}};
+        auto group=control(ap::StepType::Group,{}, {assign("n","bad")});
+        group.parameters={{"isSuccess","ok"},{"errorMessage","why"},{"ignoreErrors","true"}};
+        auto test=action({{"n",ap::VariableType::Integer,"8"},{"text",ap::VariableType::Text,"old"},
+                          {"ok",ap::VariableType::Boolean,"true"},{"why",ap::VariableType::Text}},
+                         {failed,call,group});
+        test.subprograms={{"convert",{assign("a","secret-local"),assign("b","invalid")},
+                          {{"a",ap::VariableType::Text,"",{},false,true},{"b",ap::VariableType::Text,"",{},false,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true,false);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1500));QVERIFY(done[0][0].toBool());
+        const auto& records=runner.debugLog().records();QCOMPARE(records.size(),4);
+        QCOMPARE(records[0].outputs.size(),3);QVERIFY(!records[0].outputs[0].committed);
+        QCOMPARE(records[1].status,QString("error"));QCOMPARE(records[1].outputs.size(),3);
+        QVERIFY(!records[1].outputs[0].committed);QVERIFY(!records[1].outputs[1].committed);
+        for(const auto index:{0,1,2}){
+            const auto& flag=records[index].outputs.last();
+            QCOMPARE(flag.variable,QString("ok"));QVERIFY(flag.committed);QCOMPARE(flag.value,QString("false"));
+        }
+        QCOMPARE(records[2].status,QString("ignored"));QVERIFY(records[2].outputs.first().committed);
+        QVERIFY(!records[2].outputs.first().value.isEmpty());QVERIFY(!records[3].outputs.first().committed);
+        const auto html=runner.debugLog().html();
+        QCOMPARE(html.count("=&gt;ok "),3);QCOMPARE(html.count("=&gt;why "),2);
+        QVERIFY(!html.contains("=&gt;n "));QVERIFY(!html.contains("=&gt;text "));QVERIFY(!html.contains("secret-local"));
+        QCOMPARE(runner.variables().value("text").toString(),QString("old"));
+    }
+
+    void debugLogLoopBindingsPrecedeBodyAndCallScopeConversion()
+    {
+        auto loop=control(ap::StepType::Repeat,"2",{assign("i","-7")});loop.output="i";loop.workingDirectory="10";
+        auto call=control(ap::StepType::CallSubprogram,"convert");
+        call.outputs={{"local","i"}};
+        auto test=action({{"i",ap::VariableType::Integer,"0"}},{loop,call});
+        test.subprograms={{"convert",{assign("local","0042")},{{"local",ap::VariableType::Text,"",{},false,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true,false);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1500));QVERIFY(done[0][0].toBool());
+        const auto& records=runner.debugLog().records();QCOMPARE(records.size(),5);
+        QCOMPARE(records[0].outputs.first().value,QString("11"));QCOMPARE(records[0].after.value("i"),QString("-7"));
+        QCOMPARE(records[3].outputs.first().label,QString("local"));QCOMPARE(records[3].outputs.first().value,QString("42"));
+        QCOMPARE(records[4].outputs.first().value,QString("0042"));
+        QVERIFY(runner.debugLog().html().contains("[out] local=&gt;i <pre>42</pre>"));
+    }
+
+    void debugLogPrivateInputFieldsHaveNoRawPreview()
+    {
+        ap::DebugLog log;log.beginRun({},true);ap::ExecutionContext context;QString error;
+        QVERIFY(context.initialize({},error));
+        auto request=control(ap::StepType::HttpRequest);
+        request.parameters={{"headers","X-Test: hidden-header"},{"cookies","hidden-cookie"},{"url","https://example.invalid/"}};
+        auto mail=control(ap::StepType::SendEmail);mail.parameters={{"password","hidden-password"}};
+        auto marker=assign("text","{vault:test-marker}");
+        for(const auto& step:{request,mail,marker}){
+            const auto id=log.beginStep(step,context,"1","",0);log.endStep(id,context,"ok");
+        }
+        const auto html=log.html();
+        QVERIFY(!html.contains("hidden-header"));QVERIFY(!html.contains("hidden-cookie"));
+        QVERIFY(!html.contains("hidden-password"));QVERIFY(!html.contains("test-marker"));
+        QVERIFY(html.contains(QStringLiteral("[已隐藏]")));
+    }
+
     void debugLogGroupsIterationsBranchesAndNestedCalls()
     {
         auto branch=control(ap::StepType::If,"$= {n} == 0",{assign("n","1")});
@@ -552,7 +658,8 @@ private slots:
         QCOMPARE(steps.size(),14);
         QCOMPARE(steps[1].iteration,0);QCOMPARE(steps[4].iteration,1);
         QCOMPARE(steps[1].summary,branch.parameters.value("note"));
-        QVERIFY(!steps[1].inputs.contains("note"));
+        QCOMPARE(steps[1].inputs.size(),1);
+        QCOMPARE(steps[1].inputs.front().label,QStringLiteral("如果"));
         QCOMPARE(steps[2].iteration,-1);QCOMPARE(steps[2].depth,2);
         QCOMPARE(steps[7].type,ap::StepType::CallSubprogram);
         QCOMPARE(steps[8].scope,QString("child"));
@@ -611,7 +718,8 @@ private slots:
         QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),6LL);
         const auto& records=runner.debugLog().records();QCOMPARE(records.size(),5);
         QCOMPARE(records[0].location,QStringLiteral("主程序/1"));QCOMPARE(records[0].before.value("n"),QString("3"));QCOMPARE(records[0].after.value("n"),QString("5"));
-        QVERIFY(records[0].inputs.value(QStringLiteral("输入：local")).contains("3"));
+        QCOMPARE(records[0].inputs.at(1).label,QString("local"));
+        QCOMPARE(records[0].inputs.at(1).value,QString("3"));
         QCOMPARE(records[1].scope,QString("child"));QCOMPARE(records[1].after.value("local"),QString("5"));QVERIFY(!records[1].after.contains("n"));
         QCOMPARE(records[2].status,QString("ignored"));QCOMPARE(records[3].status,QString("error"));QVERIFY(!records[3].message.isEmpty());
         QCOMPARE(records[4].after.value("n"),QString("6"));

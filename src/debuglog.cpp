@@ -3,6 +3,8 @@
 #include "stepdescription.h"
 #include "appversion.h"
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QSaveFile>
 #include <QSysInfo>
 #include <algorithm>
@@ -57,6 +59,76 @@ QString groupLabel(const DebugRecord& parent,const DebugRecord& first)
     return QStringLiteral("执行步骤组");
 }
 
+QString parameterValue(const QVariant& value)
+{
+    if(value.typeId()!=QMetaType::QVariantList)return ExecutionContext::text(value);
+    const auto list=value.toList();
+    if(list.isEmpty())return "[]";
+    QString lines;
+    for(qsizetype i=0;i<list.size();++i){
+        if(i)lines+='\n';
+        // Keep quotes, line escapes and nested types distinct on each indexed line.
+        const auto json=QJsonDocument(QJsonArray{QJsonValue::fromVariant(list.at(i))}).toJson(QJsonDocument::Compact);
+        lines+=QString::number(i)+": "+QString::fromUtf8(json.mid(1,json.size()-2));
+        if(lines.size()>2048)break;
+    }
+    return lines;
+}
+
+QString valueLabel(StepType type)
+{
+    switch(type){
+    case StepType::If:
+    case StepType::IfOnly:return QStringLiteral("如果");
+    case StepType::Repeat:return QStringLiteral("循环次数");
+    case StepType::Each:return QStringLiteral("列表");
+    case StepType::CallSubprogram:return QStringLiteral("子程序");
+    case StepType::Return:return QStringLiteral("返回值");
+    case StepType::Assign:return QStringLiteral("值");
+    case StepType::OpenUrl:return QStringLiteral("网址");
+    case StepType::OpenProgram:return QStringLiteral("程序");
+    case StepType::OpenFile:return QStringLiteral("文件");
+    case StepType::OpenFolder:return QStringLiteral("文件夹");
+    case StepType::Wait:return QStringLiteral("等待时间");
+    default:return QStringLiteral("值 / 表达式");
+    }
+}
+
+QString parameterLabel(const QString& key)
+{
+    static const QMap<QString,QString> names{
+        {"stopIfFail",QStringLiteral("失败后停止")},{"stopOnError",QStringLiteral("失败后停止")},
+        {"ignoreErrors",QStringLiteral("忽略错误")},{"executionMode",QStringLiteral("执行方式")},
+        {"skipDebugOutput",QStringLiteral("跳过调试输出")},{"useThreads",QStringLiteral("多线程")},
+        {"independentContext",QStringLiteral("独立上下文")},{"markError",QStringLiteral("标记为出错")},
+        {"operation",QStringLiteral("操作类型")},{"note",QStringLiteral("注释")}
+    };
+    return names.value(key,key);
+}
+
+void appendFields(QString& result,const DebugRecord& record)
+{
+    using Source=DebugInput::Source;
+    for(const auto& field:record.inputs){
+        result+="<div class=\"line\">[in] "+field.label.toHtmlEscaped()+" ";
+        if(field.source==Source::Expression){
+            const auto raw=field.raw.toHtmlEscaped();
+            result+=QStringLiteral("<span class=\"source expression\" tabindex=\"0\" title=\"")+raw+
+                    QStringLiteral("\">【值/表达式】</span>");
+        }else if(field.source==Source::Variable){
+            result+=QStringLiteral("<span class=\"source\">【变量 ")+field.raw.toHtmlEscaped()+QStringLiteral("】</span>");
+        }else if(field.source==Source::Unset){
+            result+=QStringLiteral("<span class=\"source\">【无输入】</span>");
+        }
+        result+=" <pre>"+field.value.toHtmlEscaped()+"</pre></div>";
+    }
+    for(const auto& output:record.outputs){
+        if(!output.committed)continue;
+        result+="<div class=\"line output\">[out] "+output.label.toHtmlEscaped()+"=&gt;"+output.variable.toHtmlEscaped()+
+                " <pre>"+output.value.toHtmlEscaped()+"</pre></div>";
+    }
+}
+
 void appendStep(QString& result,const DebugRecord& record)
 {
     const auto location=record.location.toHtmlEscaped();
@@ -68,11 +140,10 @@ void appendStep(QString& result,const DebugRecord& record)
     if(record.status!="ok")result+=" <b class=\""+state+"\">"+statusLabel(record.status)+"</b>";
     result+="<span class=\"elapsed\">"+QString::number(record.durationMs)+" ms</span></summary><div class=\"info\">";
     if(!record.message.isEmpty())result+="<div class=\"message "+state+"\">"+record.message.toHtmlEscaped()+"</div>";
-    for(auto it=record.inputs.cbegin();it!=record.inputs.cend();++it)
-        result+="<div class=\"line\">[in] "+it.key().toHtmlEscaped()+" <pre>"+it.value().toHtmlEscaped()+"</pre></div>";
+    appendFields(result,record);
     if(!record.before.isEmpty()||!record.after.isEmpty()){
         result+=QStringLiteral("<details class=\"snapshots\"><summary>执行前后变量</summary>执行前变量")+
-                table(record.before)+QStringLiteral("[out] 执行后变量")+table(record.after)+"</details>";
+                table(record.before)+QStringLiteral("执行后变量")+table(record.after)+"</details>";
     }
     result+="</div>";
 }
@@ -129,37 +200,98 @@ int DebugLog::beginStep(const Step& step,const ExecutionContext& context,const Q
     record.type=step.type;record.iteration=iteration;
     const auto note=step.parameters.value("note").trimmed();
     const auto summary=note.isEmpty()?describeStep(step).detail:note;
-    record.summary=bounded(summary.simplified().left(140));
+    record.summary=bounded(summary.contains("{vault:")?QStringLiteral("[已隐藏]"):summary.simplified().left(140));
     record.module=stepTypeLabel(step.type);record.startedMs=clock_.elapsed();record.status="running";record.before=snapshot(context);
-    const auto input=[&](const QString& key,const QString& raw,bool resolve=true){
+    using Source=DebugInput::Source;
+    const auto output=[&](const QString& label,const QString& name){
+        if(name.isEmpty())return;
+        if(record.outputs.size()>=128||remainingCharacters_<=0){truncated_=true;return;}
+        record.outputs.append({bounded(label),bounded(name),{},false});
+    };
+    const auto input=[&](const QString& label,const QString& raw,bool resolve=true,
+                         bool supplied=true,bool hide=false){
         if(record.inputs.size()>=128||remainingCharacters_<=0){truncated_=true;return;}
-        QVariant value;QString error;
-        const auto rendered=!resolve?raw:context.resolve(raw,value,error)?ExecutionContext::text(value):QStringLiteral("[解析失败] ")+error;
-        record.inputs.insert(bounded(key),bounded(raw==rendered?raw:raw+QStringLiteral("\n→ ")+rendered));
+        DebugInput item;
+        item.label=bounded(label);
+        if(hide || raw.contains("{vault:")){
+            item.source=Source::Hidden;
+            item.value=QStringLiteral("[已隐藏]");
+        }else{
+            auto name=raw;
+            if(name.startsWith('{') && name.endsWith('}'))name=name.mid(1,name.size()-2);
+            if(supplied){
+                if(resolve && context.values().contains(name)){
+                    item.source=Source::Variable;
+                    item.raw=bounded(name);
+                }else{
+                    item.source=Source::Expression;
+                    item.raw=bounded(raw);
+                }
+            }
+            QVariant value;QString error;
+            const auto rendered=!resolve?raw:context.resolve(raw,value,error)?parameterValue(value):QStringLiteral("[解析失败] ")+error;
+            item.value=bounded(rendered);
+        }
+        record.inputs.append(std::move(item));
     };
     if(isDataModule(step.type)){
         for(const auto& field:dataModuleFields(step.type)){
             const auto raw=step.parameters.value(field.key,field.initial);
-            if(field.key=="note" && raw==record.summary)continue;
-            if (step.type == StepType::WebSocketClient &&
-                (field.key == "credentials" || field.key == "cookies" || field.key == "headers")) {
-                if (!raw.isEmpty()) record.inputs.insert(field.label, QStringLiteral("[已隐藏]"));
-                continue;
+            if(field.kind==ModuleFieldKind::Output){output(field.label,raw);continue;}
+            if(step.type==StepType::ListOperation){
+                const auto operation=step.parameters.value("operation","info");
+                if(field.key=="list2" && operation!="concat")continue;
+                if(field.key=="pattern" && !operation.endsWith("Regex"))continue;
             }
-            if(field.kind!=ModuleFieldKind::Output)input(field.label,raw,field.kind!=ModuleFieldKind::Choice && field.kind!=ModuleFieldKind::Subprogram);
+            if(field.key=="note" && raw==record.summary)continue;
+            const bool hide=field.key=="credentials" || field.key=="cookies" || field.key=="headers" || field.key=="password";
+            const bool dynamicChoice=field.kind==ModuleFieldKind::Choice && isDynamicOperation(raw);
+            const bool resolve=field.kind!=ModuleFieldKind::Subprogram &&
+                               (field.kind!=ModuleFieldKind::Choice || dynamicChoice);
+            const auto label=step.type==StepType::ListOperation && field.key=="list"?QStringLiteral("列表"):field.label;
+            input(label,raw,resolve,step.parameters.contains(field.key),hide && !raw.isEmpty());
         }
     }else{
-        if(!step.value.isEmpty() && (step.type!=StepType::Comment || step.value!=record.summary))
-            input(QStringLiteral("值 / 表达式"),step.value,step.type!=StepType::Comment&&step.type!=StepType::CallSubprogram);
-        if(!step.arguments.isEmpty())input(QStringLiteral("参数"),step.arguments);
-        if(!step.workingDirectory.isEmpty())input(QStringLiteral("工作目录 / 计数起点"),step.workingDirectory);
-        for(auto it=step.inputs.cbegin();it!=step.inputs.cend();++it)input(QStringLiteral("输入：")+it.key(),it.value());
+        if((!step.value.isEmpty() || step.type==StepType::Assign) &&
+           (step.type!=StepType::Comment || step.value!=record.summary))
+            input(valueLabel(step.type),step.value,step.type!=StepType::Comment && step.type!=StepType::CallSubprogram);
+        if(!step.arguments.isEmpty())
+            input(step.type==StepType::Repeat?QStringLiteral("中止条件"):QStringLiteral("参数"),step.arguments);
+        if(!step.workingDirectory.isEmpty())
+            input(step.type==StepType::Repeat?QStringLiteral("计数起点"):QStringLiteral("工作目录"),step.workingDirectory);
+        for(auto it=step.inputs.cbegin();it!=step.inputs.cend();++it)input(it.key(),it.value());
+        if(step.type==StepType::Each){
+            output(QStringLiteral("当前项"),step.output);
+            output(QStringLiteral("计数序号"),step.secondaryOutput);
+        }else if(step.type==StepType::Repeat){
+            output(QStringLiteral("计数序号"),step.output);
+        }else if(step.type==StepType::Assign || step.type==StepType::GetClipboard){
+            output(QStringLiteral("结果"),step.output);
+        }
+        for(auto it=step.outputs.cbegin();it!=step.outputs.cend();++it)output(it.key(),it.value());
         for(auto it=step.parameters.cbegin();it!=step.parameters.cend();++it){
             if(it.key()=="note" && it.value()==record.summary)continue;
-            input(it.key(),it.value(),false);
+            if(it.key()=="isSuccess"){output(QStringLiteral("是否成功"),it.value());continue;}
+            if(it.key()=="errorMessage"){output(QStringLiteral("错误消息"),it.value());continue;}
+            input(parameterLabel(it.key()),it.value(),false);
         }
     }
     records_.append(std::move(record));return static_cast<int>(records_.size()-1);
+}
+void DebugLog::captureOutputs(int id,const ExecutionContext& committed)
+{
+    if(id<0 || id>=records_.size() || records_[id].status!="running")return;
+    for(auto& output:records_[id].outputs){
+        if(!committed.assignedVariables().contains(output.variable))continue;
+        // Loop bindings may be overwritten by the body. Keep the last value
+        // actually bound by the loop and charge only its current size.
+        remainingCharacters_+=output.charged;
+        const auto available=remainingCharacters_;
+        const auto text=parameterValue(committed.values().value(output.variable));
+        output.value=bounded(text);
+        output.charged=available-remainingCharacters_;
+        output.committed=true;
+    }
 }
 void DebugLog::endStep(int id,const ExecutionContext& context,const QString& status,const QString& message)
 {

@@ -36,7 +36,7 @@ void ActionRunner::dispatchEach()
     QString error;
     if ((!current_.output.isEmpty() && !next.assign(current_.output, run->items.at(index), error)) ||
         (!current_.secondaryOutput.isEmpty() && !next.assign(current_.secondaryOutput, index, error)) ||
-        (!independent && !commitOutputs(next, error))) {
+        (!independent && !commitOutputs(next, error, traceStep_))) {
         stopEach();
         fail(location_ + QStringLiteral("/每个[%1]：").arg(index) + error);
         return;

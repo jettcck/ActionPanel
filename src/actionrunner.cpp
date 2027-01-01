@@ -296,7 +296,7 @@ void ActionRunner::finish(bool success, const QString& message)
     emit finished(success, finalMessage);
 }
 
-bool ActionRunner::commitGroupResult(const Step& group,const QString& failure,QString& error)
+bool ActionRunner::commitGroupResult(const Step& group,const QString& failure,QString& error,int trace)
 {
     const auto success=group.parameters.value("isSuccess");
     const auto message=group.parameters.value("errorMessage");
@@ -304,7 +304,7 @@ bool ActionRunner::commitGroupResult(const Step& group,const QString& failure,QS
     auto next=context_;
     if(!success.isEmpty() && !next.assign(success,failure.isEmpty(),error))return false;
     if(!message.isEmpty() && !next.assign(message,failure,error))return false;
-    return commitOutputs(std::move(next),error);
+    return commitOutputs(std::move(next),error,trace);
 }
 
 void ActionRunner::fail(const QString& reason)
@@ -318,7 +318,7 @@ void ActionRunner::fail(const QString& reason)
         const auto index=frames_.size()-1;
         if(const auto* group=frames_.last().group){
             QString error;
-            if(!commitGroupResult(*group,message,error)){
+            if(!commitGroupResult(*group,message,error,frames_.last().trace)){
                 // A broken result binding belongs to the group itself. Only an outer
                 // error handler can absorb it, and neither output should be published.
                 message=frames_.last().path+": "+error;
@@ -335,7 +335,7 @@ void ActionRunner::fail(const QString& reason)
             auto call=calls_.takeLast();
             context_=std::move(call.caller);
             QString error;
-            const bool recorded=storeOutput(call.successOutput,false,error);
+            const bool recorded=storeOutput(call.successOutput,false,error,frames_.last().trace);
             if(!recorded)message=frames_.last().path+": "+error;
             closeFrameTrace(index,"error",message);
             frames_.resize(call.frameIndex);
@@ -362,7 +362,7 @@ bool ActionRunner::leaveIgnoringGroup(const Step& stop)
         while(frames_.size()>=i){
             const auto frame=frames_.takeLast();
             QString error;
-            if(frame.group && !commitGroupResult(*frame.group,{},error)){
+            if(frame.group && !commitGroupResult(*frame.group,{},error,frame.trace)){
                 debugLog_.endStep(frame.trace,context_,"error",error);
                 fail(frame.path+": "+error);
                 return true;
@@ -485,7 +485,7 @@ void ActionRunner::executeNext()
         if (reported) emit networkProgressEnded(0);
         if (!busy_ || runId_ != run) return;
         if(!success || (revision!=backgroundRevision_ && !rebaseAssignments(next,error)) ||
-           !commitOutputs(std::move(next),error)){fail(error);return;}
+           !commitOutputs(std::move(next),error,traceStep_)){fail(error);return;}
         advance();return;
     }
     if ((step.type == StepType::OpenProgram || step.type == StepType::OpenFile) &&
@@ -593,14 +593,14 @@ void ActionRunner::executeNext()
         timer_.disconnect(this);connect(&timer_,&QTimer::timeout,this,&ActionRunner::advance);timer_.start(step.value.toInt());return;
     case StepType::Assign: {
         auto next=context_;
-        if(!next.executeAssignment(*source_,error) || !commitOutputs(std::move(next),error)){
+        if(!next.executeAssignment(*source_,error) || !commitOutputs(std::move(next),error,traceStep_)){
             fail(error);
             return;
         }
         break;
     }
     case StepType::GetClipboard:
-        if(!storeOutput(step.output,QApplication::clipboard()->text(),error)){fail(error);return;}break;
+        if(!storeOutput(step.output,QApplication::clipboard()->text(),error,traceStep_)){fail(error);return;}break;
     case StepType::IfOnly:
     case StepType::If: {
         QVariant value;bool condition=false;
@@ -659,7 +659,7 @@ void ActionRunner::executeNext()
         const auto failCall=[&](const QString& message){
             // Input binding can fail before there is a call frame to unwind.
             QString bindingError;
-            if(!storeOutput(successOutput,false,bindingError)){fail(bindingError);return;}
+            if(!storeOutput(successOutput,false,bindingError,traceStep_)){fail(bindingError);return;}
             if(stopOnError)fail(message);
             else{endTrace("error",message);advance();}
         };
@@ -738,20 +738,21 @@ bool ActionRunner::returnFromSubprogram()
     if(calls_.size()==1 && !saveOutputs(restored,error)){fail(error);return false;}
     nextDelayMs_+=frames_[call.frameIndex].postDelayMs;
     closeFrameTrace(call.frameIndex+1,"stopped");
+    debugLog_.captureOutputs(frames_[call.frameIndex].trace,restored);
     restored.clearAssignments();context_=std::move(restored);
     debugLog_.endStep(frames_[call.frameIndex].trace,context_,"ok");frames_.resize(call.frameIndex);calls_.removeLast();return true;
 }
-bool ActionRunner::storeOutput(const QString& name,const QVariant& value,QString& error)
+bool ActionRunner::storeOutput(const QString& name,const QVariant& value,QString& error,int trace)
 {
     if(name.isEmpty())return true;
     auto next=context_;if(!next.assign(name,value,error))return false;
-    return commitOutputs(std::move(next),error);
+    return commitOutputs(std::move(next),error,trace);
 }
-bool ActionRunner::commitOutputs(ExecutionContext next,QString& error)
+bool ActionRunner::commitOutputs(ExecutionContext next,QString& error,int trace)
 {
-    return commitScope(std::move(next),calls_.size(),error);
+    return commitScope(std::move(next),calls_.size(),error,trace);
 }
-bool ActionRunner::commitScope(ExecutionContext next,qsizetype depth,QString& error)
+bool ActionRunner::commitScope(ExecutionContext next,qsizetype depth,QString& error,int trace)
 {
     const auto scopeAt=[this](qsizetype index)->ExecutionContext&{
         return index==calls_.size()?context_:calls_[index].caller;
@@ -775,6 +776,9 @@ bool ActionRunner::commitScope(ExecutionContext next,qsizetype depth,QString& er
             scope.clearAssignments();
         }
     }
+    // Only a successfully published binding is an output, even if the value
+    // stayed the same. Background merges never inherit an unrelated step ID.
+    debugLog_.captureOutputs(trace,next);
     next.clearAssignments();
     scopeAt(depth)=std::move(next);
     return true;
@@ -850,7 +854,7 @@ bool ActionRunner::startIteration()
         if((!loop->output.isEmpty()&&!next.assign(loop->output,frame.items[frame.iteration],error))||
            (!loop->secondaryOutput.isEmpty()&&!next.assign(loop->secondaryOutput,frame.iteration,error))){fail(error);return false;}
     }
-    if(!commitOutputs(std::move(next),error)){fail(error);return false;}
+    if(!commitOutputs(std::move(next),error,frame.trace)){fail(error);return false;}
     frame.next=0;return true;
 }
 bool ActionRunner::selectNext()
@@ -865,7 +869,7 @@ bool ActionRunner::selectNext()
             else {
                 const auto completed=frames_.takeLast();
                 QString error;
-                if(completed.group && !commitGroupResult(*completed.group,{},error)){
+                if(completed.group && !commitGroupResult(*completed.group,{},error,completed.trace)){
                     debugLog_.endStep(completed.trace,context_,"error",error);
                     fail(completed.path+": "+error);
                     return false;

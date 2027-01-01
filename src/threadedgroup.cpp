@@ -84,7 +84,7 @@ void ActionRunner::launchGroup(bool waitAny)
     }
     if (run->active.isEmpty()) {
         QString error;
-        if (!commitGroupResult(current_, {}, error)) fail(location_ + ": " + error);
+        if (!commitGroupResult(current_, {}, error, traceStep_)) fail(location_ + ": " + error);
         else advance();
         return;
     }
@@ -181,7 +181,7 @@ void ActionRunner::endGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRu
         fail(location_ + ": " + error);
         return;
     }
-    if (!commitGroupResult(current_, failure, error)) { fail(location_ + ": " + error); return; }
+    if (!commitGroupResult(current_, failure, error, traceStep_)) { fail(location_ + ": " + error); return; }
     if (!failure.isEmpty() && !ignore) { fail(failure); return; }
     if (!failure.isEmpty()) endTrace("ignored", failure);
     advance();

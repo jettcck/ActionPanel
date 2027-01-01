@@ -125,13 +125,13 @@ private:
     bool selectNext();
     bool startIteration();
     bool resolveStep(const Step& source, Step& resolved, QString& error);
-    bool storeOutput(const QString& name, const QVariant& value, QString& error);
-    bool commitOutputs(ExecutionContext next, QString& error);
-    bool commitScope(ExecutionContext next, qsizetype depth, QString& error);
+    bool storeOutput(const QString& name, const QVariant& value, QString& error, int trace);
+    bool commitOutputs(ExecutionContext next, QString& error, int trace = -1);
+    bool commitScope(ExecutionContext next, qsizetype depth, QString& error, int trace = -1);
     bool saveOutputs(const ExecutionContext& next, QString& error);
     bool returnFromSubprogram();
     bool leaveIgnoringGroup(const Step& stop);
-    bool commitGroupResult(const Step& group, const QString& failure, QString& error);
+    bool commitGroupResult(const Step& group, const QString& failure, QString& error, int trace);
     void endTrace(const QString& status = QStringLiteral("ok"), const QString& message = {});
     void closeFrameTrace(qsizetype first, const QString& status, const QString& message = {});
     struct Frame {
