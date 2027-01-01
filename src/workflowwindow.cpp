@@ -1,4 +1,5 @@
 #include "workflowwindow.h"
+#include "stepdescription.h"
 #include "moduletoolbox.h"
 #include "sharedprogrampane.h"
 #include "definitionhistory.h"
@@ -143,70 +144,7 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
         item->setIcon(0,step.type==StepType::CallSubprogram && isPublicTarget(step.value)
             ?ModuleToolbox::publicProgramIcon():ModuleToolbox::moduleIcon(step.type));
         item->setCheckState(0,step.enabled?Qt::Checked:Qt::Unchecked);
-        const auto outputName=isDataModule(step.type)?step.parameters.value("result"):step.output;
-        auto output=outputName.isEmpty()?QString():QStringLiteral(" → ")+outputName;
-        if(step.type==StepType::Each && !step.secondaryOutput.isEmpty())
-            output+=(output.isEmpty()?QStringLiteral(" → "):QStringLiteral("、"))+step.secondaryOutput;
-        auto detail=step.value;
-        if(step.type==StepType::CallSubprogram){
-            QStringList outputs=step.outputs.values();
-            const auto success=step.parameters.value("isSuccess");
-            if(!success.isEmpty())outputs.prepend(success);
-            if(!outputs.isEmpty())output=QStringLiteral(" → ")+outputs.join(QStringLiteral("、"));
-            if(step.parameters.value("stopOnError")=="false")detail+=QStringLiteral(" · 失败后继续");
-        }
-        if(step.type==StepType::Group){
-            const auto mode=step.parameters.value("executionMode");
-            QStringList flags;
-            if(mode=="parallel")flags<<QStringLiteral("多线程");
-            if(mode=="waitAny")flags<<QStringLiteral("多线程 WaitAny");
-            if(step.parameters.value("ignoreErrors")=="true")flags<<QStringLiteral("忽略错误");
-            if(!flags.isEmpty())detail+=(detail.isEmpty()?QString():QStringLiteral(" · "))+flags.join(QStringLiteral(" · "));
-            for(const auto* key:{"isSuccess","errorMessage"}){
-                const auto name=step.parameters.value(key);
-                if(!name.isEmpty())output+=(output.isEmpty()?QStringLiteral(" → "):QStringLiteral("、"))+name;
-            }
-        }
-        if(step.type==StepType::Each && step.parameters.value("useThreads")=="true"){
-            detail+=(step.parameters.value("independentContext")=="true"
-                     ?QStringLiteral("  · 多线程，独立上下文"):QStringLiteral("  · 多线程，共享上下文"));
-        }
-        if(isDataModule(step.type)){
-            const auto fields=dataModuleFields(step.type);QString operation;
-            for(const auto& field:fields){
-                if(field.key=="operation"||field.key=="method"||field.key=="security"||field.key=="engine"||field.key=="mode"||field.key=="kind"||field.key=="folder"||field.key=="base"||field.key=="format"){
-                    auto value=step.parameters.value(field.key,field.initial);
-                    if(step.type==StepType::SearchControl && field.key=="operation")value=applicationOperationKey(value);
-                    for(const auto& choice:field.choices)if(choice.second==value){operation=choice.first;break;}
-                    if(!operation.isEmpty())break;
-                }
-            }
-            detail=step.parameters.value("input",step.parameters.value("list",step.parameters.value("dictionary",
-                step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
-                step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
-                step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
-            if (step.type == StepType::SearchControl) {
-                const auto mode=applicationOperationKey(step.parameters.value("operation","show"));
-                if (isDynamicOperation(mode)){operation=mode;detail.clear();}
-                else if (mode=="specified") detail=(step.parameters.value("selector")+"  "+detail).trimmed();
-                else if (mode=="page") detail=step.parameters.value("pageId");
-                else if (mode!="current" && mode!="show") detail=step.parameters.value("profile");
-                const auto note=step.parameters.value("note").trimmed();
-                if (!note.isEmpty()) detail=(note+"  "+detail).trimmed();
-            }
-            if (step.type == StepType::WebSocketClient) {
-                const auto mode = step.parameters.value("operation");
-                if (mode == "send" || mode == "status" || mode == "close")
-                    detail = step.parameters.value("connectionId");
-                const auto note = step.parameters.value("note").trimmed();
-                if (!note.isEmpty()) detail = note + "  " + detail;
-            }
-            if(!operation.isEmpty())detail=detail.isEmpty()?operation:(operation+QStringLiteral(" · ")+detail);
-        }
-        if((isConditional(step.type) || step.type==StepType::Each || step.type==StepType::Repeat || step.type==StepType::Group
-            || step.type==StepType::Break || step.type==StepType::Continue || step.type==StepType::Return || step.type==StepType::CallSubprogram)
-           && !step.parameters.value("note").trimmed().isEmpty())
-            detail=step.parameters.value("note").trimmed()+"  "+detail;
+        const auto [output,detail]=describeStep(step);
         const auto delay=step.postDelayMs?QStringLiteral("  · 后续延迟 %1 ms").arg(step.postDelayMs):QString();
         item->setText(0,stepTypeLabel(step.type)+output);item->setText(1,detail.simplified().left(140)+delay);
         item->setToolTip(1,detail);if(!step.enabled){item->setForeground(0,QColor("#9299a3"));item->setForeground(1,QColor("#9299a3"));}

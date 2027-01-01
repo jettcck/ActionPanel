@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/debuglog">
+        <file>debuglog.css</file>
+        <file>debuglog.js</file>
+    </qresource>
+</RCC>

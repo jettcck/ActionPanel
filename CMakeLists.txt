@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.181.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.182.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -88,13 +88,14 @@ add_library(actionpanel_core STATIC
     src/launchactivation.cpp src/launchactivation.h
     src/launchoptions.cpp src/launchoptions.h
     src/actionrunner.cpp src/actionrunner.h src/threadedeach.cpp src/threadedgroup.cpp
-    src/debuglog.cpp src/debuglog.h
+    src/debuglog.cpp src/debuglog.h src/stepdescription.cpp src/stepdescription.h
     src/paneltrigger.cpp src/paneltrigger.h
     src/externalcommand.cpp src/externalcommand.h
 )
 target_include_directories(actionpanel_core PUBLIC src)
-qt_add_resources(BADGE_RESOURCES assets/badge_icons.qrc)
-target_sources(actionpanel_core PRIVATE ${BADGE_RESOURCES})
+set_property(SOURCE src/debuglog.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/generated")
+qt_add_resources(CORE_RESOURCES assets/badge_icons.qrc assets/debuglog.qrc)
+target_sources(actionpanel_core PRIVATE ${CORE_RESOURCES})
 target_link_libraries(actionpanel_core PUBLIC Qt6::Concurrent Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets user32 shell32 advapi32 crypt32 ncrypt dwmapi gdi32 dxva2 imm32 ole32 oleaut32 wbemuuid windowsapp runtimeobject wtsapi32)
 
 qt_add_executable(ActionPanel WIN32

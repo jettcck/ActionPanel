@@ -442,7 +442,9 @@ void ActionRunner::executeNext()
     }
     debugPermit_=false;paused_=false;
     const bool skipDebug=std::any_of(frames_.cbegin(),frames_.cend(),[](const Frame& frame){return frame.skipDebugOutput;});
-    traceStep_=skipDebug?-1:debugLog_.beginStep(*source_,context_,location_,activeScope(),static_cast<int>(frames_.size()-1));
+    const auto& traceFrame=frames_.last();
+    traceStep_=skipDebug?-1:debugLog_.beginStep(*source_,context_,location_,activeScope(),static_cast<int>(frames_.size()-1),
+                                               traceFrame.loop?traceFrame.iteration:-1);
     QString error;
     if(!resolveStep(*source_,current_,error)){fail(location_+": "+error);return;}
     nextDelayMs_=current_.postDelayMs;

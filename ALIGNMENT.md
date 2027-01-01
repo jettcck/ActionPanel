@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.182.0 HTML 调试页按执行栈分组，补充启动后毫秒数、步骤序号、摘要、折叠灰底、黄线和循环轮次。筛选保留上级路径，变量快照可独立查看。实现见 `src/debuglog.cpp`、`src/stepdescription.cpp` 和 `assets/debuglog.*`，测试见 `debugLogGroupsIterationsBranchesAndNestedCalls`、`debugLogEscapesSummaryScopeAndFileHeader`。本地执行路径采用 1 起始编号。序号定位编辑器、参数来源、输出映射和文件管理仍待补齐。
+
 v1.181.0 按[调试手册](https://getquicker.net/KC/Help/Doc/debug)和[子程序调用截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2023/png/272392/1684986232862-14216b9a-6413-44ea-bc75-5db327733bc6.png)增加“高级 → 跳过调试输出”。调用窗口改用可折叠分区，底部并列显示停用、运行后延迟、保存和取消。沿用本地目标下拉框，提供是、否两项固定值。原版动态输入、子程序网页入口和日志记录边界尚未实测。
 
 v1.180.0 对照[动作内子程序列表](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1601947093629-4e715cd7-3991-45b0-8a22-eb8fc02eee2f.png)和[右键菜单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1647846289416-bb1354e8-6e57-4fce-9601-9e6756df9e0c.png)补齐标题、帮助、底部图标和“查找使用情况”。查找窗口的筛选、状态和跨范围定位采用本地设计，尚未比对原版结果窗口。云按钮仅辅助查询，尚未接入官网定义导入与分享。

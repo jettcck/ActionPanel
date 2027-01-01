@@ -528,6 +528,77 @@ private slots:
         runner.resume();QVERIFY(done.wait(1000));QCOMPARE(paused.size(),1);
         runner.setDebugMode(false);done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!runner.debugLog().enabled());
     }
+    void debugLogGroupsIterationsBranchesAndNestedCalls()
+    {
+        auto branch=control(ap::StepType::If,"$= {n} == 0",{assign("n","1")});
+        branch.otherwise={assign("n","2")};
+        branch.parameters["note"]=QStringLiteral("按计数选择分支");
+        auto loop=control(ap::StepType::Repeat,"2",{branch,control(ap::StepType::Comment,"loop-end")});
+        auto call=control(ap::StepType::CallSubprogram,"child");
+        call.inputs={{"local","{n}"}};call.outputs={{"local","n"}};
+        auto childStep=assign("local","$= {local}+3");
+        auto group=control(ap::StepType::Group,{}, {childStep,control(ap::StepType::Comment,"needle-in-child")});
+        group.parameters["note"]=QStringLiteral("调整结果");
+        auto recovered=control(ap::StepType::Group,{}, {assign("n","bad")});
+        recovered.parameters.insert("ignoreErrors","true");
+        auto test=action({{"n",ap::VariableType::Integer,"0",{}}},{loop,call,recovered,control(ap::StepType::Return,"{n}")});
+        test.title=QStringLiteral("计数与子程序");
+        test.subprograms={{"child",{group},{{"local",ap::VariableType::Integer,"0",{},true,true}}}};
+        ap::ActionRunner runner;runner.setDebugMode(true,false);QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(test,0));QVERIFY(done.wait(1500));QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.returnValue(),QString("5"));
+        const auto& log=runner.debugLog();
+        const auto& steps=log.records();
+        QCOMPARE(steps.size(),14);
+        QCOMPARE(steps[1].iteration,0);QCOMPARE(steps[4].iteration,1);
+        QCOMPARE(steps[1].summary,branch.parameters.value("note"));
+        QVERIFY(!steps[1].inputs.contains("note"));
+        QCOMPARE(steps[2].iteration,-1);QCOMPARE(steps[2].depth,2);
+        QCOMPARE(steps[7].type,ap::StepType::CallSubprogram);
+        QCOMPARE(steps[8].scope,QString("child"));
+        QCOMPARE(steps[9].depth,2);
+        QCOMPARE(steps[11].status,QString("ignored"));QCOMPARE(steps[12].status,QString("error"));
+        QCOMPARE(steps[13].depth,0);
+        const auto html=log.html();
+        QCOMPARE(html.count("<details open class=\"step\""),steps.size());
+        QCOMPARE(html.count("<details "),html.count("</details>"));
+        QCOMPARE(html.count("<div class=\"branch\">"),8);
+        QVERIFY(html.contains("ActionPanel-"));QVERIFY(!html.contains("ActionPanel- &nbsp;"));
+        QCOMPARE(html.count("needle-in-child"),1);
+        QVERIFY(html.contains(QStringLiteral("第 1 次循环")));QVERIFY(html.contains(QStringLiteral("第 2 次循环")));
+        QVERIFY(html.contains(QStringLiteral("执行 True 分支")));QVERIFY(html.contains(QStringLiteral("执行 False 分支")));
+        QVERIFY(html.contains("class=\"number\">1.1.F.1</span>"));
+        QVERIFY(html.contains(QStringLiteral("子程序：child")));QVERIFY(html.contains(QStringLiteral("已忽略错误")));
+        QVERIFY(html.contains(QStringLiteral("按计数选择分支")));QVERIFY(html.contains(QStringLiteral("调整结果")));
+        QVERIFY(html.contains("class=\"rail\""));QVERIFY(html.contains("dblclick"));
+        QVERIFY(html.contains("border-left: 1px dashed"));QVERIFY(html.contains("border-left: 1px solid"));
+        QVERIFY(!html.contains("<script src="));QVERIFY(!html.contains("<link "));
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_LOG_PREVIEW");
+        if(!preview.isEmpty()){
+            QString error;QVERIFY2(log.save(preview,error),qPrintable(error));
+        }
+    }
+
+    void debugLogEscapesSummaryScopeAndFileHeader()
+    {
+        ap::ExecutionContext context;QString error;QVERIFY(context.initialize({},error));
+        ap::DebugLog log;ap::Action test;test.id="<i>abc</i>";test.title="</title><script>bad()</script>";
+        log.beginRun(test,true);
+        auto comment=control(ap::StepType::Comment,"</strong><img src=x>");
+        const int id=log.beginStep(comment,context,"\" onmouseover=\"bad()","<scope>",0);
+        log.endStep(id,context,"error","</div><svg onload=bad()>");
+        log.endRun(false,"<b>failure</b>","<i>return</i>");
+        const auto html=log.html();
+        QVERIFY(html.contains("&quot; onmouseover=&quot;bad()"));QVERIFY(!html.contains("\" onmouseover=\"bad()"));
+        QVERIFY(html.contains("&lt;img src=x&gt;"));QVERIFY(html.contains("&lt;/title&gt;"));
+        QVERIFY(!html.contains("<img "));QVERIFY(!html.contains("<svg "));QCOMPARE(html.count("<script>"),1);
+        QVERIFY(html.contains("&lt;b&gt;failure&lt;/b&gt;"));QVERIFY(html.contains("&lt;i&gt;return&lt;/i&gt;"));
+        QVERIFY(html.contains("default-src 'none'"));QVERIFY(html.contains("id=\"filter\""));
+        log.beginRun(test,true);log.endRun(true,{},{});
+        QVERIFY(!log.html().contains("class=\"step\""));
+        log.beginRun(test,false);QVERIFY(log.html().isEmpty());
+    }
+
     void debugLogTracksNestedOutputsRecoveredErrorsAndEscapesHtml()
     {
         auto call=control(ap::StepType::CallSubprogram,"child");call.inputs={{"local","{n}"}};call.outputs={{"local","n"}};

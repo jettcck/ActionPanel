@@ -8,6 +8,9 @@ struct DebugRecord {
     QString location;
     QString scope;
     QString module;
+    QString summary;
+    StepType type = StepType::Comment;
+    qint64 iteration = -1;
     QString status;
     QString message;
     QMap<QString,QString> inputs;
@@ -22,7 +25,7 @@ class DebugLog {
 public:
     void beginRun(const Action& action, bool enabled);
     int beginStep(const Step& step, const ExecutionContext& context, const QString& location,
-                  const QString& scope, int depth);
+                  const QString& scope, int depth, qint64 iteration = -1);
     void endStep(int id, const ExecutionContext& context, const QString& status, const QString& message = {});
     void endRun(bool success, const QString& message, const QString& result);
     bool enabled() const { return enabled_; }

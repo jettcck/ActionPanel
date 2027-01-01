@@ -1,0 +1,50 @@
+body {
+    margin: 16px 20px;
+    font: 14px/1.55 "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    color: #525f70;
+    overflow-wrap: anywhere;
+}
+header, footer, .group, time, .elapsed { color: #818894 }
+nav { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 8px }
+nav label { margin-left: 8px }
+button, input { font: inherit; padding: 1px 7px }
+input { max-width: 40vw }
+summary { cursor: pointer }
+summary:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid #3079be }
+.branch { border-left: 1px dashed #ccc; margin: 4px 0 4px 4px; padding: 1px 0 1px 16px }
+.step { position: relative; border-left: 1px solid #ddd; padding: 2px 0 2px 7px; margin: 10px 0 }
+.step:hover { border-color: #ffac27 }
+.rail { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: pointer }
+.step > summary { list-style: none; padding: 2px 4px; line-height: 1.6 }
+.step > summary::-webkit-details-marker { display: none }
+.step:not([open]) > summary {
+    background: #e1e1e1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+time, .elapsed { font-size: 13px; font-variant-numeric: tabular-nums }
+.number { color: #df7318; font-size: 15px }
+strong { color: #535c67; font-size: 16px }
+.elapsed { margin-left: 8px }
+.error, .cancelled, .warning { color: #b42927 }
+.ignored, .stopped { color: #985600 }
+.info { margin: 1px 0 2px 18px }
+.message { white-space: pre-wrap }
+.group { margin-left: 10px }
+.step > .branch { margin-left: 13px }
+pre { display: inline; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: #7b8390 }
+.snapshots { margin: 4px 0; color: #747e8b; font-size: 13px }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 4px 0 }
+th, td { text-align: left; vertical-align: top; padding: 3px 7px; border: 1px solid #e5e7eb }
+th { width: 24%; font-weight: 400; background: #f7f8fa }
+caption { text-align: left }
+.line { margin: 3px 0 }
+footer { margin-top: 10px }
+@media(max-width: 700px) {
+    body { margin: 8px }
+    .branch, .step > .branch { padding-left: 6px; margin-left: 2px }
+    .info, .group { margin-left: 3px }
+    .step { padding-left: 5px }
+    nav label { margin-left: 0 }
+}
