@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -378,6 +379,77 @@ bool ExecutionContext::executeAssignment(const Step& step,QString& error)
     return true;
 }
 
+bool ExecutionContext::bindInput(const QString& name,const ExecutionContext& caller,
+                                 const QString& input,QString& error)
+{
+    QVariant value;
+    if(!caller.resolve(input,value,error) || !assign(name,value,error))return false;
+    if(!collections_.contains(name))return true;
+
+    // Only a direct reference shares the caller's object. A literal, projection
+    // or computed expression can produce the same value without being an alias.
+    auto source=input;
+    if(source.startsWith("$="))source=source.mid(2).trimmed();
+    while((source.startsWith('{') && source.endsWith('}')) ||
+          (source.startsWith('(') && source.endsWith(')')))
+        source=source.mid(1,source.size()-2).trimmed();
+    if(const auto id=caller.collections_.value(source))collections_.insert(name,id);
+    return true;
+}
+
+bool ExecutionContext::mutateCollection(const QString& name,const QVariant& value,QString& error)
+{
+    const auto id=collections_.value(name);
+    if(!id || value.typeId()!=values_.value(name).typeId()){
+        error=QStringLiteral("变量 %1 的集合类型不匹配。").arg(name);
+        return false;
+    }
+    applyMutations({{id,value}});
+    error.clear();
+    return true;
+}
+
+void ExecutionContext::applyMutations(const Mutations& changes)
+{
+    if(changes.isEmpty())return;
+    for(auto it=collections_.cbegin();it!=collections_.cend();++it){
+        const auto update=changes.constFind(it.value());
+        if(update==changes.cend())continue;
+        values_.insert(it.key(),update.value());
+        assigned_.insert(it.key());
+        mutations_.insert(update.key(),update.value());
+    }
+}
+
+void ExecutionContext::refreshCollections(const ExecutionContext& source)
+{
+    if(collections_.isEmpty() || source.collections_.isEmpty())return;
+    Mutations latest;
+    for(auto it=source.collections_.cbegin();it!=source.collections_.cend();++it)
+        latest.insert(it.value(),source.values_.value(it.key()));
+    for(auto it=collections_.cbegin();it!=collections_.cend();++it)
+        if(latest.contains(it.value()))values_.insert(it.key(),latest.value(it.value()));
+}
+
+void ExecutionContext::collectChanges(Changes& changes) const
+{
+    for(auto it=mutations_.cbegin();it!=mutations_.cend();++it)
+        changes.mutations.insert(it.key(),it.value());
+    for(const auto& name:assigned_){
+        // A branch may replace a collection and then mutate its new local copy.
+        if(!mutations_.contains(collections_.value(name)) || changes.replacements.contains(name))
+            changes.replacements.insert(name,values_.value(name));
+    }
+}
+
+bool ExecutionContext::applyChanges(const Changes& changes,QString& error)
+{
+    applyMutations(changes.mutations);
+    for(auto it=changes.replacements.cbegin();it!=changes.replacements.cend();++it)
+        if(!assign(it.key(),it.value(),error))return false;
+    return true;
+}
+
 bool ExecutionContext::assign(const QString& name,const QVariant& input,QString& error)
 {
     if(!types_.contains(name)){error=QStringLiteral("输出变量未定义：%1").arg(name);return false;}
@@ -397,6 +469,12 @@ bool ExecutionContext::assign(const QString& name,const QVariant& input,QString&
     case VariableType::DateTime:{QDateTime date;ok=dateTimeValue(input,date);value=date;break;}
     }
     if(!ok){error=QStringLiteral("变量 %1 的值无法转换为%2。").arg(name,variableTypeLabel(types_.value(name)));return false;}
+    // IDs are process-local and never serialized. The contents remain ordinary
+    // Qt values so workers and failed output conversions cannot leak a write.
+    if(value.typeId()==QMetaType::QVariantList || value.typeId()==QMetaType::QVariantMap){
+        static std::atomic<quint64> sequence{1};
+        collections_.insert(name,sequence.fetch_add(1,std::memory_order_relaxed));
+    }else collections_.remove(name);
     values_.insert(name,value);assigned_.insert(name);error.clear();return true;
 }
 } // namespace ap

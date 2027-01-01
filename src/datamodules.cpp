@@ -1287,10 +1287,8 @@ QString validateDataModule(const Step& step)
         }
     }return {};
 }
-bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services,
-                       QString* mutatedCollection)
+bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services)
 {
-    if(mutatedCollection)mutatedCollection->clear();
     if(isUtilityModule(step.type))return executeUtilityModule(step,context,error,services);
     if(isSystemModule(step.type))return executeSystemModule(step,context,error,services);
     if(isNetworkModule(step.type))return executeNetworkModule(step,context,error,services);
@@ -2500,11 +2498,12 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
             list=filtered;result=list;mutate=method=="removeRegex"||method=="keepRegex";
         }else if(method!="info")return op.fail(QStringLiteral("列表操作无效。"));
         if(mutate){
-            if(!op.ok||!context.assign(name,list,error))return false;
-            if(mutatedCollection)*mutatedCollection=name;
+            if(!op.ok||!context.mutateCollection(name,list,error))return false;
             result=list;
         }
-        if(!op.ok)return false;return op.output("result",result)&&op.output("empty",list.isEmpty())&&op.output("count",list.size());
+        if(!op.ok)return false;
+        return ((mutate && op.raw("result")==name) || op.output("result",result)) &&
+               op.output("empty",list.isEmpty()) && op.output("count",list.size());
     }else if(kind==StepType::DictionaryOperation){
         const auto method=op.raw("operation"),name=op.raw("dictionary");QVariantMap map;bool success=true;
         if(method=="fromQuery"){
@@ -2519,8 +2518,7 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
                     const auto value=op.value("value");
                     map.insert(key,method=="setText"?QVariant(ExecutionContext::text(value)):value);
                 }
-                if(!op.ok||!context.assign(name,map,error))return false;
-                if(mutatedCollection)*mutatedCollection=name;
+                if(!op.ok||!context.mutateCollection(name,map,error))return false;
                 result=map;
             }
             else if(method=="keys"){QVariantList keys;for(const auto& k:map.keys())keys.append(k);result=keys;}
@@ -2531,7 +2529,8 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
         }
         if(!op.ok)return false;
         if(!success){if(op.raw("success").isEmpty())return op.fail(QStringLiteral("词典键不存在或键值无法翻转。"));return op.output("success",false);}
-        return op.output("result",result)&&op.output("success",true);
+        const bool inPlace=method=="set" || method=="setText" || method=="remove";
+        return ((inPlace && op.raw("result")==name) || op.output("result",result)) && op.output("success",true);
     }else if(kind==StepType::ReadTextFile||kind==StepType::WriteTextFile){
         const auto path=op.text("path"),encoding=op.raw("encoding");if(!op.ok)return false;
         if(path.isEmpty()||path.contains(QChar::Null))return op.fail(QStringLiteral("文件路径无效。"));

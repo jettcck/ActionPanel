@@ -82,7 +82,6 @@ private:
     // All runner/context access stays on the owner thread. Jobs only own snapshots.
     ActionRunner* eachParent_ = nullptr;
     bool independent_ = false;
-    QSet<QString> sharedCollections_;
     std::shared_ptr<std::atomic_bool> jobCancelled_;
     enum class Exit { Done, Break, Return, StopAction };
     Exit eachExit_ = Exit::Done;
@@ -92,7 +91,7 @@ private:
     void stopEach();
     void endEach(ActionRunner* child, bool success, const QString& message);
     void refreshEachContext();
-    bool publishEachOutputs(const ExecutionContext& next, QString& error, const QString& mutation);
+    bool publishEachOutputs(const ExecutionContext& next, QString& error);
     ActionRunner* createBranch(const QVector<Step>& steps, ExecutionContext context, const QString& path);
     void retireBranch();
     bool startBranchJob(const Step& step);
@@ -102,7 +101,7 @@ private:
     int executing_ = 0;
     bool retired_ = false;
     bool groupBranch_ = false;
-    QVariantMap branchOutputs_;
+    ExecutionContext::Changes branchOutputs_;
     int nextTransfer_ = 0;
     quint64 nextScope_ = 0;
     quint64 backgroundRevision_ = 0;
@@ -112,7 +111,7 @@ private:
     void stopGroups(bool keepBackground = false);
     void endGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRunner* child, int branch,
                         bool success, const QString& message);
-    void mergeBackgroundOutputs(const GroupRun& run, const QVariantMap& outputs);
+    void mergeBackgroundOutputs(const GroupRun& run, const ExecutionContext::Changes& outputs);
     void handleReturn(const Step& step);
     void configureWebSockets(ModuleServices& services);
     bool runSseLine(const QString& name, const QString& line,
@@ -127,8 +126,9 @@ private:
     bool startIteration();
     bool resolveStep(const Step& source, Step& resolved, QString& error);
     bool storeOutput(const QString& name, const QVariant& value, QString& error);
-    bool commitOutputs(ExecutionContext next, QString& error, bool mainScope, const QString& mutation = {});
-    bool saveOutputs(const ExecutionContext& next, QString& error, bool mainScope);
+    bool commitOutputs(ExecutionContext next, QString& error);
+    bool commitScope(ExecutionContext next, qsizetype depth, QString& error);
+    bool saveOutputs(const ExecutionContext& next, QString& error);
     bool returnFromSubprogram();
     bool leaveIgnoringGroup(const Step& stop);
     bool commitGroupResult(const Step& group, const QString& failure, QString& error);

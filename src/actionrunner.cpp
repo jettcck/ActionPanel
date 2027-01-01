@@ -299,7 +299,7 @@ bool ActionRunner::commitGroupResult(const Step& group,const QString& failure,QS
     auto next=context_;
     if(!success.isEmpty() && !next.assign(success,failure.isEmpty(),error))return false;
     if(!message.isEmpty() && !next.assign(message,failure,error))return false;
-    return commitOutputs(std::move(next),error,calls_.isEmpty());
+    return commitOutputs(std::move(next),error);
 }
 
 void ActionRunner::fail(const QString& reason)
@@ -472,14 +472,13 @@ void ActionRunner::executeNext()
         services.targetWindow=target_;
         services.controlApplication=controlApplication_;
         services.extraContext=&extraContext_;
-        QString mutation;
         const auto revision=backgroundRevision_;
-        auto next=context_;const bool success=executeDataModule(step,next,error,services,&mutation);
+        auto next=context_;const bool success=executeDataModule(step,next,error,services);
         if (!busy_ || runId_ != run) return;
         if (reported) emit networkProgressEnded(0);
         if (!busy_ || runId_ != run) return;
         if(!success || (revision!=backgroundRevision_ && !rebaseAssignments(next,error)) ||
-           !commitOutputs(std::move(next),error,calls_.isEmpty(),mutation)){fail(error);return;}
+           !commitOutputs(std::move(next),error)){fail(error);return;}
         advance();return;
     }
     if ((step.type == StepType::OpenProgram || step.type == StepType::OpenFile) &&
@@ -587,7 +586,7 @@ void ActionRunner::executeNext()
         timer_.disconnect(this);connect(&timer_,&QTimer::timeout,this,&ActionRunner::advance);timer_.start(step.value.toInt());return;
     case StepType::Assign: {
         auto next=context_;
-        if(!next.executeAssignment(*source_,error) || !commitOutputs(std::move(next),error,calls_.isEmpty())){
+        if(!next.executeAssignment(*source_,error) || !commitOutputs(std::move(next),error)){
             fail(error);
             return;
         }
@@ -661,8 +660,8 @@ void ActionRunner::executeNext()
         if(!sub){failCall(QStringLiteral("子程序不存在。"));return;}
         if(inheritedDepth_+frames_.size()>=64){failCall(QStringLiteral("子程序调用深度超过 64。"));return;}
         ExecutionContext local;if(!local.initialize(sub->variables,error)){failCall(error);return;}
-        for(auto it=source_->inputs.cbegin();it!=source_->inputs.cend();++it){QVariant value;
-            if(!context_.resolve(it.value(),value,error)||!local.assign(it.key(),value,error)){failCall(error);return;}
+        for(auto it=source_->inputs.cbegin();it!=source_->inputs.cend();++it){
+            if(!local.bindInput(it.key(),context_,it.value(),error)){failCall(error);return;}
         }
         local.clearAssignments();
         calls_.append({frames_.size(),context_,source_->outputs,sub->name,stopOnError,++nextScope_,successOutput});
@@ -727,8 +726,7 @@ bool ActionRunner::returnFromSubprogram()
     }
     // Publish the success flag together with the converted output values.
     if(!call.successOutput.isEmpty() && !restored.assign(call.successOutput,true,error)){fail(error);return false;}
-    if(calls_.size()==1 && eachParent_ && !publishEachOutputs(restored,error,{})){fail(error);return false;}
-    if(!saveOutputs(restored,error,calls_.size()==1)){fail(error);return false;}
+    if(calls_.size()==1 && !saveOutputs(restored,error)){fail(error);return false;}
     nextDelayMs_+=frames_[call.frameIndex].postDelayMs;
     closeFrameTrace(call.frameIndex+1,"stopped");
     restored.clearAssignments();context_=std::move(restored);
@@ -738,19 +736,45 @@ bool ActionRunner::storeOutput(const QString& name,const QVariant& value,QString
 {
     if(name.isEmpty())return true;
     auto next=context_;if(!next.assign(name,value,error))return false;
-    return commitOutputs(std::move(next),error,calls_.isEmpty());
+    return commitOutputs(std::move(next),error);
 }
-bool ActionRunner::commitOutputs(ExecutionContext next,QString& error,bool mainScope,const QString& mutation)
+bool ActionRunner::commitOutputs(ExecutionContext next,QString& error)
 {
-    if(mainScope && eachParent_ && !publishEachOutputs(next,error,mutation))return false;
-    if(!saveOutputs(next,error,mainScope))return false;
-    next.clearAssignments();context_=std::move(next);return true;
+    return commitScope(std::move(next),calls_.size(),error);
 }
-bool ActionRunner::saveOutputs(const ExecutionContext& next,QString& error,bool mainScope)
+bool ActionRunner::commitScope(ExecutionContext next,qsizetype depth,QString& error)
 {
-    if(mainScope && groupBranch_)
-        for(const auto& name:next.assignedVariables())branchOutputs_.insert(name,next.values().value(name));
-    if(persistState_&&mainScope&&!stateStore_->saveAssigned(action_,next,error)){
+    const auto scopeAt=[this](qsizetype index)->ExecutionContext&{
+        return index==calls_.size()?context_:calls_[index].caller;
+    };
+    // Stage the only fallible publication first. On failure no caller, local
+    // alias or debugger snapshot may observe the partially completed step.
+    if(depth==0){
+        if(!saveOutputs(next,error))return false;
+    }else if(!next.mutations().isEmpty()){
+        auto root=scopeAt(0);
+        root.applyMutations(next.mutations());
+        if(!root.assignedVariables().isEmpty() && !saveOutputs(root,error))return false;
+        root.clearAssignments();
+        scopeAt(0)=std::move(root);
+    }
+    if(!next.mutations().isEmpty()){
+        for(qsizetype i=1;i<=calls_.size();++i){
+            if(i==depth)continue;
+            auto& scope=scopeAt(i);
+            scope.applyMutations(next.mutations());
+            scope.clearAssignments();
+        }
+    }
+    next.clearAssignments();
+    scopeAt(depth)=std::move(next);
+    return true;
+}
+bool ActionRunner::saveOutputs(const ExecutionContext& next,QString& error)
+{
+    if(eachParent_ && !publishEachOutputs(next,error))return false;
+    if(groupBranch_)next.collectChanges(branchOutputs_);
+    if(persistState_&&!stateStore_->saveAssigned(action_,next,error)){
         error=QStringLiteral("状态保存失败：%1").arg(error);return false;
     }
     return true;
@@ -817,7 +841,7 @@ bool ActionRunner::startIteration()
         if((!loop->output.isEmpty()&&!next.assign(loop->output,frame.items[frame.iteration],error))||
            (!loop->secondaryOutput.isEmpty()&&!next.assign(loop->secondaryOutput,frame.iteration,error))){fail(error);return false;}
     }
-    if(!commitOutputs(std::move(next),error,calls_.isEmpty())){fail(error);return false;}
+    if(!commitOutputs(std::move(next),error)){fail(error);return false;}
     frame.next=0;return true;
 }
 bool ActionRunner::selectNext()

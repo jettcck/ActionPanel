@@ -2893,6 +2893,14 @@ private:
         text->setPlaceholderText(variable.initial);
         auto* row=formulaInput(text,source,candidates,scope_.isEmpty(),FormulaLayout::CallText);
         source->setMaximumWidth(220);
+        if(variable.type==VariableType::List || variable.type==VariableType::Dictionary ||
+           variable.type==VariableType::Object){
+            const auto hint=QStringLiteral("直接传入列表或词典时，修改内容也会影响调用方。需要独立副本时，请先用“赋值”复制到列表或词典变量。");
+            for(QWidget* field:QList<QWidget*>{source,text}){
+                field->setToolTip(name+QStringLiteral("（")+variableTypeLabel(variable.type)+QStringLiteral("）\n")+hint);
+                field->setAccessibleDescription(hint);
+            }
+        }
         auto* more=row->findChild<QToolButton*>(text->objectName()+"More");
         auto* column=new QVBoxLayout;
         column->setSpacing(2);

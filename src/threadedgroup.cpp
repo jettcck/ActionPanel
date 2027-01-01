@@ -6,7 +6,7 @@ namespace ap {
 
 struct ActionRunner::GroupRun {
     struct Outcome {
-        QVariantMap outputs;
+        ExecutionContext::Changes outputs;
         QString error;
     };
     QVector<Outcome> outcomes;
@@ -57,8 +57,9 @@ void ActionRunner::retireBranch()
 bool ActionRunner::rebaseAssignments(ExecutionContext& next, QString& error) const
 {
     auto merged = context_;
-    for (const auto& key : next.assignedVariables())
-        if (!merged.assign(key, next.values().value(key), error)) return false;
+    ExecutionContext::Changes changes;
+    next.collectChanges(changes);
+    if (!merged.applyChanges(changes, error)) return false;
     next = std::move(merged);
     return true;
 }
@@ -169,16 +170,14 @@ void ActionRunner::endGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRu
     // With WaitAny only the winning outcome has been filled at this point.
     for (const auto& result : std::as_const(run->outcomes)) {
         if (failure.isEmpty()) failure = result.error;
-        for (auto it = result.outputs.cbegin(); it != result.outputs.cend(); ++it) {
-            if (!merged.assign(it.key(), it.value(), error)) {
-                fail(location_ + ": " + error);
-                return;
-            }
+        if (!merged.applyChanges(result.outputs, error)) {
+            fail(location_ + ": " + error);
+            return;
         }
     }
     const bool ignore = current_.parameters.value("ignoreErrors") == "true";
     if ((failure.isEmpty() || ignore) && !merged.assignedVariables().isEmpty() &&
-        !commitOutputs(std::move(merged), error, calls_.isEmpty())) {
+        !commitOutputs(std::move(merged), error)) {
         fail(location_ + ": " + error);
         return;
     }
@@ -188,7 +187,7 @@ void ActionRunner::endGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRu
     advance();
 }
 
-void ActionRunner::mergeBackgroundOutputs(const GroupRun& run, const QVariantMap& outputs)
+void ActionRunner::mergeBackgroundOutputs(const GroupRun& run, const ExecutionContext::Changes& outputs)
 {
     if (outputs.isEmpty()) return;
     // Match the exact invocation, not just the subprogram name or stack depth.
@@ -204,24 +203,13 @@ void ActionRunner::mergeBackgroundOutputs(const GroupRun& run, const QVariantMap
     auto& scope = current ? context_ : calls_[depth].caller;
     auto merged = scope;
     QString error;
-    for (auto it = outputs.cbegin(); it != outputs.cend(); ++it)
-        if (!merged.assign(it.key(), it.value(), error)) return;
-    if (current) {
-        if (!commitOutputs(std::move(merged), error, depth == 0)) {
-            emit stateFlushFailed(error);
-            return;
-        }
-        ++backgroundRevision_;
-        if (busy_) emit variablesChanged(context_.values());
-    } else {
-        if ((!depth && eachParent_ && !publishEachOutputs(merged, error, {})) ||
-            !saveOutputs(merged, error, depth == 0)) {
-            emit stateFlushFailed(error);
-            return;
-        }
-        merged.clearAssignments();
-        scope = std::move(merged);
+    if (!merged.applyChanges(outputs, error)) return;
+    if (!commitScope(std::move(merged), depth, error)) {
+        emit stateFlushFailed(error);
+        return;
     }
+    ++backgroundRevision_;
+    if (busy_ && (current || !outputs.mutations.isEmpty())) emit variablesChanged(context_.values());
 }
 
 void ActionRunner::stopGroups(bool keepBackground)

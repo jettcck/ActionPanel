@@ -1245,6 +1245,260 @@ private slots:
         QCOMPARE(runner.variables().value("n").toLongLong(),0LL);runner.resume();QVERIFY(done.wait(1000));
         QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
     }
+    void callCollectionsNestedAliasesAndIdentity()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto append=control(T::ListOperation);
+        append.parameters={{"operation","add"},{"list","first"},{"result","first"},{"value","alpha"}};
+        auto set=control(T::DictionaryOperation);
+        set.parameters={{"operation","set"},{"dictionary","table"},{"key","added"},{"value","{second}"},{"result","table"}};
+        auto more=append;
+        more.parameters={{"operation","add"},{"list","second"},{"value","beta"}};
+        auto outer=control(T::CallSubprogram,"outer");
+        outer.inputs={{"a","items"},{"b","{items}"},{"map","$= {data}"},{"same","$= other"}};
+        outer.outputs={{"snapshot","observed"}};
+        auto inner=control(T::CallSubprogram,"inner");
+        inner.inputs={{"first","a"},{"second","$= (b)"},{"table","map"}};
+        auto test=action({{"items",V::List,"base"},{"other",V::List,"base"},{"data",V::Dictionary},{"observed"}},
+                         {outer,control(T::Comment,"after")});
+        test.subprograms={
+            {"outer",{inner,assign("snapshot","$$a={a} b={b} other={same}")},
+             {{"a",V::List,"",{},true},{"b",V::List,"",{},true},{"map",V::Dictionary,"",{},true},
+              {"same",V::List,"",{},true},{"snapshot",V::Text,"",{},false,true}}},
+            {"inner",{append,set,more,control(T::Return)},
+             {{"first",V::List,"",{},true},{"second",V::Object,"",{},true},{"table",V::Dictionary,"",{},true}}}};
+        ap::ActionRunner runner;
+        runner.setDebugMode(true);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),paused(&runner,&ap::ActionRunner::debugPaused);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(paused.wait(1500));
+        runner.stepOver();
+        QVERIFY(paused.wait(1500));
+        QVERIFY(runner.activeScope().isEmpty());
+        const auto values=runner.variables();
+        QCOMPARE(values.value("items").toList(),QVariantList({"base","alpha","beta"}));
+        QCOMPARE(values.value("data").toMap().value("added").toList(),QVariantList({"base","alpha"}));
+        QCOMPARE(values.value("other").toList(),QVariantList({"base"}));
+        QCOMPARE(values.value("observed").toString(),QString(R"(a=["base","alpha","beta"] b=["base","alpha","beta"] other=["base"])"));
+        const auto& record=runner.debugLog().records().first();
+        QCOMPARE(record.before.value("items"),QString(R"(["base"])"));
+        QCOMPARE(record.after.value("items"),QString(R"(["base","alpha","beta"])"));
+        runner.resume();
+        QVERIFY(done.wait(1500));
+        QVERIFY(done[0][0].toBool());
+    }
+    void callCollectionsCopiesRebindingAndProjections()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        const auto add=[](const QString& list,const QString& value){
+            auto step=control(T::ListOperation);
+            step.parameters={{"operation","add"},{"list",list},{"value",value}};
+            return step;
+        };
+        auto sort=control(T::ListOperation);
+        sort.parameters={{"operation","sort"},{"list","y"},{"result","y"}};
+        auto set=control(T::DictionaryOperation);
+        set.parameters={{"operation","set"},{"dictionary","dict"},{"key","key"},{"value","local"}};
+        auto call=control(T::CallSubprogram,"change");
+        call.inputs={{"x","{items}"},{"y","items"},{"z","items"},{"dict","data"},
+                     {"literal","json:[\"b\",\"a\"]"},{"projected","$= {nested}.list"}};
+        call.outputs={{"x","fromX"},{"y","fromY"},{"dict","fromMap"}};
+        auto test=action({{"items",V::List,"b\na"},{"data",V::Dictionary,"key:root"},
+                          {"nested",V::Dictionary,R"(json:{"list":["b","a"]})"},
+                          {"fromX",V::List},{"fromY",V::List},{"fromMap",V::Dictionary}}, {call});
+        test.subprograms={{"change",
+            {assign("x","x"),add("x","copy"),sort,add("y","sorted"),add("z","shared"),
+             assign("dict","{dict}"),set,add("literal","literal"),add("projected","projected")},
+            {{"x",V::List,"",{},true,true},{"y",V::List,"",{},true,true},{"z",V::List,"",{},true},
+             {"dict",V::Dictionary,"",{},true,true},{"literal",V::List,"",{},true},{"projected",V::List,"",{},true}}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(done.wait(1500));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        const auto values=runner.variables();
+        QCOMPARE(values.value("items").toList(),QVariantList({"b","a","shared"}));
+        QCOMPARE(values.value("fromX").toList(),QVariantList({"b","a","copy"}));
+        QCOMPARE(values.value("fromY").toList(),QVariantList({"a","b","sorted"}));
+        QCOMPARE(values.value("data").toMap().value("key").toString(),QString("root"));
+        QCOMPARE(values.value("fromMap").toMap().value("key").toString(),QString("local"));
+        QCOMPARE(values.value("nested").toMap().value("list").toList(),QVariantList({"b","a"}));
+    }
+    void callCollectionsFailuresCancellationAndState()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto append=control(T::ListOperation);
+        append.parameters={{"operation","add"},{"list","local"},{"value","committed"}};
+        auto invalid=append;
+        invalid.parameters["value"]="discarded";
+        invalid.parameters["count"]="bad";
+        auto call=control(T::CallSubprogram,"change");
+        call.parameters={{"stopOnError","false"},{"isSuccess","ok"}};
+        call.inputs={{"local","items"}};
+        call.outputs={{"partial","result"}};
+        auto test=action({{"items",V::List,"",{},false,false,true},{"ok",V::Boolean,"true"},{"result",V::Text,"old"}},
+                         {call});
+        test.subprograms={{"change",{append,invalid},
+            {{"local",V::List,"",{},true},{"partial",V::Text,"uncommitted",{},false,true},{"bad",V::Dictionary}}}};
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ap::ActionRunner runner;
+        QVERIFY(runner.setStateDirectory(directory.path()));
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto check=[&](int committed,bool status){
+            const auto items=runner.variables().value("items").toList();
+            QCOMPARE(items.size(),committed);
+            QCOMPARE(items.count("committed"),committed);
+            QCOMPARE(runner.variables().value("ok").toBool(),status);
+            QCOMPARE(runner.variables().value("result").toString(),QString("old"));
+        };
+        QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+        QVERIFY(done.wait(1500));
+        QVERIFY(done[0][0].toBool());
+        check(1,false);
+        done.clear();
+        test.steps[0].parameters["stopOnError"]="true";
+        QVERIFY(runner.start(test,0));
+        QVERIFY(done.wait(1500));
+        QVERIFY(!done[0][0].toBool());
+        check(2,false);
+        done.clear();
+        test.subprograms[0].steps[1]=control(T::Wait,"60000");
+        runner.setDebugMode(true,false);
+        runner.setBreakpoints({QStringLiteral("子程序/change/2")});
+        QSignalSpy paused(&runner,&ap::ActionRunner::debugPaused);
+        QVERIFY(runner.start(test,0));
+        QVERIFY(paused.wait(1500));
+        runner.cancel();
+        QCOMPARE(done.size(),1);
+        QVERIFY(!done[0][0].toBool());
+        check(3,true);
+        QString error;
+        QVERIFY2(runner.flushState(error),qPrintable(error));
+        ap::ActionRunner restored;
+        QVERIFY(restored.setStateDirectory(directory.path()));
+        test.steps={control(T::Comment,"read")};
+        QSignalSpy saved(&restored,&ap::ActionRunner::finished);
+        QVERIFY(restored.start(test,0));
+        QVERIFY(saved.wait(1500));
+        QVERIFY(saved[0][0].toBool());
+        QCOMPARE(restored.variables().value("items").toList(),runner.variables().value("items").toList());
+    }
+    void callCollectionsThreadedEachRefreshesNestedInputs()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto append=control(T::ListOperation);
+        append.parameters={{"operation","add"},{"list","local"},{"value","{key}"}};
+        auto set=control(T::DictionaryOperation);
+        set.parameters={{"operation","set"},{"dictionary","dict"},{"key","{key}"},{"value","yes"}};
+        auto call=control(T::CallSubprogram,"change");
+        call.inputs={{"input","items"},{"info","data"},{"item","current"}};
+        auto nested=control(T::CallSubprogram,"nested");
+        nested.inputs={{"local","input"},{"dict","info"},{"key","item"}};
+        auto each=control(T::Each,R"(json:["a","b","c"])",{call});
+        each.output="current";
+        each.parameters={{"useThreads","true"}};
+        auto test=action({{"items",V::List},{"data",V::Dictionary},{"current"}},{each});
+        test.subprograms={{"change",{nested},{{"input",V::List,"",{},true},{"info",V::Dictionary,"",{},true},{"item",V::Text,"",{},true}}},
+                          {"nested",{control(T::Wait,"180"),append,set,assign("local","json:[]"),append},
+                           {{"local",V::List,"",{},true},{"dict",V::Dictionary,"",{},true},{"key",V::Text,"",{},true}}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        for(const auto& mode:QStringList{"true","false"}){
+            test.steps[0].parameters["independentContext"]=mode;
+            done.clear();
+            QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+            QVERIFY(done.wait(3000));
+            QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+            auto items=runner.variables().value("items").toStringList();
+            items.sort();
+            QCOMPARE(items,QStringList({"a","b","c"}));
+            QCOMPARE(runner.variables().value("data").toMap(),QVariantMap({{"a","yes"},{"b","yes"},{"c","yes"}}));
+        }
+    }
+    void callCollectionsGroupAndLateReplacement()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto append=control(T::ListOperation);
+        append.parameters={{"operation","add"},{"list","local"},{"value","child"}};
+        auto call=control(T::CallSubprogram,"change");
+        call.inputs={{"local","items"}};
+        auto group=control(T::Group,{}, {control(T::Wait,"10"),append});
+        group.parameters["executionMode"]="parallel";
+        auto test=action({{"items",V::List,"root"}},{call});
+        test.subprograms={{"change",{group,append},{{"local",V::List,"",{},true}}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&](const QVariantList& expected){
+            done.clear();
+            QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+            QVERIFY(done.wait(2500));
+            QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+            QCOMPARE(runner.variables().value("items").toList(),expected);
+        };
+        run({"root","child","child"});
+        // A background write to the suspended caller must update aliases only
+        // while the invocation still refers to that exact collection.
+        auto late=append;
+        late.parameters["list"]="items";
+        late.parameters["value"]="late";
+        group.parameters["executionMode"]="waitAny";
+        group.children[1]=control(T::Group,{}, {control(T::Wait,"100"),late});
+        test.steps={group,call};
+        test.subprograms[0].steps={control(T::Wait,"230"),append};
+        run({"root","late","child"});
+        test.steps[0].children[1].children[1]=assign("items","replacement");
+        run({"replacement"});
+        test.steps[0].children[1].children[1]=late;
+        test.steps.insert(1,assign("items","replacement"));
+        run({"replacement","child"});
+    }
+    void callCollectionsGroupMutationsAndOutputConversionFailure()
+    {
+        using T=ap::StepType;
+        using V=ap::VariableType;
+        auto add=control(T::ListOperation);
+        add.parameters={{"operation","add"},{"list","first"},{"value","one"},{"result","first"}};
+        auto set=control(T::DictionaryOperation);
+        set.parameters={{"operation","setText"},{"dictionary","table"},{"key","saved"},{"value","yes"}};
+        auto group=control(T::Group,{}, {add,set});
+        group.parameters["executionMode"]="parallel";
+        auto replace=control(T::Group,{}, {assign("first","local"),add});
+        auto call=control(T::CallSubprogram,"edit");
+        call.inputs={{"first","items"},{"alias","items"},{"table","data"}};
+        call.outputs={{"first","copy"},{"z","number"}};
+        call.parameters={{"isSuccess","ok"},{"stopOnError","false"}};
+        auto test=action({{"items",V::List},{"data",V::Dictionary},{"copy",V::List,"original"},
+                          {"number",V::Integer,"6"},{"ok",V::Boolean,"true"}}, {call});
+        auto second=group;
+        second.children={replace};
+        add.parameters["list"]="alias";
+        add.parameters["result"]="alias";
+        add.parameters["value"]="two";
+        test.subprograms={{"edit",{group,second,add},
+                          {{"first",V::List,"",{},true,true},{"alias",V::List,"",{},true},
+                           {"table",V::Dictionary,"",{},true},{"z",V::Text,"invalid",{},false,true}}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        for(bool valid:{false,true}){
+            if(valid)test.subprograms[0].variables.last().initial="42";
+            done.clear();
+            QVERIFY2(runner.start(test,0),qPrintable(ap::validateAction(test)));
+            QVERIFY(done.wait(2000));
+            QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+            const auto values=runner.variables();
+            QCOMPARE(values.value("items").toList(),QVariantList({"one","two"}));
+            QCOMPARE(values.value("data").toMap(),QVariantMap({{"saved","yes"}}));
+            QCOMPARE(values.value("ok").toBool(),valid);
+            QCOMPARE(values.value("number").toLongLong(),valid?42LL:6LL);
+            QCOMPARE(values.value("copy").toList(),valid?QVariantList({"local","one"}):QVariantList({"original"}));
+        }
+    }
     void callStatusBindingsAndRename()
     {
         auto call=control(ap::StepType::CallSubprogram,"child");

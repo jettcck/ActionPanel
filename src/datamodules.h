@@ -51,7 +51,5 @@ bool isDynamicOperation(const QString& value);
 bool isDataModule(StepType type);
 QVector<ModuleField> dataModuleFields(StepType type);
 QString validateDataModule(const Step& step);
-// Report only in-place changes. Output bindings can also replace the input variable.
-bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services = {},
-                       QString* mutatedCollection = nullptr);
+bool executeDataModule(const Step& step,ExecutionContext& context,QString& error,const ModuleServices& services = {});
 } // namespace ap

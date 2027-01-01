@@ -12521,6 +12521,41 @@ private slots:
         QVERIFY(w.document()==doc);
     }
 
+    void superSearchCallCollectionInputs()
+    {
+        using V=ap::VariableType;
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"items",V::List},{"data",V::Dictionary}};
+        ap::Step call{ap::StepType::CallSubprogram,"edit"};
+        call.inputs={{"first","items"},{"second","{items}"},{"map","$= data"}};
+        action.steps={call};
+        action.subprograms={{"edit",{},{{"first",V::List,"",{},true},{"second",V::Object,"",{},true},
+                                         {"map",V::Dictionary,"",{},true},{"plain",V::Text,"",{},true}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[](QDialog* d){
+            for(const auto& name:QStringList{"first","second","map","plain"}){
+                auto* source=d->findChild<QComboBox*>("subSource_"+name);
+                auto* input=d->findChild<QPlainTextEdit*>("subInput_"+name);
+                QVERIFY(source && input);
+                for(QWidget* field:QList<QWidget*>{source,input}){
+                    QCOMPARE(field->toolTip().contains(QStringLiteral("调用方")),name!="plain");
+                    QCOMPARE(field->accessibleDescription().contains(QStringLiteral("独立副本")),name!="plain");
+                }
+                if(name=="first")QCOMPARE(source->currentData().toString(),QString("items"));
+                if(name=="second")QCOMPARE(source->currentData().toString(),QString("{items}"));
+                if(name=="map")QCOMPARE(input->toPlainText(),QString("$= data"));
+            }
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions[0].steps[0].inputs,call.inputs);
+    }
+
     void superSearchCallTargets()
     {
         auto doc=ap::starterDocument();

@@ -36,7 +36,7 @@ void ActionRunner::dispatchEach()
     QString error;
     if ((!current_.output.isEmpty() && !next.assign(current_.output, run->items.at(index), error)) ||
         (!current_.secondaryOutput.isEmpty() && !next.assign(current_.secondaryOutput, index, error)) ||
-        (!independent && !commitOutputs(next, error, calls_.isEmpty()))) {
+        (!independent && !commitOutputs(next, error))) {
         stopEach();
         fail(location_ + QStringLiteral("/每个[%1]：").arg(index) + error);
         return;
@@ -49,15 +49,6 @@ void ActionRunner::dispatchEach()
     run->active.insert(child);
     child->eachParent_ = this;
     child->independent_ = independent;
-    if (independent) {
-        const auto& values = context_.values();
-        for (auto it = values.cbegin(); it != values.cend(); ++it) {
-            const int type = it.value().typeId();
-            if ((type == QMetaType::QVariantList || type == QMetaType::QVariantMap) &&
-                it.key() != current_.output && it.key() != current_.secondaryOutput)
-                child->sharedCollections_.insert(it.key());
-        }
-    }
     connect(child, &ActionRunner::progress, this, &ActionRunner::progress);
     const int branch = ++nextTransfer_;
     connect(child, &ActionRunner::networkProgress, this,
@@ -132,37 +123,32 @@ void ActionRunner::refreshEachContext()
 {
     if (!eachParent_) return;
     eachParent_->refreshEachContext();
-    // A subprogram has private locals. Refresh its suspended caller instead.
-    auto& root = calls_.isEmpty() ? context_ : calls_.first().caller;
     const auto& latest = eachParent_->context_;
-    if (!independent_) {
-        root = latest;
-        return;
+    // Shared loop variables follow the parent. Independent locals and suspended
+    // calls only see updates to the very same collection, never a new binding.
+    auto& root = calls_.isEmpty() ? context_ : calls_.first().caller;
+    if (!independent_) root = latest;
+    else root.refreshCollections(latest);
+    if (!calls_.isEmpty()) {
+        for (qsizetype i = 1; i < calls_.size(); ++i)
+            calls_[i].caller.refreshCollections(latest);
+        context_.refreshCollections(latest);
     }
-    QString error;
-    for (const auto& name : std::as_const(sharedCollections_))
-        root.assign(name, latest.values().value(name), error);
-    root.clearAssignments();
 }
 
-bool ActionRunner::publishEachOutputs(const ExecutionContext& next, QString& error, const QString& mutation)
+bool ActionRunner::publishEachOutputs(const ExecutionContext& next, QString& error)
 {
     auto* parent = eachParent_;
     parent->refreshEachContext();
     auto updated = parent->context_;
-    for (const auto& name : next.assignedVariables()) {
-        if (independent_ && (name != mutation || !sharedCollections_.contains(name))) continue;
-        if (!updated.assign(name, next.values().value(name), error)) return false;
-    }
-    if (!updated.assignedVariables().isEmpty() &&
-        !parent->commitOutputs(std::move(updated), error, parent->calls_.isEmpty(), mutation))
-        return false;
-    // Rebinding a variable to a different collection detaches it from the original.
     if (independent_) {
-        for (const auto& name : next.assignedVariables())
-            if (name != mutation) sharedCollections_.remove(name);
+        updated.applyMutations(next.mutations());
+    } else {
+        ExecutionContext::Changes changes;
+        next.collectChanges(changes);
+        if (!updated.applyChanges(changes, error)) return false;
     }
-    return true;
+    return updated.assignedVariables().isEmpty() || parent->commitOutputs(std::move(updated), error);
 }
 
 namespace {
@@ -225,7 +211,7 @@ bool ActionRunner::startBranchJob(const Step& step)
         if (!count) { fail(location_ + QStringLiteral("：线程任务已中断。")); return; }
         auto result = watcher->resultAt(count - 1);
         if (!result.ok || (revision!=backgroundRevision_ && !rebaseAssignments(result.outputs,result.error)) ||
-            !commitOutputs(std::move(result.outputs), result.error, calls_.isEmpty())) {
+            !commitOutputs(std::move(result.outputs), result.error)) {
             fail(location_ + ": " + result.error);
             return;
         }
