@@ -1,5 +1,6 @@
 #include "workflowwindow.h"
 #include "moduletoolbox.h"
+#include "sharedprogrampane.h"
 #include "definitionhistory.h"
 #include "actionstore.h"
 #include <QDateTime>
@@ -239,13 +240,18 @@ void drawOpenProgram(QPainter* painter,const QRect& row,bool enabled)
 class SubprogramDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    bool website=false;
     QSize sizeHint(const QStyleOptionViewItem& opt,const QModelIndex&)const override
     {
-        return {120,qMax(32,opt.fontMetrics.height()+8)};
+        return {120,qMax(website?28:32,opt.fontMetrics.height()+8)};
     }
     void paint(QPainter* painter,const QStyleOptionViewItem& opt,const QModelIndex& index)const override
     {
         auto label=opt;
+        if(website && !(opt.state & (QStyle::State_MouseOver|QStyle::State_Selected|QStyle::State_HasFocus))){
+            QStyledItemDelegate::paint(painter,label,index);
+            return;
+        }
         label.rect.adjust(0,0,-openAreaWidth,0);
         QStyledItemDelegate::paint(painter,label,index);
         painter->fillRect(openProgramRect(opt.rect),opt.state.testFlag(QStyle::State_Selected)?QColor("#deeeff"):QColor("#f5f9ff"));
@@ -256,7 +262,7 @@ public:
     {
         const auto rect=openProgramRect(option.rect);
         if(event->type()==QEvent::ToolTip && rect.contains(event->pos())){
-            QToolTip::showText(event->globalPos(),QStringLiteral("打开子程序 %1").arg(index.data().toString()),
+            QToolTip::showText(event->globalPos(),(website?QStringLiteral("打开子程序网页 %1"):QStringLiteral("打开子程序 %1")).arg(index.data().toString()),
                                view->viewport(),rect);
             return true;
         }
@@ -803,21 +809,22 @@ public:
     }
 };
 
-QIcon moduleHelpIcon(QFont type)
+QIcon moduleHelpIcon(QFont type,bool information=false)
 {
     QPixmap badge(36,36);
     badge.setDevicePixelRatio(2);
     badge.fill(Qt::transparent);
     QPainter painter(&badge);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor("#487aff"));
+    const QColor gray("#9c9c9c");
+    painter.setPen(information?QPen(gray,1.25):QPen(Qt::NoPen));
+    painter.setBrush(information?QBrush(Qt::NoBrush):QBrush(QColor("#487aff")));
     painter.drawEllipse(QRectF(1,1,16,16));
     type.setBold(true);
     type.setPixelSize(13);
     painter.setFont(type);
-    painter.setPen(Qt::white);
-    painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,"?");
+    painter.setPen(information?gray:QColor(Qt::white));
+    painter.drawText(QRect(1,0,16,17),Qt::AlignCenter,information?"i":"?");
     painter.end();
     return QIcon(badge);
 }
@@ -3644,6 +3651,13 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     createPublic_->setAccessibleName(createPublic_->toolTip());
     publicLayout->addWidget(createPublic_,0,Qt::AlignLeft);
     addToolPage(publicPane,ModuleToolbox::publicProgramIcon(),QStringLiteral("公共子程序"));
+    auto* online=new SubprogramList;
+    auto* sharedPane=new SharedProgramPane(online,ModuleToolbox::sharedProgramIcon(),moduleHelpIcon(font(),true));
+    auto* webDelegate=new SubprogramDelegate(online);
+    webDelegate->website=true;
+    online->setItemDelegate(webDelegate);
+    online->open=[sharedPane]{sharedPane->openCurrent();};
+    addToolPage(sharedPane,ModuleToolbox::sharedProgramIcon(),QStringLiteral("网络共享子程序"));
     split->addWidget(tabs);
     connect(publicHelp,&QToolButton::clicked,this,[]{
         QDesktopServices::openUrl(QUrl("https://getquicker.net/KC/Help/Doc/subprogram"));

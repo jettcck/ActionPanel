@@ -18,6 +18,7 @@ public:
     void setActions(const QVector<Action>& actions,bool reset=false);
     static QIcon moduleIcon(StepType type);
     static QIcon publicProgramIcon();
+    static QIcon sharedProgramIcon();
     static QIcon toolboxIcon();
     void focusSearch();
     void resetFilter();

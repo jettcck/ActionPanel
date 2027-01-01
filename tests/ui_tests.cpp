@@ -13,6 +13,9 @@
 #include <QRadioButton>
 #include "profilemanager.h"
 #include "workflowwindow.h"
+#include "sharedprogrampane.h"
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include "moduletoolbox.h"
 #include <QCollator>
 #include "actionrunner.h"
@@ -112,6 +115,79 @@
 #include <dwmapi.h>
 #include <imm.h>
 #include <algorithm>
+
+class SharedCatalogReply final : public QNetworkReply {
+public:
+    SharedCatalogReply(const QNetworkRequest& request,QObject* parent):QNetworkReply(parent){
+        setRequest(request);
+        setUrl(request.url());
+        setOperation(QNetworkAccessManager::GetOperation);
+        open(QIODevice::ReadOnly|QIODevice::Unbuffered);
+    }
+    void complete(QByteArray bytes,int status=200){
+        if(isFinished())return;
+        body=std::move(bytes);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute,status);
+        emit readyRead();
+        if(!isFinished()){setFinished(true);emit finished();}
+    }
+    void abort()override{
+        if(isFinished())return;
+        setError(QNetworkReply::OperationCanceledError,"Cancelled");
+        setFinished(true);
+        emit finished();
+    }
+    qint64 bytesAvailable()const override{return body.size()-offset+QNetworkReply::bytesAvailable();}
+protected:
+    qint64 readData(char* output,qint64 size)override{
+        const auto count=std::min(size,qint64(body.size()-offset));
+        if(!count)return -1;
+        memcpy(output,body.constData()+offset,size_t(count));
+        offset+=count;
+        return count;
+    }
+private:
+    QByteArray body;
+    qint64 offset=0;
+};
+
+class SharedCatalogNetwork final : public QNetworkAccessManager {
+public:
+    QList<QNetworkRequest> requests;
+    QPointer<SharedCatalogReply> last;
+    const QString id="dab19235-7a4e-4237-8250-36ed85090825";
+    const QString other="fa2914a5-6452-4acb-b091-87ee32136973";
+    QByteArray row(const QString& key,const QString& title)const{
+        return QStringLiteral(
+            "<tr><td><a class='subprogram-title' href=\"/SubProgram?id=%1\">\n%2"
+            "<a class='small badge tag'>动作开发</a></a>\n"
+            "<span class=\"small subprogram-desc\">转换 &lt;b&gt; 文本</span>"
+            "</td><td><a class=\"user-link user-pro\">示例</a>"
+            "<div>2026-12-09 20:30</div></td></tr>").arg(key,title).toUtf8();
+    }
+    QByteArray firstPage()const{
+        return "<table>"+row(id,QStringLiteral("提取标题 &amp; 内容"))+row(other,QStringLiteral("文本排序"))+
+               "</table><a class='page-link' href=\"/Share/SubPrograms?order=general&amp;p=2&amp;filter=x\">下一页</a>";
+    }
+    QByteArray info()const{
+        return QStringLiteral(
+            "<div data-copy=\"https://getquicker.net/subprogram?id=%1\"></div>"
+            "<h4 class=\"title\">提取标题 &amp; 内容<small>公开</small></h4>"
+            "<a class='user-link'>示例</a><a>2026-12-09 20:30</a>"
+            "<div title=\"说明\">&#x63D0;&#x53D6; &lt;i&gt;</div>"
+            "<section><h4>子程序的参数</h4><h5>输入</h5>"
+            "<i class=\"fal fa-arrow-to-right fa-fw\"></i>来源"
+            "<span class=\"text-secondary small\">文本 &amp; 列表</span><span class='badge'>Any</span>"
+            "<h5>输出</h5><i class='fa-arrow-from-right'></i>结果"
+            "<span class='small'></span><span class='badge'>Text</span></section>").arg(id).toUtf8();
+    }
+protected:
+    QNetworkReply* createRequest(Operation,const QNetworkRequest& request,QIODevice*)override{
+        requests.append(request);
+        last=new SharedCatalogReply(request,this);
+        return last;
+    }
+};
 
 class ScopedShiftState {
     BYTE original_[256]{};
@@ -1190,7 +1266,7 @@ private slots:
         auto* tabs=designer.findChild<QTabWidget*>("workflowToolTabs");auto* list=designer.findChild<QListWidget*>("workflowSubprogramList");
         auto* search=designer.findChild<QLineEdit*>("workflowSubprogramSearch");auto* count=designer.findChild<QLabel*>("workflowSubprogramCount");
         auto* scope=designer.findChild<QComboBox*>("workflowScope");auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
-        QVERIFY(tabs);QVERIFY(list);QVERIFY(search);QVERIFY(count);QCOMPARE(tabs->count(),3);tabs->setCurrentIndex(1);
+        QVERIFY(tabs);QVERIFY(list);QVERIFY(search);QVERIFY(count);QCOMPARE(tabs->count(),4);tabs->setCurrentIndex(1);
         QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);QCOMPARE(list->count(),3);
         search->setText(" ALP ");QCOMPARE(list->count(),2);QVERIFY(count->text().contains("2 / 3"));
         search->setText(QStringLiteral("中文"));QCOMPARE(list->count(),1);QCOMPARE(list->item(0)->text(),QStringLiteral("中文"));
@@ -11711,6 +11787,263 @@ private slots:
         QMetaObject::invokeMethod(list,"customContextMenuRequested",Qt::DirectConnection,
             Q_ARG(QPoint,list->visualItemRect(list->item(row)).center()));
         return invoked && (!inspect || visited);
+    }
+
+    void superSearchSubprogramSharedMetadata()
+    {
+        SharedCatalogNetwork mock;
+        const auto url=ap::shared::searchUrl(QStringLiteral("  C++ 甲 & %2F#  "),2);
+        QVERIFY(url.toEncoded().contains("C%2B%2B%20%E7%94%B2%20%26%20%252F%23"));
+        QCOMPARE(QUrlQuery(url).queryItemValue("p"),QString("2"));
+        QCOMPARE(ap::shared::programId(ap::shared::programUrl(mock.id.toUpper())),mock.id);
+        for(const auto& prefix:QStringList{"http://getquicker.net","https://getquicker.net:4000",
+            "https://elsewhere.invalid","https://user@getquicker.net","https://getquicker.net.other.invalid"})
+            QVERIFY(ap::shared::programId(QUrl(prefix+"/subprogram?id="+mock.id)).isEmpty());
+        QVERIFY(ap::shared::programId(QUrl("https://getquicker.net/subprogram?id="+mock.id+"&id="+mock.other)).isEmpty());
+        QVERIFY(ap::shared::programUrl("nope").isEmpty());
+        QVERIFY(ap::shared::programUrl("00000000-0000-0000-0000-000000000000").isEmpty());
+        QVERIFY(ap::shared::searchUrl(QString(257,'x')).isEmpty());
+        QVERIFY(ap::shared::searchUrl("",0).isEmpty());
+        ap::SharedProgramPage result;
+        QString error;
+        const auto bytes=mock.firstPage()+mock.row(mock.id,"duplicate")+mock.row("bad","skip")+
+            mock.row(mock.other,"skip").replace("/SubProgram?","https://other.invalid/SubProgram?");
+        QVERIFY2(ap::shared::readPage(bytes,1,result,error),qPrintable(error));
+        QVERIFY(result.hasNext);
+        QCOMPARE(result.entries.size(),2);
+        QCOMPARE(result.entries[0].title,QStringLiteral("提取标题 & 内容"));
+        QCOMPARE(result.entries[0].description,QStringLiteral("转换 <b> 文本"));
+        QCOMPARE(result.entries[0].author,QStringLiteral("示例"));
+        QCOMPARE(result.entries[0].updated,QString("2026-12-09 20:30"));
+        QVERIFY(!ap::shared::readPage("unknown page",1,result,error));
+        QVERIFY(!ap::shared::readPage(QByteArray(ap::shared::maxPageBytes+1,'x'),1,result,error));
+        QVERIFY(!ap::shared::readPage(QByteArray::fromHex("ff"),1,result,error));
+        QVERIFY(!ap::shared::readPage(mock.row(mock.id,"skip").replace("/SubProgram?","https://other.invalid/SubProgram?"),1,result,error));
+        QCOMPARE(result.entries.size(),2);
+        QVERIFY(ap::shared::readPage(QStringLiteral("<input name=\"filter\">暂无符合条件的条目。").toUtf8(),1,result,error));
+        QVERIFY(result.entries.isEmpty() && !result.hasNext);
+        ap::SharedProgram info;
+        QVERIFY2(ap::shared::readProgram(mock.info(),mock.id,info,error),qPrintable(error));
+        QVERIFY(info.hasDetails);
+        QCOMPARE(info.description,QStringLiteral("提取 <i>"));
+        QCOMPARE(info.parameters.size(),2);
+        QCOMPARE(info.parameters[0].name,QStringLiteral("来源"));
+        QCOMPARE(info.parameters[0].type,QString("Any"));
+        QCOMPARE(info.parameters[0].description,QStringLiteral("文本 & 列表"));
+        QVERIFY(!info.parameters[0].output && info.parameters[1].output);
+        QVERIFY(!ap::shared::readProgram(mock.info(),mock.other,info,error));
+        QVERIFY(!ap::shared::readProgram(mock.info().replace("fa-arrow-from-right","fa-arrow-incomplete"),mock.id,info,error));
+        QVERIFY(!ap::shared::readProgram("unknown",mock.id,info,error));
+        QCOMPARE(info.id,mock.id);
+    }
+
+    void superSearchSubprogramSharedResults()
+    {
+        SharedCatalogNetwork mock;
+        auto* list=new QListWidget;
+        ap::SharedProgramPane pane(list,ap::ModuleToolbox::sharedProgramIcon(),{},&mock);
+        pane.resize(300,480);pane.show();
+        QVERIFY(QTest::qWaitForWindowActive(&pane));
+        auto* query=pane.findChild<QLineEdit*>("workflowSharedSearch");
+        auto* submit=pane.findChild<QPushButton*>("workflowSharedSubmit");
+        auto* next=pane.findChild<QPushButton*>("sharedNext");
+        auto* previous=pane.findChild<QPushButton*>("sharedPrevious");
+        auto* status=pane.findChild<QLabel*>("workflowSharedStatus");
+        QVERIFY(query && submit && next && previous && status);
+        QVERIFY(mock.requests.isEmpty());
+        query->setText(QStringLiteral(" 整理文本 "));
+        QVERIFY(mock.requests.isEmpty());
+        query->setFocus();QTest::keyClick(query,Qt::Key_Return);
+        QCOMPARE(mock.requests.size(),1);
+        QCOMPARE(mock.last->url(),ap::shared::searchUrl(QStringLiteral("整理文本")));
+        QCOMPARE(mock.requests.first().attribute(QNetworkRequest::CookieLoadControlAttribute).toInt(),int(QNetworkRequest::Manual));
+        QCOMPARE(mock.requests.first().attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),int(QNetworkRequest::SameOriginRedirectPolicy));
+        QVERIFY(!list->isEnabled());
+        mock.last->complete(mock.firstPage());
+        QCOMPARE(list->count(),2);
+        QVERIFY(list->isEnabled() && !list->dragEnabled() && next->isVisible() && next->isEnabled());
+        QVERIFY(!previous->isEnabled());
+        QVERIFY(!list->item(0)->icon().isNull());
+        QVERIFY(list->item(0)->toolTip().contains("&lt;b&gt;"));
+        QCOMPARE(list->item(1)->data(Qt::UserRole).toString(),mock.other);
+        next->click();
+        QCOMPARE(mock.last->url(),ap::shared::searchUrl(QStringLiteral("整理文本"),2));
+        QVERIFY(!next->isEnabled());
+        mock.last->complete(mock.row(mock.other,QStringLiteral("词典")));
+        QCOMPARE(list->count(),1);
+        QVERIFY(previous->isEnabled() && !next->isEnabled());
+        previous->click();mock.last->complete(mock.firstPage());
+        LibraryUrlCapture capture;
+        QVERIFY(programListMenu(list,1,QStringLiteral("打开子程序网页")));
+        QTRY_COMPARE(capture.urls.size(),1);
+        QCOMPARE(capture.urls[0],ap::shared::programUrl(mock.other));
+        const auto saved=QApplication::clipboard()->text();
+        const auto cleanup=qScopeGuard([saved]{QApplication::clipboard()->setText(saved);});
+        QVERIFY(programListMenu(list,0,QStringLiteral("复制子程序网址")));
+        QCOMPARE(QApplication::clipboard()->text(),ap::shared::programUrl(mock.id).toString());
+        QVERIFY(programListMenu(list,0,QStringLiteral("查看子程序参数(&P)")));
+        QCOMPARE(mock.last->url(),ap::shared::programUrl(mock.id));
+        bool inspected=false;
+        const auto inspect=[&](QDialog* dialog){
+            QVERIFY(dialog && dialog->objectName()=="sharedParametersDialog");
+            auto* table=dialog->findChild<QTableWidget*>("sharedProgramParameters");
+            QVERIFY(table && table->rowCount()==2 && table->editTriggers()==QAbstractItemView::NoEditTriggers);
+            QCOMPARE(table->item(0,0)->text(),QStringLiteral("输入"));
+            QCOMPARE(table->item(1,0)->text(),QStringLiteral("输出"));
+            QCOMPARE(table->item(1,1)->text(),QStringLiteral("结果"));
+            QCOMPARE(dialog->findChild<QLabel*>("sharedProgramTitle")->text(),list->item(0)->text());
+            inspected=true;
+        };
+        QTimer::singleShot(0,&pane,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog)return;
+            inspect(dialog);
+            dialog->reject();
+        });
+        mock.last->complete(mock.info());
+        QVERIFY(inspected);
+        const auto count=mock.requests.size();
+        QVERIFY(programListMenu(list,0,QStringLiteral("查看子程序参数(&P)"),inspect));
+        QCOMPARE(mock.requests.size(),count);
+        query->setText("https://getquicker.net/subprogram?id="+mock.id);
+        submit->click();mock.last->complete(mock.info());
+        QCOMPARE(list->count(),1);
+        QCOMPARE(list->item(0)->data(Qt::UserRole).toString(),mock.id);
+        QVERIFY(!next->isVisible() && !previous->isVisible());
+        QCOMPARE(capture.urls.size(),1);
+    }
+
+    void superSearchSubprogramSharedFailures()
+    {
+        SharedCatalogNetwork mock;
+        auto* list=new QListWidget;
+        ap::SharedProgramPane pane(list,{}, {},&mock);
+        pane.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&pane));
+        auto* query=pane.findChild<QLineEdit*>("workflowSharedSearch");
+        auto* submit=pane.findChild<QPushButton*>("workflowSharedSubmit");
+        auto* status=pane.findChild<QLabel*>("workflowSharedStatus");
+        query->setText("https://elsewhere.invalid/subprogram?id="+mock.id);
+        submit->click();
+        QVERIFY(mock.requests.isEmpty() && status->property("failed").toBool());
+        query->setText(QString(257,'x'));submit->click();
+        QVERIFY(mock.requests.isEmpty());
+        query->setText("alpha");submit->click();
+        auto* old=mock.last.data();
+        query->setText("beta");
+        QCOMPARE(old->error(),QNetworkReply::OperationCanceledError);
+        submit->click();
+        old->complete(mock.firstPage());
+        QVERIFY(list->count()==0 && !list->isEnabled());
+        submit->click();
+        QCOMPARE(mock.last->error(),QNetworkReply::OperationCanceledError);
+        QVERIFY(list->isEnabled());
+        submit->click();mock.last->complete({},503);
+        QVERIFY(status->text().contains("503"));
+        submit->click();mock.last->complete(QByteArray(ap::shared::maxPageBytes+1,'x'));
+        QVERIFY(status->text().contains("2 MiB"));
+        submit->click();mock.last->complete("unknown format");
+        QVERIFY(status->property("failed").toBool() && list->count()==0);
+        submit->click();mock.last->complete(mock.firstPage());
+        QVERIFY(!status->property("failed").toBool() && list->count()==2);
+        pane.findChild<QPushButton*>("sharedNext")->click();
+        mock.last->complete("invalid");
+        QVERIFY(status->property("failed").toBool() && list->count()==2);
+        pane.findChild<QPushButton*>("sharedNext")->click();
+        pane.hide();
+        QCOMPARE(mock.last->error(),QNetworkReply::OperationCanceledError);
+        QVERIFY(list->isEnabled());
+        pane.show();
+        query->clear();submit->click();
+        QCOMPARE(mock.last->url(),QUrl("https://getquicker.net/Share/SubPrograms"));
+        mock.last->complete(QStringLiteral("<input name=\"filter\">暂无符合条件的条目。").toUtf8());
+        QVERIFY(!status->property("failed").toBool() && status->text().contains(QStringLiteral("未找到")));
+    }
+
+    void superSearchSubprogramSharedTab()
+    {
+        auto doc=ap::starterDocument();
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);w.show();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* list=w.findChild<QListWidget*>("workflowSharedList");
+        auto* query=w.findChild<QLineEdit*>("workflowSharedSearch");
+        QVERIFY(tabs && list && query);
+        QCOMPARE(tabs->count(),4);
+        QCOMPARE(tabs->tabToolTip(3),QStringLiteral("网络共享子程序"));
+        QCOMPARE(tabs->tabBar()->accessibleTabName(3),tabs->tabToolTip(3));
+        QVERIFY(!tabs->tabIcon(3).isNull());
+        QSignalSpy edited(&w,&ap::WorkflowWindow::documentEdited);
+        tabs->setCurrentIndex(3);
+        QCoreApplication::processEvents();
+        QVERIFY(list->isVisible() && !list->dragEnabled() && list->count()==0);
+        QVERIFY(!tabs->widget(3)->findChild<QNetworkAccessManager*>());
+        query->setText(QStringLiteral("文本"));
+        SharedCatalogNetwork mock;
+        for(const auto& name:QStringList{QStringLiteral("提取标题与正文"),QStringLiteral("自定义文本排序"),QStringLiteral("按文件名分组整理文档与图片并汇总到新建文件夹")}){
+            auto* item=new QListWidgetItem(tabs->tabIcon(3),name,list);
+            item->setData(Qt::UserRole,list->count()==1?mock.id:mock.other);
+        }
+        list->setCurrentRow(0);list->setFocus();QTRY_VERIFY(list->hasFocus());
+        LibraryUrlCapture capture;
+        QTest::keyClick(list,Qt::Key_Return);
+        QTRY_COMPARE(capture.urls.size(),1);
+        QCOMPARE(capture.urls.first(),ap::shared::programUrl(mock.id));
+        const auto row=list->visualItemRect(list->item(1));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(row.right()-11,row.center().y()));
+        QTRY_COMPARE(capture.urls.size(),2);
+        QCOMPARE(capture.urls.last(),ap::shared::programUrl(mock.other));
+        w.findChild<QToolButton*>("workflowSharedHelp")->click();
+        QTRY_COMPARE(capture.urls.size(),3);
+        QCOMPARE(capture.urls.last(),ap::shared::searchUrl({}));
+        QVERIFY(!tabs->widget(3)->findChild<QNetworkAccessManager*>());
+        QVERIFY(edited.isEmpty() && w.document()==doc);
+    }
+
+    void sharedProgramLiveCatalog()
+    {
+        if(qEnvironmentVariable("ACTIONPANEL_SHARED_LIVE")!="1")return;
+        ap::WorkflowWindow w;
+        auto doc=ap::starterDocument();
+        w.setDocument(doc,doc.actions[0].id);w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* list=w.findChild<QListWidget*>("workflowSharedList");
+        auto* query=w.findChild<QLineEdit*>("workflowSharedSearch");
+        auto* submit=w.findChild<QPushButton*>("workflowSharedSubmit");
+        auto* status=w.findChild<QLabel*>("workflowSharedStatus");
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        tabs->setCurrentIndex(3);
+        query->setText(QStringLiteral("文本"));submit->click();
+        QTRY_VERIFY_WITH_TIMEOUT(list->isEnabled(),25000);
+        QVERIFY2(list->count()>0,qPrintable(status->text()));
+        auto* next=w.findChild<QPushButton*>("sharedNext");
+        QVERIFY(next->isEnabled());
+        qInfo()<<"Shared program results"<<list->count()<<"next page"<<next->isEnabled();
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_SHARED_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(w.grab().save(preview));
+        const auto first=list->item(0)->data(Qt::UserRole).toString();
+        next->click();
+        QTRY_VERIFY_WITH_TIMEOUT(list->isEnabled(),25000);
+        QVERIFY2(list->count()>0 && list->item(0)->data(Qt::UserRole)!=first,qPrintable(status->text()));
+        query->setText("https://getquicker.net/SubProgram?id=27448bee-858c-4762-4480-08dbd9da7c9a");
+        submit->click();
+        QTRY_VERIFY_WITH_TIMEOUT(list->isEnabled(),25000);
+        QVERIFY2(list->count()==1,qPrintable(status->text()));
+        QVERIFY(programListMenu(list,0,QStringLiteral("查看子程序参数(&P)"),[&](QDialog* d){
+            auto* table=d->findChild<QTableWidget*>("sharedProgramParameters");
+            QVERIFY(table && table->rowCount()==5);
+            for(int row=0;row<4;++row)QCOMPARE(table->item(row,0)->text(),QStringLiteral("输入"));
+            QCOMPARE(table->item(4,0)->text(),QStringLiteral("输出"));
+            QVERIFY(table->columnWidth(3)>table->columnWidth(1));
+            QTRY_VERIFY(table->rowHeight(3)>table->rowHeight(1));
+            qInfo()<<"Shared program parameters"<<table->rowCount()<<table->item(0,0)->text()<<table->item(0,1)->text();
+            if(!preview.isEmpty())QVERIFY(d->grab().save(preview+".parameters.png"));
+            const int height=table->rowHeight(3);
+            d->resize(466,425);
+            QTRY_VERIFY(table->rowHeight(3)>height);
+        }));
+        QVERIFY(w.document()==doc);
     }
 
     void superSearchSubprogramPublicListAndDrop()

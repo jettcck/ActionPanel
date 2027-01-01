@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.179.0 按[网络共享子程序截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1601955587686-a87dde0f-dde6-4c6f-b99c-5fd28688f8d0.png)增加橙色页签、查询栏、列表和行尾打开按钮。实站检查关键词查询、下一页与公开参数。右键提供参数预览，原版[查看定义和导入](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1601956274369-e2baffe1-d9a7-48e0-b4c5-731e28687d78.png)、拖入执行、上传与同步仍待实现。
+
 v1.178.0 对照[子程序手册](https://getquicker.net/KC/Help/Doc/subprogram)和编辑器截图。左栏增加公共子程序列表，支持筛选、打开、拖放、查找调用方与高亮已展开步骤。运行、实时搜索、参数改名和历史版本处理跨动作引用。转换与副本规则见 `reference/subprogram-management.md`。网络共享、上传和云同步待实现，前台同屏比对未执行。
 
 v1.177.0 对照 [子程序](https://getquicker.net/KC/Help/Doc/subprogram)和[赋值](https://getquicker.net/KC/Help/Doc/assign)，直接传入列表或词典时共享内容修改，普通赋值创建副本。覆盖嵌套调用、多个参数指向同一集合、并行“每个”、调试、状态保存和取消。集合输入新增悬停和无障碍说明。表达式、失败与并行的处理边界见 `reference/call-failure.md`，未实机核对原版。
