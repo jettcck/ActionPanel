@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.181.0 运行子程序时跳过内部调试输出
+
+- 已发布并回下载核验，提交 cf9b05f。https://github.com/jettcck/ActionPanel/releases/tag/v1.181.0 无需重做。
+- 自 v1.140.0 后按标签计 41 轮，距 80 轮检查点还有 39 轮。下一轮对照调试手册的 HTML 日志步骤头、分组连线、折叠和筛选，保留变量快照与容量限制。继续离屏验证与外置打包。
+
 ## v1.180.0 动作内子程序使用情况与定位
 
 - 已发布并回下载核验，提交 6dbad96。https://github.com/jettcck/ActionPanel/releases/tag/v1.180.0 无需重做。
