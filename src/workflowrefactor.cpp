@@ -71,6 +71,8 @@ void renameSteps(QVector<Step>& steps,bool local,const QString& targetScope,cons
                     else if(field.kind!=ModuleFieldKind::Choice && field.kind!=ModuleFieldKind::Subprogram)reference(value.value());
                 }
             }else if(step.type==StepType::CallSubprogram){
+                auto status=step.parameters.find("isSuccess");
+                if(status!=step.parameters.end())renameExact(status.value(),oldName,newName);
                 for(auto& value:step.inputs)reference(value);
                 for(auto& value:step.outputs)renameExact(value,oldName,newName);
             }else if(step.type!=StepType::Comment&&step.type!=StepType::Group){

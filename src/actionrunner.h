@@ -157,6 +157,7 @@ private:
         QString scope;
         bool stopOnError = true;
         quint64 serial = 0;
+        QString successOutput;
     };
     QVector<CallState> calls_;
     const Step* source_ = nullptr;

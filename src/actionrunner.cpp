@@ -327,8 +327,14 @@ void ActionRunner::fail(const QString& reason)
         }
         if(frames_.last().call){
             const auto delay=frames_.last().postDelayMs;
-            auto call=calls_.takeLast();context_=std::move(call.caller);closeFrameTrace(index,"error",message);frames_.resize(call.frameIndex);
-            if(!call.stopOnError){nextDelayMs_=delay;advance();return;}
+            auto call=calls_.takeLast();
+            context_=std::move(call.caller);
+            QString error;
+            const bool recorded=storeOutput(call.successOutput,false,error);
+            if(!recorded)message=frames_.last().path+": "+error;
+            closeFrameTrace(index,"error",message);
+            frames_.resize(call.frameIndex);
+            if(recorded && !call.stopOnError){nextDelayMs_=delay;advance();return;}
         }else{
             closeFrameTrace(index,"error",message);
             frames_.removeLast();
@@ -643,7 +649,14 @@ void ActionRunner::executeNext()
     case StepType::Return:handleReturn(step);return;
     case StepType::CallSubprogram: {
         const bool stopOnError=step.parameters.value("stopOnError","true")=="true";
-        const auto failCall=[&](const QString& message){if(stopOnError)fail(message);else{endTrace("error",message);advance();}};
+        const auto successOutput=step.parameters.value("isSuccess");
+        const auto failCall=[&](const QString& message){
+            // Input binding can fail before there is a call frame to unwind.
+            QString bindingError;
+            if(!storeOutput(successOutput,false,bindingError)){fail(bindingError);return;}
+            if(stopOnError)fail(message);
+            else{endTrace("error",message);advance();}
+        };
         const Subprogram* sub=nullptr;for(const auto& candidate:action_.subprograms)if(candidate.name==source_->value){sub=&candidate;break;}
         if(!sub){failCall(QStringLiteral("子程序不存在。"));return;}
         if(inheritedDepth_+frames_.size()>=64){failCall(QStringLiteral("子程序调用深度超过 64。"));return;}
@@ -651,7 +664,9 @@ void ActionRunner::executeNext()
         for(auto it=source_->inputs.cbegin();it!=source_->inputs.cend();++it){QVariant value;
             if(!context_.resolve(it.value(),value,error)||!local.assign(it.key(),value,error)){failCall(error);return;}
         }
-        local.clearAssignments();calls_.append({frames_.size(),context_,source_->outputs,sub->name,stopOnError,++nextScope_});context_=std::move(local);
+        local.clearAssignments();
+        calls_.append({frames_.size(),context_,source_->outputs,sub->name,stopOnError,++nextScope_,successOutput});
+        context_=std::move(local);
         frames_.append(Frame{&sub->steps,0,nullptr,0,0,{},true,QStringLiteral("子程序/")+sub->name,false,step.postDelayMs,traceStep_});traceStep_=-1;nextDelayMs_=0;break;
     }
     case StepType::Comment:break;
@@ -710,6 +725,8 @@ bool ActionRunner::returnFromSubprogram()
     for(auto it=call.outputs.cbegin();it!=call.outputs.cend();++it){
         if(!restored.assign(it.value(),context_.values().value(it.key()),error)){fail(error);return false;}
     }
+    // Publish the success flag together with the converted output values.
+    if(!call.successOutput.isEmpty() && !restored.assign(call.successOutput,true,error)){fail(error);return false;}
     if(calls_.size()==1 && eachParent_ && !publishEachOutputs(restored,error,{})){fail(error);return false;}
     if(!saveOutputs(restored,error,calls_.size()==1)){fail(error);return false;}
     nextDelayMs_+=frames_[call.frameIndex].postDelayMs;

@@ -24,7 +24,7 @@ QString buildCondition(const Variable& variable, const QString& rule, const QStr
 
 QIcon formulaVariableIcon(VariableType type);
 void appendFormulaVariable(QMenu* menu, QPlainTextEdit* editor, const Variable& variable, bool text);
-enum class FormulaLayout { InlineCondition, StackedCondition, StackedNumber, StackedList, StackedText, InlineText };
+enum class FormulaLayout { InlineCondition, StackedCondition, StackedNumber, StackedList, StackedText, InlineText, CallText };
 QWidget* formulaInput(QPlainTextEdit* editor, QComboBox* source,
                       QVector<Variable> variables, bool mainProgram,
                       FormulaLayout mode=FormulaLayout::InlineCondition);

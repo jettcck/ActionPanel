@@ -628,7 +628,8 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     const bool stacked=mode!=FormulaLayout::InlineCondition && mode!=FormulaLayout::InlineText;
     const bool number=mode==FormulaLayout::StackedNumber;
     const bool list=mode==FormulaLayout::StackedList;
-    const bool text=mode==FormulaLayout::StackedText || mode==FormulaLayout::InlineText;
+    const bool call=mode==FormulaLayout::CallText;
+    const bool text=mode==FormulaLayout::StackedText || mode==FormulaLayout::InlineText || call;
     if(mainProgram && std::none_of(variables.cbegin(),variables.cend(),[](const auto& v){return v.name=="quicker_in_param";}))
         variables.append({"quicker_in_param",VariableType::Text,{},QStringLiteral("动作参数")});
     auto* row=new QWidget;
@@ -653,6 +654,7 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     new FormulaColors(editor);
     auto* tools=new QWidget;
     auto* bar=new QHBoxLayout(tools);
+    if(call)bar->setDirection(QBoxLayout::TopToBottom);
     bar->setContentsMargins(0,0,0,0);
     bar->setSpacing(0);
     const auto tool=[bar](const QString& id,const QString& title){
@@ -693,7 +695,7 @@ QWidget* formulaInput(QPlainTextEdit* editor,QComboBox* source,QVector<Variable>
     const auto prefix=(number || list || text)?editor->objectName():QStringLiteral("condition");
     auto* expand=tool(prefix+"Expand",QStringLiteral("展开编辑"));
     auto* more=tool(prefix+"More",text?QStringLiteral("插入变量"):list?QStringLiteral("插入列表变量或表达式"):number?QStringLiteral("插入变量或算术运算符"):QStringLiteral("插入变量或逻辑运算符"));
-    line->addWidget(tools,0,mode==FormulaLayout::InlineText?Qt::AlignBottom:Qt::AlignTop);
+    line->addWidget(tools,0,(call || mode==FormulaLayout::InlineText)?Qt::AlignBottom:Qt::AlignTop);
     if(!stacked)line->addWidget(source);
     source->setAccessibleName(stacked || text?editor->accessibleName()+QStringLiteral("变量"):QStringLiteral("选择布尔变量或输入条件"));
     source->setToolTip(source->accessibleName());

@@ -12426,6 +12426,224 @@ private slots:
         QVERIFY(w.document().actions[0].steps[0]==step);
     }
 
+    void superSearchCallParameters()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"select",ap::VariableType::Text,"hello"},{"isSuccess",ap::VariableType::Boolean}};
+        ap::Step call{ap::StepType::CallSubprogram,QStringLiteral("获取选中或输入的内容")};
+        call.inputs={{QStringLiteral("提示信息"),QStringLiteral("请输入要搜索的内容")}};
+        call.outputs={{QStringLiteral("选中的文本"),"select"}};
+        call.parameters={{"isSuccess","isSuccess"},{"custom","keep"}};
+        ap::Step copy{ap::StepType::Assign,QStringLiteral("{提示信息}")};
+        copy.output=QStringLiteral("选中的文本");
+        action.subprograms={{call.value,{copy},
+            {{QStringLiteral("提示信息"),ap::VariableType::Text,"default",QStringLiteral("需要用户输入内容时显示的提示信息"),true},
+             {QStringLiteral("选中的文本"),ap::VariableType::Text,{},QStringLiteral("选中的文本内容"),false,true}}}};
+        action.steps={call};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* search=w.findChild<QLineEdit*>("moduleSearch");
+        auto* list=w.findChild<QListWidget*>("moduleList");
+        for(const auto& query:{QStringLiteral("调用子程序"),QStringLiteral("运行子程序"),QString("callSubprogram")}){
+            search->setText(query);
+            QVERIFY(!list->findItems(QStringLiteral("运行子程序"),Qt::MatchExactly).isEmpty());
+        }
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        LibraryUrlCapture urls;
+        inspectModal(edit,[](QDialog* d){
+            QCOMPARE(d->objectName(),QString("callDialog"));
+            QCOMPARE(d->windowTitle(),QStringLiteral("运行子程序"));
+            QVERIFY(!d->windowIcon().isNull());
+            for(const auto id:{"callParameters","callOutputs","callOther"})QVERIFY(d->findChild<QGroupBox*>(id));
+            d->findChild<QPushButton*>("wsHelp")->click();
+            auto* input=d->findChild<QPlainTextEdit*>(QStringLiteral("subInput_提示信息"));
+            auto* source=d->findChild<QComboBox*>(QStringLiteral("subSource_提示信息"));
+            auto* more=d->findChild<QToolButton*>(QStringLiteral("subInput_提示信息More"));
+            auto* expand=d->findChild<QToolButton*>(QStringLiteral("subInput_提示信息Expand"));
+            auto* ok=d->findChild<QComboBox*>("parameter_isSuccess");
+            auto* output=d->findChild<QComboBox*>(QStringLiteral("subOutput_选中的文本"));
+            auto* stop=d->findChild<QCheckBox*>("callStopOnError");
+            QVERIFY(input && source && more && expand && ok && output && stop);
+            QVERIFY(more->menu() && more->isEnabled() && stop->isChecked());
+            QCOMPARE(input->placeholderText(),QString("default"));
+            QCOMPARE(input->toPlainText(),QStringLiteral("请输入要搜索的内容"));
+            QVERIFY(source->findData("{quicker_in_param}")>0);
+            QCOMPARE(ok->currentData().toString(),QString("isSuccess"));
+            QCOMPARE(output->currentData().toString(),QString("select"));
+            QCoreApplication::processEvents();
+            QCOMPARE(ok->width(),output->width());
+            QCOMPARE(ok->mapTo(d,QPoint()).x(),output->mapTo(d,QPoint()).x());
+            QCOMPARE(d->findChild<QScrollArea*>()->horizontalScrollBar()->maximum(),0);
+            const auto preview=qEnvironmentVariable("ACTIONPANEL_CALL_PREVIEW");
+            if(!preview.isEmpty())QVERIFY(d->grab().save(preview));
+            input->setPlainText("line 1\nline 2 ");
+            input->moveCursor(QTextCursor::End);
+            more->menu()->actions().first()->trigger();
+            QCOMPARE(input->toPlainText(),QString("$$line 1\nline 2 {select}"));
+            source->setCurrentIndex(source->findData("{select}"));
+            QVERIFY(input->isHidden() && !more->isVisible());
+            source->setCurrentIndex(0);
+            QVERIFY(input->isVisible() && more->isVisible());
+            stop->click();
+            ok->setCurrentIndex(ok->findData("select"));
+            auto* save=d->findChild<QPushButton*>("wsSave");
+            save->click();
+            QVERIFY(d->isVisible() && d->findChild<QLabel*>("wsError")->isVisible());
+            ok->setCurrentIndex(ok->findData("isSuccess"));
+            d->findChild<QLineEdit*>("parameter_note")->setText("comment");
+            d->findChild<QSpinBox*>("stepPostDelay")->setValue(20);
+            save->click();
+        });
+        QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls[0],QUrl("https://getquicker.net/KC/Help/Doc/subprogram"));
+        const auto saved=w.document().actions[0];
+        const auto step=saved.steps[0];
+        QCOMPARE(step.parameters.value("custom"),QString("keep"));
+        QCOMPARE(step.parameters.value("stopOnError"),QString("false"));
+        QCOMPARE(step.parameters.value("note"),QString("comment"));
+        QCOMPARE(step.postDelayMs,20);
+        QCOMPARE(step.outputs,call.outputs);
+        QCOMPARE(step.inputs.value(QStringLiteral("提示信息")),QString("$$line 1\nline 2 {select}"));
+        QVERIFY(tree->currentItem()->text(0).contains("isSuccess"));
+        QVERIFY(tree->currentItem()->text(1).contains("comment"));
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(saved,0));
+        QVERIFY(done.wait(1500));
+        QVERIFY(done[0][0].toBool() && runner.variables().value("isSuccess").toBool());
+        QCOMPARE(runner.variables().value("select").toString(),QString("line 1\nline 2 hello"));
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+    }
+
+    void superSearchCallTargets()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"one"},{"two"}};
+        ap::Step call{ap::StepType::CallSubprogram,"a"};
+        call.inputs={{"value","one"},{"empty",""},{"old","kept"}};
+        call.outputs={{"value","one"},{"old","two"}};
+        action.steps={call};
+        const ap::Variable value{"value",ap::VariableType::Text,"fallback",{},true,true};
+        action.subprograms={{"a",{},{value,{"empty",ap::VariableType::Text,"other",{},true}}},{"b",{},{value}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        inspectModal(edit,[](QDialog* d){
+            auto* choice=d->findChild<QComboBox*>("workflowChoice");
+            auto* stale=d->findChild<QCheckBox*>("callDiscardStale");
+            auto* save=d->findChild<QPushButton*>("wsSave");
+            QVERIFY(choice && stale && save && stale->isVisible() && stale->toolTip().contains("old"));
+            save->click();
+            QVERIFY(d->findChild<QLabel*>("wsError")->isVisible());
+            auto* source=d->findChild<QComboBox*>("subSource_value");
+            QCOMPARE(source->currentData().toString(),QString("one"));
+            stale->click();
+            source->setCurrentIndex(0);
+            d->findChild<QPlainTextEdit*>("subInput_value")->setPlainText("manual");
+            source->setCurrentIndex(source->findData("{two}"));
+            choice->setCurrentIndex(choice->findData("b"));
+            QVERIFY(stale->isHidden());
+            QVERIFY(d->findChild<QPlainTextEdit*>("subInput_value")->toPlainText().isEmpty());
+            QCOMPARE(d->findChild<QComboBox*>("subOutput_value")->currentIndex(),0);
+            d->findChild<QPlainTextEdit*>("subInput_value")->setPlainText("b only");
+            choice->setCurrentIndex(0);
+            save->click();
+            QVERIFY(d->findChild<QLabel*>("wsError")->isVisible());
+            choice->setCurrentIndex(choice->findData("a"));
+            QCOMPARE(d->findChild<QComboBox*>("subSource_value")->currentData().toString(),QString("{two}"));
+            QCOMPARE(d->findChild<QPlainTextEdit*>("subInput_value")->toPlainText(),QString("manual"));
+            QCOMPARE(d->findChild<QComboBox*>("subOutput_value")->currentData().toString(),QString("one"));
+            QVERIFY(stale->isChecked());
+            save->click();
+        });
+        const auto repaired=w.document().actions[0].steps[0];
+        QCOMPARE(repaired.inputs.value("value"),QString("{two}"));
+        QVERIFY(repaired.inputs.contains("empty") && repaired.inputs.value("empty").isEmpty());
+        QVERIFY(!repaired.inputs.contains("old") && !repaired.outputs.contains("old"));
+        inspectModal(edit,[](QDialog* d){
+            auto* choice=d->findChild<QComboBox*>("workflowChoice");
+            choice->setCurrentIndex(choice->findData("b"));
+            d->findChild<QCheckBox*>("wsDisabled")->click();
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        const auto changed=w.document().actions[0].steps[0];
+        QCOMPARE(changed.value,QString("b"));
+        QVERIFY(changed.inputs.isEmpty() && changed.outputs.isEmpty() && !changed.enabled);
+        for(int i=0;i<2;++i)w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+    }
+
+    void superSearchCallScope()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];
+        action.variables={{"outside"}};
+        action.steps={{ap::StepType::CallSubprogram,"work"}};
+        ap::Step call{ap::StepType::CallSubprogram,"child"};
+        call.outputs={{"value","missing"}};
+        action.subprograms={{"work",{call},{{"local"}}},{"child",{},{{"value",ap::VariableType::Integer,"5",{},true,true}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        scope->setCurrentIndex(scope->findData("work"));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        for(const bool save:{false,true}){
+            inspectModal(edit,[save](QDialog* d){
+                auto* source=d->findChild<QComboBox*>("subSource_value");
+                auto* ok=d->findChild<QComboBox*>("parameter_isSuccess");
+                auto* output=d->findChild<QComboBox*>("subOutput_value");
+                QVERIFY(source && ok && output);
+                QCOMPARE(source->findData("{outside}"),-1);
+                QCOMPARE(source->findData("{quicker_in_param}"),-1);
+                QCOMPARE(ok->findData("outside"),-1);
+                QCOMPARE(output->currentData().toString(),QString("missing"));
+                d->findChild<QPushButton*>("wsSave")->click();
+                QVERIFY(d->findChild<QLabel*>("wsError")->text().contains("missing"));
+                for(auto* box:{ok,output}){
+                    box->showPopup();
+                    inspectModal(box->findChild<QPushButton*>("outputCreate"),[isStatus=box==ok](QDialog* form){
+                        QCOMPARE(form->findChild<QComboBox*>("variableType")->currentData().toInt(),
+                                 int(isStatus?ap::VariableType::Boolean:ap::VariableType::Integer));
+                        form->findChild<QLineEdit*>("variableName")->setText(isStatus?"success":"answer");
+                        form->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+                    });
+                }
+                QCOMPARE(ok->currentData().toString(),QString("success"));
+                QCOMPARE(output->currentData().toString(),QString("answer"));
+                QVERIFY(ok->findData("answer")>0 && source->findData("{success}")>0);
+                QCOMPARE(d->findChild<QToolButton*>("subInput_valueMore")->menu()->actions().size(),3);
+                source->setCurrentIndex(source->findData("{answer}"));
+                if(save)d->findChild<QPushButton*>("wsSave")->click();
+            });
+            if(!save)QVERIFY(w.document()==doc);
+        }
+        const auto changed=w.document().actions[0];
+        QCOMPARE(changed.variables.size(),1);
+        QCOMPARE(changed.subprograms[0].variables.size(),3);
+        const auto step=changed.subprograms[0].steps[0];
+        QCOMPARE(step.parameters.value("isSuccess"),QString("success"));
+        QCOMPARE(step.inputs.value("value"),QString("{answer}"));
+        QCOMPARE(step.outputs.value("value"),QString("answer"));
+        QVERIFY(ap::validateAction(changed).isEmpty());
+        w.findChild<QPushButton*>("workflowUndo")->click();
+        QVERIFY(w.document()==doc);
+    }
+
     void superSearchGroupParameters()
     {
         auto doc=ap::starterDocument();
@@ -20126,8 +20344,8 @@ private slots:
         ap::WorkflowWindow designer;designer.setDocument(doc,doc.actions[0].id);designer.show();
         auto* tree=designer.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));bool configured=false;
         QTimer::singleShot(0,[&]{auto* dialog=QApplication::activeModalWidget();if(!dialog)return;
-            auto* input=dialog->findChild<QLineEdit*>("subInput_n");auto* output=dialog->findChild<QComboBox*>("subOutput_n");
-            if(!input||!output)return;input->setText("$= 3+4");output->setCurrentIndex(output->findData("result"));configured=true;
+            auto* input=dialog->findChild<QPlainTextEdit*>("subInput_n");auto* output=dialog->findChild<QComboBox*>("subOutput_n");
+            if(!input||!output)return;input->setPlainText("$= 3+4");output->setCurrentIndex(output->findData("result"));configured=true;
             dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
         designer.findChild<QPushButton*>("editWorkflowStep")->click();QVERIFY(configured);

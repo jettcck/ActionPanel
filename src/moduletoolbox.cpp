@@ -206,6 +206,19 @@ QIcon glyph(int id,bool sidebar)
         path({{2,7},{12,2},{22,7},{12,12},{2,7}});
         path({{7,10},{2,12},{12,17},{22,12},{17,10}});
         path({{7,15},{2,17},{12,22},{22,17},{17,15}});break;
+    case 18:
+        p.setPen(QPen(QColor("#315cb8"),1.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        for(const auto& offset:{QPointF(12,1),QPointF(6,11),QPointF(18,11)}){
+            p.save();
+            p.translate(offset);
+            p.setBrush(Qt::white);
+            p.drawPolygon(QPolygonF{{0,0},{5,2.5},{5,8},{0,10.5},{-5,8},{-5,2.5}});
+            p.setBrush(QColor("#4778d3"));
+            p.drawPolygon(QPolygonF{{-5,2.5},{0,5},{0,10.5},{-5,8}});
+            p.drawLine(QPointF(0,5),QPointF(5,2.5));
+            p.restore();
+        }
+        break;
     }
     p.end();
     return QIcon(canvas);
@@ -291,6 +304,7 @@ QIcon ModuleToolbox::moduleIcon(StepType type)
     else if(type==StepType::Return)icon=15;
     else if(type==StepType::Assign)icon=16;
     else if(type==StepType::Group)icon=17;
+    else if(type==StepType::CallSubprogram)icon=18;
     else if(type==StepType::OpenUrl)icon=9;
     else if(type==StepType::SendKeys)icon=3;
     else if(type==StepType::OpenFile || type==StepType::OpenFolder)icon=6;
@@ -472,6 +486,7 @@ void ModuleToolbox::refresh()
             if(selected>=2 && selected!=cat && !(selected==2 && alsoCommon(type)))continue;
         }else if(!key.contains(query,Qt::CaseInsensitive) && !matchSearchWords(label,query)){
             const auto previous=type==StepType::Continue?QStringLiteral("跳过本次循环"):
+                                type==StepType::CallSubprogram?QStringLiteral("调用子程序"):
                                 type==StepType::Return?QStringLiteral("停止/返回"):QString();
             if(previous.isEmpty() || !matchSearchWords(previous,query))continue;
         }

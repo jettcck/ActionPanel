@@ -391,7 +391,7 @@ QString stepTypeLabel(StepType type)
     case StepType::Return: return QStringLiteral("停止(return)");
     case StepType::Group: return QStringLiteral("步骤组");
     case StepType::Comment: return QStringLiteral("注释");
-    case StepType::CallSubprogram: return QStringLiteral("调用子程序");
+    case StepType::CallSubprogram: return QStringLiteral("运行子程序");
     case StepType::GetClipboard: return QStringLiteral("获取剪贴板文本");
     case StepType::GetClipboardText: return QStringLiteral("获取剪贴板文本");
     case StepType::GetClipboardImage: return QStringLiteral("获取剪贴板图片");
@@ -1399,11 +1399,17 @@ QString validateStep(const Step& step, bool allowDynamic)
         if(step.parameters.value("useThreads")=="true" && !step.output.isEmpty() && step.output==step.secondaryOutput)
             return QStringLiteral("多线程的项和计数需要不同的输出变量。");
         break;
-    case StepType::CallSubprogram:
+    case StepType::CallSubprogram: {
         if(step.value.trimmed().isEmpty())return QStringLiteral("请填写模块输入。");
         if(!QStringList{"true","false"}.contains(step.parameters.value("stopOnError","true")))
             return QStringLiteral("失败后停止选项需要 true 或 false。");
+        const auto success=step.parameters.value("isSuccess");
+        if(!success.isEmpty()){
+            if(!validVariableName(success))return QStringLiteral("请选择有效的输出变量。");
+            if(step.outputs.values().contains(success))return QStringLiteral("是否成功和子程序输出需要使用不同的变量。");
+        }
         break;
+    }
     case StepType::Return:
         if(!QStringList{"default","action"}.contains(step.parameters.value("operation","default")))
             return QStringLiteral("停止操作类型无效。");
@@ -1542,6 +1548,8 @@ QString validateAction(const Action& action)
                         return QStringLiteral("SSE 子程序 %1 需要名为 data 的文本或对象输入变量。").arg(callee);
             }
             if(step.type==StepType::CallSubprogram){
+                const auto success=step.parameters.value("isSuccess");
+                if(!success.isEmpty() && !names.contains(success))return QStringLiteral("输出变量未定义：%1").arg(success);
                 const Subprogram* target=nullptr;for(const auto& sub:action.subprograms)if(sub.name==step.value){target=&sub;break;}
                 for(int kind=0;kind<2;++kind){const auto& mapping=kind==0?step.inputs:step.outputs;
                     for(auto it=mapping.cbegin();it!=mapping.cend();++it){

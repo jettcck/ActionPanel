@@ -1245,6 +1245,143 @@ private slots:
         QCOMPARE(runner.variables().value("n").toLongLong(),0LL);runner.resume();QVERIFY(done.wait(1000));
         QVERIFY(done[0][0].toBool());QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
     }
+    void callStatusBindingsAndRename()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");
+        call.parameters={{"isSuccess","ok"},{"custom","ok"}};
+        call.outputs={{"isSuccess","text"}};
+        auto test=action({{"ok",ap::VariableType::Boolean},{"text"}},{call});
+        test.subprograms={{"child",{},{{"isSuccess",ap::VariableType::Text,"child",{},false,true}}}};
+        QVERIFY(ap::validateAction(test).isEmpty());
+        QVERIFY(ap::stepUsesVariable(call,"ok"));
+        QVERIFY(ap::unusedWorkflowVariables(test,{}).isEmpty());
+        QString error;
+        QVERIFY(ap::renameWorkflowVariable(test,{},"ok","done",error));
+        QCOMPARE(test.steps[0].parameters.value("isSuccess"),QString("done"));
+        QCOMPARE(test.steps[0].parameters.value("custom"),QString("ok"));
+        QVERIFY(ap::renameWorkflowVariable(test,"child","isSuccess","done",error));
+        QCOMPARE(test.steps[0].outputs.value("done"),QString("text"));
+        QVERIFY(ap::validateAction(test).isEmpty());
+        auto doc=ap::starterDocument();
+        test.id=doc.actions[0].id;
+        doc.actions[0]=test;
+        ap::Document restored;
+        QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        QVERIFY(restored==doc);
+        auto& target=test.steps[0].parameters["isSuccess"];
+        target="missing";
+        QVERIFY(ap::validateAction(test).contains("missing"));
+        target="text";
+        QVERIFY(ap::validateStep(test.steps[0]).contains(QStringLiteral("不同")));
+        target="not a variable";
+        QVERIFY(!ap::validateStep(test.steps[0]).isEmpty());
+    }
+    void callStatusCommitsOnlyConvertedOutputs()
+    {
+        auto call=control(ap::StepType::CallSubprogram,"child");
+        call.parameters={{"isSuccess","ok"},{"stopOnError","false"}};
+        call.inputs={{"x","$= 6*7"}};
+        call.outputs={{"a","value"},{"z","code"}};
+        auto test=action({{"ok",ap::VariableType::Boolean,"false"},{"value",ap::VariableType::Text,"old"},
+                          {"code",ap::VariableType::Integer,"1"},{"after",ap::VariableType::Boolean}},
+                         {call,assign("after","{ok}")});
+        test.subprograms={{"child",{assign("a","new"),assign("z","{x}")},
+                           {{"x",ap::VariableType::Integer,"7",{},true},{"a",ap::VariableType::Text,"",{},false,true},
+                            {"z",ap::VariableType::Text,"",{},false,true}}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&](bool ok,bool continued=true){
+            done.clear();
+            QVERIFY(runner.start(test,0));
+            QVERIFY(done.wait(1500));
+            QCOMPARE(done[0][0].toBool(),continued);
+            QCOMPARE(runner.variables().value("ok").toBool(),ok);
+            QCOMPARE(runner.variables().value("after").toBool(),ok);
+            QCOMPARE(runner.variables().value("code").toLongLong(),ok?42LL:1LL);
+            QCOMPARE(runner.variables().value("value").toString(),ok?QString("new"):QString("old"));
+        };
+        run(true);
+        auto& child=test.subprograms[0];
+        child.steps.append(control(ap::StepType::Return));
+        run(true);
+        test.variables[0].initial="true";
+        child.steps.last().parameters["markError"]="true";
+        run(false);
+        child.steps.removeLast();
+        child.steps.last().value="invalid integer";
+        run(false);
+        child.steps.last().value="{x}";
+        test.steps[0].inputs["x"]="{missing}";
+        run(false);
+        test.steps[0].inputs["x"]="non-numeric";
+        run(false);
+        test.steps[0].inputs.clear();
+        child.variables[0].initial="$= noSuchVariable";
+        run(false);
+        child.variables[0].initial="7";
+        child.steps={assign("a","{missing}")};
+        test.steps[0].parameters["stopOnError"]="true";
+        run(false,false);
+        test.steps[0].inputs["x"]="{missing}";
+        run(false,false);
+        // An invalid success destination cannot be hidden by stopOnError=false.
+        test.steps[0]=call;
+        child.steps={assign("a","new"),assign("z","{x}")};
+        test.variables[0]={"ok",ap::VariableType::List,"json:[]"};
+        done.clear();
+        QVERIFY(runner.start(test,0));
+        QVERIFY(done.wait(1500));
+        QVERIFY(!done[0][0].toBool());
+        QCOMPARE(runner.variables().value("value").toString(),QString("old"));
+        QCOMPARE(runner.variables().value("ok").toList().size(),0);
+    }
+    void callStatusNestedRecoveryDebugAndCancellation()
+    {
+        auto outer=control(ap::StepType::CallSubprogram,"outer");
+        outer.outputs={{"local","childOk"}};
+        outer.parameters={{"isSuccess","outerOk"},{"stopOnError","false"}};
+        auto child=control(ap::StepType::CallSubprogram,"child");
+        child.parameters={{"isSuccess","local"},{"stopOnError","false"}};
+        auto error=control(ap::StepType::Return,"failure");
+        error.parameters["markError"]="true";
+        auto test=action({{"outerOk",ap::VariableType::Boolean},{"childOk",ap::VariableType::Boolean,"true"}},
+                         {outer,control(ap::StepType::Comment,"after")});
+        test.subprograms={{"outer",{child},{{"local",ap::VariableType::Boolean,"true",{},false,true}}},
+                          {"child",{error},{}}};
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),paused(&runner,&ap::ActionRunner::debugPaused);
+        runner.setDebugMode(true);
+        QVERIFY(runner.start(test,0));
+        QVERIFY(paused.wait(1500));
+        runner.stepOver();
+        QVERIFY(paused.wait(1500));
+        QVERIFY(runner.activeScope().isEmpty());
+        QVERIFY(runner.variables().value("outerOk").toBool());
+        QVERIFY(!runner.variables().value("childOk").toBool());
+        runner.resume();
+        QVERIFY(done.wait(1500));
+        runner.setDebugMode(false);
+        test.variables[0].initial="true";
+        test.subprograms[0].steps[0].parameters["stopOnError"]="true";
+        const auto run=[&]{done.clear();return runner.start(test,0) && done.wait(1500);};
+        QVERIFY(run());
+        QVERIFY(done[0][0].toBool());
+        QVERIFY(!runner.variables().value("outerOk").toBool());
+        QVERIFY(runner.variables().value("childOk").toBool());
+        test.subprograms[1].steps[0].parameters["operation"]="action";
+        QVERIFY(run());
+        QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.variables().value("outerOk").toBool());
+        test.subprograms[1].steps={control(ap::StepType::Wait,"1000")};
+        done.clear();
+        QVERIFY(runner.start(test,0));
+        QTRY_COMPARE(runner.activeScope(),QString("child"));
+        runner.cancel();
+        QCOMPARE(done.size(),1);
+        QVERIFY(!done[0][0].toBool());
+        QVERIFY(runner.variables().value("outerOk").toBool());
+        QVERIFY(runner.variables().value("childOk").toBool());
+    }
     void subprogramFailureCanResumeCallerWithoutOutputs()
     {
         auto call=control(ap::StepType::CallSubprogram,"child");call.parameters={{"stopOnError","false"}};call.outputs={{"value","result"}};
