@@ -34,6 +34,8 @@ public:
     void setDebugState(const QString& location, const QVariantMap& values, const QString& scope = {}, const QStringList& callStack = {});
     void setRuntimeValues(const QVariantMap& values, const QString& scope = {});
     void setDebugLogPath(const QString& path);
+    bool revealDebugStep(const Document& document,const QString& id,const QString& scope,
+                         const QString& location,QString& error);
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     const QSet<QString>& breakpoints() const { return breakpoints_; }
 signals:
@@ -44,9 +46,9 @@ signals:
     void autoDebugRequested(const QString& id);
     void preparedRunRequested(const QString& id, bool debug);
     void selectionRunRequested(const QString& id, const QVector<ap::Step>& steps, const QString& scope,
-                               const QVariantMap& values, bool debug);
+                               const QVariantMap& values, bool debug, const QStringList& locations = {});
     void preparedSelectionRunRequested(const QString& id, const QVector<ap::Step>& steps, const QString& scope,
-                                       const QVariantMap& values, bool debug);
+                                       const QVariantMap& values, bool debug, const QStringList& locations = {});
     void continueRequested();
     void stepRequested();
     void stepOverRequested();

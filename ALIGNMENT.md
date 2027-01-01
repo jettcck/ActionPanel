@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.184.0 调试日志中的序号可定位编辑器，覆盖分支、重复步骤、选中执行和本地公共子程序。实现见 `src/debuglocation.cpp` 和 `src/controller.cpp`，用例见 `workflowDebugLinksNavigateMainLocalAndPublicWithoutRunning`。链接需匹配正在运行的配置。原版序号格式、文件管理及跨实例行为待核实。
+
 v1.183.0 调试日志补充输入来源、原文提示、列表序号和实际写入的输出变量。实现见 `src/debuglog.cpp` 和 `src/actionrunner.cpp`，测试见 `debugLogInputSourcesAndCommittedDataModuleOutputs`、`debugLogOnlyReportsPublishedBindingsOnFailure`、`debugLogLoopBindingsPrecedeBodyAndCallScopeConversion`。各模块的运行时转换、并行子步骤、步骤定位和文件管理仍待核对。
 
 v1.182.0 HTML 调试页按执行栈分组，补充启动后毫秒数、步骤序号、摘要、折叠灰底、黄线和循环轮次。筛选保留上级路径，变量快照可独立查看。实现见 `src/debuglog.cpp`、`src/stepdescription.cpp` 和 `assets/debuglog.*`，测试见 `debugLogGroupsIterationsBranchesAndNestedCalls`、`debugLogEscapesSummaryScopeAndFileHeader`。本地执行路径采用 1 起始编号。序号定位编辑器、参数来源、输出映射和文件管理仍待补齐。

@@ -4712,11 +4712,18 @@ void WorkflowWindow::historyBack()
 }
 void WorkflowWindow::runSelected(bool debug,int delayMs)
 {
-    if(busy_||!action())return;QVector<Step> steps;for(auto* item:selectedRoots(tree_))steps.append(itemStep(item));
+    if(busy_||!action())return;
+    QVector<Step> steps;QStringList locations;
+    for(auto* item:selectedRoots(tree_)){
+        steps.append(itemStep(item));
+        locations.append(itemLocation(item));
+    }
     if(steps.isEmpty())return;
     const auto scope=scope_->currentData().toString();const auto values=runtimeValues_;
-    if(delayMs==0){emit selectionRunRequested(actionId_,steps,scope,values,debug);return;}
-    beginRunPreparation(debug,delayMs,[this,id=actionId_,steps,scope,values,debug]{emit preparedSelectionRunRequested(id,steps,scope,values,debug);});
+    if(delayMs==0){emit selectionRunRequested(actionId_,steps,scope,values,debug,locations);return;}
+    beginRunPreparation(debug,delayMs,[this,id=actionId_,steps,scope,values,debug,locations]{
+        emit preparedSelectionRunRequested(id,steps,scope,values,debug,locations);
+    });
 }
 void WorkflowWindow::prepareRun(bool debug,int delayMs)
 {
@@ -4998,6 +5005,36 @@ void WorkflowWindow::copyPublicToLocal(const QString& target,bool replaceStep)
         commit();
     }
     statusBar()->showMessage(QStringLiteral("已创建独立的动作内子程序“%1”。").arg(name));
+}
+
+bool WorkflowWindow::revealDebugStep(const Document& document,const QString& id,const QString& scope,
+                                     const QString& location,QString& error)
+{
+    error.clear();
+    if(busy_ || preparingRun_){error=QStringLiteral("编辑器正在运行或等待执行。");return false;}
+    if(id==actionId_ && document_!=document){
+        error=QStringLiteral("编辑器内容已变化，请重新调试。");
+        statusBar()->showMessage(error);
+        return false;
+    }
+    if(id!=actionId_ && savedDocument_ && *savedDocument_!=document_){
+        error=QStringLiteral("请先保存或取消当前动作的修改。");
+        statusBar()->showMessage(error);
+        return false;
+    }
+    // Reuse an open editor so navigating within an action preserves undo,
+    // breakpoints, runtime values and in-progress edits.
+    if(id!=actionId_)setDocument(document,id);
+    if(!selectStepLocation(scope,location)){
+        error=QStringLiteral("未找到日志对应的步骤。");
+        return false;
+    }
+    if(isMinimized())showNormal();else show();
+    raise();activateWindow();
+    tree_->scrollToItem(tree_->currentItem(),QAbstractItemView::PositionAtCenter);
+    tree_->setFocus(Qt::ShortcutFocusReason);
+    statusBar()->showMessage(QStringLiteral("已定位调试步骤 %1").arg(location));
+    return true;
 }
 
 bool WorkflowWindow::selectStepLocation(const QString& scope,const QString& location)

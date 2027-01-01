@@ -24,6 +24,8 @@
 #include "theme.h"
 #include "settingswindow.h"
 #include "controller.h"
+#include "debuglocation.h"
+#include <QProcess>
 #include "phoneconnection.h"
 #include "keyboardstatus.h"
 #include "visionmodules.h"
@@ -1231,13 +1233,113 @@ private slots:
         QFile file(logPath);QVERIFY(file.open(QIODevice::ReadOnly));const auto html=QString::fromUtf8(file.readAll());QVERIFY(html.contains(QStringLiteral("主程序/1")));QVERIFY(html.contains("<pre>5</pre>"));
         QVERIFY(html.contains(QStringLiteral("折叠全部")));QVERIFY(html.contains(QStringLiteral("展开全部")));
         QVERIFY(html.contains(QStringLiteral("执行前后变量")));QVERIFY(html.contains("id=\"path\""));
-        QVERIFY(html.contains("class=\"number\">1</span>"));QVERIFY(html.contains("data-location=\"主程序/1\""));
+        QVERIFY(html.contains("href=\"actionpanel://debugstep/"));QVERIFY(html.contains("\">1</a>"));
+        QVERIFY(html.contains("data-location=\"主程序/1\""));
         QVERIFY(html.contains(QStringLiteral("[out] 结果=&gt;n <pre>5</pre>")));
         QVERIFY(html.contains(QStringLiteral("title=\"$= {n}+2\">【值/表达式】")));
         QCOMPARE(html.count("<details open class=\"step\""),1);
         logButton->click();QCOMPARE(urls.urls.size(),2);QCOMPARE(urls.urls[0],urls.urls[1]);
         ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);QVERIFY(!designer->findChild<QPushButton*>("workflowUndo")->isEnabled());
     }
+    void workflowDebugLinksNavigateMainLocalAndPublicWithoutRunning()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        const auto path=dir.filePath(QStringLiteral("专用配置 #1.json"));
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& action=doc.actions.first();
+        const auto target=ap::publicTarget(QStringLiteral("共享"));
+        ap::Step note{ap::StepType::Comment,"repeated"};
+        ap::Step branch{ap::StepType::If,"false"};branch.children={note};
+        branch.otherwise={note,{ap::StepType::CallSubprogram,"local"}};
+        action.steps={note,branch};
+        action.subprograms={{"local",{{ap::StepType::CallSubprogram,target}}, {}}};
+        doc.publicSubprograms={{QStringLiteral("共享"),{note,note},{}}};
+        QString error;ap::ActionStore store(path);QVERIFY2(store.save(doc,error),qPrintable(error));
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        ap::ExternalCommand run{"run",action.id};run.debug=true;run.waitMilliseconds=1500;
+        bool done=false;ap::CommandReply reply;
+        QVERIFY(controller.executeExternalAsync(run,[&](const auto& message){reply=message;done=true;}).accepted);
+        QTRY_VERIFY(done);QVERIFY2(reply.success,qPrintable(reply.error));QCOMPARE(urls.urls.size(),1);
+        QFile file(urls.urls.first().toLocalFile());QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto html=QString::fromUtf8(file.readAll());
+        QMap<QString,ap::ExternalCommand> commands;
+        auto links=QRegularExpression("href=\"(actionpanel://debugstep/[^\"]+)\"").globalMatch(html);
+        while(links.hasNext()){
+            const auto uri=links.next().captured(1);ap::DebugLocation link;
+            QVERIFY(ap::decodeDebugStep(uri,link));QCOMPARE(link.profile,ap::commandProfileKey(path));QCOMPARE(link.actionId,action.id);
+            ap::ExternalCommand jump;QVERIFY(ap::parseRunCommand(uri,jump,error));commands.insert(link.location,jump);
+        }
+        QCOMPARE(commands.size(),7);
+        const auto shared=QStringLiteral("子程序/")+target+"/2";
+        const auto main=QStringLiteral("主程序/2/否则/2");
+        const auto local=QStringLiteral("子程序/local/1");
+        QVERIFY(commands.contains(main));QVERIFY(commands.contains(local));QVERIFY(commands.contains(shared));
+        ap::LocalCommandServer server;
+        const auto name=QStringLiteral("ActionPanel-")+ap::commandProfileKey(path);
+        int dispatched=0;
+        QVERIFY(server.listen(name,[&](const ap::ExternalCommand& cmd){
+            ++dispatched;
+            return controller.executeExternal(cmd);
+        },error));
+        QVERIFY(ap::sendLocalCommand(name,commands[main],reply,error));QVERIFY2(reply.accepted,qPrintable(reply.error));
+        QCOMPARE(reply.actionId,action.id);
+        ap::WorkflowWindow* editor=nullptr;
+        for(auto* widget:QApplication::topLevelWidgets())
+            if(auto* w=qobject_cast<ap::WorkflowWindow*>(widget);w && w->isVisible())editor=w;
+        QVERIFY(editor);
+        QSignalSpy changed(editor,&ap::WorkflowWindow::documentEdited);
+        auto* tree=editor->findChild<QTreeWidget*>("workflowTree");
+        auto* scope=editor->findChild<QComboBox*>("workflowScope");
+        auto* undo=editor->findChild<QPushButton*>("workflowUndo");
+        QVERIFY(tree && scope && undo);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(1)->child(1)->child(1));
+        QVERIFY(!undo->isEnabled());QVERIFY(scope->currentData().toString().isEmpty());
+        tree->collapseAll();
+        QVERIFY(controller.executeExternal(commands[main]).accepted);
+        QVERIFY(tree->topLevelItem(1)->isExpanded());QVERIFY(tree->topLevelItem(1)->child(1)->isExpanded());
+        QVERIFY(controller.executeExternal(commands[local]).accepted);QCOMPARE(scope->currentData().toString(),QString("local"));
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QVERIFY(controller.executeExternal(commands[shared]).accepted);QCOMPARE(scope->currentData().toString(),target);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(1));
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_JUMP_PREVIEW");
+        if(!preview.isEmpty()){
+            QVERIFY(editor->grab().save(preview));
+            QFile log(preview+".html");QVERIFY(log.open(QIODevice::WriteOnly));log.write(html.toUtf8());log.close();
+        }
+        auto stale=commands[main];ap::DebugLocation bad;QVERIFY(ap::decodeDebugStep(stale.selector,bad));
+        const auto original=bad;bad.profile=ap::commandProfileKey(path+".different");
+        stale.selector=ap::debugStepUri(bad);QVERIFY(!controller.executeExternal(stale).accepted);
+        bad=original;bad.location=QStringLiteral("主程序/99");stale.selector=ap::debugStepUri(bad);
+        QVERIFY(!controller.executeExternal(stale).accepted);
+        bad=original;bad.revision=ap::debugScopeRevision({});stale.selector=ap::debugStepUri(bad);
+        QVERIFY(!controller.executeExternal(stale).accepted);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(1));QCOMPARE(scope->currentData().toString(),target);
+        QCOMPARE(changed.size(),0);QVERIFY(editor->document()==doc);
+        if(qEnvironmentVariableIsSet("ACTIONPANEL_LAUNCHER_CHECK")){
+            // Use the real launcher and a private profile server without opening a browser.
+            QProcess launcher;launcher.setProgram(QCoreApplication::applicationDirPath()+"/ActionPanel.exe");
+            launcher.setArguments({commands[main].selector});launcher.start();
+            QTRY_COMPARE_WITH_TIMEOUT(launcher.state(),QProcess::NotRunning,6000);
+            QCOMPARE(launcher.exitCode(),0);QCOMPARE(dispatched,2);
+            const auto ack=QJsonDocument::fromJson(launcher.readAllStandardOutput()).object();
+            QVERIFY(ack.value("accepted").toBool());QCOMPARE(ack.value("actionId").toString(),action.id);
+            QCOMPARE(tree->currentItem(),tree->topLevelItem(1)->child(1)->child(1));
+        }
+        QVERIFY(controller.executeExternal(commands[main]).accepted);
+        tree->topLevelItem(0)->setCheckState(0,Qt::Unchecked);QTRY_VERIFY(undo->isEnabled());
+        QVERIFY(!controller.executeExternal(commands[main]).accepted);
+        QVERIFY(editor->statusBar()->currentMessage().contains(QStringLiteral("重新调试")));
+        const auto edited=editor->document();
+        QVERIFY(!editor->revealDebugStep(doc,action.id,{},main,error));
+        QVERIFY(editor->document()==edited);QVERIFY(undo->isEnabled());
+        QVERIFY(!editor->revealDebugStep(edited,"different",{},main,error));
+        QVERIFY(error.contains(QStringLiteral("请先保存")));QVERIFY(undo->isEnabled());
+        QVERIFY(controller.executeExternal(commands[local]).accepted);QVERIFY(undo->isEnabled());
+        undo->click();QVERIFY(controller.executeExternal(commands[main]).accepted);
+        QCoreApplication::processEvents();QCOMPARE(urls.urls.size(),1);
+        QVERIFY(editor->document()==doc);
+    }
+
     void workflowSubprogramListDropCreatesScopedCallsAndUndoes()
     {
         auto doc=ap::starterDocument();ap::Step group;group.type=ap::StepType::If;group.value="true";
@@ -21243,6 +21345,8 @@ private slots:
         QVERIFY(designer.isMinimized());QVERIFY(stop->isEnabled());QVERIFY(!run->isEnabled());QCOMPARE(prepared.size(),0);
         QVERIFY(prepared.wait(4000));QVERIFY(elapsed.elapsed()>=3000);QCOMPARE(prepared.size(),1);QCOMPARE(immediate.size(),1);
         QCOMPARE(prepared[0][0].toString(),doc.actions[0].id);QCOMPARE(prepared[0][2].toString(),QString("local"));QVERIFY(prepared[0][4].toBool());
+        const QStringList paths{QStringLiteral("子程序/local/1"),QStringLiteral("子程序/local/2")};
+        QCOMPARE(prepared[0][5].toStringList(),paths);QCOMPARE(immediate[0][5].toStringList(),paths);
         const QVector<ap::Step> expected{increment,{ap::StepType::Wait,"0",{},{}}};
         QCOMPARE(qvariant_cast<QVector<ap::Step>>(prepared[0][1]),expected);QCOMPARE(prepared[0][3].toMap().value("n").toLongLong(),5LL);
         ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);

@@ -7,7 +7,7 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QCryptographicHash>
+#include "debuglocation.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -76,8 +76,6 @@ int main(int argc, char* argv[])
     QCommandLineOption background("background-instance");background.setFlags(QCommandLineOption::HiddenFromHelp);parser.addOption(background);
     parser.addPositionalArgument("command",QStringLiteral("[actionpanel:]runaction:或debugaction:动作ID或唯一名称?参数"),"[command]");
     parser.process(parserArguments);
-    QString protocolError;
-    ap::platform::registerUriProtocol(protocolError);
     ap::ExternalCommand command;QString error;
     const auto positional=parser.positionalArguments();
     const bool explicitAction=parser.isSet("run-action")||parser.isSet("debug-action");
@@ -106,8 +104,17 @@ int main(int argc, char* argv[])
     if(!ap::decodeCommand(ap::encodeCommand(command),checked,error))return printReply({false,{},error},2);
     const auto configPath = parser.isSet("config")
         ? QFileInfo(parser.value("config")).absoluteFilePath() : ap::ActionStore::defaultPath();
-    const auto serverName = QStringLiteral("ActionPanel-") + QString::fromLatin1(
-        QCryptographicHash::hash(configPath.toLower().toUtf8(), QCryptographicHash::Sha256).toHex().left(32));
+    if(command.command=="debugstep"){
+        ap::DebugLocation link;
+        if(!ap::decodeDebugStep(command.selector,link))return printReply({false,{},QStringLiteral("调试步骤链接无效。")},2);
+        ap::CommandReply reply;
+        if(!ap::sendLocalCommand(QStringLiteral("ActionPanel-")+link.profile,command,reply,error))
+            return printReply({false,{},QStringLiteral("请先打开生成日志的 ActionPanel 配置。")},3);
+        return printReply(reply,reply.accepted?0:2);
+    }
+    QString protocolError;
+    ap::platform::registerUriProtocol(protocolError);
+    const auto serverName = QStringLiteral("ActionPanel-") + ap::commandProfileKey(configPath);
     if (!QDir().mkpath(QFileInfo(configPath).absolutePath())) {
         error=QStringLiteral("无法创建配置目录：%1").arg(configPath);
         if(external)return printReply({false,{},error},1);

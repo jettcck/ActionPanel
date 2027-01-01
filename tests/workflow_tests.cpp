@@ -1,4 +1,5 @@
 #include "actionrunner.h"
+#include "debuglocation.h"
 #include "executioncontext.h"
 #include "workflowrefactor.h"
 #include "conditionhelper.h"
@@ -528,6 +529,37 @@ private slots:
         runner.resume();QVERIFY(done.wait(1000));QCOMPARE(paused.size(),1);
         runner.setDebugMode(false);done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));QVERIFY(!runner.debugLog().enabled());
     }
+    void debugLogSelectionLinksUseOriginalNestedPathsAndReset()
+    {
+        auto same=control(ap::StepType::Comment,"duplicate");
+        auto branch=control(ap::StepType::If,"false",{same});branch.otherwise={same,same};
+        auto group=control(ap::StepType::Group,{}, {same});
+        auto test=action({},{same,branch,group});
+        const auto profile=ap::commandProfileKey("C:/panel/work.json");
+        ap::ActionRunner runner;runner.setDebugProfile(profile);runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),paused(&runner,&ap::ActionRunner::debugPaused);
+        const QStringList paths{QStringLiteral("主程序/2/否则/2"),QStringLiteral("主程序/3")};
+        runner.setBreakpoints({paths.first()});
+        QVERIFY(runner.startSelection(test,{same,group},{},{},0,paths));
+        QVERIFY(paused.wait(1000));QCOMPARE(paused.first().first().toString(),paths.first());
+        runner.resume();QVERIFY(done.wait(1000));QVERIFY(done.first().first().toBool());
+        const auto& log=runner.debugLog();QCOMPARE(log.records().size(),3);
+        const QStringList expected{paths.first(),paths.last(),paths.last()+"/1"};
+        for(int i=0;i<3;++i){
+            const auto& record=log.records()[i];QCOMPARE(record.location,expected[i]);
+            ap::DebugLocation link;QVERIFY(ap::decodeDebugStep(record.stepUri,link));
+            QCOMPARE(link.profile,profile);QCOMPARE(link.actionId,test.id);QCOMPARE(link.location,expected[i]);
+            QCOMPARE(link.revision,ap::debugScopeRevision(test.steps));
+        }
+        QCOMPARE(log.html().count("href=\"actionpanel://debugstep/"),3);
+        runner.setBreakpoints({});done.clear();
+        QVERIFY(runner.startSelection(test,{same},{},{},0,{QStringLiteral("主程序/3")}));
+        QVERIFY(done.wait(1000));QVERIFY(log.records().first().stepUri.isEmpty());
+        done.clear();QVERIFY(runner.start(test,0));QVERIFY(done.wait(1000));
+        QCOMPARE(log.records().first().location,QStringLiteral("主程序/1"));
+        QVERIFY(!log.records().first().stepUri.isEmpty());
+    }
+
     void debugLogInputSourcesAndCommittedDataModuleOutputs()
     {
         using Source=ap::DebugInput::Source;

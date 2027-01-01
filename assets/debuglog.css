@@ -25,6 +25,8 @@ summary:focus-visible, button:focus-visible, input:focus-visible { outline: 2px 
 }
 time, .elapsed { font-size: 13px; font-variant-numeric: tabular-nums }
 .number { color: #df7318; font-size: 15px }
+a.number { text-decoration: none }
+a.number:hover, a.number:focus-visible { text-decoration: underline }
 strong { color: #535c67; font-size: 16px }
 .elapsed { margin-left: 8px }
 .error, .cancelled, .warning { color: #b42927 }

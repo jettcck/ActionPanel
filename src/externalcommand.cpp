@@ -1,4 +1,5 @@
 #include "externalcommand.h"
+#include "debuglocation.h"
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QLocalSocket>
@@ -12,6 +13,12 @@ namespace ap {
 namespace {
 bool validCommand(const ExternalCommand& command, QString& error)
 {
+    if(command.command=="debugstep"){
+        DebugLocation link;
+        if(!command.debug && command.waitMilliseconds==0 && command.parameters.isEmpty() &&
+           decodeDebugStep(command.selector,link)){error.clear();return true;}
+        error=QStringLiteral("调试步骤链接无效。");return false;
+    }
     if (command.command != "run" && command.command != "palette" && command.command != "editor"
         && command.command != "settings" && command.command != "manager"
         && command.command != "showmessage")
@@ -43,6 +50,11 @@ QByteArray encodeReply(const CommandReply& reply)
 }
 bool parseRunCommand(const QString& text, ExternalCommand& result, QString& error)
 {
+    if(text.startsWith("actionpanel://debugstep/")){
+        ExternalCommand link{"debugstep",text};
+        if(!validCommand(link,error))return false;
+        result=std::move(link);return true;
+    }
     auto value=text;
     bool uriEncoded=false;
     for (const auto& scheme : {QStringLiteral("actionpanel"), QStringLiteral("quicker")}) {

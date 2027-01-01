@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "debuglocation.h"
 #include "definitionhistory.h"
 #include "workflowrefactor.h"
 #include <QStatusBar>
@@ -471,6 +472,7 @@ Controller::Controller(QString configPath, QObject* parent)
 {
     const auto clipboardScope=QFileInfo(store_.filePath()).absoluteFilePath().toCaseFolded();palette_.setClipboardScope(clipboardScope);manager_.setClipboardScope(clipboardScope);
     runner_.setStateDirectory(QFileInfo(store_.filePath()).absolutePath()+"/states");
+    runner_.setDebugProfile(commandProfileKey(store_.filePath()));
     runner_.setWebSocketService(&webSocketService_);
     connect(&webSocketService_, &WebSocketService::fileReceived, this, [this](const QString& path) {
         status(QStringLiteral("已接收文件 %1").arg(path));
@@ -559,10 +561,10 @@ Controller::Controller(QString configPath, QObject* parent)
         runWorkflow(id,debug);
     });
     connect(&workflow_, &WorkflowWindow::selectionRunRequested, this,&Controller::runWorkflowSelection);
-    connect(&workflow_, &WorkflowWindow::preparedSelectionRunRequested, this,[this](const QString& id,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,bool debug){
+    connect(&workflow_, &WorkflowWindow::preparedSelectionRunRequested, this,[this](const QString& id,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,bool debug,const QStringList& locations){
         const auto foreground=platform::foregroundWindow();
         target_=platform::isExternalWindow(foreground)?foreground:0;
-        runWorkflowSelection(id,steps,scope,values,debug);
+        runWorkflowSelection(id,steps,scope,values,debug,locations);
     });
     connect(&workflow_, &WorkflowWindow::continueRequested, &runner_, &ActionRunner::resume);
     connect(&workflow_, &WorkflowWindow::stepRequested, &runner_, &ActionRunner::stepOnce);
@@ -1835,13 +1837,13 @@ void Controller::runWorkflow(const QString& id, bool debug)
     runWithParameters(id,{},debug);
 }
 
-void Controller::runWorkflowSelection(const QString& id,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,bool debug)
+void Controller::runWorkflowSelection(const QString& id,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,bool debug,const QStringList& locations)
 {
     if(busy())return;const auto* action=findAction(document_,id);if(!action)return;const auto initial=values;
     if(dirty_&&!save())return;if(!palette_.pinned())palette_.hide();editor_.hide();manager_.hide();
     setBusy(true);runner_.setDebugMode(debug||autoDebugActionId_==id,debug);
     log(QStringLiteral("RUN_SELECTION %1 (%2 steps)").arg(id).arg(steps.size()));
-    runner_.startSelection(withPublicSubprograms(document_,*action,true),steps,scope,initial,target_);
+    runner_.startSelection(withPublicSubprograms(document_,*action,true),steps,scope,initial,target_,locations);
 }
 
 void Controller::runWithParameters(const QString& id,const QString& parameters,bool debug,bool pauseBeforeFirst)
@@ -1858,6 +1860,28 @@ CommandReply Controller::executeExternal(const ExternalCommand& command)
     ExternalCommand checked;QString error;
     if(!decodeCommand(encodeCommand(command),checked,error))return {false,{},error};
     if(quitting_)return {false,{},QStringLiteral("ActionPanel 正在退出。")};
+    if(command.command=="debugstep"){
+        DebugLocation link;
+        if(!decodeDebugStep(command.selector,link) || link.profile!=commandProfileKey(store_.filePath()))
+            return {false,{},QStringLiteral("调试日志与当前配置不匹配。")};
+        const auto reject=[this,&link](const QString& message){
+            status(message);
+            if(workflow_.isVisible())workflow_.statusBar()->showMessage(message);
+            return CommandReply{false,link.actionId,message};
+        };
+        if(busy() || QApplication::activeModalWidget())
+            return reject(QStringLiteral("请在当前运行或对话框结束后定位步骤。"));
+        const auto* source=findAction(document_,link.actionId);
+        if(!source)return reject(QStringLiteral("日志对应的动作已不存在。"));
+        const auto action=withPublicSubprograms(document_,*source,true);
+        const auto* steps=debugScopeSteps(action,link.scope);
+        if(!steps || debugScopeRevision(*steps)!=link.revision || !debugStepAt(*steps,link.location))
+            return reject(QStringLiteral("日志对应的步骤已更改，请重新调试。"));
+        if(!workflow_.revealDebugStep(document_,link.actionId,link.scope,link.location,error))
+            return reject(error);
+        if(!palette_.pinned())palette_.hide();
+        return {true,link.actionId,{}};
+    }
     if(command.command=="showmessage"){
         auto* box=new QMessageBox(&settings_);
         box->setAttribute(Qt::WA_DeleteOnClose);

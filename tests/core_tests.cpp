@@ -5,6 +5,7 @@
 #include "pageoperations.h"
 #include "platform.h"
 #include "externalcommand.h"
+#include "debuglocation.h"
 #include "actiondata.h"
 #include "actionadornment.h"
 #include "variablestate.h"
@@ -283,6 +284,41 @@ private slots:
         QFile broken(states.filePath("A"));QVERIFY(broken.open(QIODevice::WriteOnly|QIODevice::Truncate));broken.write("{broken-state");broken.close();
         QVERIFY(data.clear("A",error));QVERIFY(!QFile::exists(states.filePath("A")));QVERIFY(!QJsonDocument::fromJson(bytes(badges.filePath())).object().contains("A"));
     }
+    void debugLocationCommandsAreStrictAndNeverRunActions()
+    {
+        const auto profile=ap::commandProfileKey("C:/panel/custom.json");
+        QCOMPARE(profile,ap::commandProfileKey("c:/PANEL/custom.json"));
+        ap::Step branch;branch.type=ap::StepType::If;branch.value="false";
+        branch.otherwise={{ap::StepType::Comment,"second"}};
+        const QVector<ap::Step> steps{branch};
+        const auto revision=ap::debugScopeRevision(steps);
+        const auto scope=ap::publicTarget(QStringLiteral("共享"));
+        const auto location=QStringLiteral("子程序/")+scope+QStringLiteral("/1/否则/1");
+        const auto uri=ap::debugStepUri({profile,QStringLiteral("动作?%/ #"),scope,location,revision});
+        QVERIFY(!uri.isEmpty());QVERIFY(!uri.contains("custom.json"));QVERIFY(!uri.contains("second"));
+        ap::ExternalCommand request,decoded;QString error;
+        QVERIFY2(ap::parseRunCommand(uri,request,error),qPrintable(error));
+        QCOMPARE(request.command,QString("debugstep"));QVERIFY(!request.debug);QVERIFY(request.parameters.isEmpty());
+        QVERIFY(ap::decodeCommand(ap::encodeCommand(request),decoded,error));
+        ap::DebugLocation link;
+        QVERIFY(ap::decodeDebugStep(decoded.selector,link));
+        QCOMPARE(link.profile,profile);QCOMPARE(link.scope,scope);QCOMPARE(link.actionId,QStringLiteral("动作?%/ #"));
+        QCOMPARE(link.location,location);QCOMPARE(link.revision,revision);
+        QCOMPARE(ap::debugStepAt(steps,link.location),&steps.first().otherwise.first());
+        QVERIFY(!ap::debugStepAt(steps,QStringLiteral("主程序/1/1")));
+        QVERIFY(!ap::debugStepAt(steps,QStringLiteral("主程序/1/如果/1")));
+        QVERIFY(!ap::debugStepAt(steps,QStringLiteral("主程序/0")));
+        for(const auto& invalid:QStringList{uri+"/",uri+"?runaction:other",uri+"#x",uri+"0",uri.left(uri.size()-1),
+                "quicker:"+uri.mid(12),ap::debugStepUri({profile,"a",{},QStringLiteral("主程序/0"),revision}),
+                ap::debugStepUri({profile,"a",{},QStringLiteral("主程序/../2"),revision})}){
+            QVERIFY2(!ap::parseRunCommand(invalid,decoded,error),qPrintable(invalid));QCOMPARE(decoded.selector,uri);
+        }
+        auto bad=request;bad.debug=true;QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+        bad=request;bad.waitMilliseconds=20;QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+        bad=request;bad.parameters="runaction:other";QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+        bad=request;bad.selector="runaction:id";QVERIFY(!ap::decodeCommand(ap::encodeCommand(bad),decoded,error));
+    }
+
     void externalDebugCommandsRoundTripAndKeepLegacyRequests()
     {
         QString error;ap::ExternalCommand parsed;

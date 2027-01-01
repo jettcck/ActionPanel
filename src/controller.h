@@ -87,7 +87,7 @@ private:
     void showWorkflow(const QString& id);
     void runWorkflow(const QString& id, bool debug);
     void runWorkflowSelection(const QString& id, const QVector<Step>& steps, const QString& scope,
-                              const QVariantMap& values, bool debug);
+                              const QVariantMap& values, bool debug, const QStringList& locations);
     void runWithParameters(const QString& id, const QString& parameters, bool debug = false, bool pauseBeforeFirst = true);
     bool startAction(const QString& id, const QString& parameters, bool debug, QString& error,
                      bool pauseBeforeFirst = true, bool allowQuickActionRunner = false,

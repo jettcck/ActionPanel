@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.183.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.184.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -89,6 +89,7 @@ add_library(actionpanel_core STATIC
     src/launchoptions.cpp src/launchoptions.h
     src/actionrunner.cpp src/actionrunner.h src/threadedeach.cpp src/threadedgroup.cpp
     src/debuglog.cpp src/debuglog.h src/stepdescription.cpp src/stepdescription.h
+    src/debuglocation.cpp src/debuglocation.h
     src/paneltrigger.cpp src/paneltrigger.h
     src/externalcommand.cpp src/externalcommand.h
 )

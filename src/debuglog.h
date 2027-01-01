@@ -22,6 +22,7 @@ struct DebugOutput {
 
 struct DebugRecord {
     QString location;
+    QString stepUri;
     QString scope;
     QString module;
     QString summary;
@@ -41,6 +42,7 @@ struct DebugRecord {
 class DebugLog {
 public:
     void beginRun(const Action& action, bool enabled);
+    void setNavigation(const QString& profile, const Action& original);
     int beginStep(const Step& step, const ExecutionContext& context, const QString& location,
                   const QString& scope, int depth, qint64 iteration = -1);
     void captureOutputs(int id, const ExecutionContext& committed);
@@ -59,6 +61,8 @@ private:
     bool success_ = false;
     qsizetype remainingCharacters_ = 0;
     QString actionId_, title_, message_, result_;
+    QString profile_;
+    QMap<QString,QString> revisions_;
     QDateTime started_;
     QElapsedTimer clock_;
     qint64 durationMs_ = 0;

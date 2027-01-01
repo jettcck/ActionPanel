@@ -35,7 +35,8 @@ public:
     bool startSearch(const Action& action, platform::Window target, const QString& query,
                      const ActionRunner& owner);
     bool startSelection(const Action& action, const QVector<Step>& steps, const QString& scope,
-                        const QVariantMap& values, platform::Window target);
+                        const QVariantMap& values, platform::Window target, const QStringList& locations = {});
+    void setDebugProfile(const QString& profile) { debugProfile_=profile; }
     const QVariantMap& variables() const { return context_.values(); }
     const ActionExtraContextData& extraContext() const { return extraContext_; }
     QString returnValue() const { return returnValue_; }
@@ -177,6 +178,8 @@ private:
     WebSocketService* webSocketService_ = nullptr;
     bool persistState_ = false;
     DebugLog debugLog_;
+    QString debugProfile_;
+    QStringList selectionLocations_;
     int traceStep_ = -1;
     bool debugMode_ = false;
     bool pauseBeforeFirst_ = true;

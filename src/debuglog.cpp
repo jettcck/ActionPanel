@@ -1,4 +1,5 @@
 #include "debuglog.h"
+#include "debuglocation.h"
 #include "datamodules.h"
 #include "stepdescription.h"
 #include "appversion.h"
@@ -133,10 +134,13 @@ void appendStep(QString& result,const DebugRecord& record)
 {
     const auto location=record.location.toHtmlEscaped();
     const auto state=record.status.toHtmlEscaped();
+    const auto number=stepNumber(record).toHtmlEscaped();
+    const auto control=record.stepUri.isEmpty()?"<span class=\"number\">"+number+"</span>":
+        QStringLiteral("<a class=\"number\" title=\"在编辑器中定位此步骤\" href=\"")+record.stepUri.toHtmlEscaped()+"\">"+number+"</a>";
     result+="<details open class=\"step\" data-location=\""+location+"\"><summary title=\""+location+
             QStringLiteral("\"><span class=\"rail\" title=\"双击折叠此步骤\"></span><time title=\"从动作启动开始的毫秒数\">")+
-            QString::number(record.startedMs)+"</time> <span class=\"number\">"+stepNumber(record).toHtmlEscaped()+
-            "</span> <strong>"+record.module.toHtmlEscaped()+"</strong> "+record.summary.toHtmlEscaped();
+            QString::number(record.startedMs)+"</time> "+control+
+            " <strong>"+record.module.toHtmlEscaped()+"</strong> "+record.summary.toHtmlEscaped();
     if(record.status!="ok")result+=" <b class=\""+state+"\">"+statusLabel(record.status)+"</b>";
     result+="<span class=\"elapsed\">"+QString::number(record.durationMs)+" ms</span></summary><div class=\"info\">";
     if(!record.message.isEmpty())result+="<div class=\"message "+state+"\">"+record.message.toHtmlEscaped()+"</div>";
@@ -172,8 +176,17 @@ void DebugLog::beginRun(const Action& action,bool enabled)
 {
     enabled_=enabled;truncated_=false;success_=false;records_.clear();remainingCharacters_=4*1024*1024;
     message_.clear();result_.clear();durationMs_=0;actionId_.clear();title_.clear();
+    profile_.clear();revisions_.clear();
     if(!enabled)return;
     actionId_=bounded(action.id);title_=bounded(action.title);started_=QDateTime::currentDateTime();clock_.start();
+}
+void DebugLog::setNavigation(const QString& profile,const Action& original)
+{
+    if(!enabled_ || profile.isEmpty() || original.id!=actionId_)return;
+    profile_=profile;
+    revisions_.insert(QString(),debugScopeRevision(original.steps));
+    for(const auto& sub:original.subprograms)
+        revisions_.insert(sub.name,debugScopeRevision(sub.steps));
 }
 QString DebugLog::bounded(const QString& value)
 {
@@ -197,6 +210,12 @@ int DebugLog::beginStep(const Step& step,const ExecutionContext& context,const Q
     if(!enabled_)return -1;
     if(records_.size()>=2000||remainingCharacters_<=0){truncated_=true;return -1;}
     DebugRecord record;record.location=bounded(location);record.scope=bounded(scope);record.depth=depth;
+    if(!profile_.isEmpty() && record.location==location && record.scope==scope){
+        const auto uri=debugStepUri({profile_,actionId_,scope,location,revisions_.value(scope)});
+        if(uri.size()<=remainingCharacters_){
+            record.stepUri=uri;remainingCharacters_-=uri.size();
+        }else truncated_=true;
+    }
     record.type=step.type;record.iteration=iteration;
     const auto note=step.parameters.value("note").trimmed();
     const auto summary=note.isEmpty()?describeStep(step).detail:note;

@@ -1,4 +1,5 @@
 #include "actionrunner.h"
+#include "debuglocation.h"
 #include "datamodules.h"
 #include "websocketpool.h"
 #include "explorerselection.h"
@@ -133,7 +134,8 @@ bool ActionRunner::startSearch(const Action& action, platform::Window target, co
     return startPrepared(action,target,{},{},QStringLiteral("search:")+query,false,true,{});
 }
 
-bool ActionRunner::startSelection(const Action& action,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,platform::Window target)
+bool ActionRunner::startSelection(const Action& action,const QVector<Step>& steps,const QString& scope,const QVariantMap& values,
+                                  platform::Window target,const QStringList& locations)
 {
     if(busy_||script_.state()!=QProcess::NotRunning)return false;
     stopGroups();
@@ -159,7 +161,20 @@ bool ActionRunner::startSelection(const Action& action,const QVector<Step>& step
         visit(step.children);visit(step.otherwise);
     }};visit(steps);
     slice.subprograms.removeIf([&](const Subprogram& sub){return !reachable.contains(sub.name);});
-    return startPrepared(slice,target,scope,values,values.value("quicker_in_param").toString(),false,false,{});
+    if(!startPrepared(slice,target,scope,values,values.value("quicker_in_param").toString(),false,false,{}))return false;
+    // A selection is a temporary main program. Preserve its original tree
+    // coordinates, including duplicate steps and selections inside branches.
+    const auto* source=debugScopeSteps(action,scope);
+    if(debugMode_ && source && locations.size()==steps.size()){
+        const auto prefix=scope.isEmpty()?QStringLiteral("主程序/"):QStringLiteral("子程序/")+scope+'/';
+        for(qsizetype i=0;i<steps.size();++i){
+            const auto* step=debugStepAt(*source,locations[i]);
+            if(!locations[i].startsWith(prefix) || !step || !(*step==steps[i]))return true;
+        }
+        selectionLocations_=locations;
+        debugLog_.setNavigation(debugProfile_,action);
+    }
+    return true;
 }
 
 bool ActionRunner::startPrepared(const Action& action,platform::Window target,const QString& scope,const QVariantMap& values,
@@ -183,6 +198,8 @@ bool ActionRunner::startPrepared(const Action& action,platform::Window target,co
     extraContext_=extraContext;
     action_ = action;
     debugLog_.beginRun(action_,debugMode_);traceStep_=-1;
+    selectionLocations_.clear();
+    if(persistState)debugLog_.setNavigation(debugProfile_,action_);
     calls_.clear();frames_.clear(); frames_.append(Frame{&action_.steps,0,nullptr,0,0,{},false,scope.isEmpty()?QStringLiteral("主程序"):QStringLiteral("子程序/")+scope});
     source_=nullptr;nextDelayMs_=0; paused_=false;debugPermit_=false;continuous_=!debugMode_||!pauseBeforeFirst_;
     stepTargetDepth_=-1;runToTarget_.clear();
@@ -880,7 +897,10 @@ bool ActionRunner::selectNext()
             continue;
         }
         const auto index=frame.next++;const auto* next=&(*frame.steps)[index];if(!next->enabled)continue;
-        source_=next;location_=frame.path+QStringLiteral("/%1").arg(index+1);return true;
+        source_=next;
+        location_=frames_.size()==1 && index<selectionLocations_.size()
+            ?selectionLocations_.at(index):frame.path+QStringLiteral("/%1").arg(index+1);
+        return true;
     }
     timer_.start(0);return false;
 }
