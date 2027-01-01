@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.177.0 子程序共享列表与词典
+
+- 已发布并回下载核验，提交 67b59b2。https://github.com/jettcck/ActionPanel/releases/tag/v1.177.0 无需重做。
+- 自 v1.140.0 后按标签计 37 轮，距 80 轮检查点还有 43 轮。下一轮按 reference/subprogram.md 和 reference/subprogram-management.md 补齐本地公共子程序库、跨动作使用和管理。继续使用离屏测试，项目外复用部署与核验目录，工程保持在 3 GB 内。
+
 ## v1.176.0 运行子程序的参数与成功状态
 
 - 已发布并回下载核验，提交 bfa2c6d。https://github.com/jettcck/ActionPanel/releases/tag/v1.176.0 无需重做。

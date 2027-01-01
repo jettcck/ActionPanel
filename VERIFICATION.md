@@ -3271,3 +3271,8 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 - 完整 UI 测试 443 项通过、3 项跳过。三档缩放下子程序窗口相关专项各 14 项通过，覆盖集合提示、变量与表达式绑定、保存和撤销。工作流专项 20 项通过，覆盖参数别名、同值不同对象、嵌套、赋值复制、投影、输出转换失败、调试、状态保存、并行与后台分支。见 v1.177.0-collections-ui-*.txt 和 v1.177.0-Workflow-collections.log。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
 - 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
 - ActionPanel-1.177.0-win-x64.zip 共 32,842,155 字节，SHA-256 为 e459d6f4413ae2b0715b8ccb1a51b71c0fdf0f4dae416e73dda69559ace1befb。EXE SHA-256 为 340562cb7ce9cc639046d23dc7f82502f33d3b77b480f1532b20e0c24d351a53。
+
+### v1.177.0 公开发布核验
+
+- 远端 main 和标签解引用到提交 67b59b2，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.177.0。
+- ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.177.0-remote-verification.json。
