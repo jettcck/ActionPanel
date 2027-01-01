@@ -103,10 +103,19 @@ QVector<ActionMenuItem> parseActionMenu(const QString& raw,QString* error)
     return menu;
 }
 
-bool appendActionMenu(QMenu& menu,const QString& raw,const Document& doc,const ActionMenuRun& run,QString& error)
+bool appendActionMenu(QMenu& menu,const QString& raw,const Document& doc,const ActionMenuRun& run,QString& error,
+                      const QString& extra)
 {
-    const auto entries=parseActionMenu(raw,&error);
-    if(!error.isEmpty())return false;
+    // The definitions are independent. A malformed draft or indentation
+    // in one source must not consume the first item of the other.
+    auto entries=parseActionMenu(raw,&error);
+    if(!extra.isEmpty()){
+        QString extraError;
+        entries+=parseActionMenu(extra,&extraError);
+        if(error.isEmpty())error=extraError;
+    }
+    if(entries.isEmpty())return false;
+    error.clear();
     const auto append=[&](auto&& self,QMenu& target,const QVector<ActionMenuItem>& items)->bool{
         target.setToolTipsVisible(true);
         bool added=false,separator=false;

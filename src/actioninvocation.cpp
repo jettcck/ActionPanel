@@ -107,6 +107,8 @@ void ActionRunner::openActionMenu(const Step& step,const Action& target)
     const auto request=++menuRequest_;
     const auto id=target.id;
     const auto definition=target.contextMenu;
+    const auto extraMenu=invocationHost_->extraActionMenu_;
+    const auto extra=extraMenu?extraMenu(id):QString();
     const auto selected=std::make_shared<std::optional<MenuChoice>>();
     const auto choose=[selected,id](const QString& parameters,bool debug){
         if(!*selected)*selected=MenuChoice{id,parameters,debug};
@@ -122,13 +124,14 @@ void ActionRunner::openActionMenu(const Step& step,const Action& target)
     actionMenu_=menu;
     // Windows can hide a menu before emitting QAction::triggered. Defer the
     // decision one event-loop turn and consume each menu at most once.
-    const auto complete=[this,request,generation,step,selected,id,definition]{
+    const auto complete=[this,request,generation,step,selected,id,definition,extraMenu,extra]{
         if(!busy_ || generation!=runId_ || request!=menuRequest_)return;
         closeActionMenu();
+        if(!busy_ || generation!=runId_)return;
         if(!*selected){finishInvocation(step,{},{},0,{});return;}
         const auto& catalog=invocationHost_->actionCatalog_;
         const auto* action=catalog?findAction(catalog(),id):nullptr;
-        if(!action || action->contextMenu!=definition){
+        if(!action || action->contextMenu!=definition || (extraMenu && extraMenu(id)!=extra)){
             finishInvocation(step,{},{},0,QStringLiteral("目标动作或菜单已更改，请重新打开菜单。"));return;
         }
         invokeActionStep(step,*selected);

@@ -1,4 +1,5 @@
 #include "actionadornment.h"
+#include "actionmenu.h"
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -40,6 +41,14 @@ bool decode(const QJsonObject& fields,ActionAdornment& result,QString& error)
         error=QStringLiteral("动作徽标字段必须为文本。");return false;
     }
     ActionAdornment next;next.text=fields.value("text").toString();next.icon=fields.value("icon").toString();
+    if(fields.contains("extraMenu") && !fields.value("extraMenu").isString()){
+        error=QStringLiteral("附加的右键菜单项必须为文本。");return false;
+    }
+    next.extraMenu=fields.value("extraMenu").toString();
+    if(!next.extraMenu.isEmpty()){
+        parseActionMenu(next.extraMenu,&error);
+        if(!error.isEmpty())return false;
+    }
     next.background=fields.value("background").toString("#ff0000");next.foreground=fields.value("foreground").toString("#ffffff");
     if(!colorValid(next.background)||!colorValid(next.foreground)){error=QStringLiteral("徽标颜色需为 #RRGGBB。");return false;}
     if(!validBadgeIcon(next.icon)){error=QStringLiteral("徽标图标需为 fa:名称:#RRGGBB，且名称存在。");return false;}
@@ -98,5 +107,9 @@ bool AdornmentStore::setIcon(const QString& id,const QString& icon,ActionAdornme
 {
     error.clear();if(!validBadgeIcon(icon)){error=QStringLiteral("徽标图标需为 fa:名称:#RRGGBB，且名称存在。");return false;}
     return update(id,{{"icon",icon}},result,error);
+}
+bool AdornmentStore::setExtraMenu(const QString& id,const QString& menu,ActionAdornment& result,QString& error) const
+{
+    return update(id,{{"extraMenu",menu}},result,error);
 }
 }

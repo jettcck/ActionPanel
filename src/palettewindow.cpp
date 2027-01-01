@@ -1384,9 +1384,14 @@ void PaletteWindow::actionMenu(QMenu& menu,const QString& id,const ActionMenuRun
     const auto* action=findAction(document_,id);
     if(!action)return;
     const auto symbol=[this](const QString& name){return searchSymbol("fa:"+name+":#168ee1",document_);};
-    const auto run=[this,id,choose](const QString& parameters,bool debug){
+    const auto extra=extraActionMenu(id);
+    const auto run=[this,id,choose,extra,definition=action->contextMenu](const QString& parameters,bool debug){
         if(choose){choose(parameters,debug);return;}
-        if(busy_ || !findAction(document_,id))return;
+        const auto* current=findAction(document_,id);
+        if(busy_ || !current)return;
+        if(current->contextMenu!=definition || extraActionMenu(id)!=extra){
+            setStatus(QStringLiteral("动作菜单已更新，请重新打开。"));return;
+        }
         if(debug)emit debugWithParametersRequested(id,parameters);
         else emit runWithParametersRequested(id,parameters);
     };
@@ -1400,10 +1405,10 @@ void PaletteWindow::actionMenu(QMenu& menu,const QString& id,const ActionMenuRun
     autoDebug->setCheckable(true);autoDebug->setChecked(autoDebugActionId_==id);
     autoDebug->setToolTip(QStringLiteral("此会话中触发该动作时自动记录调试日志；同一时间只启用一个动作。"));
     menu.addAction(symbol("pencil-square-o"),QStringLiteral("编辑动作"),this,[this,id]{if(!busy_)emit editActionRequested(id);})->setEnabled(!busy_);
-    if(!action->contextMenu.trimmed().isEmpty()){
+    if(!action->contextMenu.trimmed().isEmpty() || !extra.trimmed().isEmpty()){
         auto* separator=menu.addSeparator();
         QString error;
-        if(appendActionMenu(menu,action->contextMenu,document_,run,error))menu.addSeparator();
+        if(appendActionMenu(menu,action->contextMenu,document_,run,error,extra))menu.addSeparator();
         else menu.removeAction(separator);
     }
     menu.addAction(symbol("files-o"),QStringLiteral("复制"),this,[this,id]{
@@ -1417,7 +1422,7 @@ void PaletteWindow::actionMenu(QMenu& menu,const QString& id,const ActionMenuRun
     auto* clear=actionData->addAction(QStringLiteral("删除动作数据"),this,[this,id]{
         emit actionDataRequested(id,QApplication::keyboardModifiers()&Qt::ShiftModifier);
     });
-    clear->setEnabled(!busy_);clear->setToolTip(QStringLiteral("删除状态和徽标；按住 Shift 打开状态文件。"));
+    clear->setEnabled(!busy_);clear->setToolTip(QStringLiteral("删除状态、徽标和附加菜单。按住 Shift 打开状态文件。"));
 }
 
 QMenu* PaletteWindow::createWorkflowActionMenu(const QString& id,bool customOnly,const ActionMenuRun& choose,QString& error)
@@ -1428,7 +1433,7 @@ QMenu* PaletteWindow::createWorkflowActionMenu(const QString& id,bool customOnly
     auto* menu=new QMenu(this);
     menu->setObjectName("workflowActionMenu");
     if(!customOnly)actionMenu(*menu,id,choose);
-    else if(!appendActionMenu(*menu,target->contextMenu,document_,choose,error)){
+    else if(!appendActionMenu(*menu,target->contextMenu,document_,choose,error,extraActionMenu(id))){
         if(error.isEmpty())error=QStringLiteral("目标动作没有自定义菜单。");
         delete menu;
         return nullptr;

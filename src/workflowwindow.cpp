@@ -1289,7 +1289,7 @@ QVBoxLayout* moduleHeader(QDialog* dialog,QVBoxLayout* layout,const QString& tit
                           QWidget* selection=nullptr)
 {
     dialog->setStyleSheet(QStringLiteral(R"(
-        QDialog#runActionDialog, QDialog#callDialog, QDialog#groupDialog, QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
+        QDialog#stateStorageDialog, QDialog#runActionDialog, QDialog#callDialog, QDialog#groupDialog, QDialog#assignmentDialog, QDialog#conditionDialog, QDialog#repeatDialog, QDialog#eachDialog, QDialog#flowControlDialog, QDialog#applicationOperationDialog, QDialog#webSocketDialog, QWidget#wsContent, QWidget#wsFields, QScrollArea { background: white; }
         QScrollArea { border: none; border-top: 1px solid #ededed; }
         QToolButton { border:none; background: transparent; color:#515964; font-weight:600; padding:4px; }
         QToolButton:hover { color:#3369d9; }
@@ -1385,7 +1385,7 @@ ModuleFooter moduleFooter(QDialog* dialog,QVBoxLayout* layout,QFormLayout* other
     auto* note = new QLineEdit(result.parameters.value("note"));
     note->setObjectName("parameter_note");
     auto* noteLabel = new QLabel(groupedOptions?QStringLiteral("注释"):QStringLiteral("步骤注释"));
-    noteLabel->setMinimumWidth(112);
+    noteLabel->setMinimumWidth(result.type==StepType::StateStorage?124:112);
     noteLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
     other->addRow(noteLabel,note);
     auto* error = new QLabel;
@@ -1420,6 +1420,141 @@ ModuleFooter moduleFooter(QDialog* dialog,QVBoxLayout* layout,QFormLayout* other
     layout->addWidget(footer);
     QObject::connect(buttons,&QDialogButtonBox::rejected,dialog,&QDialog::reject);
     return {note,error,disabled,buttons};
+}
+
+void setupStateStorageDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,const QMap<QString,QWidget*>& fields,
+                             Action& action,const QString& scope,Step& result,const Document& document)
+{
+    dialog->setObjectName("stateStorageDialog");
+    dialog->setWindowIcon(ModuleToolbox::moduleIcon(result.type));
+    auto* stack=moduleHeader(dialog,layout,QStringLiteral("存取状态数据，设置动作徽标和附加的右键菜单项"),
+                             QUrl("https://getquicker.net/KC/Help/Doc/statestorage"));
+    auto* inputs=moduleSection(stack,QStringLiteral("参数"),"stateInputs");
+    auto* outputs=moduleSection(stack,QStringLiteral("输出"),"stateOutputs");
+    auto* other=moduleSection(stack,QStringLiteral("其他"),"stateOther");
+    stack->addStretch();
+    const auto footer=moduleFooter(dialog,layout,other,delay,result,true);
+    const auto definitions=dataModuleFields(result.type);
+    auto* operation=qobject_cast<QComboBox*>(fields.value("operation"));
+    auto* prompt=qobject_cast<QCheckBox*>(fields.value("prompt"));
+    auto* editor=qobject_cast<QPlainTextEdit*>(fields.value("extraMenu"));
+    auto* source=new ModuleCombo;
+    source->setObjectName("stateMenuSource");
+    source->setAccessibleName(QStringLiteral("右键菜单数据来源"));
+    const auto placeCombo=[](QHBoxLayout* line,QComboBox* combo){
+        combo->setMaximumWidth(262);
+        line->addWidget(combo,1);
+        line->addStretch();
+    };
+    source->addItem(QStringLiteral("--固定值或使用插值、表达式--"),QString());
+    QStringList variables;
+    for(const auto& variable:*variablesInScope(action,scope))variables<<variable.name;
+    if(scope.isEmpty() && !variables.contains("quicker_in_param"))variables<<"quicker_in_param";
+    for(const auto& name:variables)source->addItem(name,"{"+name+"}");
+    source->setCurrentIndex(qMax(0,source->findData(editor->toPlainText())));
+    const QMap<QString,QString> hints{
+        {"extraMenu",QStringLiteral("显示在固定菜单下方。每行填写“标题|参数”，留空清除附加菜单。")},
+        {"badgeText",QStringLiteral("显示在动作右上角，留空清除文字。")},
+        {"badgeIcon",QStringLiteral("例如 fa:check:#00aa66，留空清除图标。")},
+        {"badgeBackground",QStringLiteral("使用 #RRGGBB 格式，默认红色。")},
+        {"badgeForeground",QStringLiteral("使用 #RRGGBB 格式，默认白色。")},
+        {"key",QStringLiteral("状态名称支持变量、插值和表达式。")},
+        {"success",QStringLiteral("操作是否成功")},{"empty",QStringLiteral("读取的值是否为空")}
+    };
+    QMap<QString,QWidget*> rows;
+    for(const auto& field:definitions){
+        auto* widget=fields.value(field.key);
+        widget->setAccessibleName(field.label);
+        auto* row=new QWidget;
+        rows.insert(field.key,row);
+        auto* box=new QVBoxLayout(row);
+        box->setContentsMargins(0,0,0,0);box->setSpacing(3);
+        auto* label=new QLabel(field.label);
+        label->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        label->setMinimumWidth(124);label->setBuddy(widget);
+        auto* line=new QHBoxLayout;
+        line->setSpacing(3);
+        if(widget==editor){
+            auto* sourceLine=new QHBoxLayout;
+            placeCombo(sourceLine,source);
+            box->addLayout(sourceLine);
+            editor->setMaximumHeight(108);editor->setMinimumHeight(76);
+            editor->setLineWrapMode(QPlainTextEdit::NoWrap);
+            editor->setTabStopDistance(4*editor->fontMetrics().horizontalAdvance(' '));
+            editor->setPlaceholderText(QStringLiteral("[fa:Light_Flag]标记(提示)|_flag\n设置\n    颜色|_color"));
+            line->addWidget(editor,1);
+            auto* expand=new QToolButton;
+            expand->setObjectName("stateMenuExpand");expand->setText(QStringLiteral("↗"));
+            expand->setProperty("operationTool",true);expand->setToolTip(QStringLiteral("展开编辑和预览"));
+            expand->setAccessibleName(expand->toolTip());expand->setFixedSize(25,26);
+            line->addWidget(expand,0,Qt::AlignVCenter);
+            QObject::connect(expand,&QToolButton::clicked,dialog,[dialog,editor,&document]{
+                auto raw=editor->toPlainText();
+                if(editActionMenu(dialog,raw,document))editor->setPlainText(raw);
+            });
+        }else if(auto* combo=qobject_cast<QComboBox*>(widget)){
+            placeCombo(line,combo);
+        }else{
+            if(auto* check=qobject_cast<QCheckBox*>(widget)){label->clear();check->setText(field.label);}
+            line->addWidget(widget,1);
+        }
+        box->addLayout(line);
+        if(hints.contains(field.key)){
+            auto* hint=new QLabel(hints[field.key]);hint->setWordWrap(true);hint->setObjectName("wsHint");box->addWidget(hint);
+        }
+        (field.kind==ModuleFieldKind::Output?outputs:inputs)->addRow(label,row);
+    }
+    const auto refresh=[=]{
+        const auto method=operation->currentData().toString();
+        for(const auto& field:definitions){
+            auto* form=field.kind==ModuleFieldKind::Output?outputs:inputs;
+            form->setRowVisible(rows.value(field.key),stateStorageFieldActive(method,field.key,prompt->isChecked()));
+        }
+        footer.error->hide();
+    };
+    auto draft=std::make_shared<QString>(source->currentIndex()==0?editor->toPlainText():QString());
+    const auto sync=[=]{
+        const bool fixed=source->currentIndex()==0;
+        editor->setReadOnly(!fixed);
+        dialog->findChild<QToolButton*>("stateMenuExpand")->setEnabled(fixed);
+    };
+    QObject::connect(source,&QComboBox::currentIndexChanged,dialog,[=]{
+        const QSignalBlocker block(editor);
+        editor->setPlainText(source->currentIndex()==0?*draft:source->currentData().toString());sync();
+        footer.error->hide();
+    });
+    QObject::connect(editor,&QPlainTextEdit::textChanged,dialog,[=]{
+        if(!source->currentIndex())*draft=editor->toPlainText();
+        footer.error->hide();
+    });
+    QObject::connect(operation,&QComboBox::currentIndexChanged,dialog,refresh);
+    QObject::connect(prompt,&QCheckBox::toggled,dialog,refresh);
+    sync();refresh();
+    QObject::connect(footer.buttons,&QDialogButtonBox::accepted,dialog,[=,&result]{
+        auto next=result;
+        next.enabled=!footer.disabled->isChecked();next.postDelayMs=delay->value();
+        next.parameters.remove("note");
+        if(!footer.note->text().isEmpty())next.parameters["note"]=footer.note->text();
+        for(const auto& field:definitions){
+            next.parameters.remove(field.key);
+            if(rows.value(field.key)->isHidden())continue;
+            const auto value=moduleWidgetValue(fields.value(field.key));
+            if(field.kind==ModuleFieldKind::Output && value.isEmpty())continue;
+            next.parameters[field.key]=value;
+        }
+        auto error=validateDataModule(next);
+        const auto menu=next.parameters.value("extraMenu");
+        if(error.isEmpty() && !menu.isEmpty() && !isDynamicOperation(menu) && !variables.contains(menu))
+            parseActionMenu(menu,&error);
+        if(!error.isEmpty()){
+            dialog->findChild<QToolButton*>("stateInputs")->setChecked(true);
+            footer.error->setText(error);footer.error->show();
+            fields.value(operation->currentData()=="setExtraMenu"?"extraMenu":"key")->setFocus();return;
+        }
+        result=std::move(next);dialog->accept();
+    });
+    const auto area=dialog->screen()->availableGeometry().size();
+    dialog->resize(qMin(830,area.width()-36),qMin(590,area.height()-72));
 }
 
 void setupWebSocketDialog(QDialog* dialog, QVBoxLayout* layout, QSpinBox* delay,
@@ -3221,7 +3356,8 @@ public:
         }
         const bool socketDialog = source.type == StepType::WebSocketClient;
         const bool invoke=source.type==StepType::RunAction;
-        const bool grouped=socketDialog || source.type==StepType::SearchControl || invoke;
+        const bool state=source.type==StepType::StateStorage;
+        const bool grouped=socketDialog || source.type==StepType::SearchControl || invoke || state;
         if (!grouped) form->addRow(QStringLiteral("后续延迟"),postDelay);
         if(isDataModule(source.type)){
             QCheckBox* enabled = nullptr;
@@ -3259,12 +3395,12 @@ public:
                     if(f.kind==ModuleFieldKind::Choice){for(const auto& entry:f.choices)choice->addItem(entry.first,entry.second);}
                     else {
                         choice->addItem((invoke || source.type==StepType::SearchControl) ? QStringLiteral("-") : QStringLiteral("不选择"),QString());
-                        for (const auto& v : (invoke ? *variablesInScope(action,scope) : action.variables)) {
+                        for (const auto& v : ((invoke || state) ? *variablesInScope(action,scope) : action.variables)) {
                             if (source.type==StepType::HttpRequest && f.key=="imageOutput" && v.type!=VariableType::Object)
                                 continue;
                             choice->addItem(v.name,v.name);
                         }
-                        if(invoke && !initial.isEmpty() && choice->findData(initial)<0)
+                        if((invoke || state) && !initial.isEmpty() && choice->findData(initial)<0)
                             choice->addItem(initial+QStringLiteral("（未定义）"),initial);
                     }
                     if(source.type==StepType::SearchControl && f.key=="operation")
@@ -3278,6 +3414,11 @@ public:
                 else if(f.kind==ModuleFieldKind::Multiline){auto* text=new QPlainTextEdit(initial);text->setMaximumHeight(90);widget=text;}
                 else widget=new QLineEdit(initial);
                 widget->setObjectName("parameter_"+f.key);fields.insert(f.key,widget);if(!grouped)form->addRow(f.label,widget);
+            }
+            if(state){
+                delete form;
+                setupStateStorageDialog(this,layout,postDelay,fields,action,scope,result,document);
+                return;
             }
             if(socketDialog){
                 delete form;
@@ -3343,12 +3484,6 @@ public:
                     const bool setting=method=="set";
                     visible("paths",setting);visible("hWnd",setting);
                     for(const auto* key:{"waitClipboardMs","sortBy","stopIfFail","isSuccess","elapsedMs","output","firstPath","names","firstName"})visible(key,!setting);
-                }
-                if(type==StepType::StateStorage){
-                    const bool read=method.startsWith("read"),write=method.startsWith("write");visible("key",read||write);visible("default",read);visible("prompt",read);
-                    visible("title",read&&qobject_cast<QCheckBox*>(fields.value("prompt"))->isChecked());
-                    visible("value",write);visible("result",read);visible("empty",read);
-                    visible("badgeText",method=="setBadgeText");visible("badgeBackground",method=="setBadgeText");visible("badgeForeground",method=="setBadgeText");visible("badgeIcon",method=="setBadgeIcon");
                 }
                 if(type==StepType::TempPath){
                     const auto kind=qobject_cast<QComboBox*>(fields.value("kind"))->currentData().toString();

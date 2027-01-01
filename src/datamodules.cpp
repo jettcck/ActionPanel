@@ -718,6 +718,17 @@ bool runActionFieldActive(const QString& operation,const QString& key,bool wait)
     return true;
 }
 
+bool stateStorageFieldActive(const QString& operation,const QString& key,bool prompt)
+{
+    if(key=="operation" || key=="success")return true;
+    if(operation=="setExtraMenu")return key=="extraMenu";
+    if(operation=="setBadgeIcon")return key=="badgeIcon";
+    if(operation=="setBadgeText")return key=="badgeText" || key=="badgeBackground" || key=="badgeForeground";
+    if(operation.startsWith("write"))return key=="key" || key=="value";
+    return key=="key" || key=="default" || key=="prompt" || (key=="title" && prompt) ||
+           key=="result" || key=="empty";
+}
+
 bool isDataModule(StepType type)
 {
     switch(type){
@@ -938,13 +949,15 @@ QVector<ModuleField> dataModuleFields(StepType type)
     if(type==StepType::StateStorage)return {
         choices("operation",QStringLiteral("操作类型"),{{QStringLiteral("读取动作状态"),"readAction"},{QStringLiteral("写入动作状态"),"writeAction"},
             {QStringLiteral("读取全局状态"),"readGlobal"},{QStringLiteral("写入全局状态"),"writeGlobal"},
-            {QStringLiteral("设置徽标文字"),"setBadgeText"},{QStringLiteral("设置徽标图标"),"setBadgeIcon"}}),
+            {QStringLiteral("设置徽标文字"),"setBadgeText"},{QStringLiteral("设置徽标图标"),"setBadgeIcon"},
+            {QStringLiteral("设置附加的右键菜单项"),"setExtraMenu"}}),
         field("key",QStringLiteral("名称 / 键")),field("default",QStringLiteral("默认值"),Kind::Multiline),
         field("prompt",QStringLiteral("为空时请用户输入"),Kind::Boolean,"false"),field("title",QStringLiteral("用户输入提示")),
         field("value",QStringLiteral("写入值"),Kind::Multiline),field("success",QStringLiteral("是否成功"),Kind::Output),
         field("result",QStringLiteral("值"),Kind::Output),field("empty",QStringLiteral("是否为空"),Kind::Output),
         field("badgeText",QStringLiteral("徽标文字")),field("badgeBackground",QStringLiteral("徽标颜色"),Kind::Text,"#ff0000"),
-        field("badgeForeground",QStringLiteral("徽标文字颜色"),Kind::Text,"#ffffff"),field("badgeIcon",QStringLiteral("徽标图标"))};
+        field("badgeForeground",QStringLiteral("徽标文字颜色"),Kind::Text,"#ffffff"),field("badgeIcon",QStringLiteral("徽标图标")),
+        field("extraMenu",QStringLiteral("附加的右键菜单项"),Kind::Multiline)};
     if(type==StepType::GetDateTime)return {
         choices("source",QStringLiteral("时间来源"),{{QStringLiteral("当前时间"),"now"},{QStringLiteral("从文本转换"),"text"},
             {QStringLiteral("从 Unix 时间戳转换（秒）"),"unixSeconds"},{QStringLiteral("从 Unix 时间戳转换（毫秒）"),"unixMilliseconds"},{QStringLiteral("时间变量"),"variable"}}),
@@ -1041,7 +1054,8 @@ QString validateDataModule(const Step& step)
         }
         for(const auto& key:{QStringLiteral("x"),QStringLiteral("y")}){bool ok=false;step.parameters.value(key,"0").toInt(&ok);if(!ok)return QStringLiteral("区域坐标必须是整数。");}
     }
-    if(step.type==StepType::StateStorage&&!step.parameters.value("operation","readAction").startsWith("setBadge")&&step.parameters.value("key").isEmpty())
+    if(step.type==StepType::StateStorage && stateStorageFieldActive(step.parameters.value("operation","readAction"),"key") &&
+       step.parameters.value("key").isEmpty())
         return QStringLiteral("请填写名称 / 键。");
     if(step.type==StepType::RecordInput){
         bool ok=false;const auto seconds=step.parameters.value("prepareSeconds","2").toDouble(&ok);
@@ -2379,12 +2393,15 @@ bool executeDataModule(const Step& step,ExecutionContext& context,QString& error
     if(kind==StepType::StateStorage){
         const auto validation=validateDataModule(step);if(!validation.isEmpty())return op.fail(validation);
         const auto method=op.raw("operation");
-        if(method=="setBadgeText"||method=="setBadgeIcon"){
+        if(method=="setBadgeText"||method=="setBadgeIcon"||method=="setExtraMenu"){
             if(!services.adornmentStore)return op.fail(QStringLiteral("动作修饰服务未配置。"));
             auto next=context;const auto target=op.raw("success");
             if(!target.isEmpty()&&!next.assign(target,true,error))return false;
             ActionAdornment adornment;bool success=false;
-            if(method=="setBadgeText"){
+            if(method=="setExtraMenu"){
+                const auto menu=op.text("extraMenu");if(!op.ok)return false;
+                success=services.adornmentStore->setExtraMenu(services.actionId,menu,adornment,error);
+            }else if(method=="setBadgeText"){
                 const auto text=op.text("badgeText"),background=op.text("badgeBackground"),foreground=op.text("badgeForeground");if(!op.ok)return false;
                 success=services.adornmentStore->setText(services.actionId,text,background,foreground,adornment,error);
             }else{

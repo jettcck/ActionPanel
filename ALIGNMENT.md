@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.189.0 对照[状态存取手册](https://getquicker.net/KC/Help/Doc/statestorage)和[附加菜单示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1595828340532-0bb78753-2f7d-4297-95fe-2dc762528057.png)，新增运行时设置和清除附加菜单。固定项优先显示。参数、输出、注释和停用选项分组排列。存储方式和旧菜单失效规则见 `reference/state-storage.md`。原版同 DPI 外观和悬浮按钮菜单待核对。
+
 v1.188.0 对照[动作右键菜单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1591792990896-03ce30ff-7be1-4a24-b913-9a69989eee14.png)与[步骤示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2025/png/272392/1737340869842-ed06d83d-24b4-450c-8d32-f6c825ea79da.png)，接入选项页、菜单编辑和预览、带参数运行、右 Shift 调试与仅显示自定义项。详见 `reference/run-action.md`。原版图标全集、动态菜单与悬浮按钮菜单仍待补。
 
 v1.187.0 对照[运行当前动作示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2025/png/272392/1737340964778-b6939cc1-17b1-43a7-879f-ca52dd2cba01.png)补齐“运行当前动作”和“停止当前动作的其它实例”。两种操作均隐藏目标动作。实例、等待关系、相同参数重复调用的本地规则和限制见 `reference/run-action.md`。动作菜单、原版动作库 ID 与跨配置控制待补。

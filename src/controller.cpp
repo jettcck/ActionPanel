@@ -477,7 +477,7 @@ Controller::Controller(QString configPath, QObject* parent)
                              [this](const QString& id){return autoDebugActionId_==id;});
     runner_.setActionMenuFactory([this](const QString& id,bool customOnly,const ActionMenuRun& run,QString& error){
         return palette_.createWorkflowActionMenu(id,customOnly,run,error);
-    });
+    },[this](const QString& id){return palette_.extraActionMenu(id);});
     connect(&runner_,&ActionRunner::invokedDebugLog,this,&Controller::saveDebugLog);
     connect(&runner_,&ActionRunner::invokedActionFinished,this,[this](const QString& id,bool ok,const QString& message){
         log((ok?"INVOKED_OK ":"INVOKED_STOP ")+id+' '+message);
@@ -1601,7 +1601,7 @@ void Controller::manageActionData(const QString& id,bool openFile)
     }
     if(runner_.busy() || searchRunner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
     const auto title=action->title;
-    if(QMessageBox::question(&palette_,QStringLiteral("删除动作数据"),QStringLiteral("删除“%1”的本地状态和徽标？").arg(title),
+    if(QMessageBox::question(&palette_,QStringLiteral("删除动作数据"),QStringLiteral("删除“%1”的本地状态、徽标和附加菜单？").arg(title),
         QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
     if(runner_.busy() || searchRunner_.busy()){status(QStringLiteral("动作正在运行，结束后可删除动作数据。"));return;}
     QString error;

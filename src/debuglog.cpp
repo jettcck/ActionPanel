@@ -257,6 +257,8 @@ int DebugLog::beginStep(const Step& step,const ExecutionContext& context,const Q
     if(isDataModule(step.type)){
         for(const auto& field:dataModuleFields(step.type)){
             const auto raw=step.parameters.value(field.key,field.initial);
+            if(step.type==StepType::StateStorage && !stateStorageFieldActive(step.parameters.value("operation","readAction"),
+               field.key,step.parameters.value("prompt")=="true"))continue;
             if(step.type==StepType::RunAction){
                 const auto mode=step.parameters.value("operation","run");
                 if(!runActionFieldActive(mode,field.key,step.parameters.value("wait")!="false"))continue;

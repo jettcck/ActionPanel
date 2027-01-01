@@ -49,6 +49,7 @@ QString applicationOperationCode(const QString& key);
 QString applicationOperationKey(const QString& code);
 bool isDynamicOperation(const QString& value);
 bool runActionFieldActive(const QString& operation, const QString& key, bool wait = true);
+bool stateStorageFieldActive(const QString& operation,const QString& key,bool prompt=false);
 bool isDataModule(StepType type);
 QVector<ModuleField> dataModuleFields(StepType type);
 QString validateDataModule(const Step& step);

@@ -73,7 +73,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::ReadTextFile: return {"readfile",QStringLiteral("读取本地文件的文本内容。")};
     case StepType::WriteTextFile: return {"writetextfile",QStringLiteral("将文本写入指定文件。")};
     case StepType::GetDateTime: return {"gettime",QStringLiteral("获取日期和时间并设置输出格式。")};
-    case StepType::StateStorage: return {"statestorage",QStringLiteral("保存或读取同一动作多次运行之间的状态。")};
+    case StepType::StateStorage: return {"statestorage",QStringLiteral("存取动作或全局状态，设置徽标文字、图标和附加的右键菜单项。")};
     case StepType::ScreenCapture: return {"screencapture",QStringLiteral("将屏幕内容捕获为图片。")};
     case StepType::RecordInput: return {"record",QStringLiteral("记录鼠标和键盘操作。")};
     case StepType::PlayInput: return {"playrecord",QStringLiteral("重放已记录的操作。")};

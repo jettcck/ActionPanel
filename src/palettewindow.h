@@ -46,6 +46,7 @@ public:
                        std::optional<bool> deviceActivity);
     void setAdornments(const QMap<QString,ActionAdornment>& adornments);
     void setAdornment(const QString& id,const ActionAdornment& adornment);
+    QString extraActionMenu(const QString& id) const {return adornments_.value(id).extraMenu;}
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
     enum class OpenSource { Other, Keyboard, Mouse };

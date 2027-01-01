@@ -513,6 +513,32 @@ private slots:
         QVERIFY(!runner.flushState(error));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),QByteArray("{broken"));file.close();
         QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.write("{}");file.close();QVERIFY(runner.flushState(error));
     }
+    void extraMenuSubprogramDebugAndClearActionData()
+    {
+        using T=ap::StepType;
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto set=control(T::StateStorage);set.parameters={{"operation","setExtraMenu"},{"extraMenu","{local}"},{"success","ok"},
+            {"key","unused-key"},{"badgeText","unused-badge"}};
+        auto item=action({}, {control(T::CallSubprogram,"edit")});
+        item.contextMenu="Fixed|_fixed";
+        item.subprograms={{"edit",{set},{{"local",ap::VariableType::Text,"Tools\n  Paste|_paste",{}},{"ok",ap::VariableType::Boolean}}}};
+        ap::ActionRunner runner;QVERIFY(runner.setStateDirectory(dir.path()));runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),changed(&runner,&ap::ActionRunner::adornmentChanged);
+        QVERIFY2(runner.start(item,0),qPrintable(ap::validateAction(item)));QVERIFY(done.wait(1500));
+        QVERIFY2(done.first()[0].toBool(),qPrintable(done.first()[1].toString()));QCOMPARE(changed.size(),1);
+        QCOMPARE(changed.first()[0].toString(),item.id);
+        const auto stored=changed.first()[1].value<ap::ActionAdornment>();
+        QCOMPARE(stored.extraMenu,QString("Tools\n  Paste|_paste"));QVERIFY(stored.text.isEmpty());
+        const auto& trace=runner.debugLog().records().last();
+        QCOMPARE(trace.type,T::StateStorage);QVERIFY(trace.summary.contains(QStringLiteral("设置附加的右键菜单项")));
+        QStringList names;for(const auto& input:trace.inputs)names<<input.label;
+        QVERIFY(names.contains(QStringLiteral("附加的右键菜单项")));QVERIFY(!names.contains(QStringLiteral("名称 / 键")));
+        QVERIFY(!names.contains(QStringLiteral("徽标文字")));QCOMPARE(trace.outputs.size(),1);QVERIFY(trace.outputs.first().committed);
+        QString error;ap::AdornmentStore state(dir.path());ap::ActionAdornment temp;QMap<QString,ap::ActionAdornment> entries;
+        QVERIFY(state.setExtraMenu("another","Click|x",temp,error));QVERIFY(runner.clearActionData(item.id,error));
+        QVERIFY(state.load(entries,error));QVERIFY(!entries.contains(item.id));QCOMPARE(entries["another"].extraMenu,QString("Click|x"));
+        QCOMPARE(item.contextMenu,QString("Fixed|_fixed"));
+    }
     void badgeChangesRemainAfterLaterFailureAndUseRootActionIdFromSubprogram()
     {
         QTemporaryDir folder;ap::ActionRunner runner;runner.setStateDirectory(folder.path());QSignalSpy done(&runner,&ap::ActionRunner::finished),changed(&runner,&ap::ActionRunner::adornmentChanged);

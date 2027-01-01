@@ -58,6 +58,56 @@ ap::Step module(ap::StepType type,QMap<QString,QString> parameters)
 class DataModuleTests:public QObject {
     Q_OBJECT
 private slots:
+    void extraMenuAndBadgesMergeIndependentlyAndRejectCorruption()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());ap::AdornmentStore store(dir.path());
+        ap::ActionAdornment result;QString error;QMap<QString,ap::ActionAdornment> all;
+        const auto raw=QStringLiteral("[fa:Light_Flag]切换|_toggle\n设置\n    颜色|_color");
+        QVERIFY(store.setText("one","ON","","",result,error));
+        QVERIFY(store.setExtraMenu("one",raw,result,error));QCOMPARE(result.text,QString("ON"));QCOMPARE(result.extraMenu,raw);
+        QVERIFY(store.setIcon("one","fa:check:#00ff00",result,error));QCOMPARE(result.extraMenu,raw);
+        QVERIFY(store.setExtraMenu("two","Other|_other",result,error));
+        QVERIFY(ap::AdornmentStore(dir.path()).load(all,error));QCOMPARE(all.size(),2);
+        QCOMPARE(all["one"].extraMenu,raw);QCOMPARE(all["one"].icon,QString("fa:check:#00ff00"));
+        QCOMPARE(all["two"].extraMenu,QString("Other|_other"));QVERIFY(all["two"].text.isEmpty());
+        const auto previous=result;QFile file(store.filePath());QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes=file.readAll();file.close();
+        QVERIFY(!store.setExtraMenu("one","A\n  B\n C",result,error));QVERIFY(error.contains("3"));QVERIFY(result==previous);
+        QVERIFY(!store.setExtraMenu("one",QString(65537,'x'),result,error));QVERIFY(result==previous);
+        QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),bytes);file.close();
+        QVERIFY(store.setExtraMenu("one",{},result,error));QVERIFY(result.extraMenu.isEmpty());
+        QCOMPARE(result.text,QString("ON"));QCOMPARE(result.icon,QString("fa:check:#00ff00"));
+        QVERIFY(store.load(all,error));QCOMPARE(all["two"].extraMenu,QString("Other|_other"));
+        QTemporaryDir other;QMap<QString,ap::ActionAdornment> fresh;
+        QVERIFY(ap::AdornmentStore(other.path()).load(fresh,error));QVERIFY(fresh.isEmpty());
+        const auto saved=all;QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        file.write("{\"one\":{\"extraMenu\":false}}");file.close();
+        QVERIFY(!store.load(all,error));QVERIFY(all==saved);
+        QVERIFY(!store.setText("one","overwrite","","",result,error));
+        QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),QByteArray("{\"one\":{\"extraMenu\":false}}"));
+    }
+    void stateExtraMenuResolvesExpressionsAndCommitsAfterPersistence()
+    {
+        QTemporaryDir dir;ap::AdornmentStore store(dir.path());ap::ExecutionContext ctx;QString error;
+        QVERIFY(ctx.initialize({{"option",ap::VariableType::Text,"ON",{}},{"ok",ap::VariableType::Boolean,"false",{}},
+            {"list",ap::VariableType::List,"a",{}}},error));
+        int events=0;ap::ActionAdornment seen;
+        ap::ModuleServices services;services.adornmentStore=&store;services.actionId="test";
+        services.adornmentChanged=[&](const ap::ActionAdornment& item){++events;seen=item;};
+        auto set=module(ap::StepType::StateStorage,{{"operation","setExtraMenu"},{"extraMenu","$$Switch {option}|{option}"},{"success","ok"}});
+        QVERIFY(ap::validateStep(set).isEmpty());QVERIFY(ap::stepUsesVariable(set,"option"));
+        const auto run=[&]{return ap::executeDataModule(set,ctx,error,services);};
+        QVERIFY2(run(),qPrintable(error));QVERIFY(ctx.values().value("ok").toBool());QCOMPARE(events,1);
+        QCOMPARE(seen.extraMenu,QString("Switch ON|ON"));
+        set.parameters["success"]="list";set.parameters["extraMenu"]="next|id";
+        const auto old=ctx.values();QVERIFY(!run());QCOMPARE(events,1);QCOMPARE(ctx.values(),old);
+        QMap<QString,ap::ActionAdornment> all;QVERIFY(store.load(all,error));QCOMPARE(all.value("test").extraMenu,QString("Switch ON|ON"));
+        set.parameters["extraMenu"]="[-]orphan|bad";set.parameters["success"]="ok";
+        QVERIFY(run());QVERIFY(!ctx.values().value("ok").toBool());QCOMPARE(events,1);
+        set.parameters.remove("success");QVERIFY(!run());QVERIFY(error.contains("[+]"));QCOMPARE(events,1);
+        set.parameters["extraMenu"]="";QVERIFY(run());QCOMPARE(events,2);QVERIFY(seen.extraMenu.isEmpty());
+        set.parameters["extraMenu"]="{missing}";QVERIFY(!run());QCOMPARE(events,2);
+    }
     void actionBadgesMergePersistClearAndRejectInvalidDataAtomically()
     {
         QTemporaryDir folder;ap::AdornmentStore store(folder.path());QString error;ap::ActionAdornment result;QMap<QString,ap::ActionAdornment> all;

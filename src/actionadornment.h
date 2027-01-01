@@ -11,6 +11,7 @@ struct ActionAdornment {
     QString background = QStringLiteral("#ff0000");
     QString foreground = QStringLiteral("#ffffff");
     QString icon;
+    QString extraMenu;
     bool operator==(const ActionAdornment&) const = default;
 };
 bool validBadgeIcon(const QString& specification);
@@ -23,6 +24,7 @@ public:
     bool setText(const QString& actionId,const QString& text,const QString& background,const QString& foreground,
                  ActionAdornment& result,QString& error) const;
     bool setIcon(const QString& actionId,const QString& icon,ActionAdornment& result,QString& error) const;
+    bool setExtraMenu(const QString& actionId,const QString& menu,ActionAdornment& result,QString& error) const;
 private:
     bool update(const QString& actionId,const QJsonObject& fields,ActionAdornment& result,QString& error) const;
     QString directory_;

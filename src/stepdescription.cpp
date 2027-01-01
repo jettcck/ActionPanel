@@ -46,6 +46,21 @@ StepDescription describeStep(const Step& step)
             step.parameters.value("url",step.parameters.value("host",step.parameters.value("path",step.parameters.value("source",step.parameters.value("left",step.parameters.value("color",
             step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
             step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
+        if(step.type==StepType::StateStorage){
+            const auto mode=step.parameters.value("operation","readAction");
+            detail=step.parameters.value("key");
+            if(mode=="setExtraMenu"){
+                detail=step.parameters.value("extraMenu").section('\n',0,0).trimmed();
+                if(step.parameters.value("extraMenu").isEmpty())detail=QStringLiteral("清除附加菜单");
+            }else if(mode=="setBadgeText")detail=step.parameters.value("badgeText");
+            else if(mode=="setBadgeIcon")detail=step.parameters.value("badgeIcon");
+            const auto note=step.parameters.value("note").trimmed();
+            if(!note.isEmpty())detail=(note+"  "+detail).trimmed();
+            QStringList names;
+            for(const auto& f:fields)if(f.kind==ModuleFieldKind::Output && stateStorageFieldActive(mode,f.key)
+                && !step.parameters.value(f.key).isEmpty())names<<step.parameters.value(f.key);
+            output=names.isEmpty()?QString():QStringLiteral(" → ")+names.join(QStringLiteral("、"));
+        }
         if(step.type==StepType::RunAction){
             const auto mode=step.parameters.value("operation","run");
             QStringList details;

@@ -21,6 +21,7 @@ void parseMenuCaption(QString text,QString& icon,QString& title,QString& descrip
 // Search providers use tolerant parsing. An editor supplies an error for strict validation.
 QVector<ActionMenuItem> parseActionMenu(const QString& raw,QString* error=nullptr);
 using ActionMenuRun=std::function<void(const QString&,bool)>;
-bool appendActionMenu(QMenu& menu,const QString& raw,const Document& doc,const ActionMenuRun& run,QString& error);
+bool appendActionMenu(QMenu& menu,const QString& raw,const Document& doc,const ActionMenuRun& run,QString& error,
+                      const QString& extra={});
 bool editActionMenu(QWidget* owner,QString& raw,const Document& doc);
 } // namespace ap

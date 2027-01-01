@@ -36,7 +36,9 @@ public:
     }
     int runningInstances(const QString& id) const;
     using MenuFactory=std::function<QMenu*(const QString&,bool,const ActionMenuRun&,QString&)>;
-    void setActionMenuFactory(MenuFactory factory){menuFactory_=std::move(factory);}
+    void setActionMenuFactory(MenuFactory factory,std::function<QString(const QString&)> extra={}){
+        menuFactory_=std::move(factory);extraActionMenu_=std::move(extra);
+    }
     bool stoppedByPeer() const { return stoppedByPeer_; }
     bool start(const Action& action, platform::Window target, const QString& parameters = {},
                const ActionExtraContextData& extraContext = {});
@@ -97,6 +99,7 @@ private:
     void openActionMenu(const Step& step,const Action& target);
     void closeActionMenu();
     MenuFactory menuFactory_;
+    std::function<QString(const QString&)> extraActionMenu_;
     QPointer<QMenu> actionMenu_;
     quint64 menuRequest_=0;
     void finishInvocation(const Step& step,const QString& title,const QString& value,
