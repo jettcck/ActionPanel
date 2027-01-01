@@ -444,6 +444,226 @@ private slots:
         for(const auto& record:records)QVERIFY(record.status!="running");
         const auto sub=test.subprograms[0];QVERIFY(!runner.startSelection(test,sub.steps,"missing",{},0));QVERIFY(!runner.debugLog().enabled());
     }
+    void publicLibraryOneDefinitionTwoActionsAndLiveUpdates()
+    {
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget("scale");
+        auto call=control(ap::StepType::CallSubprogram,target);
+        call.inputs={{"n","{amount}"}};call.outputs={{"n","amount"}};
+        for(int i=0;i<2;++i){
+            auto& entry=doc.actions[i];
+            entry.steps={call,control(ap::StepType::Return,"{amount}")};
+            entry.variables={{"amount",ap::VariableType::Integer,QString::number(i+2),{}}};
+            entry.subprograms={{"scale",{control(ap::StepType::Comment,"local")},{}}};
+        }
+        doc.publicSubprograms={{"scale",{assign("n","$= n*2")},{{"n",ap::VariableType::Integer,"0",{},true,true}}},
+                               {"unrelated",{control(ap::StepType::CallSubprogram,"draft")},{}}};
+        QString error;
+        const auto raw=ap::serialize(doc);
+        QCOMPARE(raw["publicSubprograms"].toArray().size(),2);
+        for(int i=0;i<2;++i)
+            QCOMPARE(raw["actions"].toArray().at(i).toObject()["subprograms"].toArray().size(),1);
+        QTemporaryDir dir;ap::ActionStore store(dir.filePath("actions.json"));
+        QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Document restored;
+        QVERIFY2(store.load(restored,error),qPrintable(error));
+        QVERIFY(doc==restored);
+        ap::ActionRunner runner;
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto old=ap::withPublicSubprograms(restored,restored.actions[0]);
+        QCOMPARE(old.subprograms.size(),2);
+        QVERIFY(ap::validateAction(old).isEmpty());
+        const auto run=[&](const ap::Action& entry,const QString& value){
+            done.clear();
+            QVERIFY(runner.start(entry,0));QVERIFY(done.wait(1500));
+            QVERIFY2(done.first()[0].toBool(),qPrintable(done.first()[1].toString()));
+            QCOMPARE(runner.returnValue(),value);
+        };
+        run(old,"4");
+        run(ap::withPublicSubprograms(restored,restored.actions[1]),"6");
+        restored.publicSubprograms[0].steps[0].value="$= n*3";
+        run(ap::withPublicSubprograms(restored,restored.actions[0]),"6");
+        run(ap::withPublicSubprograms(restored,restored.actions[1]),"9");
+        run(old,"4");
+        QVERIFY(ap::renamePublicVariable(restored,target,"n","arg",error));
+        QCOMPARE(restored.actions[1].steps[0].inputs.value("arg"),QString("{amount}"));
+        QCOMPARE(restored.actions[0].steps[0].outputs.value("arg"),QString("amount"));
+        QVERIFY(ap::renamePublicSubprogram(restored,target,"times",error));
+        QCOMPARE(restored.actions[0].subprograms.first().name,QString("scale"));
+        QCOMPARE(restored.actions[1].steps.first().value,ap::publicTarget("times"));
+        run(ap::withPublicSubprograms(restored,restored.actions[1]),"9");
+        done.clear();
+        const auto all=ap::withPublicSubprograms(restored,restored.actions[0],true);
+        QVERIFY(runner.startSelection(all,{assign("arg","$= arg+1"),control(ap::StepType::Return,"{arg}")},
+                                      ap::publicTarget("times"),{{"arg",4}},0));
+        QVERIFY(done.wait(1500));QVERIFY(done.first()[0].toBool());QCOMPARE(runner.returnValue(),QString("5"));
+        done.clear();
+        QVERIFY(!runner.startSelection(all,{control(ap::StepType::CallSubprogram,"scale")},
+                                       ap::publicTarget("times"),{},0));
+        QVERIFY(!done.first()[0].toBool());
+    }
+    void publicLibraryConversionHandlesCyclesNestedDisabledAndConflicts()
+    {
+        auto doc=ap::starterDocument();
+        auto& entry=doc.actions[0];
+        const auto root=control(ap::StepType::CallSubprogram,"root");
+        const auto leaf=control(ap::StepType::CallSubprogram,"helper");
+        auto branch=control(ap::StepType::If,"false",{root});
+        branch.otherwise={leaf};branch.enabled=false;
+        auto external=control(ap::StepType::CallSubprogram,ap::publicTarget("existing"));
+        entry.steps={root,branch,control(ap::StepType::Comment,"root")};
+        entry.subprograms={{"root",{branch,external},{}},{"helper",{root},{}},{"unused",{},{}}};
+        doc.publicSubprograms={{"root",{},{}},{"helper",{},{}},{"existing",{},{}}};
+        const auto id=entry.id;
+        QString target,error;
+        QVERIFY2(ap::publishLocalSubprogram(doc,id,"root",target,error),qPrintable(error));
+        QCOMPARE(target,ap::publicTarget(QStringLiteral("root_副本")));
+        const auto helper=ap::publicTarget(QStringLiteral("helper_副本"));
+        QCOMPARE(doc.publicSubprograms.size(),5);
+        QCOMPARE(doc.publicSubprograms[3].steps[0].otherwise[0].value,helper);
+        QCOMPARE(doc.publicSubprograms[3].steps[0].children[0].value,target);
+        QCOMPARE(doc.publicSubprograms[3].steps[1],external);
+        QCOMPARE(doc.publicSubprograms[4].steps[0].value,target);
+        QCOMPARE(doc.actions[0].subprograms.size(),2);
+        QCOMPARE(doc.actions[0].subprograms[0].steps[0].value,target);
+        QCOMPARE(doc.actions[0].steps[1].otherwise[0].value,QString("helper"));
+        QCOMPARE(doc.actions[0].steps[2].value,QString("root"));
+        QCOMPARE(ap::publicSubprogramUsers(doc,helper),QStringList{id});
+        auto linked=ap::withPublicSubprograms(doc,doc.actions[0]);
+        QVERIFY2(ap::validateAction(linked).isEmpty(),qPrintable(ap::validateAction(linked)));
+        QCOMPARE(linked.subprograms.size(),4);
+        auto before=doc;
+        QVERIFY(!ap::removePublicSubprogram(doc,helper,error));QVERIFY(doc==before);
+        QVERIFY(!ap::renamePublicSubprogram(doc,target,"root",error));QVERIFY(doc==before);
+        QVERIFY(ap::renamePublicSubprogram(doc,target,"moved",error));
+        QCOMPARE(doc.publicSubprograms[4].steps[0].value,ap::publicTarget("moved"));
+        QCOMPARE(doc.actions[0].steps[1].children[0].value,ap::publicTarget("moved"));
+        QVERIFY(ap::removePublicSubprogram(doc,ap::publicTarget("root"),error));
+        QCOMPARE(doc.publicSubprograms.size(),4);
+    }
+    void publicLibraryPortableBundlesKeepBothNamesIndependent()
+    {
+        auto doc=ap::starterDocument();
+        const auto local=control(ap::StepType::CallSubprogram,"A");
+        const auto shared=control(ap::StepType::CallSubprogram,ap::publicTarget("A"));
+        const auto nested=control(ap::StepType::CallSubprogram,ap::publicTarget("B"));
+        doc.actions[0].subprograms={{"root",{local,shared},{}},{"A",{control(ap::StepType::Comment,"local")},{}}};
+        doc.actions[0].steps={control(ap::StepType::CallSubprogram,"root")};
+        doc.publicSubprograms={{"A",{nested},{}},{"B",{shared},{}},{"other",{},{}}};
+        QString error,name;
+        const auto bundle=ap::workflowSubprogramBundle(ap::withPublicSubprograms(doc,doc.actions[0],true),"root",error);
+        QCOMPARE(bundle["subprograms"].toArray().size(),4);
+        auto target=action({},{});
+        target.subprograms={{"A",{},{}},{"B",{},{}}};
+        QVERIFY2(ap::importWorkflowSubprogramBundle(target,bundle,name,error),qPrintable(error));
+        const auto& root=target.subprograms[2];
+        QCOMPARE(root.steps[0].value,target.subprograms[3].name);
+        QCOMPARE(root.steps[1].value,target.subprograms[4].name);
+        QVERIFY(root.steps[0].value!=root.steps[1].value);
+        QCOMPARE(target.subprograms[4].steps[0].value,target.subprograms[5].name);
+        QCOMPARE(target.subprograms[5].steps[0].value,target.subprograms[4].name);
+        auto portable=doc.actions[0];
+        QVERIFY(ap::localizePublicCalls(doc,portable,error));
+        QCOMPARE(portable.subprograms.size(),4);
+        QCOMPARE(portable.subprograms[0].steps[0],local);
+        QCOMPARE(portable.subprograms[0].steps[1].value,QStringLiteral("A_副本"));
+        QCOMPARE(portable.subprograms[3].steps[0].value,QStringLiteral("A_副本"));
+        QVERIFY(ap::validateAction(portable).isEmpty());
+        QCOMPARE(doc.actions[0].subprograms[0].steps[1],shared);
+    }
+    void publicLibraryHistoryRetainsDependenciesWithoutRevertingOtherActions()
+    {
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget("entry");
+        doc.actions[0].steps={control(ap::StepType::CallSubprogram,target)};
+        doc.actions[0].subprograms={{"entry",{},{}}};
+        doc.publicSubprograms={{"entry",{control(ap::StepType::CallSubprogram,ap::publicTarget("helper"))},{}},
+                               {"helper",{control(ap::StepType::Comment,"old")},{}},{"unrelated",{},{}}};
+        const auto snapshot=ap::workflowDefinitionSnapshot(doc,doc.actions[0]);
+        QCOMPARE(snapshot["publicSubprograms"].toArray().size(),2);
+        auto dest=doc.actions[1];
+        QString error;
+        doc.publicSubprograms.removeLast();
+        QVERIFY(ap::restoreWorkflowDefinition(doc,dest,snapshot,error));
+        QCOMPARE(dest.steps[0].value,target);
+        QCOMPARE(dest.id,doc.actions[1].id);
+        doc.publicSubprograms[1].steps[0].value="updated";
+        QVERIFY(ap::restoreWorkflowDefinition(doc,dest,snapshot,error));
+        QCOMPARE(dest.steps[0].value,QStringLiteral("entry_副本"));
+        QCOMPARE(dest.subprograms[2].steps[0].value,QString("old"));
+        QCOMPARE(doc.publicSubprograms[1].steps[0].value,QString("updated"));
+        auto broken=snapshot;
+        broken["publicSubprograms"]=QJsonArray{snapshot["publicSubprograms"].toArray()[0]};
+        const auto before=dest;
+        QVERIFY(!ap::restoreWorkflowDefinition(doc,dest,broken,error));
+        QCOMPARE(dest,before);
+        doc.publicSubprograms.clear();
+        QVERIFY(ap::restoreWorkflowDefinition(doc,dest,snapshot,error));
+        QCOMPARE(dest,before);
+    }
+    void publicLibraryEventHandlersAndTransitiveReferences()
+    {
+        auto doc=ap::starterDocument();
+        const auto name=ap::publicTarget("events");
+        auto stream=control(ap::StepType::HttpRequest);
+        stream.parameters={{"url","http://127.0.0.1/events"},{"useSse","true"},{"sseHandler",name}};
+        auto socket=control(ap::StepType::WebSocketClient);
+        socket.parameters={{"operation","connect"},{"url","ws://127.0.0.1"},{"connectionId","test"},{"messageHandler",name}};
+        doc.publicSubprograms={{"events",{},{{"Data",ap::VariableType::Text,{},{},true},
+                                              {"data",ap::VariableType::Text,{},{},true}}},
+                               {"fetch",{stream},{}}};
+        doc.actions[0].steps={control(ap::StepType::CallSubprogram,ap::publicTarget("fetch"))};
+        doc.actions[1].steps={socket};
+        for(int i=0;i<2;++i)QVERIFY(ap::validateAction(ap::withPublicSubprograms(doc,doc.actions[i])).isEmpty());
+        const QStringList users{doc.actions[0].id,doc.actions[1].id};
+        QCOMPARE(ap::publicSubprogramUsers(doc,name),users);
+        QString error;
+        doc.actions[1].steps.first().enabled=false;
+        QVERIFY(ap::renamePublicSubprogram(doc,name,"line",error));
+        const auto line=ap::publicTarget("line");
+        QCOMPARE(doc.actions[1].steps[0].parameters.value("messageHandler"),line);
+        QCOMPARE(doc.publicSubprograms[1].steps[0].parameters.value("sseHandler"),line);
+        QCOMPARE(ap::publicSubprogramUsers(doc,line),users);
+        QVERIFY(!ap::removePublicSubprogram(doc,line,error));
+        doc.publicSubprograms[1].steps.clear();
+        QVERIFY(!ap::removePublicSubprogram(doc,line,error));
+        doc.actions[1].steps.clear();
+        QVERIFY(ap::removePublicSubprogram(doc,line,error));
+    }
+    void publicLibraryInvalidImportsAndRenameFailuresAreAtomic()
+    {
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget("test");
+        auto call=control(ap::StepType::CallSubprogram,target);
+        call.inputs={{"x","1"},{"y","2"}};
+        doc.actions[1].steps={call};
+        doc.actions[0].steps={control(ap::StepType::CallSubprogram,"local")};
+        doc.actions[0].subprograms={{"local",{control(ap::StepType::CallSubprogram,"missing")},{}}};
+        doc.publicSubprograms={{"test",{},{{"x",ap::VariableType::Integer,"0",{},true}}}};
+        const auto before=doc;
+        QString result="old",error;
+        QVERIFY(!ap::renamePublicVariable(doc,target,"x","y",error));QVERIFY(doc==before);
+        QVERIFY(!ap::publishLocalSubprogram(doc,doc.actions[0].id,"local",result,error));
+        QCOMPARE(result,QString("old"));QVERIFY(doc==before);
+        auto json=ap::serialize(doc);json.remove("publicSubprograms");
+        ap::Document legacy;
+        QVERIFY(ap::deserialize(json,legacy,error));QVERIFY(legacy.publicSubprograms.isEmpty());
+        QVERIFY(ap::validateAction(ap::withPublicSubprograms(legacy,legacy.actions[1])).contains("test"));
+        json["publicSubprograms"]="wrong";QVERIFY(!ap::deserialize(json,doc,error));QVERIFY(doc==before);
+        const auto item=ap::serializeSubprograms(doc.publicSubprograms).first().toObject();
+        json["publicSubprograms"]=QJsonArray{item,item};QVERIFY(!ap::deserialize(json,doc,error));QVERIFY(doc==before);
+        auto invalid=item;invalid["name"]=target;
+        json["publicSubprograms"]=QJsonArray{invalid};QVERIFY(!ap::deserialize(json,doc,error));QVERIFY(doc==before);
+        auto full=doc;
+        for(int i=1;i<100;++i)full.publicSubprograms.append({"item"+QString::number(i),{},{}});
+        full.actions[0].subprograms[0].steps.clear();
+        const auto original=full;
+        QVERIFY(!ap::publishLocalSubprogram(full,full.actions[0].id,"local",result,error));
+        QVERIFY(full==original);
+        full.actions[0].steps={control(ap::StepType::CallSubprogram,target)};
+        full.publicSubprograms[0].steps={control(ap::StepType::CallSubprogram,"local")};
+        QVERIFY(ap::validateAction(ap::withPublicSubprograms(full,full.actions[0])).contains("local"));
+    }
     void subprogramFilesRoundTripAndFailuresPreserveExistingData()
     {
         QTemporaryDir directory;QVERIFY(directory.isValid());auto source=action({},{});

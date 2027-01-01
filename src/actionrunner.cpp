@@ -139,6 +139,11 @@ bool ActionRunner::startSelection(const Action& action,const QVector<Step>& step
     stopGroups();
     debugLog_.beginRun(action,false);traceStep_=-1;
     Action slice=action;slice.steps=steps;
+    if(isPublicTarget(scope)){
+        // A selection is executed as a temporary main program. Keep the
+        // public scope's isolation, even for steps pasted from another action.
+        slice.subprograms.removeIf([](const Subprogram& sub){return !isPublicTarget(sub.name);});
+    }
     if(!scope.isEmpty()){
         const Subprogram* selected=nullptr;for(const auto& sub:action.subprograms)if(sub.name==scope){selected=&sub;break;}
         if(!selected){emit finished(false,QStringLiteral("子程序不存在：%1").arg(scope));return false;}slice.variables=selected->variables;
@@ -153,7 +158,7 @@ bool ActionRunner::startSelection(const Action& action,const QVector<Step>& step
         }
         visit(step.children);visit(step.otherwise);
     }};visit(steps);
-    slice.subprograms.clear();for(const auto& sub:action.subprograms)if(reachable.contains(sub.name))slice.subprograms.append(sub);
+    slice.subprograms.removeIf([&](const Subprogram& sub){return !reachable.contains(sub.name);});
     return startPrepared(slice,target,scope,values,values.value("quicker_in_param").toString(),false,false,{});
 }
 

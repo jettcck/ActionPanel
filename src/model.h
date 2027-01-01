@@ -74,6 +74,11 @@ struct Subprogram {
 
 // Direct calls and network event handlers reference named subprograms.
 QString referencedSubprogram(const Step& step);
+// Qualified targets belong to the document, never to the current action.
+QString publicTarget(const QString& name);
+bool isPublicTarget(const QString& target);
+QString subprogramName(const QString& target);
+bool validSubprogramTarget(const QString& target);
 bool acceptsSseLine(const Subprogram& sub);
 bool acceptsWebSocketMessage(const Subprogram& sub);
 
@@ -390,6 +395,7 @@ struct Document {
     CircleSettings circle;
     GestureSettings gestureSettings;
     QVector<GestureTrace> gestures;
+    QVector<Subprogram> publicSubprograms;
     bool operator==(const Document&) const = default;
 };
 

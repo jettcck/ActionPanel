@@ -819,6 +819,7 @@ QJsonObject serialize(const Document& document)
         profiles.append(po);
     }
     return {{"version", 4}, {"hotkey", document.hotkey}, {"actions", actions}, {"pages", pages}, {"profiles", profiles},
+        {"publicSubprograms",serializeSubprograms(document.publicSubprograms)},
         {"circle", serializeCircleSettings(document.circle)},
         {"gestureSettings", serializeGestureSettings(document.gestureSettings)}, {"gestures", serializeGestureTraces(document.gestures)},
         {"panel", QJsonObject{{"middleButton", document.panel.middleButton}, {"ctrlTap", document.panel.ctrlTap},
@@ -920,6 +921,11 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
     if (json.value("actions").toArray().size() > 1000) return fail(QStringLiteral("动作数量超过 1000。"));
     Document next;
     next.hotkey = json.value("hotkey").toString();
+    const auto library=json.value("publicSubprograms");
+    if(!library.isUndefined()){
+        if(!library.isArray())return fail(QStringLiteral("公共子程序必须为数组。"));
+        if(!deserializeSubprograms(library.toArray(),next.publicSubprograms,error))return false;
+    }
     QSet<QString> ids;
     for (const auto& entry : json.value("actions").toArray()) {
         if (!entry.isObject()) return fail(QStringLiteral("动作必须是对象。"));
@@ -1485,6 +1491,14 @@ QString validateStep(const Step& step, bool allowDynamic)
     return {};
 }
 
+namespace {
+const auto publicPrefix=QStringLiteral("公共·");
+}
+QString publicTarget(const QString& name){return publicPrefix+name;}
+bool isPublicTarget(const QString& target){return target.startsWith(publicPrefix);}
+QString subprogramName(const QString& target){return isPublicTarget(target)?target.mid(publicPrefix.size()):target;}
+bool validSubprogramTarget(const QString& target){return validVariableName(subprogramName(target));}
+
 QString referencedSubprogram(const Step& step)
 {
     if (step.type == StepType::CallSubprogram) return step.value;
@@ -1519,13 +1533,14 @@ QString validateAction(const Action& action)
     if (action.title.trimmed().isEmpty()) return QStringLiteral("动作名称不能为空。");
     if (action.steps.isEmpty()) return QStringLiteral("请至少添加一个步骤。");
     QSet<QString> names,subs;
+    bool publicScope=false;
     for(const auto& variable:action.variables){
         if(!validVariableName(variable.name)||names.contains(variable.name))return QStringLiteral("变量名无效或重复：%1").arg(variable.name);
         if(variable.state&&(variable.type==VariableType::Object||variable.name=="quicker_in_param"))return QStringLiteral("此变量不能作为状态使用：%1").arg(variable.name);
         names.insert(variable.name);
     }
     for(const auto& sub:action.subprograms){
-        if(!validVariableName(sub.name)||subs.contains(sub.name))return QStringLiteral("子程序名无效或重复：%1").arg(sub.name);
+        if(!validSubprogramTarget(sub.name)||subs.contains(sub.name))return QStringLiteral("子程序名无效或重复：%1").arg(sub.name);
         subs.insert(sub.name);
     }
     std::function<QString(const QVector<Step>&,int,int)> check=[&](const QVector<Step>& steps,int loop,int depth)->QString{
@@ -1535,6 +1550,8 @@ QString validateAction(const Action& action)
             auto message=validateStep(step);if(!message.isEmpty())return QStringLiteral("第 %1 步：%2").arg(i+1).arg(message);
             if((step.type==StepType::Break||step.type==StepType::Continue)&&!loop)return QStringLiteral("跳出/继续步骤必须放在循环内。");
             const auto callee = referencedSubprogram(step);
+            if(publicScope && !callee.isEmpty() && !isPublicTarget(callee))
+                return QStringLiteral("公共子程序不能调用动作内子程序：%1").arg(callee);
             if (!callee.isEmpty() && !subs.contains(callee))
                 return QStringLiteral("子程序不存在：%1").arg(callee);
             if (step.type == StepType::WebSocketClient && !callee.isEmpty()) {
@@ -1576,6 +1593,7 @@ QString validateAction(const Action& action)
     };
     auto message=check(action.steps,0,0);if(!message.isEmpty())return message;
     for(const auto& sub:action.subprograms){
+        publicScope=isPublicTarget(sub.name);
         names.clear();for(const auto& v:sub.variables){if(!validVariableName(v.name)||names.contains(v.name))return sub.name+QStringLiteral(": 变量名无效或重复。");if(v.state)return sub.name+QStringLiteral(": 暂仅主程序变量支持作为状态使用。");names.insert(v.name);}
         message=check(sub.steps,0,0);if(!message.isEmpty())return sub.name+": "+message;
     }

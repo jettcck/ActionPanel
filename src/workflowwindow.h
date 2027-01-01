@@ -14,6 +14,7 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QTableWidget;
+class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 namespace ap {
@@ -69,6 +70,14 @@ private:
     void duplicateVariable(const QString& name);
     void refreshSubprograms();
     void openListedSubprogram();
+    void addPublicSubprogram();
+    void showPublicMenu(const QString& target,const QPoint& position);
+    void findPublicUsers(const QString& target);
+    void copyPublicToLocal(const QString& target,bool replaceStep);
+    void convertToPublic(const QString& name);
+    void deletePublicSubprogram(const QString& target);
+    void selectPublicSubprogram(const QString& target);
+    Action variableScopeSnapshot(const QString& scope);
     void addModule(StepType type, bool edit = true);
     void editStep();
     void deleteStep();
@@ -114,7 +123,7 @@ private:
     void cancelEdits();
     bool flushAction();
     std::function<bool(const Document&,QString&)> saveHandler_;
-    std::optional<Action> savedAction_;
+    std::optional<Document> savedDocument_;
     QPushButton* saveAction_;
     QPushButton* cancelEdits_;
     QPushButton* definitionMenu_;
@@ -149,7 +158,11 @@ private:
     QTreeWidget* tree_;
     ModuleToolbox* toolbox_;
     QComboBox* scope_;
+    QTabWidget* toolTabs_;
     QListWidget* subprograms_;
+    QListWidget* publicList_;
+    QLineEdit* publicSearch_;
+    QPushButton* createPublic_;
     QPushButton *editListed_,*createListed_,*deleteListed_,*importListed_,*cleanListed_;
     QLineEdit* subprogramSearch_;
     QLabel* subprogramCount_;

@@ -1190,7 +1190,7 @@ private slots:
         auto* tabs=designer.findChild<QTabWidget*>("workflowToolTabs");auto* list=designer.findChild<QListWidget*>("workflowSubprogramList");
         auto* search=designer.findChild<QLineEdit*>("workflowSubprogramSearch");auto* count=designer.findChild<QLabel*>("workflowSubprogramCount");
         auto* scope=designer.findChild<QComboBox*>("workflowScope");auto* tree=designer.findChild<QTreeWidget*>("workflowTree");
-        QVERIFY(tabs);QVERIFY(list);QVERIFY(search);QVERIFY(count);QCOMPARE(tabs->count(),2);tabs->setCurrentIndex(1);
+        QVERIFY(tabs);QVERIFY(list);QVERIFY(search);QVERIFY(count);QCOMPARE(tabs->count(),3);tabs->setCurrentIndex(1);
         QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);QCOMPARE(list->count(),3);
         search->setText(" ALP ");QCOMPARE(list->count(),2);QVERIFY(count->text().contains("2 / 3"));
         search->setText(QStringLiteral("中文"));QCOMPARE(list->count(),1);QCOMPARE(list->item(0)->text(),QStringLiteral("中文"));
@@ -1327,8 +1327,12 @@ private slots:
         auto* undo=designer.findChild<QPushButton*>("workflowUndo");auto* redo=designer.findChild<QPushButton*>("workflowRedo");
         QVERIFY(scope);QVERIFY(menu);QVERIFY(undo);QVERIFY(redo);QSignalSpy edited(&designer,&ap::WorkflowWindow::documentEdited);
         bool mainDisabled=false;QTimer::singleShot(0,[&]{auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!popup)return;
-            int count=0;for(auto* entry:popup->actions())if(!entry->isSeparator()){
-                if(!QStringList{QStringLiteral("粘贴子程序"),QStringLiteral("从文件导入…"),QStringLiteral("清理未使用子程序…")}.contains(entry->text()))QVERIFY(!entry->isEnabled());++count;}mainDisabled=count==10;popup->close();});
+            bool hasConvert=false;
+            for(auto* entry:popup->actions())if(!entry->isSeparator()){
+                if(entry->text()==QStringLiteral("转换为公共子程序"))hasConvert=true;
+                if(!QStringList{QStringLiteral("粘贴子程序"),QStringLiteral("从文件导入…"),QStringLiteral("清理未使用子程序…")}.contains(entry->text()))QVERIFY(!entry->isEnabled());
+            }
+            mainDisabled=hasConvert;popup->close();});
         menu->click();QVERIFY(mainDisabled);QCOMPARE(edited.size(),0);
         scope->setCurrentIndex(scope->findData("child"));bool seen=false;
         QVERIFY(subprogramMenu(menu,QStringLiteral("重命名子程序"),[&]{auto* modal=QApplication::activeModalWidget();if(!modal)return;
@@ -11680,6 +11684,312 @@ private slots:
         w.findChild<QPushButton*>("workflowUndo")->click();
         QVERIFY(w.document()==doc);
         w.close();
+    }
+
+    static bool programListMenu(QListWidget* list,int row,const QString& label,
+                                const std::function<void(QDialog*)>& inspect={})
+    {
+        bool invoked=false,visited=false;
+        QObject guard;
+        QTimer::singleShot(0,&guard,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if(!menu)return;
+            menu->close();
+            for(auto* action:menu->actions())if(action->text()==label && action->isEnabled()){
+                if(inspect)QTimer::singleShot(0,&guard,[&]{
+                    auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!dialog)return;
+                    visited=true;
+                    const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+                    inspect(dialog);
+                });
+                invoked=true;
+                action->trigger();
+                return;
+            }
+        });
+        QMetaObject::invokeMethod(list,"customContextMenuRequested",Qt::DirectConnection,
+            Q_ARG(QPoint,list->visualItemRect(list->item(row)).center()));
+        return invoked && (!inspect || visited);
+    }
+
+    void superSearchSubprogramPublicListAndDrop()
+    {
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget(QStringLiteral("提取选中文本"));
+        auto& action=doc.actions[0];
+        action.title=QStringLiteral("整理剪贴板");
+        ap::Step group{ap::StepType::If,"true"};
+        group.children={{ap::StepType::CallSubprogram,target}};
+        action.steps={group,{ap::StepType::CallSubprogram,QStringLiteral("提取选中文本")}};
+        action.subprograms={{QStringLiteral("提取选中文本"),{},{}}};
+        doc.publicSubprograms={{QStringLiteral("提取选中文本"),{{ap::StepType::Comment,"test"}},{{"message"}}},
+                               {QStringLiteral("发送窗口消息"),{},{}},{"TrimText",{},{}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,action.id);w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* list=w.findChild<QListWidget*>("workflowPublicList");
+        auto* search=w.findChild<QLineEdit*>("workflowPublicSearch");
+        auto* create=w.findChild<QPushButton*>("createPublicSubprogram");
+        QVERIFY(tabs && scope && tree && list && create && search);
+        QCOMPARE(tabs->tabToolTip(2),QStringLiteral("公共子程序"));
+        QCOMPARE(tabs->tabBar()->accessibleTabName(2),tabs->tabToolTip(2));
+        for(int i=0;i<3;++i)QVERIFY(!tabs->tabIcon(i).isNull());
+        tabs->setCurrentIndex(2);QCoreApplication::processEvents();
+        QCOMPARE(list->count(),3);
+        QVERIFY(list->isVisible() && list->dragEnabled() && create->isVisible());
+        QCOMPARE(list->item(0)->data(Qt::UserRole).toString(),target);
+        QVERIFY(!list->item(0)->icon().isNull());
+        QVERIFY(scope->findData(target)>scope->findData(QStringLiteral("提取选中文本")));
+        const auto image=qEnvironmentVariable("ACTIONPANEL_PUBLIC_PREVIEW");
+        if(!image.isEmpty())QVERIFY(w.grab().save(image));
+        QSignalSpy edited(&w,&ap::WorkflowWindow::documentEdited);
+        search->setText(" TRIM ");QCOMPARE(list->count(),1);QCOMPARE(list->item(0)->text(),QString("TrimText"));
+        search->clear();
+        QVERIFY(programListMenu(list,0,QStringLiteral("高亮步骤")));
+        QVERIFY(tree->topLevelItem(0)->child(0)->child(0)->background(0).style()!=Qt::NoBrush);
+        QCOMPARE(tree->topLevelItem(1)->background(0).style(),Qt::NoBrush);
+        tree->topLevelItem(0)->setExpanded(false);
+        QCOMPARE(tree->topLevelItem(0)->child(0)->child(0)->background(0).style(),Qt::NoBrush);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("0 个调用步骤")));
+        tree->topLevelItem(0)->setExpanded(true);
+        QVERIFY(tree->topLevelItem(0)->child(0)->child(0)->background(0).style()!=Qt::NoBrush);
+        const auto first=list->visualItemRect(list->item(0));
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(first.right()-12,first.center().y()));
+        QCOMPARE(scope->currentData().toString(),target);
+        QCOMPARE(tree->topLevelItemCount(),1);
+        QCOMPARE(w.findChild<QTableWidget*>("workflowVariables")->rowCount(),1);
+        QVERIFY(list->item(0)->font().bold());
+        scope->setCurrentIndex(0);
+        w.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&w));
+        list->setCurrentRow(1);list->setFocus();QTRY_VERIFY(list->hasFocus());
+        QTest::keyClick(list,Qt::Key_Return);
+        QCOMPARE(scope->currentData().toString(),ap::publicTarget(QStringLiteral("发送窗口消息")));
+        scope->setCurrentIndex(0);
+        QVERIFY(edited.isEmpty());
+        QScopedPointer<QMimeData> mime(list->model()->mimeData({list->model()->index(0,0)}));
+        const auto drop=[&]{
+            const auto pos=tree->visualItemRect(tree->topLevelItem(0)->child(1)).center();
+            QDragEnterEvent enter(pos,Qt::CopyAction,mime.data(),Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(tree->viewport(),&enter);
+            if(!enter.isAccepted())return false;
+            QDropEvent event(pos,Qt::CopyAction,mime.data(),Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(tree->viewport(),&event);
+            return event.isAccepted();
+        };
+        QVERIFY(drop());QCOMPARE(edited.size(),1);
+        QCOMPARE(w.document().actions[0].steps[0].otherwise[0].value,target);
+        QCOMPARE(w.document().publicSubprograms,doc.publicSubprograms);
+        w.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(w.document()==doc);
+        w.setBusy(true);
+        QVERIFY(!list->isEnabled() && !create->isEnabled() && !drop());
+        w.setBusy(false);QVERIFY(list->isEnabled() && create->isEnabled());
+        inspectModal(create,[](QDialog* d){
+            auto* field=qobject_cast<QInputDialog*>(d);QVERIFY(field);
+            field->setTextValue("newPublic");field->accept();
+        });
+        QCOMPARE(scope->currentData().toString(),ap::publicTarget("newPublic"));
+        QCOMPARE(list->count(),4);
+        QCOMPARE(w.document().actions[0],action);
+        QVERIFY(programListMenu(list,3,QStringLiteral("删除"),[](QDialog* d){
+            auto* confirm=qobject_cast<QMessageBox*>(d);QVERIFY(confirm);
+            QCOMPARE(confirm->defaultButton(),confirm->button(QMessageBox::No));
+            confirm->button(QMessageBox::Yes)->click();
+        }));
+        QVERIFY(w.document()==doc);
+        QVERIFY(programListMenu(list,0,QStringLiteral("删除")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("仍有 1")));
+        QVERIFY(w.document()==doc);
+    }
+
+    void superSearchSubprogramPublicConvertAndDetach()
+    {
+        auto doc=ap::starterDocument();
+        ap::Step call{ap::StepType::CallSubprogram,"compute"};
+        call.inputs={{"value","42"}};call.outputs={{"value","result"}};
+        auto& entry=doc.actions[0];
+        entry.steps={call,call};entry.variables={{"result"}};
+        entry.subprograms={{"compute",{{ap::StepType::Comment,"A"}},{{"value",ap::VariableType::Text,{},{},true,true}}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,entry.id);w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* library=w.findChild<QListWidget*>("workflowPublicList");
+        auto* local=w.findChild<QListWidget*>("workflowSubprogramList");
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        auto* redo=w.findChild<QPushButton*>("workflowRedo");
+        tabs->setCurrentIndex(1);
+        QSignalSpy edits(&w,&ap::WorkflowWindow::documentEdited);
+        QVERIFY(programListMenu(local,0,QStringLiteral("转换为公共子程序")));
+        QCOMPARE(edits.size(),1);
+        QCOMPARE(tabs->currentIndex(),2);QCOMPARE(local->count(),0);QCOMPARE(library->count(),1);
+        const auto target=ap::publicTarget("compute");
+        QCOMPARE(scope->currentData().toString(),target);
+        const auto published=w.document();
+        QCOMPARE(published.actions[0].steps[0].value,target);
+        QCOMPARE(published.actions[0].steps[1].value,target);
+        QCOMPARE(published.publicSubprograms[0],entry.subprograms[0]);
+        undo->click();QVERIFY(w.document()==doc);redo->click();QVERIFY(w.document()==published);
+        QVERIFY(programListMenu(library,0,QStringLiteral("复制为动作内子程序")));
+        QCOMPARE(w.document().actions[0].steps,published.actions[0].steps);
+        QCOMPARE(w.document().actions[0].subprograms,entry.subprograms);
+        QCOMPARE(scope->currentData().toString(),QString("compute"));
+        scope->setCurrentIndex(0);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        const auto copied=w.document();
+        QVERIFY(workflowMenu(tree,QStringLiteral("转换为动作内子程序")));
+        const auto& detached=w.document().actions[0];
+        QCOMPARE(detached.steps[0].value,QStringLiteral("compute_副本"));
+        QCOMPARE(detached.steps[0].inputs,call.inputs);
+        QCOMPARE(detached.steps[0].outputs,call.outputs);
+        QCOMPARE(detached.steps[1].value,target);
+        QCOMPARE(detached.subprograms.size(),2);
+        QVERIFY(ap::validateAction(ap::withPublicSubprograms(w.document(),detached)).isEmpty());
+        undo->click();QVERIFY(w.document()==copied);
+    }
+
+    void superSearchSubprogramPublicParametersAndDiscard()
+    {
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget("echo");
+        ap::Step call{ap::StepType::CallSubprogram,target};
+        call.inputs={{"text","{outside}"}};call.outputs={{"text","outside"}};
+        for(int i=0;i<2;++i){
+            doc.actions[i].steps={call};doc.actions[i].variables={{"outside"}};
+            doc.actions[i].subprograms={{"echo",{},{}},{"privateOnly",{},{}}};
+        }
+        doc.publicSubprograms={{"echo",{{ap::StepType::CallSubprogram,ap::publicTarget("nested")}},
+                                {{"text",ap::VariableType::Text,{},{},true,true}}},{"nested",{},{}}};
+        ap::WorkflowWindow w;
+        w.setDocument(doc,doc.actions[0].id);w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        ap::Document written;bool fail=true;
+        w.setSaveHandler([&](const ap::Document& value,QString& error){
+            if(fail){error="failed";return false;}written=value;return true;
+        });
+        auto* tabs=w.findChild<QTabWidget*>("workflowToolTabs");
+        auto* scope=w.findChild<QComboBox*>("workflowScope");
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* list=w.findChild<QListWidget*>("workflowPublicList");
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(edit,[&](QDialog* d){
+            auto* box=d->findChild<QComboBox*>("workflowChoice");
+            QCOMPARE(box->currentData().toString(),target);QVERIFY(box->findData("echo")>0);
+            QCOMPARE(d->findChild<QComboBox*>("subOutput_text")->currentData().toString(),QString("outside"));
+        });
+        tabs->setCurrentIndex(2);
+        scope->setCurrentIndex(scope->findData(target));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(edit,[](QDialog* d){
+            auto* box=d->findChild<QComboBox*>("workflowChoice");
+            QCOMPARE(box->findData("echo"),-1);
+            QCOMPARE(box->findData("privateOnly"),-1);
+            QVERIFY(box->findData(ap::publicTarget("echo"))>0);
+        });
+        auto* table=w.findChild<QTableWidget*>("workflowVariables");table->selectRow(0);
+        inspectModal(w.findChild<QPushButton*>("editVariable"),[](QDialog* d){
+            d->findChild<QLineEdit*>("variableName")->setText("renamed");
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        for(int i=0;i<2;++i){
+            const auto& step=w.document().actions[i].steps.first();
+            QCOMPARE(step.inputs.value("renamed"),QString("{outside}"));
+            QCOMPARE(step.outputs.value("renamed"),QString("outside"));
+        }
+        QVERIFY(programListMenu(list,0,QStringLiteral("重命名子程序"),[](QDialog* d){
+            d->findChild<QLineEdit*>("subprogramName")->setText("shared");
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        }));
+        QCOMPARE(w.document().actions[1].steps[0].value,ap::publicTarget("shared"));
+        auto draft=w.document();draft.actions[1].title="external";
+        w.setDocument(draft);
+        auto* cancel=w.findChild<QPushButton*>("workflowCancelEdits");
+        QVERIFY(discardWorkflowChanges(cancel,QMessageBox::Yes));
+        QVERIFY(w.isVisible() && w.document()==draft);
+        fail=false;
+        QVERIFY(discardWorkflowChanges(cancel,QMessageBox::Yes));
+        doc.actions[1].title="external";
+        QVERIFY(written==doc);QVERIFY(w.document()==doc);QVERIFY(!w.isVisible());
+    }
+
+    void superSearchSubprogramPublicUsersAndController()
+    {
+        auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        const auto target=ap::publicTarget("greeting");
+        ap::Step call{ap::StepType::CallSubprogram,target};
+        call.outputs={{"word","result"}};
+        for(int i=0;i<2;++i){
+            doc.actions[i].steps={call,{ap::StepType::Return,"{result}"}};
+            doc.actions[i].variables={{"result"}};
+        }
+        doc.publicSubprograms={{"greeting",{},{{"word",ap::VariableType::Text,"hello",{},false,true}}}};
+        QTemporaryDir dir;QString error;ap::ActionStore store(dir.filePath("config.json"));
+        QVERIFY(store.save(doc,error));
+        ap::Controller ctrl(store.filePath());
+        QVERIFY(ctrl.initialize(false,true));
+        const auto run=[&](int i,const QString& expected){
+            bool complete=false;ap::CommandReply completion;
+            const auto started=ctrl.executeExternalAsync({"run",doc.actions[i].id,{},0,2000},
+                [&](const auto& reply){completion=reply;complete=true;});
+            QVERIFY2(started.accepted,qPrintable(started.error));
+            QTRY_VERIFY(complete);QVERIFY2(completion.success,qPrintable(completion.error));
+            QCOMPARE(completion.result,expected);
+        };
+        run(0,"hello");run(1,"hello");
+        ctrl.palette().editActionRequested(doc.actions[0].id);
+        ap::WorkflowWindow* w=nullptr;
+        for(auto* top:QApplication::topLevelWidgets())
+            if(top->isVisible() && qobject_cast<ap::WorkflowWindow*>(top))w=qobject_cast<ap::WorkflowWindow*>(top);
+        QVERIFY(w && QTest::qWaitForWindowExposed(w));
+        w->findChild<QTabWidget*>("workflowToolTabs")->setCurrentIndex(2);
+        auto* scope=w->findChild<QComboBox*>("workflowScope");scope->setCurrentIndex(scope->findData(target));
+        w->findChild<QTableWidget*>("workflowVariables")->selectRow(0);
+        inspectModal(w->findChild<QPushButton*>("editVariable"),[](QDialog* dialog){
+            dialog->findChild<QPlainTextEdit*>("variableInitial")->setPlainText("updated");
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        auto* list=w->findChild<QListWidget*>("workflowPublicList");
+        QVERIFY(programListMenu(list,0,QStringLiteral("查找使用此子程序的动作"),[&](QDialog* d){
+            auto* users=d->findChild<QListWidget*>("publicUserActions");
+            QVERIFY(users);QCOMPARE(users->count(),2);
+            QCOMPARE(users->item(1)->data(Qt::UserRole).toString(),doc.actions[1].id);
+            users->setCurrentRow(1);d->accept();
+        }));
+        QCOMPARE(w->findChild<QLineEdit*>("workflowTitle")->text(),doc.actions[1].title);
+        QCOMPARE(scope->currentIndex(),0);
+        QVERIFY(w->findChild<QTreeWidget*>("workflowTree")->topLevelItem(0)->background(0).style()!=Qt::NoBrush);
+        ap::Document loaded;QVERIFY(store.load(loaded,error));
+        QCOMPARE(loaded.publicSubprograms[0].variables[0].initial,QString("updated"));
+        run(0,"updated");run(1,"updated");
+        ap::DefinitionHistory history(store.filePath()+".versions");
+        for(int i=0;i<2;++i){
+            const auto id=doc.actions[i].id;
+            const auto versions=history.entries(id);
+            QCOMPARE(versions.size(),1);
+            QJsonObject previous;
+            QVERIFY(history.load(id,versions.first(),previous,error));
+            auto restored=loaded.actions[i];
+            QVERIFY(ap::restoreWorkflowDefinition(loaded,restored,previous,error));
+            QCOMPARE(restored.steps[0].value,QString("greeting"));
+            QCOMPARE(restored.subprograms[0].variables[0].initial,QString("hello"));
+        }
+        QVERIFY(history.entries(doc.actions[2].id).isEmpty());
+        inspectModal(w->findChild<QPushButton*>("workflowVersions"),[](QDialog* d){
+            d->findChild<QPushButton*>("workflowLoadVersion")->click();
+        });
+        QCOMPARE(w->document().actions[1].steps[0].value,QString("greeting"));
+        QCOMPARE(w->document().publicSubprograms,loaded.publicSubprograms);
+        w->findChild<QPushButton*>("workflowUndo")->click();
+        QCOMPARE(w->document().actions[1],loaded.actions[1]);
+        ctrl.shutdown();
     }
 
     void superSearchSubprogramNavigation()

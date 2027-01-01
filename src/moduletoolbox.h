@@ -17,6 +17,8 @@ public:
     void setPreferencesPath(const QString& path);
     void setActions(const QVector<Action>& actions,bool reset=false);
     static QIcon moduleIcon(StepType type);
+    static QIcon publicProgramIcon();
+    static QIcon toolboxIcon();
     void focusSearch();
     void resetFilter();
 signals:

@@ -107,6 +107,7 @@ private:
     void saveActionHistory();
     void recordDefinitionChanges();
     QVector<Action> savedActions_;
+    QVector<Subprogram> savedPublicSubprograms_;
     QStringList recentEdits_;
     QStringList recentAdditions_;
     bool historyDirty_ = false;

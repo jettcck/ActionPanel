@@ -1244,7 +1244,7 @@ Controller::Controller(QString configPath, QObject* parent)
             return;
         }
         searchRequest_ = token;
-        if (!searchRunner_.startSearch(*action,searchTarget_,query,runner_) && searchRequest_==token) {
+        if (!searchRunner_.startSearch(withPublicSubprograms(document_,*action),searchTarget_,query,runner_) && searchRequest_==token) {
             searchRequest_ = 0;
             superSearch_.setRealtimeResults(token,{},QStringLiteral("搜索动作未启动"));
         }
@@ -1432,6 +1432,7 @@ bool Controller::initialize(bool editorFirst, bool startHidden, bool settingsFir
         }
     }
     savedActions_=document_.actions;
+    savedPublicSubprograms_=document_.publicSubprograms;
     workflow_.setModulePreferencesPath(store_.filePath()+".toolbox.json");
     workflow_.setDefinitionDirectories(store_.filePath()+".versions",
         QFileInfo(store_.filePath()).absolutePath()+"/_actionBackups");
@@ -1839,7 +1840,8 @@ void Controller::runWorkflowSelection(const QString& id,const QVector<Step>& ste
     if(busy())return;const auto* action=findAction(document_,id);if(!action)return;const auto initial=values;
     if(dirty_&&!save())return;if(!palette_.pinned())palette_.hide();editor_.hide();manager_.hide();
     setBusy(true);runner_.setDebugMode(debug||autoDebugActionId_==id,debug);
-    log(QStringLiteral("RUN_SELECTION %1 (%2 steps)").arg(id).arg(steps.size()));runner_.startSelection(*action,steps,scope,initial,target_);
+    log(QStringLiteral("RUN_SELECTION %1 (%2 steps)").arg(id).arg(steps.size()));
+    runner_.startSelection(withPublicSubprograms(document_,*action,true),steps,scope,initial,target_);
 }
 
 void Controller::runWithParameters(const QString& id,const QString& parameters,bool debug,bool pauseBeforeFirst)
@@ -1917,8 +1919,9 @@ bool Controller::startAction(const QString& id,const QString& parameters,bool de
     if (runner_.busy()||(quickRunner_.busy()&&!allowQuickActionRunner)) {
         error=QStringLiteral("已有动作正在运行，可等待完成或取消。");return false;
     }
-    for (const auto& action : document_.actions) {
-        if (action.id != id) continue;
+    for (const auto& source : document_.actions) {
+        if (source.id != id) continue;
+        const auto action=withPublicSubprograms(document_,source);
         error = validateAction(action);if(!error.isEmpty())return false;
         ExecutionContext context;
         if(!context.initialize(action.variables,error)||!context.applyActionParameters(parameters,error,extraContext.trigger!=ActionTrigger::SearchResult))return false;
@@ -2085,21 +2088,27 @@ bool Controller::save()
 void Controller::recordDefinitionChanges()
 {
     // Use the last successful save as the baseline, including debounced edits.
-    if(savedActions_==document_.actions)return;
+    const bool libraryChanged=savedPublicSubprograms_!=document_.publicSubprograms;
+    if(!libraryChanged && savedActions_==document_.actions)return;
+    Document baseline;
+    baseline.publicSubprograms=savedPublicSubprograms_;
     QHash<QString,const Action*> previous;
     for(const auto& action:std::as_const(savedActions_))previous.insert(action.id,&action);
     DefinitionHistory history(store_.filePath()+".versions");
     for(const auto& action:std::as_const(document_.actions)){
         const auto* old=previous.value(action.id);
-        if(!old || (old->steps==action.steps && old->variables==action.variables &&
-                    old->subprograms==action.subprograms))continue;
+        if(!old)continue;
+        if(old->steps==action.steps && old->variables==action.variables &&
+           old->subprograms==action.subprograms && (!libraryChanged ||
+           referencedPublicSubprograms(baseline,*old)==referencedPublicSubprograms(document_,action)))continue;
         QString error;
-        if(!history.save(action.id,actionDefinition(*old),false,{},true,error)){
+        if(!history.save(action.id,workflowDefinitionSnapshot(baseline,*old),false,{},true,error)){
             log("DEFINITION_HISTORY_ERROR "+error);
             workflow_.statusBar()->showMessage(QStringLiteral("自动历史版本保存失败：%1").arg(error));
         }
     }
     savedActions_=document_.actions;
+    savedPublicSubprograms_=document_.publicSubprograms;
 }
 
 void Controller::loadActionHistory()
@@ -2972,7 +2981,7 @@ bool Controller::controlApplication(const ApplicationControlRequest& request,App
         const auto previous=lastAction_;
         const auto* action=findAction(document_,previous.id);
         if(!action){error=QStringLiteral("尚无可再次运行的动作。");return false;}
-        return runner_.repeatAction(*action,previous.parameters,request.target,request.cancelled,error);
+        return runner_.repeatAction(withPublicSubprograms(document_,*action),previous.parameters,request.target,request.cancelled,error);
     }
     if(request.mode==Mode::ToggleTextFloat)
         return enableTextFloat(!textFloatAction_ || !textFloatAction_->isChecked(),error);

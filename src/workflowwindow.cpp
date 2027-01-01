@@ -65,12 +65,14 @@
 #include <QSysInfo>
 #include <QTableWidget>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <functional>
+#include <utility>
 #include <algorithm>
 #include <cmath>
 
@@ -134,7 +136,8 @@ void appendItems(QTreeWidgetItem* root,const QVector<Step>& steps)
     for(const auto& step:steps){
         auto* item=new QTreeWidgetItem(root);item->setData(0,StepRole,QVariant::fromValue(step));
         item->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable|Qt::ItemIsUserCheckable|Qt::ItemIsDragEnabled);
-        item->setIcon(0,ModuleToolbox::moduleIcon(step.type));
+        item->setIcon(0,step.type==StepType::CallSubprogram && isPublicTarget(step.value)
+            ?ModuleToolbox::publicProgramIcon():ModuleToolbox::moduleIcon(step.type));
         item->setCheckState(0,step.enabled?Qt::Checked:Qt::Unchecked);
         const auto outputName=isDataModule(step.type)?step.parameters.value("result"):step.output;
         auto output=outputName.isEmpty()?QString():QStringLiteral(" → ")+outputName;
@@ -2795,7 +2798,10 @@ public:
         choice_->setMinimumContentsLength(10);
         choice_->setMaximumWidth(365);
         choice_->addItem(QStringLiteral("请选择子程序"),QString());
-        for(const auto& sub:action.subprograms)choice_->addItem(sub.name,sub.name);
+        for(const auto& sub:action.subprograms){
+            if(isPublicTarget(sub.name))choice_->addItem(ModuleToolbox::publicProgramIcon(),sub.name,sub.name);
+            else choice_->addItem(sub.name,sub.name);
+        }
         if(!result.value.isEmpty() && choice_->findData(result.value)<0)
             choice_->addItem(result.value+QStringLiteral("（未定义）"),result.value);
         choice_->setCurrentIndex(qMax(0,choice_->findData(result.value)));
@@ -3529,8 +3535,20 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     toolbar->addStretch();auto* expand=button(QStringLiteral("全部展开"),"expandWorkflow",toolbar);auto* collapse=button(QStringLiteral("全部折叠"),"collapseWorkflow",toolbar);layout->addLayout(toolbar);
     auto* split=new QSplitter;layout->addWidget(split,1);
     toolbox_=new ModuleToolbox;
-    auto* tabs=new QTabWidget;tabs->setObjectName("workflowToolTabs");
-    tabs->addTab(toolbox_,QStringLiteral("模块"));
+    auto* tabs=new QTabWidget;toolTabs_=tabs;tabs->setObjectName("workflowToolTabs");
+    tabs->setDocumentMode(true);
+    tabs->setIconSize(QSize(22,22));
+    tabs->tabBar()->setExpanding(true);
+    tabs->tabBar()->setStyleSheet(QStringLiteral(
+        "QTabBar::tab{background:white;border-bottom:1px solid #d3d3d3;padding:5px 8px;}"
+        "QTabBar::tab:hover{background:#f1f6fc;}"
+        "QTabBar::tab:selected{background:#f5f5f5;border-bottom:3px solid #246eb4;padding-bottom:3px;}"));
+    const auto addToolPage=[tabs](QWidget* page,const QIcon& icon,const QString& label){
+        const auto index=tabs->addTab(page,icon,QString());
+        tabs->setTabToolTip(index,label);
+        tabs->tabBar()->setAccessibleTabName(index,label);
+    };
+    addToolPage(toolbox_,ModuleToolbox::toolboxIcon(),QStringLiteral("模块"));
     connect(toolbox_,&ModuleToolbox::moduleActivated,this,[this](StepType type){
         // Rebuilding the list during its double-click signal would invalidate the clicked item.
         QTimer::singleShot(0,this,[this,type,id=actionId_,scope=scope_->currentData()]{
@@ -3566,7 +3584,89 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     cleanListed_=button(QStringLiteral("清理…"),"cleanListedSubprogram",subprogramFiles);
     subprogramLayout->addLayout(subprogramFiles);
     auto* subprogramHint=new QLabel(QStringLiteral("拖入步骤添加调用；双击编辑；右键管理。"));subprogramHint->setWordWrap(true);subprogramLayout->addWidget(subprogramHint);
-    tabs->addTab(subprogramPane,QStringLiteral("子程序"));split->addWidget(tabs);
+    addToolPage(subprogramPane,ModuleToolbox::moduleIcon(StepType::CallSubprogram),QStringLiteral("动作内子程序"));
+    auto* publicPane=new QWidget;
+    publicPane->setObjectName("workflowPublicPane");
+    publicPane->setStyleSheet(QStringLiteral(
+        "QWidget#workflowPublicPane{background:white;}"
+        "QLabel#publicHeading{color:#929292;font-weight:600;font-size:15px;}"
+        "QLineEdit#workflowPublicSearch{border:1px solid #aaaeb5;background:white;padding:4px 8px;}"
+        "QListWidget#workflowPublicList{border:1px solid #aaaeb5;background:white;outline:none;}"
+        "QListWidget#workflowPublicList::item{padding-left:4px;border-bottom:1px solid #f1f1f1;}"
+        "QListWidget#workflowPublicList::item:hover{background:#f4f7fa;}"
+        "QListWidget#workflowPublicList::item:selected{background:#deeeff;color:#152131;}"
+        "QPushButton#createPublicSubprogram{background:white;color:#548aff;border:1px solid #669bff;font-size:21px;}"
+        "QPushButton#createPublicSubprogram:hover{background:#eef5ff;}"
+        "QPushButton#createPublicSubprogram:disabled{color:#b8bec5;border-color:#b8bec5;}"));
+    auto* publicLayout=new QVBoxLayout(publicPane);
+    publicLayout->setContentsMargins(3,6,4,4);
+    publicLayout->setSpacing(6);
+    auto* heading=new QHBoxLayout;
+    auto* publicTitle=new QLabel(QStringLiteral("公共子程序"));
+    publicTitle->setObjectName("publicHeading");
+    heading->addWidget(publicTitle);
+    auto* publicHelp=new QToolButton;
+    publicHelp->setObjectName("workflowPublicHelp");
+    publicHelp->setIcon(moduleHelpIcon(font()));
+    publicHelp->setAutoRaise(true);
+    publicHelp->setToolTip(QStringLiteral("公共子程序可在当前配置的所有动作中调用。查看子程序使用说明"));
+    publicHelp->setAccessibleName(QStringLiteral("公共子程序帮助"));
+    heading->addWidget(publicHelp);heading->addStretch();
+    publicLayout->addLayout(heading);
+    publicSearch_=new QLineEdit;
+    publicSearch_->setObjectName("workflowPublicSearch");
+    publicSearch_->setAccessibleName(QStringLiteral("筛选公共子程序"));
+    publicSearch_->setPlaceholderText(QStringLiteral("筛选…"));
+    publicSearch_->setClearButtonEnabled(true);
+    publicSearch_->setMinimumHeight(29);
+    publicLayout->addWidget(publicSearch_);
+    auto* library=new SubprogramList;
+    publicList_=library;
+    library->setObjectName("workflowPublicList");
+    library->setAccessibleName(QStringLiteral("公共子程序"));
+    library->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    library->setDragEnabled(true);
+    library->setContextMenuPolicy(Qt::CustomContextMenu);
+    library->setItemDelegate(new SubprogramDelegate(library));
+    library->setMouseTracking(true);
+    library->setIconSize(QSize(19,19));
+    library->open=[this]{
+        const auto* item=publicList_->currentItem();
+        if(busy_ || !item || !item->isSelected())return;
+        const auto index=scope_->findData(item->data(Qt::UserRole));
+        if(index>0){scope_->setCurrentIndex(index);tree_->setFocus();}
+    };
+    publicLayout->addWidget(library,1);
+    createPublic_=new QPushButton(QStringLiteral("＋"));
+    createPublic_->setFixedSize(47,34);
+    createPublic_->setObjectName("createPublicSubprogram");
+    createPublic_->setToolTip(QStringLiteral("创建公共子程序"));
+    createPublic_->setAccessibleName(createPublic_->toolTip());
+    publicLayout->addWidget(createPublic_,0,Qt::AlignLeft);
+    addToolPage(publicPane,ModuleToolbox::publicProgramIcon(),QStringLiteral("公共子程序"));
+    split->addWidget(tabs);
+    connect(publicHelp,&QToolButton::clicked,this,[]{
+        QDesktopServices::openUrl(QUrl("https://getquicker.net/KC/Help/Doc/subprogram"));
+    });
+    connect(publicSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshSubprograms);
+    connect(library,&QListWidget::itemDoubleClicked,this,library->open);
+    connect(createPublic_,&QPushButton::clicked,this,&WorkflowWindow::addPublicSubprogram);
+    connect(library,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        auto* item=publicList_->itemAt(point);
+        publicList_->setCurrentItem(item);
+        showPublicMenu(item?item->data(Qt::UserRole).toString():QString(),publicList_->viewport()->mapToGlobal(point));
+    });
+    for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){
+        auto* open=new QShortcut(QKeySequence(key),library);
+        open->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(open,&QShortcut::activated,this,library->open);
+    }
+    auto* removePublic=new QShortcut(QKeySequence::Delete,library);
+    removePublic->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(removePublic,&QShortcut::activated,this,[this]{
+        const auto* item=publicList_->currentItem();
+        if(item && item->isSelected())deletePublicSubprogram(item->data(Qt::UserRole).toString());
+    });
     connect(subprogramSearch_,&QLineEdit::textChanged,this,&WorkflowWindow::refreshSubprograms);
     connect(subprograms_,&QListWidget::itemDoubleClicked,this,[this]{openListedSubprogram();});
     connect(programs,&QListWidget::itemSelectionChanged,this,&WorkflowWindow::updateSubprogramTools);
@@ -3641,7 +3741,9 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出动作定义"),"action.apdef.json",QStringLiteral("ActionPanel 动作定义 (*.apdef.json)"));
         if(path.isEmpty() || busy_ || actionId_!=id || !action())return;
         QString error;
-        statusBar()->showMessage(DefinitionHistory::writeFile(path,actionDefinition(*action()),error)
+        auto portable=*action();
+        if(!localizePublicCalls(document_,portable,error)){statusBar()->showMessage(error);return;}
+        statusBar()->showMessage(DefinitionHistory::writeFile(path,actionDefinition(portable),error)
             ? QStringLiteral("已导出动作定义到 %1").arg(path):error);
     });
     connect(control("workflowImportDefinition",QStringLiteral("导入动作定义"),3),&QPushButton::clicked,this,[this]{
@@ -3784,7 +3886,12 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(cancelEdits_,&QPushButton::clicked,this,&WorkflowWindow::cancelEdits);
     split->addWidget(right);split->setSizes({265,620,310});
     tree->insert=[this](QVector<Step> steps,QTreeWidgetItem* target,bool before){insertSteps(steps,target,before);};
-    tree->acceptsSubprogram=[this](const QString& id,const QString& name){const auto* a=action();return !busy_&&a&&a->id==id&&std::any_of(a->subprograms.cbegin(),a->subprograms.cend(),[&](const auto& sub){return sub.name==name;});};
+    tree->acceptsSubprogram=[this](const QString& id,const QString& name){
+        const auto* a=action();
+        if(busy_ || !a || scope_->findData(name)<=0)return false;
+        if(isPublicTarget(name))return findAction(document_,id)!=nullptr;
+        return !isPublicTarget(scope_->currentData().toString()) && a->id==id;
+    };
     tree->createVariableStep=[this](const QString& id,const QString& scope,const QString& name,bool loop,Step& step){
         const auto* a=action();const auto* vars=activeVariables();if(busy_||!a||a->id!=id||scope!=scope_->currentData().toString()||!vars)return false;
         for(const auto& variable:*vars)if(variable.name==name){
@@ -3816,6 +3923,9 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         for(const auto type:{StepType::Group,StepType::IfOnly,StepType::If,StepType::Repeat})group->addAction(stepTypeLabel(type),this,[this,type]{groupSteps(type);});
         if(item && !item->data(0,BranchRole).isValid() && selectedRoots(tree_).size()==1){
             const auto type=item->data(0,StepRole).value<Step>().type;
+            const auto target=referencedSubprogram(itemStep(item));
+            if(isPublicTarget(target) && !isPublicTarget(scope_->currentData().toString()))
+                menu.addAction(QStringLiteral("转换为动作内子程序"),this,[this,target]{copyPublicToLocal(target,true);});
             if(isConditional(type))menu.addAction(type==StepType::If?QStringLiteral("转换为“如果”"):QStringLiteral("转换为“如果/否则”"),
                                                  this,&WorkflowWindow::convertCondition);
         }
@@ -3829,8 +3939,12 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(tree_,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem* item){if(!item->data(0,BranchRole).isValid())editStep();});
     connect(tree_,&QTreeWidget::itemChanged,this,[this]{if(!loading_){readTree();commit();}});
     connect(scope_,&QComboBox::currentIndexChanged,this,[this]{if(!loading_){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();variableSearch_->clear();runtimeValues_.clear();refreshTree();refreshVariables();refreshSubprograms();
-        for(int row=0;row<subprograms_->count();++row)if(subprograms_->item(row)->data(Qt::UserRole)==scope_->currentData()){subprograms_->setCurrentRow(row);break;}}});
-    connect(addSub,&QPushButton::clicked,this,&WorkflowWindow::addSubprogram);
+        for(auto* list:{subprograms_,publicList_})for(int row=0;row<list->count();++row)
+            if(list->item(row)->data(Qt::UserRole)==scope_->currentData()){list->setCurrentRow(row);break;}
+    }});
+    connect(addSub,&QPushButton::clicked,this,[this]{
+        if(toolTabs_->currentIndex()==2)addPublicSubprogram();else addSubprogram();
+    });
     connect(addVariable,&QPushButton::clicked,this,[this]{editVariable(true);});connect(editVariableButton,&QPushButton::clicked,this,[this]{editVariable(false);});
     connect(variables_,&QTableWidget::cellDoubleClicked,this,[this](int,int column){if(column!=variableToolsColumn)editVariable(false);});
     connect(deleteVariable,&QPushButton::clicked,this,[this]{if(busy_)return;if(auto* vars=activeVariables()){const int row=variables_->currentRow();if(row>=0&&row<vars->size()){vars->removeAt(row);refreshVariables();commit();}}});
@@ -3867,6 +3981,11 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(breakpointBtn_,&QPushButton::clicked,this,&WorkflowWindow::toggleBreakpoint);
     connect(stop_,&QPushButton::clicked,this,&WorkflowWindow::stopRun);
     connect(expand,&QPushButton::clicked,tree_,&QTreeWidget::expandAll);connect(collapse,&QPushButton::clicked,tree_,&QTreeWidget::collapseAll);
+    const auto updateVisibleCalls=[this]{
+        if(!loading_ && !highlightedSubprogram_.isEmpty())updateHighlights();
+    };
+    connect(tree_,&QTreeWidget::itemExpanded,this,updateVisibleCalls);
+    connect(tree_,&QTreeWidget::itemCollapsed,this,updateVisibleCalls);
     auto* search=new QShortcut(QKeySequence::Find,this);connect(search,&QShortcut::activated,this,[this,tabs]{tabs->setCurrentIndex(0);toolbox_->focusSearch();});
     for(const auto key:{Qt::Key_Return,Qt::Key_Enter}){auto* subprogramOpen=new QShortcut(QKeySequence(key),subprograms_);subprogramOpen->setContext(Qt::WidgetWithChildrenShortcut);connect(subprogramOpen,&QShortcut::activated,this,&WorkflowWindow::openListedSubprogram);}
     auto* save=new QShortcut(QKeySequence::Save,this);connect(save,&QShortcut::activated,this,&WorkflowWindow::backupDefinition);
@@ -3894,11 +4013,36 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     setBusy(false);
 }
 Action* WorkflowWindow::action(){for(auto& a:document_.actions)if(a.id==actionId_)return &a;return nullptr;}
-QVector<Step>* WorkflowWindow::activeSteps(){auto* a=action();if(!a)return nullptr;const auto scope=scope_->currentData().toString();if(scope.isEmpty())return &a->steps;for(auto& sub:a->subprograms)if(sub.name==scope)return &sub.steps;return nullptr;}
+QVector<Step>* WorkflowWindow::activeSteps()
+{
+    auto* a=action();
+    if(!a)return nullptr;
+    const auto scope=scope_->currentData().toString();
+    if(scope.isEmpty())return &a->steps;
+    auto& programs=isPublicTarget(scope)?document_.publicSubprograms:a->subprograms;
+    for(auto& sub:programs)if(sub.name==subprogramName(scope))return &sub.steps;
+    return nullptr;
+}
 QVector<Variable>* WorkflowWindow::activeVariables()
 {
     auto* target=action();
-    return target ? variablesInScope(*target,scope_->currentData().toString()) : nullptr;
+    if(!target)return nullptr;
+    const auto scope=scope_->currentData().toString();
+    if(!isPublicTarget(scope))return variablesInScope(*target,scope);
+    for(auto& sub:document_.publicSubprograms)if(sub.name==subprogramName(scope))return &sub.variables;
+    return nullptr;
+}
+Action WorkflowWindow::variableScopeSnapshot(const QString& scope)
+{
+    if(!isPublicTarget(scope))return *action();
+    auto snapshot=withPublicSubprograms(document_,{},true);
+    // Include all incoming mappings for unused-variable checks, including
+    // disabled calls and callers in other actions.
+    for(const auto& entry:std::as_const(document_.actions)){
+        snapshot.steps+=entry.steps;
+        for(const auto& local:entry.subprograms)snapshot.steps+=local.steps;
+    }
+    return snapshot;
 }
 void WorkflowWindow::setSaveHandler(std::function<bool(const Document&,QString&)> handler)
 {
@@ -3936,7 +4080,7 @@ bool WorkflowWindow::flushAction()
         statusBar()->showMessage(error);
         return false;
     }
-    savedAction_=*action();
+    savedDocument_=document_;
     return true;
 }
 
@@ -3949,23 +4093,25 @@ void WorkflowWindow::saveAction(bool keepOpen)
 
 void WorkflowWindow::cancelEdits()
 {
-    if(busy_ || !action() || !savedAction_ || savedAction_->id!=actionId_)return;
-    const auto current=*action();
-    if(current!=*savedAction_){
-        const auto baseline=*savedAction_;
+    if(busy_ || !action() || !savedDocument_ || !findAction(*savedDocument_,actionId_))return;
+    const auto current=document_;
+    if(current!=*savedDocument_){
+        const auto baseline=*savedDocument_;
         QMessageBox ask(QMessageBox::Question,QStringLiteral("取消编辑"),
-            QStringLiteral("放弃本次编辑中尚未手动保存的修改？已自动保存的修改也会撤回。"),
+            current.publicSubprograms!=baseline.publicSubprograms
+                ?QStringLiteral("放弃本次编辑？公共子程序及其他动作中同步更新的调用也会撤回。")
+                :QStringLiteral("放弃本次编辑中尚未手动保存的修改？已自动保存的修改也会撤回。"),
             QMessageBox::Yes|QMessageBox::No,this);
         ask.setObjectName("workflowDiscardConfirm");
         ask.setDefaultButton(QMessageBox::No);
         ask.button(QMessageBox::Yes)->setText(QStringLiteral("放弃修改"));
         ask.button(QMessageBox::No)->setText(QStringLiteral("继续编辑"));
-        if(ask.exec()!=QMessageBox::Yes || busy_ || !action() || *action()!=current ||
-           !savedAction_ || *savedAction_!=baseline)return;
-        *action()=baseline;
+        if(ask.exec()!=QMessageBox::Yes || busy_ || !action() || document_!=current ||
+           !savedDocument_ || *savedDocument_!=baseline)return;
+        document_=baseline;
         emit documentEdited(document_);
         if(!flushAction()){
-            *action()=current;
+            document_=current;
             emit documentEdited(document_);
             return;
         }
@@ -4046,7 +4192,7 @@ void WorkflowWindow::showEvent(QShowEvent* event)
     QMainWindow::showEvent(event);
     if(!event->spontaneous()){
         toolbox_->resetFilter();
-        if(!savedAction_ && action())savedAction_=*action();
+        if(!savedDocument_ && action())savedDocument_=document_;
     }
     beginDefinitionSession();
 }
@@ -4060,7 +4206,7 @@ void WorkflowWindow::beginDefinitionSession()
         if(title.isEmpty())title=QStringLiteral("未命名动作");
         const auto now=QDateTime::currentDateTime();
         sessionDirectory_=QDir(backupRoot_).filePath(now.toString("yyyy/MM/dd/")+title+"_"+now.toString("HHmmss_zzz")+"_"+newId().left(8));
-        lastSnapshot_=actionDefinition(*action());
+        lastSnapshot_=workflowDefinitionSnapshot(document_,*action());
     }
     if(document_.panel.timedDefinitionBackup){
         if(!definitionTimer_.isActive())definitionTimer_.start();
@@ -4070,7 +4216,7 @@ void WorkflowWindow::beginDefinitionSession()
 void WorkflowWindow::saveSessionDefinition(bool closing)
 {
     if(sessionDirectory_.isEmpty() || !action() || (!closing && !document_.panel.timedDefinitionBackup))return;
-    const auto definition=actionDefinition(*action());
+    const auto definition=workflowDefinitionSnapshot(document_,*action());
     if(!closing && definition==lastSnapshot_)return;
     const auto name=QDateTime::currentDateTime().toString("HHmmss_zzz")+(closing?"-close":"-timer")+".apdef.json";
     QString error;
@@ -4095,7 +4241,7 @@ void WorkflowWindow::backupDefinition()
 {
     if(busy_ || !action() || historyRoot_.isEmpty())return;
     const auto id=actionId_;
-    const auto definition=actionDefinition(*action());
+    const auto definition=workflowDefinitionSnapshot(document_,*action());
     QDialog dialog(this);
     dialog.setObjectName("workflowBackupDialog");
     dialog.setWindowTitle(QStringLiteral("备份动作"));
@@ -4192,7 +4338,7 @@ void WorkflowWindow::loadDefinition(const QJsonObject& definition)
     QString error;
     for(auto& item:next.actions){
         if(item.id!=actionId_)continue;
-        if(!applyActionDefinition(item,definition,error)){
+        if(!restoreWorkflowDefinition(next,item,definition,error)){
             statusBar()->showMessage(error);
             return;
         }
@@ -4223,17 +4369,42 @@ void WorkflowWindow::setDocument(const Document& document,const QString& id){
     if(preparingRun_&&(changedAction||!(document==document_)))stopRun();
     if(changedAction||!(document==document_)){undoHistory_.clear();redoHistory_.clear();}
     const auto* incoming=findAction(document,changedAction?id:actionId_);
-    if(!incoming)savedAction_.reset();
-    else if(changedAction || !savedAction_ || !action() || *action()!=*incoming)savedAction_=*incoming;
+    if(!incoming)savedDocument_.reset();
+    else if(changedAction || !savedDocument_ || !action() || *action()!=*incoming ||
+            document.publicSubprograms!=document_.publicSubprograms)savedDocument_=document;
+    else if(document!=document_){
+        // Rebase discard on external edits (placements, settings, titles, etc.).
+        // A newly edited caller may depend on the new public signature. Treat
+        // that external workflow change as a save boundary in that case.
+        auto baseline=document;
+        baseline.publicSubprograms=savedDocument_->publicSubprograms;
+        bool conflict=false;
+        for(auto& entry:baseline.actions){
+            const auto* current=findAction(document_,entry.id);
+            const auto* saved=findAction(*savedDocument_,entry.id);
+            if(entry.id==actionId_ && saved)entry=*saved;
+            else if(current && saved && current->steps==entry.steps && current->subprograms==entry.subprograms){
+                entry.steps=saved->steps;
+                entry.subprograms=saved->subprograms;
+            }else if(baseline.publicSubprograms!=document.publicSubprograms &&
+                     (!referencedPublicSubprograms(document,entry).isEmpty() ||
+                      !referencedPublicSubprograms(baseline,entry).isEmpty()))conflict=true;
+        }
+        savedDocument_=conflict?document:baseline;
+    }
     document_=document;committed_=document;
     toolbox_->setActions(document_.actions,changedAction);
-    if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();breakpoints_.clear();pausedLocation_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);emit breakpointsChanged(breakpoints_);}refresh();updateHistoryButtons();
+    if(changedAction){highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();breakpoints_.clear();pausedLocation_.clear();actionId_=id;runtimeValues_.clear();subprogramSearch_->clear();publicSearch_->clear();variableSearch_->clear();scope_->setCurrentIndex(0);emit breakpointsChanged(breakpoints_);}refresh();updateHistoryButtons();
     if(isVisible())beginDefinitionSession();
 }
 void WorkflowWindow::refresh()
 {
     loading_=true;const auto selected=scope_->currentData().toString();scope_->clear();scope_->addItem(QStringLiteral("主程序"),QString());
     if(const auto* a=action()){title_->setText(a->title);icon_->setIcon(a->icon,a->iconFile);QString program;for(const auto& step:a->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);description_->setText(a->description);for(const auto& sub:a->subprograms)scope_->addItem(sub.name,sub.name);}
+    if(action())for(const auto& sub:std::as_const(document_.publicSubprograms)){
+        const auto target=publicTarget(sub.name);
+        scope_->addItem(ModuleToolbox::publicProgramIcon(),target,target);
+    }
     realtimeSearch_->setEnabled(!busy_ && action());
     realtimeSearch_->setChecked(action() && action()->supportsRealtimeSearch);
     actionHotkey_->setText(action()?action()->hotkey:QString());
@@ -4255,8 +4426,26 @@ void WorkflowWindow::refreshSubprograms()
     if(!subprograms_->currentItem())for(int row=0;row<subprograms_->count();++row)
         if(subprograms_->item(row)->data(Qt::UserRole)==scope_->currentData()){subprograms_->setCurrentRow(row);break;}
     subprogramCount_->setText(QStringLiteral("显示 %1 / %2 个子程序").arg(shown).arg(total));
+    const auto chosen=publicList_->currentItem()?publicList_->currentItem()->data(Qt::UserRole).toString():QString();
+    const QSignalBlocker publicBlock(publicList_);
+    publicList_->clear();
+    static_cast<SubprogramList*>(publicList_)->actionId=a?a->id:QString();
+    const auto filter=publicSearch_->text().trimmed();
+    if(a)for(const auto& sub:std::as_const(document_.publicSubprograms)){
+        if(!sub.name.contains(filter,Qt::CaseInsensitive))continue;
+        const auto target=publicTarget(sub.name);
+        auto* item=new QListWidgetItem(ModuleToolbox::publicProgramIcon(),sub.name,publicList_);
+        item->setData(Qt::UserRole,target);
+        item->setToolTip(QStringLiteral("公共子程序 · %1 个顶层步骤 · %2 个变量\n拖入步骤添加调用，双击编辑，右键管理。")
+            .arg(sub.steps.size()).arg(sub.variables.size()));
+        if(scope_->currentData()==target){
+            auto font=item->font();font.setBold(true);item->setFont(font);
+            if(!publicList_->currentItem())publicList_->setCurrentItem(item);
+        }
+        if(chosen==target)publicList_->setCurrentItem(item);
+    }
     updateSubprogramTools();
-    if(!highlightedSubprogram_.isEmpty()&&(!a||std::none_of(a->subprograms.cbegin(),a->subprograms.cend(),[this](const auto& sub){return sub.name==highlightedSubprogram_;})))highlightedSubprogram_.clear();
+    if(!highlightedSubprogram_.isEmpty() && scope_->findData(highlightedSubprogram_)<1)highlightedSubprogram_.clear();
 }
 void WorkflowWindow::openListedSubprogram()
 {
@@ -4273,6 +4462,20 @@ void WorkflowWindow::insertStep(Step step,QTreeWidgetItem* target)
 {insertSteps({step},target);}
 void WorkflowWindow::insertSteps(const QVector<Step>& steps,QTreeWidgetItem* target,bool before)
 {
+    if(isPublicTarget(scope_->currentData().toString())){
+        const auto compatible=[&](const auto& self,const QVector<Step>& sequence)->bool{
+            for(const auto& step:sequence){
+                const auto callee=referencedSubprogram(step);
+                if(!callee.isEmpty() && !isPublicTarget(callee))return false;
+                if(!self(self,step.children) || !self(self,step.otherwise))return false;
+            }
+            return true;
+        };
+        if(!compatible(compatible,steps)){
+            statusBar()->showMessage(QStringLiteral("请先将被调用的动作内子程序转换为公共子程序。"));
+            return;
+        }
+    }
     if(busy_||!action())return;loading_=true;auto* parent=tree_->invisibleRootItem();int index=parent->childCount();
     if(target){if(target->data(0,BranchRole).isValid()){parent=target;index=before?0:parent->childCount();}else{parent=target->parent()?target->parent():tree_->invisibleRootItem();index=parent->indexOfChild(target)+(before?0:1);}}
     tree_->clearSelection();QTreeWidgetItem* first=nullptr;for(const auto& step:steps){auto* temporary=new QTreeWidgetItem;appendItems(temporary,{step});auto* inserted=temporary->takeChild(0);delete temporary;parent->insertChild(index++,inserted);inserted->setSelected(true);if(!first)first=inserted;}
@@ -4290,10 +4493,14 @@ void WorkflowWindow::editStep()
     const auto scope=scope_->currentData().toString();
     auto* vars=activeVariables();
     if(!vars)return;
-    auto scoped=*a;
+    auto scoped=withPublicSubprograms(document_,isPublicTarget(scope)?Action{}:*a,true);
     scoped.variables=*vars;
+    const auto before=document_;
     StepDialog dialog(itemStep(item),scoped,document_,this,scope);
-    if(dialog.exec()!=QDialog::Accepted)return;
+    if(dialog.exec()!=QDialog::Accepted || busy_ || before!=document_ ||
+       scope_->currentData().toString()!=scope || tree_->currentItem()!=item)return;
+    vars=activeVariables();
+    if(!vars)return;
     // Variable creation belongs to the same undo record as the edited step.
     const auto& pending=*variablesInScope(scoped,scope);
     if(*vars!=pending){
@@ -4312,6 +4519,7 @@ void WorkflowWindow::editStep()
     loading_=true;
     item->setData(0,StepRole,QVariant::fromValue(dialog.result));
     item->setCheckState(0,dialog.result.enabled?Qt::Checked:Qt::Unchecked);
+    item->setIcon(0,row->icon(0));
     for(int column=0;column<2;++column){
         item->setText(column,row->text(column));
         item->setToolTip(column,row->toolTip(column));
@@ -4544,13 +4752,16 @@ void WorkflowWindow::sortVariables()
 }
 void WorkflowWindow::cleanVariables()
 {
-    if(busy_||!action())return;const auto id=action()->id;const auto scope=scope_->currentData().toString();const auto unused=unusedWorkflowVariables(*action(),scope);
+    if(busy_||!action())return;const auto id=action()->id;const auto scope=scope_->currentData().toString();
+    const auto unused=unusedWorkflowVariables(variableScopeSnapshot(scope),scope);
     if(unused.isEmpty()){statusBar()->showMessage(QStringLiteral("没有未使用的变量。"));return;}
     QMessageBox confirm(QMessageBox::Question,QStringLiteral("清理未使用变量"),
         QStringLiteral("移除当前程序中 %1 个未使用变量？可通过撤销恢复。").arg(unused.size()),QMessageBox::Yes|QMessageBox::No,this);
     confirm.setObjectName("workflowCleanVariablesConfirm");confirm.setDetailedText(unused.join('\n'));confirm.setDefaultButton(QMessageBox::No);
-    if(confirm.exec()!=QMessageBox::Yes||busy_||!action()||action()->id!=id||scope_->currentData().toString()!=scope||unusedWorkflowVariables(*action(),scope)!=unused)return;
-    removeUnusedWorkflowVariables(*action(),scope);for(const auto& name:unused)runtimeValues_.remove(name);
+    if(confirm.exec()!=QMessageBox::Yes||busy_||!action()||action()->id!=id||scope_->currentData().toString()!=scope||
+       unusedWorkflowVariables(variableScopeSnapshot(scope),scope)!=unused)return;
+    if(auto* vars=activeVariables())vars->removeIf([&](const Variable& v){return unused.contains(v.name);});
+    for(const auto& name:unused)runtimeValues_.remove(name);
     refreshVariables();commit();
 }
 void WorkflowWindow::duplicateVariable(const QString& name)
@@ -4585,18 +4796,18 @@ void WorkflowWindow::clearHighlights(){highlightedModule_.clear();highlightedVar
 void WorkflowWindow::updateHighlights()
 {
     const QSignalBlocker blocker(tree_);int count=0;
-    std::function<void(QTreeWidgetItem*)> visit=[&](QTreeWidgetItem* item){
+    std::function<void(QTreeWidgetItem*,bool)> visit=[&](QTreeWidgetItem* item,bool visible){
         bool match=false;if(!item->data(0,BranchRole).isValid()){
             const auto step=item->data(0,StepRole).value<Step>();
             match=(!highlightedModule_.isEmpty()&&stepTypeKey(step.type)==highlightedModule_)||
                 (!highlightedVariable_.isEmpty()&&stepUsesVariable(step,highlightedVariable_))||
-                (!highlightedSubprogram_.isEmpty()&&referencedSubprogram(step)==highlightedSubprogram_);
+                (visible && !highlightedSubprogram_.isEmpty()&&referencedSubprogram(step)==highlightedSubprogram_);
             if(match)++count;
         }
         for(int column=0;column<tree_->columnCount();++column)item->setBackground(column,match?QBrush(QColor("#ffe7a0")):QBrush());
-        for(int i=0;i<item->childCount();++i)visit(item->child(i));
+        for(int i=0;i<item->childCount();++i)visit(item->child(i),visible && item->isExpanded());
     };
-    for(int i=0;i<tree_->topLevelItemCount();++i)visit(tree_->topLevelItem(i));
+    for(int i=0;i<tree_->topLevelItemCount();++i)visit(tree_->topLevelItem(i),true);
     QString message;
     if(!highlightedSubprogram_.isEmpty())message=QStringLiteral("子程序 %1：%2 个调用步骤").arg(highlightedSubprogram_).arg(count);
     else if(!highlightedVariable_.isEmpty())message=QStringLiteral("变量 %1：%2 个步骤；再次按 H 清除").arg(highlightedVariable_).arg(count);
@@ -4611,7 +4822,23 @@ void WorkflowWindow::editVariable(bool create,const Variable* prototype)
     if(busy_ || !target)return;
     const int row=variables_->currentRow();
     if(!create && row<0)return;
-    if(editVariableDialog(this,*target,scope_->currentData().toString(),create ? -1 : row,prototype)){
+    const auto scope=scope_->currentData().toString();
+    const auto before=document_;
+    auto draft=variableScopeSnapshot(scope);
+    if(editVariableDialog(this,draft,scope,create ? -1 : row,prototype)){
+        if(busy_ || document_!=before || scope_->currentData()!=scope || !action())return;
+        if(isPublicTarget(scope)){
+            const auto variables=*variablesInScope(draft,scope);
+            if(!create){
+                const auto oldName=activeVariables()->at(row).name;
+                const auto nextName=variables.at(row).name;
+                QString error;
+                if(oldName!=nextName && !renamePublicVariable(document_,scope,oldName,nextName,error)){
+                    statusBar()->showMessage(error);return;
+                }
+            }
+            *activeVariables()=variables;
+        }else *action()=std::move(draft);
         runtimeValues_.clear();
         refreshTree();
         refreshVariables();
@@ -4619,6 +4846,166 @@ void WorkflowWindow::editVariable(bool create,const Variable* prototype)
         commit();
     }
 }
+void WorkflowWindow::selectPublicSubprogram(const QString& target)
+{
+    runtimeValues_.clear();
+    clearHighlights();
+    publicSearch_->clear();
+    toolTabs_->setCurrentIndex(2);
+    refresh();
+    scope_->setCurrentIndex(qMax(0,scope_->findData(target)));
+    commit();
+}
+
+void WorkflowWindow::addPublicSubprogram()
+{
+    if(busy_ || !action() || document_.publicSubprograms.size()>=100)return;
+    const auto id=actionId_;
+    bool ok=false;
+    const auto name=QInputDialog::getText(this,QStringLiteral("创建公共子程序"),
+        QStringLiteral("名称"),QLineEdit::Normal,{},&ok).trimmed();
+    if(!ok || busy_ || !action() || actionId_!=id || document_.publicSubprograms.size()>=100)return;
+    if(!validVariableName(name)){
+        statusBar()->showMessage(QStringLiteral("子程序名需以字母、中文或下划线开始，最多 80 字符。"));return;
+    }
+    const auto target=publicTarget(name);
+    if(scope_->findData(target)>0){statusBar()->showMessage(QStringLiteral("公共子程序名已存在。"));return;}
+    document_.publicSubprograms.append({name,{},{}});
+    selectPublicSubprogram(target);
+}
+
+void WorkflowWindow::convertToPublic(const QString& name)
+{
+    if(busy_ || !action() || name.isEmpty())return;
+    QString target,error;
+    if(!publishLocalSubprogram(document_,actionId_,name,target,error)){statusBar()->showMessage(error);return;}
+    selectPublicSubprogram(target);
+    statusBar()->showMessage(QStringLiteral("已转换为公共子程序“%1”，可在其他动作中调用。").arg(subprogramName(target)));
+}
+
+void WorkflowWindow::copyPublicToLocal(const QString& target,bool replaceStep)
+{
+    if(busy_ || !action() || !isPublicTarget(target))return;
+    auto* item=tree_->currentItem();
+    if(replaceStep && (isPublicTarget(scope_->currentData().toString()) || !item ||
+                       referencedSubprogram(itemStep(item))!=target))return;
+    QString name,error;
+    const auto bundle=workflowSubprogramBundle(withPublicSubprograms(document_,{},true),target,error);
+    if(bundle.isEmpty() || !importWorkflowSubprogramBundle(*action(),bundle,name,error)){
+        statusBar()->showMessage(error);return;
+    }
+    if(!replaceStep){
+        toolTabs_->setCurrentIndex(1);
+        selectImportedSubprogram(name);
+    }else{
+        auto step=itemStep(item);
+        setCallTarget(step,name);
+        {
+            const QSignalBlocker blocker(tree_);
+            item->setData(0,StepRole,QVariant::fromValue(step));
+        }
+        readTree();
+        subprogramSearch_->clear();
+        refresh();
+        commit();
+    }
+    statusBar()->showMessage(QStringLiteral("已创建独立的动作内子程序“%1”。").arg(name));
+}
+
+void WorkflowWindow::findPublicUsers(const QString& target)
+{
+    if(!action() || busy_ || !isPublicTarget(target))return;
+    const auto users=publicSubprogramUsers(document_,target);
+    QDialog dialog(this);
+    dialog.setObjectName("publicSubprogramUsers");
+    dialog.setWindowTitle(QStringLiteral("查找使用此子程序的动作"));
+    dialog.resize(430,330);
+    auto* layout=new QVBoxLayout(&dialog);
+    auto* title=new QLabel(QStringLiteral("“%1”被 %2 个动作直接或间接引用（含停用步骤）")
+        .arg(subprogramName(target)).arg(users.size()));
+    title->setWordWrap(true);
+    layout->addWidget(title);
+    auto* list=new QListWidget;
+    list->setObjectName("publicUserActions");
+    for(const auto& id:users)if(const auto* entry=findAction(document_,id)){
+        auto* item=new QListWidgetItem(entry->title,list);
+        item->setToolTip(id+QStringLiteral("\n")+entry->description);
+        item->setData(Qt::UserRole,id);
+        if(id==actionId_){auto font=item->font();font.setBold(true);item->setFont(font);}
+    }
+    layout->addWidget(list,1);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Open|QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Open)->setText(QStringLiteral("打开动作"));
+    buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
+    buttons->button(QDialogButtonBox::Open)->setEnabled(!users.isEmpty());
+    if(!users.isEmpty())list->setCurrentRow(0);
+    layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(list,&QListWidget::itemDoubleClicked,&dialog,&QDialog::accept);
+    if(dialog.exec()!=QDialog::Accepted || busy_ || !list->currentItem())return;
+    const auto id=list->currentItem()->data(Qt::UserRole).toString();
+    if(!findAction(document_,id))return;
+    if(id!=actionId_){
+        if(saveHandler_ && (!applyHotkey() || !flushAction()))return;
+        const auto snapshot=document_;
+        setDocument(snapshot,id);
+    }
+    scope_->setCurrentIndex(0);
+    clearHighlights();
+    highlightSubprogram(target);
+}
+
+void WorkflowWindow::deletePublicSubprogram(const QString& target)
+{
+    if(busy_ || !action() || !isPublicTarget(target))return;
+    const auto before=document_;
+    auto next=before;
+    QString error;
+    if(!removePublicSubprogram(next,target,error)){statusBar()->showMessage(error);return;}
+    QMessageBox message(QMessageBox::Question,QStringLiteral("删除公共子程序"),
+        QStringLiteral("删除公共子程序“%1”及其步骤和变量？可通过撤销恢复。").arg(subprogramName(target)),
+        QMessageBox::Yes|QMessageBox::No,this);
+    message.setDefaultButton(QMessageBox::No);
+    message.setObjectName("deletePublicSubprogramConfirm");
+    if(message.exec()!=QMessageBox::Yes || busy_ || before!=document_ || !action())return;
+    document_=std::move(next);
+    runtimeValues_.clear();
+    clearHighlights();
+    refresh();
+    commit();
+}
+
+void WorkflowWindow::showPublicMenu(const QString& target,const QPoint& position)
+{
+    if(busy_ || !action())return;
+    QMenu menu(this);
+    menu.setObjectName("workflowPublicMenu");
+    if(target.isEmpty()){
+        menu.addAction(QStringLiteral("创建公共子程序"),this,&WorkflowWindow::addPublicSubprogram)
+            ->setEnabled(createPublic_->isEnabled());
+    }else if(isPublicTarget(target) && scope_->findData(target)>0){
+        menu.addAction(ModuleToolbox::moduleIcon(StepType::Group),QStringLiteral("查找使用此子程序的动作"),
+            this,[this,target]{findPublicUsers(target);});
+        menu.addAction(ModuleToolbox::moduleIcon(StepType::CallSubprogram),QStringLiteral("复制为动作内子程序"),
+            this,[this,target]{copyPublicToLocal(target,false);});
+        menu.addAction(QStringLiteral("高亮步骤"),this,[this,target]{highlightSubprogram(target);});
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("重命名子程序"),this,[this,target]{
+            const int index=scope_->findData(target);
+            if(index>0){scope_->setCurrentIndex(index);nameSubprogram(false);}
+        });
+        menu.addAction(QStringLiteral("复制名称"),this,[target]{QApplication::clipboard()->setText(subprogramName(target));});
+        menu.addAction(QStringLiteral("导出子程序…"),this,[this,target]{
+            const int index=scope_->findData(target);
+            if(index>0){scope_->setCurrentIndex(index);exportSubprogram();}
+        });
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("删除"),this,[this,target]{deletePublicSubprogram(target);});
+    }else return;
+    menu.exec(position);
+}
+
 void WorkflowWindow::addSubprogram()
 {
     if(busy_)return;auto* a=action();if(!a)return;
@@ -4632,9 +5019,12 @@ void WorkflowWindow::showSubprogramMenu()
 }
 void WorkflowWindow::showSubprogramMenu(const QString& name,const QPoint& position)
 {
+    if(isPublicTarget(name)){showPublicMenu(name,position);return;}
     if(busy_||!action())return;const bool selected=!name.isEmpty()&&scope_->findData(name)>0;
     const auto inScope=[this,name](const std::function<void()>& callback){const int index=scope_->findData(name);if(index>0){scope_->setCurrentIndex(index);callback();}};
     QMenu menu(this);menu.addAction(QStringLiteral("高亮调用步骤"),this,[this,name]{highlightSubprogram(name);})->setEnabled(selected);
+    menu.addAction(ModuleToolbox::publicProgramIcon(),QStringLiteral("转换为公共子程序"),this,
+        [this,name]{convertToPublic(name);})->setEnabled(selected && document_.publicSubprograms.size()<100);
     menu.addAction(QStringLiteral("重命名子程序"),this,[this,inScope]{inScope([this]{nameSubprogram(false);});})->setEnabled(selected);
     menu.addAction(QStringLiteral("创建副本"),this,[this,inScope]{inScope([this]{nameSubprogram(true);});})->setEnabled(selected);
     menu.addAction(QStringLiteral("复制子程序"),this,[this,inScope]{inScope([this]{copySubprogram();});})->setEnabled(selected);
@@ -4649,7 +5039,7 @@ void WorkflowWindow::showSubprogramMenu(const QString& name,const QPoint& positi
 void WorkflowWindow::copySubprogram()
 {
     if(busy_||!action())return;const auto name=scope_->currentData().toString();if(name.isEmpty())return;
-    QString error;const auto bundle=workflowSubprogramBundle(*action(),name,error);
+    QString error;const auto bundle=workflowSubprogramBundle(withPublicSubprograms(document_,*action(),true),name,error);
     if(bundle.isEmpty()){statusBar()->showMessage(error);return;}
     const auto bytes=QJsonDocument(bundle).toJson(QJsonDocument::Indented);
     if(bytes.size()>8*1024*1024){statusBar()->showMessage(QStringLiteral("子程序剪贴板数据超过 8 MiB。"));return;}
@@ -4669,7 +5059,7 @@ void WorkflowWindow::selectImportedSubprogram(const QString& name)
 void WorkflowWindow::exportSubprogram()
 {
     if(busy_||!action())return;const auto name=scope_->currentData().toString();if(name.isEmpty())return;
-    QString error;const auto bundle=workflowSubprogramBundle(*action(),name,error);
+    QString error;const auto bundle=workflowSubprogramBundle(withPublicSubprograms(document_,*action(),true),name,error);
     if(bundle.isEmpty()){statusBar()->showMessage(error);return;}
     const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出子程序"),name+".apsub.json",QStringLiteral("ActionPanel 子程序 (*.apsub.json);;JSON 文件 (*.json)"));
     if(path.isEmpty())return;
@@ -4700,7 +5090,10 @@ void WorkflowWindow::nameSubprogram(bool duplicate)
 {
     if(busy_||!action())return;const auto oldName=scope_->currentData().toString();if(oldName.isEmpty())return;
     QDialog dialog(this);dialog.setWindowTitle(duplicate?QStringLiteral("创建子程序副本"):QStringLiteral("重命名子程序"));dialog.resize(440,180);
-    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;auto* name=new QLineEdit(oldName);name->setObjectName("subprogramName");
+    const bool shared=isPublicTarget(oldName);
+    if(shared && duplicate)return;
+    const auto before=document_;
+    auto* layout=new QVBoxLayout(&dialog);auto* form=new QFormLayout;auto* name=new QLineEdit(subprogramName(oldName));name->setObjectName("subprogramName");
     if(duplicate){auto base=oldName.left(70)+QStringLiteral("_副本");auto candidate=base;int number=2;
         const auto exists=[this](const QString& value){for(const auto& sub:action()->subprograms)if(sub.name==value)return true;return false;};
         while(exists(candidate))candidate=base+QString::number(number++);name->setText(candidate);}
@@ -4710,9 +5103,17 @@ void WorkflowWindow::nameSubprogram(bool duplicate)
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     QString selected=oldName;connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
         selected=name->text().trimmed();QString message;
+        if(busy_ || before!=document_ || scope_->currentData()!=oldName || !action()){dialog.reject();return;}
+        if(shared){
+            if(!renamePublicSubprogram(document_,oldName,selected,message)){error->setText(message);return;}
+            selected=publicTarget(selected);
+            dialog.accept();
+            return;
+        }
         if(!(duplicate?duplicateWorkflowSubprogram(*action(),oldName,selected,message):renameWorkflowSubprogram(*action(),oldName,selected,message))){error->setText(message);return;}
         dialog.accept();});
     name->selectAll();name->setFocus();if(dialog.exec()!=QDialog::Accepted)return;
+    if(shared){selectPublicSubprogram(selected);return;}
     runtimeValues_.clear();highlightedModule_.clear();highlightedVariable_.clear();highlightedSubprogram_.clear();subprogramSearch_->clear();refresh();scope_->setCurrentIndex(scope_->findData(selected));commit();
 }
 void WorkflowWindow::updateSubprogramTools()
@@ -4720,6 +5121,7 @@ void WorkflowWindow::updateSubprogramTools()
     const auto* current=subprograms_->currentItem();
     const bool editable=!busy_ && action();
     const bool selected=editable && current && current->isSelected();
+    createPublic_->setEnabled(editable && document_.publicSubprograms.size()<100);
     editListed_->setEnabled(selected);
     deleteListed_->setEnabled(selected);
     createListed_->setEnabled(editable && action()->subprograms.size()<100);
@@ -4763,6 +5165,7 @@ void WorkflowWindow::setBusy(bool busy)
     const bool wasBusy=busy_;if(busy&&!wasBusy)restoreTreeFocus_=tree_->hasFocus();
     busy_=busy;
     subprograms_->setEnabled(!busy);
+    publicList_->setEnabled(!busy);
     updateSubprogramTools();
     tree_->setEnabled(!busy);toolbox_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
     realtimeSearch_->setEnabled(!busy && action());
@@ -4868,5 +5271,5 @@ void WorkflowWindow::refreshBreakpointMarkers()
 }
 void WorkflowWindow::setRuntimeValues(const QVariantMap& values,const QString& scope){const int index=scope_->findData(scope);if(index>=0&&index!=scope_->currentIndex())scope_->setCurrentIndex(index);runtimeValues_=values;refreshVariables();}
 void WorkflowWindow::setDebugLogPath(const QString& path){debugLogPath_=path;debugLogButton_->setEnabled(!path.isEmpty());debugLogButton_->setToolTip(path);}
-void WorkflowWindow::closeEvent(QCloseEvent* event){if(preparingRun_)stopRun();finishDefinitionSession();savedAction_.reset();event->ignore();hide();}
+void WorkflowWindow::closeEvent(QCloseEvent* event){if(preparingRun_)stopRun();finishDefinitionSession();savedDocument_.reset();event->ignore();hide();}
 } // namespace ap

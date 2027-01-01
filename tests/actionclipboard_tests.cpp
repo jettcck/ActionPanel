@@ -15,6 +15,45 @@ void setEnvelope(const QJsonObject& json){auto* mime=new QMimeData;mime->setData
 class ActionClipboardTests : public QObject {
     Q_OBJECT
 private slots:
+    void publicProgramsRemainLinkedLocallyAndTravelAsIndependentCopies()
+    {
+        auto doc=ap::starterDocument();
+        const auto target=ap::publicTarget("test");
+        doc.actions[0].steps={{ap::StepType::CallSubprogram,target}};
+        doc.actions[0].subprograms={{"test",{},{}}};
+        doc.publicSubprograms={{"test",{{ap::StepType::CallSubprogram,ap::publicTarget("helper")} },{}},
+                               {"helper",{{ap::StepType::Comment,"snapshot"}},{}},{"unused",{},{}}};
+        QString error;
+        QVERIFY(ap::ActionClipboard::copy(doc,doc.actions[0].id,"origin",globalPage(doc),0,false,error));
+        QCOMPARE(envelope()["publicSubprograms"].toArray().size(),2);
+        doc.publicSubprograms[1].steps[0].value="latest";
+        QVERIFY(ap::ActionClipboard::paste(doc,"origin",contextPage(doc),15,error));
+        QCOMPARE(doc.actions.last().steps[0].value,target);
+        QCOMPARE(doc.actions.last().subprograms.size(),1);
+        doc.publicSubprograms[0].steps[0].value=ap::publicTarget("unused");
+        doc.publicSubprograms.removeAt(1);
+        QVERIFY(ap::ActionClipboard::paste(doc,"origin",contextPage(doc),11,error));
+        QCOMPARE(doc.actions.last().steps[0].value,target);
+        QCOMPARE(doc.actions.last().subprograms.size(),1);
+        auto other=ap::starterDocument();
+        other.publicSubprograms={{"test",{{ap::StepType::Comment,"different"}},{}}};
+        const auto original=other.publicSubprograms;
+        QVERIFY2(ap::ActionClipboard::paste(other,"elsewhere",contextPage(other),14,error),qPrintable(error));
+        const auto& clone=other.actions.last();
+        QCOMPARE(clone.subprograms.size(),3);
+        QCOMPARE(clone.steps[0].value,QStringLiteral("test_副本"));
+        QCOMPARE(clone.subprograms[1].steps[0].value,QString("helper"));
+        QCOMPARE(clone.subprograms[2].steps[0].value,QString("snapshot"));
+        QCOMPARE(other.publicSubprograms,original);
+        QVERIFY(ap::validateAction(clone).isEmpty());
+        doc.publicSubprograms.clear();
+        QVERIFY(ap::ActionClipboard::paste(doc,"origin",contextPage(doc),13,error));
+        QCOMPARE(doc.actions.last().subprograms.size(),3);
+        auto bad=envelope();bad["publicSubprograms"]="invalid";setEnvelope(bad);
+        const auto before=doc;
+        QVERIFY(!ap::ActionClipboard::paste(doc,"origin",contextPage(doc),12,error));
+        QVERIFY(doc==before);
+    }
     void copyUsesSnapshotAndCreatesIndependentDefinitionsFromMimeAndText()
     {
         auto doc=ap::starterDocument();auto& source=doc.actions[0];source.title=QStringLiteral("完整动作");source.description="snapshot";

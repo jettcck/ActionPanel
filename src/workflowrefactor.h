@@ -18,6 +18,23 @@ bool renameWorkflowSubprogram(Action& action, const QString& oldName, const QStr
 bool duplicateWorkflowSubprogram(Action& action, const QString& sourceName, const QString& newName, QString& error);
 // Rejects calls from other scopes, including disabled steps; self calls are removed with the program.
 bool removeWorkflowSubprogram(Action& action, const QString& name, QString& error);
+// Execution snapshots contain only referenced public programs. The editor and
+// selection runner also need programs that have no callers yet.
+Action withPublicSubprograms(const Document& document, const Action& action, bool all = false);
+QVector<Subprogram> referencedPublicSubprograms(const Document& document, const Action& action);
+bool publicCallsResolved(const Document& document, const Action& action);
+QJsonObject workflowDefinitionSnapshot(const Document& document, const Action& action);
+bool restoreWorkflowDefinition(const Document& document, Action& action, const QJsonObject& definition, QString& error);
+QStringList publicSubprogramUsers(const Document& document, const QString& target);
+bool publishLocalSubprogram(Document& document, const QString& actionId, const QString& name,
+                            QString& target, QString& error);
+bool renamePublicSubprogram(Document& document, const QString& target, const QString& name, QString& error);
+bool removePublicSubprogram(Document& document, const QString& target, QString& error);
+bool renamePublicVariable(Document& document, const QString& target, const QString& oldName,
+                          const QString& newName, QString& error);
+void setCallTarget(Step& step, const QString& target);
+// Use independent local definitions when exporting outside this document.
+bool localizePublicCalls(const Document& document, Action& action, QString& error);
 // Self-contained clipboard bundle: includes the transitive closure, including disabled calls.
 QJsonObject workflowSubprogramBundle(const Action& action, const QString& name, QString& error);
 // Imports independent copies, renaming colliding targets together. Failure changes no output.

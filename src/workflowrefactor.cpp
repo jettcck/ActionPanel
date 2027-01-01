@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <utility>
 
 namespace ap {
 namespace {
@@ -199,12 +200,14 @@ bool availableSubprogramName(const Action& action,const QString& name,QString& e
     if(!validVariableName(name)){error=QStringLiteral("子程序名需以字母、中文或下划线开始，只含字母、数字或下划线，最多 80 字符。");return false;}
     if(subprogramIndex(action,name)>=0){error=QStringLiteral("子程序名已存在。");return false;}return true;
 }
+}
 void setCallTarget(Step& step,const QString& target)
 {
     if (step.type == StepType::CallSubprogram) step.value = target;
     else if (step.type == StepType::HttpRequest) step.parameters["sseHandler"] = target;
     else if (step.type == StepType::WebSocketClient) step.parameters["messageHandler"] = target;
 }
+namespace {
 void renameCalls(QVector<Step>& steps,const QString& oldName,const QString& newName)
 {
     for(auto& step:steps){if(referencedSubprogram(step)==oldName)setCallTarget(step,newName);
@@ -215,10 +218,14 @@ int countCalls(const QVector<Step>& steps,const QString& name)
     int count=0;for(const auto& step:steps){if(referencedSubprogram(step)==name)++count;
         count+=countCalls(step.children,name)+countCalls(step.otherwise,name);}return count;
 }
-void collectCalls(const QVector<Step>& steps,QStringList& targets)
+void collectCalls(const QVector<Step>& steps,QStringList& targets,bool enabledOnly=false)
 {
-    for(const auto& step:steps){const auto target=referencedSubprogram(step);if(!target.isEmpty()&&!targets.contains(target))targets.append(target);
-        collectCalls(step.children,targets);collectCalls(step.otherwise,targets);}
+    for(const auto& step:steps){
+        if(enabledOnly && !step.enabled)continue;
+        const auto target=referencedSubprogram(step);
+        if(!target.isEmpty()&&!targets.contains(target))targets.append(target);
+        collectCalls(step.children,targets,enabledOnly);collectCalls(step.otherwise,targets,enabledOnly);
+    }
 }
 void remapCalls(QVector<Step>& steps,const QMap<QString,QString>& names)
 {
@@ -252,15 +259,283 @@ bool removeWorkflowSubprogram(Action& action,const QString& name,QString& error)
     if(count){error=QStringLiteral("仍有 %1 个步骤调用此子程序，请先修改或移除调用（含停用步骤）。").arg(count);return false;}
     action.subprograms.removeAt(index);return true;
 }
+namespace {
+QStringList publicDependencies(const Document& document,const Action& action,bool enabledOnly)
+{
+    QStringList calls;
+    collectCalls(action.steps,calls,enabledOnly);
+    for(const auto& sub:action.subprograms)collectCalls(sub.steps,calls,enabledOnly);
+    for(qsizetype i=0;i<calls.size();++i){
+        if(!isPublicTarget(calls[i]))continue;
+        const auto name=subprogramName(calls[i]);
+        for(const auto& sub:document.publicSubprograms)if(sub.name==name){
+            collectCalls(sub.steps,calls,enabledOnly);
+            break;
+        }
+    }
+    calls.removeIf([](const QString& name){return !isPublicTarget(name);});
+    return calls;
+}
+
+QString reserveName(const QString& name,QSet<QString>& reserved)
+{
+    auto result=name;
+    if(reserved.contains(name)){
+        const auto base=name.left(70)+QStringLiteral("_副本");
+        result=base;
+        for(int index=2;reserved.contains(result);++index)result=base+QString::number(index);
+    }
+    reserved.insert(result);
+    return result;
+}
+
+// Reserve plain names first so a qualified name never steals a local name
+// or the preferred name of another dependency.
+QMap<QString,QString> detachedNames(const QVector<Subprogram>& programs,QSet<QString> reserved)
+{
+    QMap<QString,QString> names;
+    for(const auto& sub:programs)if(!isPublicTarget(sub.name))reserved.insert(sub.name);
+    for(const auto& sub:programs)if(isPublicTarget(sub.name)){
+        const auto name=subprogramName(sub.name);
+        if(!reserved.contains(name)){names.insert(sub.name,name);reserved.insert(name);}
+    }
+    for(const auto& sub:programs)if(isPublicTarget(sub.name)&&!names.contains(sub.name))
+        names.insert(sub.name,reserveName(subprogramName(sub.name),reserved));
+    return names;
+}
+void remapPrograms(QVector<Subprogram>& programs,const QMap<QString,QString>& names)
+{
+    for(auto& sub:programs){
+        sub.name=names.value(sub.name,sub.name);
+        remapCalls(sub.steps,names);
+    }
+}
+bool independentPublicSteps(const QVector<Step>& steps,QString& error)
+{
+    QStringList calls;
+    collectCalls(steps,calls);
+    for(const auto& target:calls)if(!isPublicTarget(target)){
+        error=QStringLiteral("公共子程序不能调用动作内子程序：%1").arg(target);
+        return false;
+    }
+    return true;
+}
+}
+
+Action withPublicSubprograms(const Document& document,const Action& action,bool all)
+{
+    if(document.publicSubprograms.isEmpty())return action;
+    const auto reachable=all?QStringList{}:publicDependencies(document,action,true);
+    auto result=action;
+    for(const auto& sub:document.publicSubprograms){
+        const auto target=publicTarget(sub.name);
+        if(all||reachable.contains(target))
+            result.subprograms.append({target,sub.steps,sub.variables});
+    }
+    return result;
+}
+
+QVector<Subprogram> referencedPublicSubprograms(const Document& document,const Action& action)
+{
+    const auto targets=publicDependencies(document,action,false);
+    QVector<Subprogram> result;
+    for(const auto& sub:document.publicSubprograms)
+        if(targets.contains(publicTarget(sub.name)))result.append(sub);
+    return result;
+}
+
+bool publicCallsResolved(const Document& document,const Action& action)
+{
+    const auto targets=publicDependencies(document,action,false);
+    QSet<QString> names;
+    for(const auto& sub:document.publicSubprograms)names.insert(publicTarget(sub.name));
+    for(const auto& target:targets)if(!names.contains(target))return false;
+    return true;
+}
+
+QJsonObject workflowDefinitionSnapshot(const Document& document,const Action& action)
+{
+    auto definition=actionDefinition(action);
+    const auto dependencies=referencedPublicSubprograms(document,action);
+    if(!dependencies.isEmpty())definition["publicSubprograms"]=serializeSubprograms(dependencies);
+    return definition;
+}
+
+bool restoreWorkflowDefinition(const Document& document,Action& action,const QJsonObject& definition,QString& error)
+{
+    auto next=action;
+    if(!applyActionDefinition(next,definition,error))return false;
+    if(definition.contains("publicSubprograms")){
+        Document saved;
+        if(!definition["publicSubprograms"].isArray()){
+            error=QStringLiteral("历史版本中的公共子程序格式无效。");
+            return false;
+        }
+        if(!deserializeSubprograms(definition["publicSubprograms"].toArray(),saved.publicSubprograms,error))return false;
+        // A historical version must not roll back a library used by other actions.
+        // Keep a live link only if the original definitions are still identical.
+        bool same=true;
+        for(const auto& sub:saved.publicSubprograms)if(!document.publicSubprograms.contains(sub)){same=false;break;}
+        if(!publicCallsResolved(saved,next)){
+            error=QStringLiteral("历史版本缺少调用的公共子程序。");
+            return false;
+        }
+        if(!same && !localizePublicCalls(saved,next,error))return false;
+    }
+    action=std::move(next);
+    return true;
+}
+
+QStringList publicSubprogramUsers(const Document& document,const QString& target)
+{
+    QStringList ids;
+    if(isPublicTarget(target))for(const auto& action:document.actions)
+        if(publicDependencies(document,action,false).contains(target))ids.append(action.id);
+    return ids;
+}
+
+bool localizePublicCalls(const Document& document,Action& action,QString& error)
+{
+    error.clear();
+    const auto targets=publicDependencies(document,action,false);
+    if(targets.isEmpty())return true;
+    auto next=action;
+    const auto source=withPublicSubprograms(document,{},true);
+    if(targets.size()+next.subprograms.size()>100){
+        error=QStringLiteral("转换后动作内子程序超过 100 个。");return false;
+    }
+    for(const auto& target:targets){
+        const auto index=subprogramIndex(source,target);
+        if(index<0){error=QStringLiteral("缺少公共子程序：%1").arg(target);return false;}
+        const auto& sub=source.subprograms[index];
+        if(!independentPublicSteps(sub.steps,error))return false;
+        next.subprograms.append(sub);
+    }
+    const auto names=detachedNames(next.subprograms,{});
+    remapCalls(next.steps,names);
+    remapPrograms(next.subprograms,names);
+    action=std::move(next);
+    return true;
+}
+
+bool publishLocalSubprogram(Document& document,const QString& actionId,const QString& name,
+                            QString& target,QString& error)
+{
+    error.clear();
+    const auto* source=findAction(document,actionId);
+    if(!source || isPublicTarget(name) || subprogramIndex(*source,name)<0){
+        error=QStringLiteral("动作内子程序不存在。");return false;
+    }
+    const auto all=withPublicSubprograms(document,*source,true);
+    QStringList pending{name};
+    QVector<Subprogram> copies;
+    QSet<QString> reserved;
+    for(const auto& sub:document.publicSubprograms)reserved.insert(sub.name);
+    for(qsizetype i=0;i<pending.size();++i){
+        const auto index=subprogramIndex(all,pending[i]);
+        if(index<0){error=QStringLiteral("缺少被调用子程序：%1").arg(pending[i]);return false;}
+        const auto& sub=all.subprograms[index];
+        if(isPublicTarget(sub.name)){
+            if(!independentPublicSteps(sub.steps,error))return false;
+        }else copies.append(sub);
+        collectCalls(sub.steps,pending);
+    }
+    if(copies.size()+document.publicSubprograms.size()>100){
+        error=QStringLiteral("转换后公共子程序超过 100 个。");return false;
+    }
+    QMap<QString,QString> names;
+    for(const auto& sub:copies)if(!reserved.contains(sub.name)){
+        reserved.insert(sub.name);
+        names.insert(sub.name,publicTarget(sub.name));
+    }
+    for(const auto& sub:copies)if(!names.contains(sub.name))
+        names.insert(sub.name,publicTarget(reserveName(sub.name,reserved)));
+    remapPrograms(copies,names);
+    for(auto& sub:copies)sub.name=subprogramName(sub.name);
+    // Retain local helpers for their other callers. Only move the selected root.
+    const auto nextTarget=names.value(name);
+    for(auto& action:document.actions)if(action.id==actionId){
+        action.subprograms.removeAt(subprogramIndex(action,name));
+        renameCalls(action.steps,name,nextTarget);
+        for(auto& sub:action.subprograms)renameCalls(sub.steps,name,nextTarget);
+        break;
+    }
+    document.publicSubprograms+=copies;
+    target=nextTarget;
+    return true;
+}
+
+bool renamePublicSubprogram(Document& document,const QString& target,const QString& name,QString& error)
+{
+    error.clear();
+    if(!validVariableName(name)){error=QStringLiteral("子程序名称无效。");return false;}
+    const auto library=withPublicSubprograms(document,{},true);
+    const auto index=subprogramIndex(library,target);
+    if(index<0){error=QStringLiteral("公共子程序不存在。");return false;}
+    const auto next=publicTarget(name);
+    if(next==target)return true;
+    if(subprogramIndex(library,next)>=0){error=QStringLiteral("公共子程序名已存在。");return false;}
+    document.publicSubprograms[index].name=name;
+    for(auto& sub:document.publicSubprograms)renameCalls(sub.steps,target,next);
+    for(auto& action:document.actions){
+        renameCalls(action.steps,target,next);
+        for(auto& sub:action.subprograms)renameCalls(sub.steps,target,next);
+    }
+    return true;
+}
+
+bool removePublicSubprogram(Document& document,const QString& target,QString& error)
+{
+    error.clear();
+    const auto library=withPublicSubprograms(document,{},true);
+    const auto index=subprogramIndex(library,target);
+    if(index<0){error=QStringLiteral("公共子程序不存在。");return false;}
+    int count=0;
+    for(const auto& sub:library.subprograms)if(sub.name!=target)count+=countCalls(sub.steps,target);
+    for(const auto& action:std::as_const(document.actions)){
+        count+=countCalls(action.steps,target);
+        for(const auto& sub:action.subprograms)count+=countCalls(sub.steps,target);
+    }
+    if(count){error=QStringLiteral("仍有 %1 个步骤调用此公共子程序（含停用步骤）。").arg(count);return false;}
+    document.publicSubprograms.removeAt(index);
+    return true;
+}
+
+bool renamePublicVariable(Document& document,const QString& target,const QString& oldName,
+                          const QString& newName,QString& error)
+{
+    auto library=withPublicSubprograms(document,{},true);
+    if(!isPublicTarget(target)){error=QStringLiteral("公共子程序不存在。");return false;}
+    if(!renameWorkflowVariable(library,target,oldName,newName,error))return false;
+    if(oldName==newName)return true;
+    for(const auto& action:std::as_const(document.actions)){
+        bool collision=mappingCollision(action.steps,target,oldName,newName);
+        for(const auto& sub:action.subprograms)collision|=mappingCollision(sub.steps,target,oldName,newName);
+        if(collision){error=QStringLiteral("动作“%1”已存在同名参数映射。").arg(action.title);return false;}
+    }
+    for(auto& action:document.actions){
+        renameSteps(action.steps,false,target,oldName,newName);
+        for(auto& sub:action.subprograms)renameSteps(sub.steps,false,target,oldName,newName);
+    }
+    for(auto& sub:library.subprograms)sub.name=subprogramName(sub.name);
+    document.publicSubprograms=library.subprograms;
+    return true;
+}
+
 QJsonObject workflowSubprogramBundle(const Action& action,const QString& name,QString& error)
 {
     error.clear();QStringList pending{name};QVector<Subprogram> programs;
     for(qsizetype i=0;i<pending.size();++i){
         const auto index=subprogramIndex(action,pending[i]);
         if(index<0){error=QStringLiteral("缺少被调用子程序：%1").arg(pending[i]);return {};}
-        programs.append(action.subprograms[index]);collectCalls(action.subprograms[index].steps,pending);
+        const auto& sub=action.subprograms[index];
+        if(isPublicTarget(sub.name)&&!independentPublicSteps(sub.steps,error))return {};
+        programs.append(sub);collectCalls(sub.steps,pending);
     }
-    return {{"format","actionpanel-subprograms"},{"version",1},{"root",name},{"subprograms",serializeSubprograms(programs)}};
+    if(programs.size()>100){error=QStringLiteral("包含依赖后子程序超过 100 个。");return {};}
+    const auto names=detachedNames(programs,{});
+    remapPrograms(programs,names);
+    return {{"format","actionpanel-subprograms"},{"version",1},{"root",names.value(name,name)},{"subprograms",serializeSubprograms(programs)}};
 }
 bool importWorkflowSubprogramBundle(Action& action,const QJsonObject& bundle,QString& importedName,QString& error)
 {

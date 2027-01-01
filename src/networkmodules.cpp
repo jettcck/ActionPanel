@@ -798,7 +798,7 @@ QString validateNetworkModule(const Step& step)
         if (step.parameters.value("useSse", "false") != "false") {
             if (step.parameters.value("resultType", "text") != "text")
                 return QStringLiteral("SSE 流式响应需要选择文本结果类型。");
-            if (!validVariableName(step.parameters.value("sseHandler")))
+            if (!validSubprogramTarget(step.parameters.value("sseHandler")))
                 return QStringLiteral("请选择带有 data 输入变量的 SSE 流式响应处理子程序。");
         }
         const auto retriesText = step.parameters.value("retries", "0");
@@ -827,7 +827,7 @@ QString validateNetworkModule(const Step& step)
             !splitWebSocketCredentials(credentials, username, password))
             return QStringLiteral("账号密码请分两行填写，第一行账号，第二行密码。");
         const auto handler = step.parameters.value("messageHandler");
-        if (mode == "connect" && !handler.isEmpty() && !validVariableName(handler))
+        if (mode == "connect" && !handler.isEmpty() && !validSubprogramTarget(handler))
             return QStringLiteral("消息处理子程序名称无效。");
     }
     if (step.type == StepType::SendEmail) {

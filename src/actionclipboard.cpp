@@ -1,4 +1,5 @@
 #include "actionclipboard.h"
+#include "workflowrefactor.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QJsonDocument>
@@ -15,6 +16,15 @@ const QString& session()
 {
     static const auto id = QUuid::createUuid().toString();
     return id;
+}
+
+QString librarySession(const QString& scope)
+{
+    // Distinguish local references from portable snapshots without copying
+    // the source configuration path to the clipboard.
+    static QMap<QString,QString> ids;
+    if(!ids.contains(scope))ids.insert(scope,newId());
+    return ids.value(scope);
 }
 
 QJsonObject actionJson(const Action& action)
@@ -51,6 +61,7 @@ bool decode(QJsonObject& envelope, Action& action, QString& error)
     // Reuse configuration validation without importing any pages, settings or runtime state.
     auto shell = serialize(starterDocument());
     shell["actions"] = QJsonArray{envelope.value("action")};
+    if(envelope.contains("publicSubprograms"))shell["publicSubprograms"]=envelope.value("publicSubprograms");
     auto pages = shell.value("pages").toArray();
     for (int i = 0; i < pages.size(); ++i) {
         auto page = pages[i].toObject();
@@ -114,6 +125,11 @@ bool ActionClipboard::copy(const Document& document, const QString& actionId, co
         }
     }
     QJsonObject envelope{{"format", "actionpanel-action"}, {"version", 1}, {"action", actionJson(*action)}, {"cut", cut}};
+    const auto dependencies=referencedPublicSubprograms(document,*action);
+    if(!dependencies.isEmpty()){
+        envelope.insert("publicSubprograms",serializeSubprograms(dependencies));
+        envelope.insert("librarySession",librarySession(scope));
+    }
     if (cut) {
         envelope.insert("scope", scope);
         envelope.insert("session", session());
@@ -170,6 +186,13 @@ bool ActionClipboard::paste(Document& document, const QString& scope, const QStr
         if (next.actions.size() >= 1000) {
             error = QStringLiteral("动作数量超过 1000。");
             return false;
+        }
+        if(envelope.contains("publicSubprograms")){
+            Document snapshot;
+            if(!deserializeSubprograms(envelope.value("publicSubprograms").toArray(),snapshot.publicSubprograms,error))return false;
+            const bool same=envelope.value("librarySession").toString()==librarySession(scope) &&
+                publicCallsResolved(document,action);
+            if(!same && !localizePublicCalls(snapshot,action,error))return false;
         }
         action.id = newId();
         action.hotkey.clear();

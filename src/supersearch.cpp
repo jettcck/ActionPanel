@@ -7,6 +7,7 @@
 #include "snippetfile.h"
 #include "snippeteditor.h"
 #include "actionclipboard.h"
+#include "workflowrefactor.h"
 #include "actionicon.h"
 #include "searchicon.h"
 #include <QSignalBlocker>
@@ -2206,7 +2207,9 @@ void SuperSearchWindow::setDocument(const Document& doc)
     const auto* after = findAction(doc,parameterAction_);
     // Pinned requests and callbacks still refer to the same action ID after a
     // rename. Invalidate them only if the executable definition has changed.
-    const bool changed = realtime_ && (!before || !after || (pin_->isChecked()
+    const bool changed = realtime_ && (!before || !after ||
+        (doc.publicSubprograms!=document_.publicSubprograms &&
+         referencedPublicSubprograms(document_,*before)!=referencedPublicSubprograms(doc,*after)) || (pin_->isChecked()
         ? before->steps!=after->steps || before->variables!=after->variables ||
           before->subprograms!=after->subprograms
         : *before!=*after));

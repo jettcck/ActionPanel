@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-4F46E5?style=flat-square)
 ![Qt](https://img.shields.io/badge/Qt-6.8%20Widgets-10B981?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.177.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.178.0-6366F1?style=flat-square)
 ![Build](https://img.shields.io/badge/MSVC%20%2FW4-0%20Warnings-10B981?style=flat-square)
 ![Tests](https://img.shields.io/badge/CTest-7%2F7%20Passing-10B981?style=flat-square)
 
@@ -18,6 +18,12 @@
 ---
 
 ## ✨ 项目简介
+
+### v1.178.0 本地公共子程序与跨动作调用
+
+在组合动作编辑器里，点击左侧绿色方块页签，按底部的“＋”创建公共子程序。把它拖到不同动作的步骤中，这些动作就会共用一份定义。右键选择“查找使用此子程序的动作”可以打开调用方。
+
+已有的动作内子程序可右键转换为公共子程序。只想修改某个调用时，可在步骤菜单中把它转换为动作内副本。跨配置粘贴和导出动作定义时会带上独立副本。此版本的公共库保存在本地配置中。
 
 ### v1.177.0 子程序共享列表与词典
 
@@ -1051,7 +1057,7 @@ python -B examples/push_relay.py
 
 ### 方式一：直接下载绿色免安装版（推荐）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.177.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
+1. 前往本仓库右侧 [**Releases**](https://github.com/jettcck/ActionPanel/releases) 下载 `ActionPanel-1.178.0-win-x64.zip`（软件内置多镜像自动检测与一键更新，支持启动自动检查、镜像故障转移、SHA-256 校验与覆盖重启）。
 2. 解压至任意目录（已内置 Qt 6.8.3 运行库、TLS 插件与 MSVC CRT，无需额外安装运行环境）。
 3. 双击运行 `ActionPanel.exe`：
    - 默认按 `Ctrl+Shift+Space` 或 **鼠标中键 / 轻按 Ctrl** 呼出快捷面板；在“设置 → 搜索框”中指定快捷键（如 `Ctrl+Alt+Space`）呼出**全局超级搜索框**（动作/拼音/计算器/单位换算/浏览器书签/本地文件/系统命令）。
@@ -1144,7 +1150,7 @@ python -B examples/push_relay.py
 .\scripts\build.ps1 -Package -PackageDirectory "$env:TEMP\ActionPanelBuild\app" -ArchiveDirectory "$env:TEMP\ActionPanelBuild\dist"
 ```
 
-构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.177.0-win-x64.zip`。
+构建产物位于 `build\Release\ActionPanel.exe`，绿色部署目录位于 `dist\ActionPanel\`，分发包位于 `dist\ActionPanel-1.178.0-win-x64.zip`。
 
 ---
 

@@ -57,7 +57,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::Return: return {"stop",QStringLiteral("结束执行，可返回结果。")};
     case StepType::Group: return {"group",QStringLiteral("将多条步骤组织成一组。")};
     case StepType::Comment: return {"comment",QStringLiteral("为步骤添加说明，运行时跳过。")};
-    case StepType::CallSubprogram: return {"subprogram",QStringLiteral("调用当前动作中定义的子程序。")};
+    case StepType::CallSubprogram: return {"subprogram",QStringLiteral("调用动作内子程序或本地公共子程序。")};
     case StepType::GetClipboard: return {"getclipboardtext",QStringLiteral("读取剪贴板里的文本。")};
     case StepType::GetClipboardText: return {"getclipboardtext",QStringLiteral("将剪贴板文本写入变量。")};
     case StepType::GetClipboardImage: return {"getclipboardimage",QStringLiteral("读取剪贴板中的图片。")};
@@ -206,14 +206,14 @@ QIcon glyph(int id,bool sidebar)
         path({{2,7},{12,2},{22,7},{12,12},{2,7}});
         path({{7,10},{2,12},{12,17},{22,12},{17,10}});
         path({{7,15},{2,17},{12,22},{22,17},{17,15}});break;
-    case 18:
-        p.setPen(QPen(QColor("#315cb8"),1.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    case 18:case 19:
+        p.setPen(QPen(QColor(id==19?"#078c19":"#315cb8"),1.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         for(const auto& offset:{QPointF(12,1),QPointF(6,11),QPointF(18,11)}){
             p.save();
             p.translate(offset);
             p.setBrush(Qt::white);
             p.drawPolygon(QPolygonF{{0,0},{5,2.5},{5,8},{0,10.5},{-5,8},{-5,2.5}});
-            p.setBrush(QColor("#4778d3"));
+            p.setBrush(QColor(id==19?"#0a9e23":"#4778d3"));
             p.drawPolygon(QPolygonF{{-5,2.5},{0,5},{0,10.5},{-5,8}});
             p.drawLine(QPointF(0,5),QPointF(5,2.5));
             p.restore();
@@ -293,6 +293,18 @@ void countSteps(const QVector<Step>& steps,QHash<StepType,int>& counts)
     }
 }
 } // namespace
+
+QIcon ModuleToolbox::publicProgramIcon()
+{
+    static const auto icon=glyph(19,false);
+    return icon;
+}
+
+QIcon ModuleToolbox::toolboxIcon()
+{
+    static const auto icon=glyph(2,true);
+    return icon;
+}
 
 QIcon ModuleToolbox::moduleIcon(StepType type)
 {
