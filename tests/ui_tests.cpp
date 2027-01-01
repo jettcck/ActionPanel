@@ -13761,6 +13761,98 @@ private slots:
         QVERIFY(w.document()==doc);
     }
 
+    void superSearchRunActionCurrent()
+    {
+        auto doc=ap::starterDocument();auto& current=doc.actions.first();
+        current.variables={{"ok",ap::VariableType::Boolean},{"answer"},{"args"}};
+        ap::Step run{ap::StepType::RunAction};run.parameters={{"selector",doc.actions[1].id},{"custom","keep"},{"isSuccess","ok"}};
+        current.steps={run};
+        ap::WorkflowWindow w;w.setDocument(doc,current.id);w.show();QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        QVERIFY(tree && edit && undo);tree->setCurrentItem(tree->topLevelItem(0));
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_SELF_PREVIEW");
+        inspectModal(edit,[&](QDialog* dialog){
+            auto* type=dialog->findChild<QComboBox*>("parameter_operation");
+            auto* selector=dialog->findChild<QLineEdit*>("parameter_selector");
+            auto* args=dialog->findChild<QLineEdit*>("parameter_arguments");
+            auto* wait=dialog->findChild<QCheckBox*>("parameter_wait");
+            auto* debug=dialog->findChild<QCheckBox*>("parameter_debug");
+            auto* value=dialog->findChild<QComboBox*>("parameter_result");
+            auto* save=dialog->findChild<QPushButton*>("wsSave");
+            auto* outputs=dialog->findChild<QToolButton*>("operationOutputs");
+            auto* general=dialog->findChild<QToolButton*>("operationGeneral");
+            QVERIFY(type && selector && args && wait && debug && value && save && outputs && general);
+            type->setCurrentIndex(type->findData("runCurrent"));
+            QVERIFY(type->currentText().contains(QStringLiteral("循环或递归")));
+            QVERIFY(!selector->isVisible() && args->isVisible() && wait->isVisible() && debug->isVisible());
+            QVERIFY(value->isVisible());wait->click();QVERIFY(!value->isVisible());wait->click();
+            args->setText("{args}");debug->click();value->setCurrentIndex(value->findData("ok"));
+            general->click();outputs->click();save->click();
+            QVERIFY(dialog->isVisible());QVERIFY(dialog->findChild<QLabel*>("wsError")->isVisible());
+            QVERIFY(outputs->isChecked() && !general->isChecked());general->click();
+            value->setCurrentIndex(value->findData("answer"));QCoreApplication::processEvents();
+            QCOMPARE(type->mapTo(dialog,QPoint()).x(),args->mapTo(dialog,QPoint()).x());
+            QVERIFY(dialog->findChild<QScrollArea*>()->horizontalScrollBar()->maximum()==0);
+            if(!preview.isEmpty())QVERIFY(dialog->grab().save(preview));
+            outputs->click();general->click();save->click();
+        });
+        const auto first=w.document().actions.first().steps.first();
+        QCOMPARE(first.parameters.value("operation"),QString("runCurrent"));QVERIFY(!first.parameters.contains("selector"));
+        QCOMPARE(first.parameters.value("arguments"),QString("{args}"));QCOMPARE(first.parameters.value("custom"),QString("keep"));
+        QCOMPARE(first.parameters.value("debug"),QString("true"));QCOMPARE(first.parameters.value("result"),QString("answer"));
+        inspectModal(edit,[&](QDialog* dialog){
+            auto* type=dialog->findChild<QComboBox*>("parameter_operation");QVERIFY(type);
+            QCOMPARE(type->currentData().toString(),QString("runCurrent"));
+            type->setCurrentIndex(type->findData("stopOthers"));
+            QCOMPARE(type->currentText(),QStringLiteral("停止当前动作的其它实例"));
+            for(const auto* key:{"selector","arguments","wait","debug","silent","actionName","result","count"}){
+                auto* field=dialog->findChild<QWidget*>(QStringLiteral("parameter_")+key);
+                QVERIFY2(field && !field->isVisible(),key);
+            }
+            QVERIFY(dialog->findChild<QComboBox*>("parameter_isSuccess")->isVisible());
+            type->setCurrentIndex(type->findData("run"));QVERIFY(dialog->findChild<QLineEdit*>("parameter_selector")->isVisible());
+            auto* save=dialog->findChild<QPushButton*>("wsSave");save->click();
+            QVERIFY(dialog->findChild<QLabel*>("wsError")->isVisible());
+            type->setCurrentIndex(type->findData("stopOthers"));QCoreApplication::processEvents();
+            if(!preview.isEmpty())QVERIFY(dialog->grab().save(preview+".others.png"));
+            save->click();
+        });
+        const auto second=w.document().actions.first().steps.first();
+        QCOMPARE(second.parameters.value("operation"),QString("stopOthers"));
+        QCOMPARE(second.parameters.value("isSuccess"),QString("ok"));
+        for(const auto* key:{"selector","arguments","wait","debug","silent","actionName","result","count"})
+            QVERIFY2(!second.parameters.contains(key),key);
+        undo->click();QVERIFY(w.document().actions.first().steps.first()==first);undo->click();QVERIFY(w.document()==doc);
+    }
+    void workflowRunActionCurrentDebugAndStopOthers()
+    {
+        using T=ap::StepType;
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=ap::starterDocument();auto& current=doc.actions[0];
+        doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        current.variables={{"reply"}};
+        ap::Step run{T::RunAction};run.parameters={{"operation","runCurrent"},{"arguments","child"},{"debug","true"},{"result","reply"}};
+        ap::Step stop{T::RunAction};stop.parameters={{"operation","stopOthers"}};
+        ap::Step takeover{T::If,"$= {quicker_in_param} == \"takeover\""};
+        takeover.children={stop,{T::Return,"survived"}};
+        ap::Step child{T::If,"$= {quicker_in_param} == \"child\""};child.children={{T::Return,"{quicker_in_param}"}};
+        ap::Step launch{T::If,"$= {quicker_in_param} == \"start\""};launch.children={run};launch.children.first().parameters["arguments"]="takeover";
+        current.steps={child,takeover,launch,run,{T::Return,"{reply}"}};
+        const auto path=dir.filePath("self.json");QString error;ap::ActionStore store(path);QVERIFY2(store.save(doc,error),qPrintable(error));
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        ap::ExternalCommand cmd{"run",current.id};cmd.waitMilliseconds=2500;ap::CommandReply reply;int completions=0;
+        const auto start=[&]{return controller.executeExternalAsync(cmd,[&](const auto& r){++completions;reply=r;}).accepted;};
+        QVERIFY(start());QTRY_COMPARE(completions,1);QVERIFY2(reply.success,qPrintable(reply.error));
+        QCOMPARE(reply.result,QString("child"));QCOMPARE(urls.urls.size(),1);
+        cmd.parameters="start";QVERIFY(start());QTRY_COMPARE(completions,2);QVERIFY(!reply.success);
+        QTRY_COMPARE(urls.urls.size(),2);
+        QFile log(urls.urls.last().toLocalFile());QVERIFY(log.open(QIODevice::ReadOnly));const auto html=QString::fromUtf8(log.readAll());
+        QVERIFY(html.contains(current.id));QVERIFY(html.contains(QStringLiteral("停止当前动作的其它实例")));QVERIFY(html.contains("survived"));
+        cmd.parameters="child";QVERIFY(start());QTRY_COMPARE(completions,3);QVERIFY(reply.success);
+        QCOMPARE(reply.result,QString("child"));QCOMPARE(urls.urls.size(),2);
+        ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);
+    }
     void superSearchRunActionParameters()
     {
         auto doc=ap::starterDocument();

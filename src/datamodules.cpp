@@ -706,6 +706,17 @@ bool isDynamicOperation(const QString& value)
            (value.startsWith('{') && value.endsWith('}') && !value.mid(1,value.size()-2).contains('{'))));
 }
 
+bool runActionFieldActive(const QString& operation,const QString& key,bool wait)
+{
+    const bool running=operation=="run" || operation=="runCurrent";
+    if(key=="selector")return operation!="runCurrent" && operation!="stopOthers";
+    if(key=="arguments" || key=="wait" || key=="debug" || key=="actionName")return running;
+    if(key=="result")return running && wait;
+    if(key=="silent")return operation=="stop";
+    if(key=="count")return operation=="count";
+    return true;
+}
+
 bool isDataModule(StepType type)
 {
     switch(type){
@@ -745,8 +756,11 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),field("result",QStringLiteral("结果路径"),Kind::Output)};
     if(type==StepType::RunAction)return {
         choices("operation",QStringLiteral("类型"),{{QStringLiteral("运行动作"),"run"},
-            {QStringLiteral("停止动作"),"stop"},{QStringLiteral("获取动作运行个数"),"count"}}),
-        field("selector",QStringLiteral("目标动作"),Kind::Text,{},true),
+            {QStringLiteral("停止动作"),"stop"},
+            {QStringLiteral("运行当前动作（注意避免产生循环或递归）"),"runCurrent"},
+            {QStringLiteral("停止当前动作的其它实例"),"stopOthers"},
+            {QStringLiteral("获取动作运行个数"),"count"}}),
+        field("selector",QStringLiteral("目标动作"),Kind::Text),
         field("arguments",QStringLiteral("命令参数"),Kind::Multiline),
         field("wait",QStringLiteral("等待运行结束"),Kind::Boolean,"true"),
         field("debug",QStringLiteral("调试模式运行"),Kind::Boolean,"false"),
@@ -1055,16 +1069,16 @@ QString validateDataModule(const Step& step)
         }
     }
     if(step.type==StepType::RunAction){
-        if(step.parameters.value("selector").trimmed().isEmpty())return QStringLiteral("请填写目标动作。");
         const auto op=step.parameters.value("operation","run");
+        if(runActionFieldActive(op,"selector") && step.parameters.value("selector").trimmed().isEmpty())
+            return QStringLiteral("请填写目标动作。");
         QStringList outputs;
         for(const auto& f:dataModuleFields(step.type)){
             const auto value=step.parameters.value(f.key,f.initial);
             if(f.kind==Kind::Boolean && value!="true" && value!="false")
                 return QStringLiteral("选项需要布尔值：%1").arg(f.label);
             if(f.kind==Kind::Output && !value.isEmpty()){
-                if((f.key=="count" && op!="count") || (f.key=="actionName" && op!="run") ||
-                   (f.key=="result" && (op!="run" || step.parameters.value("wait")=="false")))
+                if(!runActionFieldActive(op,f.key,step.parameters.value("wait")!="false"))
                     return QStringLiteral("当前操作不支持输出：%1").arg(f.label);
                 outputs.append(value);
             }

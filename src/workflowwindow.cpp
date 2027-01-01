@@ -1899,7 +1899,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     const auto footer=moduleFooter(dialog,layout,other,delay,result);
     auto* mode=qobject_cast<QComboBox*>(fields.value("operation"));
     if(invoke){
-        mode->setMaximumWidth(260);
+        mode->setMaximumWidth(360);
         delay->setMaximumWidth(84);
         if(dialog->screen()->availableGeometry().width()>700)
             footer.disabled->parentWidget()->layout()->setContentsMargins(150,13,18,13);
@@ -2041,13 +2041,11 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
     const auto refresh=[=] {
         const auto method=mode->currentData().toString();
         if(invoke){
-            const bool running=method=="run";
             const bool waiting=static_cast<QCheckBox*>(fields.value("wait"))->isChecked();
-            for(const auto* key:{"arguments","wait","debug"})general->setRowVisible(rows.value(key),running);
-            general->setRowVisible(rows.value("silent"),method=="stop");
-            outputs->setRowVisible(rows.value("actionName"),running);
-            outputs->setRowVisible(rows.value("result"),running && waiting);
-            outputs->setRowVisible(rows.value("count"),method=="count");
+            for(const auto& field:dataModuleFields(type)){
+                auto* section=field.kind==ModuleFieldKind::Output?outputs:general;
+                section->setRowVisible(rows.value(field.key),runActionFieldActive(method,field.key,waiting));
+            }
             selectorHint->setText(QStringLiteral("填写动作 ID 或唯一名称。名称必须完全匹配，同名时请使用 ID。"));
             footer.error->hide();
             return;
@@ -2104,7 +2102,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
                 }
             }
             if(!issue.isEmpty()){
-                const bool missing=next.parameters.value("selector").trimmed().isEmpty();
+                const bool missing=!rows.value("selector")->isHidden() && next.parameters.value("selector").trimmed().isEmpty();
                 dialog->findChild<QToolButton*>(missing?"operationGeneral":"operationOutputs")->setChecked(true);
                 fields.value(missing?"selector":"isSuccess")->setFocus();
             }

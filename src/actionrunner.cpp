@@ -199,6 +199,11 @@ bool ActionRunner::startPrepared(const Action& action,platform::Window target,co
     persistState_=persistState;
     extraContext_=extraContext;
     action_ = action;
+    stoppedByPeer_=false;
+    if(this==invocationHost_ || persistState){
+        instance_=++invocationHost_->nextInstance_;
+        if(this==invocationHost_)selfArguments_.clear();
+    }
     debugLog_.beginRun(action_,debugMode_);traceStep_=-1;
     selectionLocations_.clear();
     if(persistState)debugLog_.setNavigation(debugProfile_,action_);
@@ -270,7 +275,12 @@ bool ActionRunner::runSseLine(const QString& name, const QString& line,
 void ActionRunner::cancel()
 {
     if(this==invocationHost_)cancelInvocations();
-    if(!busy_){stopGroups();return;}
+    cancelInstance();
+}
+
+void ActionRunner::cancelInstance()
+{
+    if(!busy_){stopGroups();releaseInvocation();return;}
     endTrace("cancelled");
     closeFrameTrace(0,"cancelled");
     finish(false, QStringLiteral("已取消；已经完成的步骤保留。"));
@@ -295,7 +305,7 @@ void ActionRunner::finish(bool success, const QString& message)
     if(waitingFor_){
         auto child=waitingFor_;
         waitingFor_.clear();
-        child->cancel();
+        if(child->instance_!=invocationHost_->protectedInstance_)child->cancel();
         if(!busy_ || generation!=runId_)return;
     }
     stopGroups(success && eachExit_!=Exit::StopAction);
@@ -415,7 +425,8 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
     services.webSockets = owner->webSockets_.get();
     services.webSocketService = owner->webSocketService_;
     // Freeze the handler's action and context. The owner can run a different action later.
-    services.webSocketMessage = [owner, action = action_, target = target_, extra = extraContext_]
+    services.webSocketMessage = [owner, action = action_, target = target_, extra = extraContext_,
+                                 instance=instance_, history=selfArguments_, callers=callers_]
             (QObject* channel, const QString& name, const QString& text, ModuleServices::MessageDone done) {
         const auto it = std::find_if(action.subprograms.cbegin(), action.subprograms.cend(),
                                      [&](const auto& sub) { return sub.name == name; });
@@ -434,6 +445,9 @@ void ActionRunner::configureWebSockets(ModuleServices& services)
         child->pageLoader_ = owner->pageLoader_;
         child->controlApplication_ = owner->controlApplication_;
         child->inheritInvocationScope(*owner);
+        child->instance_=instance;
+        child->selfArguments_=history;
+        child->callers_=callers;
         child->shellLauncher_ = owner->shellLauncher_;
         connect(channel, &QObject::destroyed, child, &ActionRunner::cancel);
         connect(child, &ActionRunner::adornmentChanged, owner, &ActionRunner::adornmentChanged);

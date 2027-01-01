@@ -1,11 +1,14 @@
 #include "actionrunner.h"
 #include "workflowrefactor.h"
+#include <QScopedValueRollback>
 #include <utility>
 
 namespace ap {
 void ActionRunner::inheritInvocationScope(const ActionRunner& parent)
 {
     invocationHost_=parent.invocationHost_;
+    instance_=parent.instance_;
+    selfArguments_=parent.selfArguments_;
     callers_=parent.callers_;
     debugProfile_=parent.debugProfile_;
 }
@@ -13,10 +16,43 @@ void ActionRunner::inheritInvocationScope(const ActionRunner& parent)
 int ActionRunner::runningInstances(const QString& id) const
 {
     const auto* host=invocationHost_;
-    int count=host->busy_ && host->action_.id==id?1:0;
+    int count=(host->busy_ || !host->groups_.isEmpty()) && host->action_.id==id?1:0;
     for(auto* child:host->invoked_)
-        if(child->busy_ && child->action_.id==id)++count;
+        if((child->busy_ || !child->groups_.isEmpty()) && child->action_.id==id)++count;
     return count;
+}
+
+void ActionRunner::releaseInvocation()
+{
+    // A successful return can leave WaitAny siblings behind. Their state
+    // belongs to the invoked action, never to the caller's variable scope.
+    if(!managedInvocation_ || busy_ || !groups_.isEmpty())return;
+    managedInvocation_=false;
+    invocationHost_->invoked_.remove(this);
+    retireBranch();
+}
+
+void ActionRunner::stopOtherInstances()
+{
+    auto* host=invocationHost_;
+    const auto generation=runId_;
+    const auto rootInstance=host->instance_;
+    const auto id=action_.id;
+    // Stopping an ancestor may cancel a waiting branch. Detach its wait
+    // without cancelling the instance that issued this operation.
+    const QScopedValueRollback<quint64> protect(host->protectedInstance_,instance_);
+    const auto active=host->invoked_;
+    for(auto* child:active){
+        if(!host->invoked_.contains(child) || child->instance_==instance_ || child->action_.id!=id)continue;
+        child->stoppedByPeer_=true;
+        child->cancelInstance();
+        if(!busy_ || generation!=runId_)return;
+    }
+    if(host->instance_==rootInstance && rootInstance!=instance_ && host->action_.id==id &&
+       (host->busy_ || !host->groups_.isEmpty())){
+        host->stoppedByPeer_=true;
+        host->cancelInstance();
+    }
 }
 
 void ActionRunner::cancelInvocations()
@@ -58,16 +94,23 @@ void ActionRunner::invokeActionStep(const Step& step)
     const auto reject=[&](const QString& reason){
         finishInvocation(step,{},{},0,reason.isEmpty()?QStringLiteral("未能运行动作。"):reason);
     };
+    const auto operation=step.parameters.value("operation","run");
+    if(operation=="stopOthers"){
+        const auto generation=runId_;
+        stopOtherInstances();
+        if(busy_ && generation==runId_)finishInvocation(step,action_.title,{},0,{});
+        return;
+    }
     if(!host->actionCatalog_){reject(QStringLiteral("当前执行环境没有本地动作列表。"));return;}
+    const bool self=operation=="runCurrent";
     QString error;
     QVariant input;
-    if(!context_.resolve(step.parameters.value("selector"),input,error)){reject(error);return;}
+    if(!self && !context_.resolve(step.parameters.value("selector"),input,error)){reject(error);return;}
     const auto& catalog=host->actionCatalog_();
-    const auto id=resolveActionSelector(catalog,ExecutionContext::text(input),error);
+    const auto id=self?action_.id:resolveActionSelector(catalog,ExecutionContext::text(input),error);
     const auto* target=id.isEmpty()?nullptr:findAction(catalog,id);
-    if(!target){reject(error);return;}
+    if(!target){reject(self?QStringLiteral("当前动作不在本地动作列表中。"):error);return;}
     const auto title=target->title;
-    const auto operation=step.parameters.value("operation","run");
     if(operation=="count"){
         finishInvocation(step,title,{},runningInstances(id),{});
         return;
@@ -82,7 +125,7 @@ void ActionRunner::invokeActionStep(const Step& step)
         const auto generation=runId_;
         int stopped=0;
         for(auto* child:active){
-            if(!host->invoked_.contains(child) || !child->busy_ || child->action_.id!=id)continue;
+            if(!host->invoked_.contains(child) || child->action_.id!=id)continue;
             child->cancel();++stopped;
             if(!busy_ || generation!=runId_)return;
         }
@@ -91,7 +134,7 @@ void ActionRunner::invokeActionStep(const Step& step)
         if(busy_ && generation==runId_)finishInvocation(step,title,{},0,{});
         return;
     }
-    if(id==action_.id || callers_.contains(id)){
+    if(!self && (id==action_.id || callers_.contains(id))){
         reject(QStringLiteral("检测到动作循环调用：%1").arg(title));return;
     }
     if(callers_.size()>=16 || host->invoked_.size()>=64){
@@ -100,10 +143,16 @@ void ActionRunner::invokeActionStep(const Step& step)
     const auto action=withPublicSubprograms(catalog,*target);
     if(!context_.resolve(step.parameters.value("arguments"),input,error)){reject(error);return;}
     const auto arguments=ExecutionContext::text(input);
+    if(self && selfArguments_.contains(arguments)){
+        reject(QStringLiteral("运行当前动作时检测到相同参数的递归调用：%1").arg(title));return;
+    }
     const bool wait=step.parameters.value("wait","true")=="true";
     const bool debug=step.parameters.value("debug")=="true" || (host->autoDebug_ && host->autoDebug_(id));
     auto* child=new ActionRunner(host);
     child->inheritInvocationScope(*this);
+    // Allow one explicit restart with the original parameters, even when empty.
+    if(self)child->selfArguments_.append(arguments);
+    else child->selfArguments_.clear();
     child->callers_.append(action_.id);
     child->stateDirectory_=stateDirectory_;
     child->stateStore_=stateStore_;
@@ -119,13 +168,13 @@ void ActionRunner::invokeActionStep(const Step& step)
     const bool started=child->start(action,target_,arguments);
     disconnect(startup);
     if(!started){child->deleteLater();reject(error);return;}
+    child->managedInvocation_=true;
     host->invoked_.insert(child);
     connect(child,&ActionRunner::adornmentChanged,host,&ActionRunner::adornmentChanged);
     connect(child,&ActionRunner::finished,host,[host,child,id](bool ok,const QString& message){
-        host->invoked_.remove(child);
+        child->releaseInvocation();
         if(child->debugLog_.enabled())emit host->invokedDebugLog(child->debugLog_);
         emit host->invokedActionFinished(id,ok,message);
-        child->retireBranch();
     });
     if(!wait){finishInvocation(step,title,{},0,{});return;}
     waitingFor_=child;

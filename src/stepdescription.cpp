@@ -47,11 +47,13 @@ StepDescription describeStep(const Step& step)
             step.parameters.value("basePath",step.parameters.value("regPath",step.parameters.value("envName",
             step.parameters.value("windowName",step.parameters.value("hWnd",step.parameters.value("prefix")))))))))))))));
         if(step.type==StepType::RunAction){
-            detail=step.parameters.value("selector");
-            if(step.parameters.value("operation","run")=="run"){
-                if(step.parameters.value("wait")=="false")detail+=QStringLiteral(" · 不等待");
-                if(step.parameters.value("debug")=="true")detail+=QStringLiteral(" · 调试");
-            }
+            const auto mode=step.parameters.value("operation","run");
+            QStringList details;
+            if(runActionFieldActive(mode,"selector") && !step.parameters.value("selector").isEmpty())
+                details<<step.parameters.value("selector");
+            if(runActionFieldActive(mode,"wait") && step.parameters.value("wait")=="false")details<<QStringLiteral("不等待");
+            if(runActionFieldActive(mode,"debug") && step.parameters.value("debug")=="true")details<<QStringLiteral("调试");
+            detail=details.join(QStringLiteral(" · "));
             const auto note=step.parameters.value("note").trimmed();
             if(!note.isEmpty())detail=note+"  "+detail;
             QStringList names;

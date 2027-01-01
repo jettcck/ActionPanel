@@ -34,6 +34,7 @@ public:
         autoDebug_=std::move(autoDebug);
     }
     int runningInstances(const QString& id) const;
+    bool stoppedByPeer() const { return stoppedByPeer_; }
     bool start(const Action& action, platform::Window target, const QString& parameters = {},
                const ActionExtraContextData& extraContext = {});
     bool canRepeatFrom(const QString& id) const { return busy_ && action_.id==id && !repeating_; }
@@ -92,11 +93,21 @@ private:
     void finishInvocation(const Step& step,const QString& title,const QString& value,
                           int count,const QString& failure);
     void cancelInvocations();
+    void cancelInstance();
+    void releaseInvocation();
+    void stopOtherInstances();
     void inheritInvocationScope(const ActionRunner& parent);
     // Detached actions belong to the profile runner, not the calling branch.
     ActionRunner* invocationHost_=this;
     QSet<ActionRunner*> invoked_;
     QPointer<ActionRunner> waitingFor_;
+    // Each full launch has a distinct identity, also shared by its branches.
+    quint64 instance_=0;
+    quint64 nextInstance_=0;
+    quint64 protectedInstance_=0;
+    bool managedInvocation_=false;
+    bool stoppedByPeer_=false;
+    QStringList selfArguments_;
     QStringList callers_;
     std::function<const Document&()> actionCatalog_;
     std::function<bool(const QString&)> autoDebug_;

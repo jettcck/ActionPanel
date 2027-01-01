@@ -33,6 +33,138 @@ ap::Action action(QVector<ap::Variable> variables,QVector<ap::Step> steps){retur
 class WorkflowTests:public QObject {
     Q_OBJECT
 private slots:
+    void runActionCurrentParametersSelectionAndDebug()
+    {
+        using T=ap::StepType;using V=ap::VariableType;
+        auto again=control(T::RunAction);
+        again.parameters={{"operation","runCurrent"},{"arguments","$$write_to_vars=true&n={n}"},
+            {"result","answer"},{"actionName","name"},{"debug","true"},{"isSuccess","ok"}};
+        auto branch=control(T::If,"$= {n} > 0",{assign("n","$= {n}-1"),again,control(T::Return,"{answer}")});
+        auto current=action({{"n",V::Integer,"3",{}},{"answer"},{"name"},{"ok",V::Boolean}},
+                            {branch,control(T::Return,"{quicker_in_param}")});
+        auto doc=ap::starterDocument();current.id=doc.actions.front().id;doc.actions[0]=current;
+        auto bad=again;bad.parameters["wait"]="false";QVERIFY(!ap::validateStep(bad).isEmpty());
+        bad.parameters.remove("result");QVERIFY(ap::validateStep(bad).isEmpty());
+        QString error;ap::Document restored;QVERIFY2(ap::deserialize(ap::serialize(doc),restored,error),qPrintable(error));
+        QVERIFY(restored==doc);
+        ap::ActionRunner runner;runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),ended(&runner,&ap::ActionRunner::invokedActionFinished);
+        int logs=0;
+        connect(&runner,&ap::ActionRunner::invokedDebugLog,this,[&](const ap::DebugLog& log){
+            ++logs;QVERIFY(!log.records().isEmpty());QCOMPARE(log.records().first().type,T::If);
+        });
+        QVERIFY2(runner.start(current,0),qPrintable(ap::validateAction(current)));QVERIFY(done.wait(2000));
+        QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(runner.returnValue(),QString("write_to_vars=true&n=0"));
+        QCOMPARE(runner.variables().value("n").toLongLong(),2LL);
+        QCOMPARE(runner.variables().value("name").toString(),current.title);QVERIFY(runner.variables().value("ok").toBool());
+        QCOMPARE(logs,3);QCOMPARE(ended.size(),3);QCOMPARE(runner.runningInstances(current.id),0);
+        again.parameters["selector"]="{obsolete}";
+        done.clear();QVERIFY(runner.startSelection(current,{again,control(T::Return,"{answer}")},{},{{"n",0}},0));
+        QVERIFY(done.wait(2000));QVERIFY2(done[0][0].toBool(),qPrintable(done[0][1].toString()));
+        QCOMPARE(logs,4);QCOMPARE(runner.returnValue(),QString("write_to_vars=true&n=0"));
+        const auto& record=runner.debugLog().records().first();
+        QVERIFY(record.summary.contains(QStringLiteral("运行当前动作")));QVERIFY(!record.summary.contains("obsolete"));
+        QStringList labels;for(const auto& input:record.inputs)labels<<input.label;
+        QVERIFY(!labels.contains(QStringLiteral("目标动作")));QVERIFY(labels.contains(QStringLiteral("命令参数")));
+        QVERIFY(labels.contains(QStringLiteral("调试模式运行")));QVERIFY(!labels.contains(QStringLiteral("不显示提示消息")));
+    }
+    void runActionCurrentRecursionAndRecovery()
+    {
+        using T=ap::StepType;
+        auto again=control(T::RunAction);again.parameters={{"operation","runCurrent"}};
+        auto current=action({}, {again});
+        ap::Document doc;doc.actions={current};
+        ap::ActionRunner runner;runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),ended(&runner,&ap::ActionRunner::invokedActionFinished);
+        const auto run=[&]{done.clear();ended.clear();return runner.start(current,0) && done.wait(2000);};
+        QVERIFY(run());QVERIFY(!done.first()[0].toBool());QCOMPARE(ended.size(),1);
+        QVERIFY(done.first()[1].toString().contains(QStringLiteral("相同参数")));QCOMPARE(runner.runningInstances(current.id),0);
+        current.steps[0].parameters["wait"]="false";doc.actions[0]=current;
+        QVERIFY(run());QVERIFY(done.first()[0].toBool());QTRY_COMPARE(ended.size(),1);
+        QVERIFY(!ended[0][1].toBool());QVERIFY(ended[0][2].toString().contains(QStringLiteral("相同参数")));
+        QCOMPARE(runner.runningInstances(current.id),0);
+        current.steps[0].parameters={{"operation","runCurrent"},{"arguments","$$x{quicker_in_param}"}};
+        doc.actions[0]=current;QVERIFY(run());QVERIFY(!done.first()[0].toBool());
+        QCOMPARE(ended.size(),16);QVERIFY(done.first()[1].toString().contains("16"));
+        current.variables={{"ok",ap::VariableType::Boolean,"true",{}},{"error"}};
+        again.parameters={{"operation","runCurrent"},{"stopIfFail","false"},{"isSuccess","ok"},{"errorMessage","error"}};
+        current.steps={again,control(T::Return,"{error}")};doc.actions.clear();
+        QVERIFY(run());QVERIFY(done.first()[0].toBool());QVERIFY(!runner.variables().value("ok").toBool());
+        QVERIFY(runner.returnValue().contains(QStringLiteral("本地动作列表")));QVERIFY(ended.isEmpty());
+    }
+    void runActionStopOtherInstancesFromParallelBranch()
+    {
+        using T=ap::StepType;using V=ap::VariableType;
+        auto other=action({}, {control(T::Wait,"60000")});
+        auto launch=control(T::RunAction);launch.parameters={{"selector",other.id},{"wait","false"}};
+        auto again=control(T::RunAction);again.parameters={{"operation","runCurrent"},{"wait","false"},{"arguments","background"}};
+        auto stop=control(T::RunAction);stop.parameters={{"operation","stopOthers"},{"isSuccess","ok"},{"errorMessage","error"}};
+        auto bad=stop;bad.parameters["actionName"]="name";QVERIFY(!ap::validateStep(bad).isEmpty());
+        auto fork=control(T::Group,{}, {stop,control(T::Group,{}, {control(T::Wait,"35"),assign("kept","yes")})});
+        fork.parameters["executionMode"]="parallel";
+        auto current=action({{"ok",V::Boolean},{"error",V::Text,"old",{}},{"kept"},{"n",V::Integer}},
+                            {control(T::Wait,"60000")});
+        auto count=control(T::RunAction);count.parameters={{"operation","count"},{"selector",current.id},{"count","n"}};
+        ap::Document doc;doc.actions={current,other};
+        ap::ActionRunner runner;runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),ended(&runner,&ap::ActionRunner::invokedActionFinished);
+        current.steps={launch,again,again,count,control(T::Return,"{n}")};
+        const auto run=[&]{done.clear();return runner.start(current,0) && done.wait(2000) && done[0][0].toBool();};
+        QVERIFY(run());QCOMPARE(runner.returnValue(),QString("3"));QCOMPARE(runner.runningInstances(current.id),2);
+        current.steps={fork,count,stop,control(T::Return,"{n}")};QVERIFY(run());
+        QCOMPARE(runner.returnValue(),QString("1"));QCOMPARE(runner.variables().value("kept").toString(),QString("yes"));
+        QVERIFY(runner.variables().value("ok").toBool());QVERIFY(runner.variables().value("error").toString().isEmpty());
+        QCOMPARE(ended.size(),2);for(const auto& row:ended){QCOMPARE(row[0].toString(),current.id);QVERIFY(!row[1].toBool());}
+        QCOMPARE(runner.runningInstances(other.id),1);QCOMPARE(runner.runningInstances(current.id),0);
+        runner.cancel();QCOMPARE(ended.size(),3);QCOMPARE(runner.runningInstances(other.id),0);
+    }
+    void runActionStopWaitingAncestorPreservesCallerAndFreshRun()
+    {
+        using T=ap::StepType;
+        auto again=control(T::RunAction);again.parameters={{"operation","runCurrent"},{"arguments","takeover"}};
+        auto stop=control(T::RunAction);stop.parameters={{"operation","stopOthers"}};
+        auto current=action({}, {stop,control(T::Wait,"60"),control(T::LoadPage,"survivor")});
+        ap::Document doc;doc.actions={current};
+        auto fork=control(T::Group,{}, {again,control(T::Wait,"60000")});fork.parameters["executionMode"]="parallel";
+        current.steps={fork,control(T::LoadPage,"stale")};
+        QStringList pages;
+        ap::ActionRunner runner;runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        runner.setPageLoader([&](const QString& page,QString&){pages<<page;return true;});
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),ended(&runner,&ap::ActionRunner::invokedActionFinished);
+        QVERIFY(runner.start(current,0));QVERIFY(done.wait(2000));QVERIFY(!done.first()[0].toBool());
+        QVERIFY(runner.stoppedByPeer());QCOMPARE(runner.runningInstances(current.id),1);
+        current.steps={control(T::Return,"new")};QVERIFY(runner.start(current,0));
+        QVERIFY(done.wait(2000));QVERIFY(done.last()[0].toBool());QVERIFY(!runner.stoppedByPeer());
+        QTRY_COMPARE_WITH_TIMEOUT(ended.size(),1,2000);QVERIFY(ended.first()[1].toBool());
+        QCOMPARE(pages,QStringList{"survivor"});QCOMPARE(runner.returnValue(),QString("new"));
+        QCOMPARE(done.size(),2);QCOMPARE(runner.runningInstances(current.id),0);
+    }
+    void runActionWaitAnyKeepsInstanceAndIsolatesState()
+    {
+        using T=ap::StepType;
+        auto slow=control(T::Group,{}, {control(T::Wait,"120"),assign("late","child"),control(T::LoadPage,"{late}")});
+        auto group=control(T::Group,{}, {slow,control(T::Comment,"first")});group.parameters["executionMode"]="waitAny";
+        auto child=action({{"late",ap::VariableType::Text,"old",{},false,false,true}}, {group,control(T::Return,"ok")});
+        auto run=control(T::RunAction);run.parameters={{"selector",child.id},{"result","reply"}};
+        auto parent=action({{"late",ap::VariableType::Text,"parent",{}},{"reply"}}, {run,control(T::Return,"{reply}")});
+        QTemporaryDir dir;QVERIFY(dir.isValid());ap::Document doc;doc.actions={parent,child};
+        ap::ActionRunner runner;QVERIFY(runner.setStateDirectory(dir.path()));
+        runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        QStringList pages;runner.setPageLoader([&](const QString& page,QString&){pages<<page;return true;});
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),ended(&runner,&ap::ActionRunner::invokedActionFinished);
+        QVERIFY(runner.start(parent,0));QVERIFY(done.wait(2000));QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QString("ok"));QCOMPARE(ended.size(),1);QCOMPARE(runner.runningInstances(child.id),1);
+        QTRY_COMPARE_WITH_TIMEOUT(runner.runningInstances(child.id),0,2000);
+        QCOMPARE(pages,QStringList{"child"});QCOMPARE(runner.variables().value("late").toString(),QString("parent"));
+        QString error,value;bool found=false;QVERIFY(runner.flushState(error));
+        QVERIFY(ap::VariableStateStore(dir.path()).read(child.id,false,"$var:late",value,found,error));
+        QVERIFY(found);QCOMPARE(value,QString("child"));QCOMPARE(ended.size(),1);
+        QVERIFY(runner.start(parent,0));QVERIFY(done.wait(2000));QCOMPARE(runner.runningInstances(child.id),1);
+        runner.cancel();QCOMPARE(runner.runningInstances(child.id),0);QTest::qWait(160);
+        QCOMPARE(pages.size(),1);QCOMPARE(ended.size(),2);
+    }
     void runActionRoundTripAndParameterValidation()
     {
         auto call=control(ap::StepType::RunAction);

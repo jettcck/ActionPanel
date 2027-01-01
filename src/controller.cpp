@@ -915,11 +915,12 @@ Controller::Controller(QString configPath, QObject* parent)
         status(message); log((success ? "OK " : "STOP ") + message);
         saveDebugLog(runner_.debugLog());
         const bool external=externalRun_;externalRun_=false;
+        const bool stopped=stoppingFromWorkflow_ || runner_.stoppedByPeer();
         auto completion=std::move(externalCompletion_);externalCompletion_={};
         const auto actionId=std::exchange(externalActionId_,{});
         if(completion)completion({true,actionId,success?QString():message,true,success,runner_.returnValue(),false});
         if (quitting_) return;
-        if (!success&&!external&&!stoppingFromWorkflow_) { palette_.present(); QMessageBox::warning(&palette_, QStringLiteral("动作未完成"), message); }
+        if (!success&&!external&&!stopped) { palette_.present(); QMessageBox::warning(&palette_, QStringLiteral("动作未完成"), message); }
         else if (success&&tray_.isVisible()) tray_.showMessage("ActionPanel", message, QSystemTrayIcon::Information, 1800);
     });
 

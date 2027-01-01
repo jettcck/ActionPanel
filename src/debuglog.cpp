@@ -259,8 +259,7 @@ int DebugLog::beginStep(const Step& step,const ExecutionContext& context,const Q
             const auto raw=step.parameters.value(field.key,field.initial);
             if(step.type==StepType::RunAction){
                 const auto mode=step.parameters.value("operation","run");
-                if(mode!="run" && (field.key=="arguments" || field.key=="wait" || field.key=="debug"))continue;
-                if(mode!="stop" && field.key=="silent")continue;
+                if(!runActionFieldActive(mode,field.key,step.parameters.value("wait")!="false"))continue;
             }
             if(field.kind==ModuleFieldKind::Output){output(field.label,raw);continue;}
             if(step.type==StepType::ListOperation){

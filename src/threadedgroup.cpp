@@ -150,6 +150,7 @@ void ActionRunner::endGroupBranch(const std::shared_ptr<GroupRun>& run, ActionRu
         // The winning branch has already set the group status and advanced.
         // A late completion must never advance the foreground cursor again.
         if (success && !run->discardOutputs) mergeBackgroundOutputs(*run, outputs);
+        releaseInvocation();
         return;
     }
     if (!busy_) return;
