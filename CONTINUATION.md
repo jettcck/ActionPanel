@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.185.0 在调试日志中查看和复制文件
+
+- 已发布并回下载核验，提交 0f0d97d。https://github.com/jettcck/ActionPanel/releases/tag/v1.185.0 无需重做。
+- 自 v1.140.0 后按标签计 45 轮，距 80 轮检查点还有 35 轮。对照公开 runaction 和 debug 手册，在组合动作中支持按 ID 或唯一名称调用本地动作并调试，核对命令参数、等待、输出、失败和嵌套边界。保持隐藏验证与外置打包。
+
 ## v1.184.0 从调试日志定位步骤
 
 - 已发布并回下载核验，提交 0a09e2d。https://github.com/jettcck/ActionPanel/releases/tag/v1.184.0 无需重做。
