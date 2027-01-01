@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.176.0 运行子程序的参数与成功状态
+
+- 已发布并回下载核验，提交 bfa2c6d。https://github.com/jettcck/ActionPanel/releases/tag/v1.176.0 无需重做。
+- 自 v1.140.0 后按标签计 36 轮，距 80 轮检查点还有 44 轮。下一轮按 reference/subprogram.md 实现动作内子程序传入列表和词典的共享内容修改、替换分离和嵌套调用。继续离屏测试，部署与验证均复用项目外的目录，工程保持在 3 GB 内。
+
 ## v1.175.0 步骤组参数与 WaitAny
 
 - 已发布并回下载核验，提交 cd8b286。https://github.com/jettcck/ActionPanel/releases/tag/v1.175.0 无需重做。
