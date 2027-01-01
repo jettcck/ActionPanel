@@ -1,4 +1,5 @@
 #include "workflowwindow.h"
+#include "actionmenu.h"
 #include "stepdescription.h"
 #include "moduletoolbox.h"
 #include "sharedprogrampane.h"
@@ -77,6 +78,7 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <functional>
+#include <memory>
 #include <utility>
 #include <algorithm>
 #include <cmath>
@@ -1981,6 +1983,7 @@ void setupApplicationDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay,
             if(key=="wait")box->addWidget(hint(QStringLiteral("等待目标动作执行结束后再继续。需要读取动作输出时请勾选。")));
             if(key=="debug")box->addWidget(hint(QStringLiteral("以调试模式运行目标动作并保存调试日志。")));
             if(key=="silent")box->addWidget(hint(QStringLiteral("停止目标动作时隐藏提示。")));
+            if(key=="customOnly")box->addWidget(hint(QStringLiteral("不显示编辑、复制等菜单。")));
             if(key=="stopIfFail")box->addWidget(hint(invoke?QStringLiteral("操作失败时停止当前动作的后续步骤。"):QStringLiteral("失败后是否停止动作")));
         } else if(auto* edit=qobject_cast<QLineEdit*>(widget)){
             line->setSpacing(1);
@@ -3956,7 +3959,18 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     connect(button(QStringLiteral("↓"),"workflowDown",stepTools),&QPushButton::clicked,this,[this]{moveStep(1);});
     connect(button(QStringLiteral("复制"),"copyWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::copyStep);
     connect(button(QStringLiteral("粘贴"),"pasteWorkflowStep",stepTools),&QPushButton::clicked,this,&WorkflowWindow::pasteStep);center->addLayout(stepTools);split->addWidget(middle);
-    auto* right=new QWidget;auto* side=new QVBoxLayout(right);side->setContentsMargins(5,0,0,0);side->addWidget(new QLabel(QStringLiteral("动作外观")));
+    auto* right=new QWidget;auto* side=new QVBoxLayout(right);side->setContentsMargins(5,0,0,0);
+    auto* properties=new QTabWidget;properties->setObjectName("workflowActionProperties");
+    properties->setStyleSheet(QStringLiteral(
+        "QTabWidget#workflowActionProperties::pane{border:1px solid #c5cad1;background:white;}"
+        "QTabBar::tab{background:#eee;color:#242424;border:1px solid #c5cad1;border-radius:0;padding:4px 8px;}"
+        "QTabBar::tab:selected{background:white;color:#242424;border-bottom:1px solid white;font-weight:normal;}"));
+    auto* appearance=new QWidget;
+    auto* options=new QWidget;
+    properties->addTab(appearance,QStringLiteral("外观"));
+    properties->addTab(options,QStringLiteral("选项"));
+    properties->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Maximum);
+    side->addWidget(properties);
     auto* form=new QFormLayout;title_=new QLineEdit;title_->setObjectName("workflowTitle");icon_=new IconEditor("workflow");description_=new QLineEdit;description_->setObjectName("workflowDescription");
     form->addRow(QStringLiteral("名称"),title_);form->addRow(QStringLiteral("图标"),icon_);form->addRow(QStringLiteral("说明"),description_);
     realtimeSearch_=new QCheckBox(QStringLiteral("支持实时搜索（输入时传入 search: 查询词）"));
@@ -3965,7 +3979,58 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     form->addRow(QStringLiteral("搜索"),realtimeSearch_);
     auto* hotkeyRow=new QWidget;auto* hotkeyLayout=new QHBoxLayout(hotkeyRow);hotkeyLayout->setContentsMargins(0,0,0,0);
     actionHotkey_=new QLineEdit;actionHotkey_->setObjectName("workflowHotkey");actionHotkey_->setMaxLength(128);actionHotkey_->setPlaceholderText(QStringLiteral("Ctrl+Alt+F8；留空取消"));hotkeyLayout->addWidget(actionHotkey_);
-    applyActionHotkey_=button(QStringLiteral("应用"),"applyWorkflowHotkey",hotkeyLayout);form->addRow(QStringLiteral("快捷键"),hotkeyRow);side->addLayout(form);
+    applyActionHotkey_=button(QStringLiteral("应用"),"applyWorkflowHotkey",hotkeyLayout);form->addRow(QStringLiteral("快捷键"),hotkeyRow);
+    appearance->setLayout(form);form->setContentsMargins(6,5,6,5);
+    auto* menuOptions=new QVBoxLayout(options);
+    menuOptions->setContentsMargins(6,5,6,5);
+    auto* menuRow=new QHBoxLayout;
+    auto* menuLabel=new QLabel(QStringLiteral("右键菜单定义"));
+    menuRow->addWidget(menuLabel);menuRow->addStretch();
+    expandMenu_=button(QStringLiteral("在编辑器中修改"),"workflowEditActionMenu",menuRow);
+    menuOptions->addLayout(menuRow);
+    contextMenuEditor_=new QPlainTextEdit;
+    contextMenuEditor_->setObjectName("workflowActionMenu");
+    menuLabel->setBuddy(contextMenuEditor_);
+    contextMenuEditor_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    contextMenuEditor_->setTabStopDistance(4*contextMenuEditor_->fontMetrics().horizontalAdvance(' '));
+    contextMenuEditor_->setMinimumHeight(72);
+    contextMenuEditor_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Ignored);
+    contextMenuEditor_->setPlaceholderText(QStringLiteral("每行填写 标题|参数\n例如 设置|_settings"));
+    contextMenuEditor_->setContextMenuPolicy(Qt::CustomContextMenu);
+    menuOptions->addWidget(contextMenuEditor_,1);
+    auto* menuError=new QLabel;
+    menuError->setObjectName("workflowActionMenuError");menuError->setWordWrap(true);
+    menuError->setStyleSheet(QStringLiteral("color:#cb3535"));
+    menuError->hide();menuOptions->addWidget(menuError);
+    connect(contextMenuEditor_,&QPlainTextEdit::textChanged,this,[this,menuError]{
+        QString error;
+        parseActionMenu(contextMenuEditor_->toPlainText(),&error);
+        menuError->setText(error);menuError->setVisible(!error.isEmpty());
+    });
+    connect(contextMenuEditor_,&QPlainTextEdit::textChanged,this,[this]{
+        if(loading_ || busy_ || !action())return;
+        const auto value=contextMenuEditor_->toPlainText();
+        if(value.size()>65536){
+            contextMenuEditor_->setPlainText(action()->contextMenu);
+            statusBar()->showMessage(QStringLiteral("右键菜单定义最多 65536 个字符。"));return;
+        }
+        action()->contextMenu=value;commit();
+    });
+    connect(expandMenu_,&QPushButton::clicked,this,[this]{
+        if(loading_ || busy_ || !action())return;
+        const auto id=action()->id;
+        auto text=action()->contextMenu;
+        if(editActionMenu(this,text,document_) && !busy_ && action() && action()->id==id &&
+           text!=action()->contextMenu)contextMenuEditor_->setPlainText(text);
+    });
+    connect(contextMenuEditor_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        std::unique_ptr<QMenu> menu(contextMenuEditor_->createStandardContextMenu());
+        auto* expand=new QAction(expandMenu_->text(),menu.get());
+        expand->setEnabled(expandMenu_->isEnabled());
+        connect(expand,&QAction::triggered,expandMenu_,&QPushButton::click);
+        menu->insertAction(menu->actions().value(0),expand);
+        menu->exec(contextMenuEditor_->viewport()->mapToGlobal(point));
+    });
     connect(applyActionHotkey_,&QPushButton::clicked,this,&WorkflowWindow::applyHotkey);
     auto* varsBar=new QHBoxLayout;varsBar->addWidget(new QLabel(QStringLiteral("变量")));varsBar->addStretch();
     auto* addVariable=new VariableCopyButton(QStringLiteral("＋"));addVariable_=addVariable;addVariable->setObjectName("addVariable");addVariable->setAcceptDrops(true);addVariable->setToolTip(QStringLiteral("创建变量；拖入变量创建类似变量"));varsBar->addWidget(addVariable);
@@ -4568,6 +4633,9 @@ void WorkflowWindow::refresh()
     }
     realtimeSearch_->setEnabled(!busy_ && action());
     realtimeSearch_->setChecked(action() && action()->supportsRealtimeSearch);
+    contextMenuEditor_->setPlainText(action()?action()->contextMenu:QString());
+    contextMenuEditor_->setReadOnly(busy_ || !action());
+    expandMenu_->setEnabled(!busy_ && action());
     actionHotkey_->setText(action()?action()->hotkey:QString());
     scope_->setCurrentIndex(std::max(0,scope_->findData(selected)));loading_=false;refreshSubprograms();refreshTree();refreshVariables();
 }
@@ -5406,6 +5474,8 @@ void WorkflowWindow::setBusy(bool busy)
     updateSubprogramTools();
     tree_->setEnabled(!busy);toolbox_->setEnabled(!busy);title_->setReadOnly(busy);icon_->setEnabled(!busy);description_->setReadOnly(busy);
     realtimeSearch_->setEnabled(!busy && action());
+    contextMenuEditor_->setReadOnly(busy || !action());
+    expandMenu_->setEnabled(!busy && action());
     variables_->setDragEnabled(!busy);
     for(int row=0;row<variables_->rowCount();++row){
         auto* tools=variables_->item(row,variableToolsColumn);

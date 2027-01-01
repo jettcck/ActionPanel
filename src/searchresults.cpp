@@ -8,59 +8,6 @@ namespace {
 constexpr int maxRows = 256;
 constexpr int maxMenuDepth = 8;
 
-void parseCaption(QString text, QString& icon, QString& title, QString& description)
-{
-    text = text.trimmed();
-    const auto close = text.indexOf(']');
-    if (text.startsWith('[') && close > 0) {
-        icon = text.mid(1,close-1);
-        text = text.mid(close+1).trimmed();
-    }
-    // Match the final balanced group, retaining parentheses inside a tooltip.
-    if (text.endsWith(')')) {
-        int depth=0;
-        for (qsizetype i=text.size()-1;i>0;--i) {
-            if (text.at(i)==')') ++depth;
-            else if (text.at(i)=='(' && --depth==0) {
-                description=text.mid(i+1,text.size()-i-2);
-                text.truncate(i);
-                break;
-            }
-        }
-    }
-    title = text.trimmed();
-}
-
-QVector<SearchMenuItem> textMenu(const QString& raw)
-{
-    QVector<SearchMenuItem> menu;
-    QVector<int> levels;
-    int count = 0;
-    for (const auto& line : raw.split('\n',Qt::SkipEmptyParts)) {
-        QString text = line.trimmed();
-        if (text.isEmpty() || text.startsWith("////")) continue;
-        int indent = 0;
-        while (indent < line.size() && line.at(indent).isSpace()) ++indent;
-        if (text.startsWith("[+]") || text.startsWith("[-]")) {
-            indent = text.at(1)=='-' ? 1 : 0;
-            text = text.mid(3);
-        }
-        while (!levels.isEmpty() && levels.last() >= indent) levels.removeLast();
-        if (levels.size() >= maxMenuDepth) continue;
-        SearchMenuItem entry;
-        entry.separator = text == "----";
-        parseCaption(text.section('|',0,0), entry.icon, entry.title, entry.description);
-        if (entry.title.isEmpty()) continue;
-        entry.data = text.contains('|') ? text.section('|',1).trimmed() : entry.title;
-        auto* siblings = &menu;
-        for (int level=0; level<levels.size(); ++level) siblings = &siblings->last().children;
-        siblings->append(entry);
-        levels.append(indent);
-        if (++count == maxRows) break;
-    }
-    return menu;
-}
-
 QJsonValue field(const QJsonObject& object, const QString& key)
 {
     if (object.contains(key)) return object.value(key);
@@ -145,7 +92,7 @@ QVector<SearchResultItem> SuperSearchEngine::parseRealtimeResults(const QString&
             const auto split = line.indexOf('|');
             if (split<1) continue;
             SearchResultItem item;
-            parseCaption(line.left(split),item.icon,item.title,item.subtitle);
+            parseMenuCaption(line.left(split),item.icon,item.title,item.subtitle);
             for (const auto& pair : line.mid(split+1).trimmed().split('&')) {
                 const auto eq = pair.indexOf('=');
                 if (eq<1) continue;
@@ -154,7 +101,7 @@ QVector<SearchResultItem> SuperSearchEngine::parseRealtimeResults(const QString&
                 if (key=="data") item.payload = data;
                 else if (key=="datatype") item.dataType = data;
                 else if (key=="operation") item.operation = data;
-                else if (key=="menu") item.contextMenu = textMenu(data);
+                else if (key=="menu") item.contextMenu = parseActionMenu(data);
                 else if (key=="nohide") item.noHide = data=="1" || data.compare("true",Qt::CaseInsensitive)==0;
             }
             append(std::move(item));

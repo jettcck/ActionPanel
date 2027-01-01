@@ -804,7 +804,7 @@ QJsonObject serialize(const Document& document)
         actions.append(QJsonObject{{"id",action.id},{"title",action.title},{"description",action.description},{"icon",action.icon},
             {"steps",serializeSteps(action.steps)},{"variables",variables},{"subprograms",subprograms},{"iconFile",action.iconFile},{"supportsRealtimeSearch",action.supportsRealtimeSearch},{"hotkey",action.hotkey},
             {"hotkeyWhitelist",action.hotkeyWhitelist},{"hotkeyBlacklist",action.hotkeyBlacklist},{"hotkeyWaitForRelease",action.hotkeyWaitForRelease},
-            {"hotkeyParameters",action.hotkeyParameters},{"additionalHotkeys",additionalHotkeys}});
+            {"hotkeyParameters",action.hotkeyParameters},{"additionalHotkeys",additionalHotkeys},{"contextMenu",action.contextMenu}});
     }
     QJsonArray pages, profiles;
     for (const auto& page : document.pages) {
@@ -944,6 +944,10 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
         action.icon = object.value("icon").toString();
         if (object.contains("supportsRealtimeSearch") && !object.value("supportsRealtimeSearch").isBool()) return fail(QStringLiteral("实时搜索开关必须是布尔值。"));
         action.supportsRealtimeSearch = object.value("supportsRealtimeSearch").toBool(false);
+        if(object.contains("contextMenu") && (!object.value("contextMenu").isString() ||
+           object.value("contextMenu").toString().size()>65536))
+            return fail(QStringLiteral("右键菜单定义必须是 65536 字符以内的文本。"));
+        action.contextMenu=object.value("contextMenu").toString();
         if (object.contains("hotkey")) {
             if (!object.value("hotkey").isString() || object.value("hotkey").toString().size() > 128)
                 return fail(QStringLiteral("动作快捷键必须是 128 字符以内的字符串。"));

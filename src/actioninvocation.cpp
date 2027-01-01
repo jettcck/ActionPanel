@@ -1,6 +1,8 @@
 #include "actionrunner.h"
 #include "workflowrefactor.h"
 #include <QScopedValueRollback>
+#include <QCursor>
+#include <QMenu>
 #include <utility>
 
 namespace ap {
@@ -88,7 +90,57 @@ void ActionRunner::finishInvocation(const Step& step,const QString& title,const 
     advance();
 }
 
-void ActionRunner::invokeActionStep(const Step& step)
+void ActionRunner::closeActionMenu()
+{
+    ++menuRequest_;
+    if(!actionMenu_)return;
+    const auto menu=actionMenu_;
+    actionMenu_.clear();
+    menu->disconnect(this);
+    menu->hide();
+    if(menu)menu->deleteLater();
+}
+
+void ActionRunner::openActionMenu(const Step& step,const Action& target)
+{
+    const auto generation=runId_;
+    const auto request=++menuRequest_;
+    const auto id=target.id;
+    const auto definition=target.contextMenu;
+    const auto selected=std::make_shared<std::optional<MenuChoice>>();
+    const auto choose=[selected,id](const QString& parameters,bool debug){
+        if(!*selected)*selected=MenuChoice{id,parameters,debug};
+    };
+    QString error;
+    auto& factory=invocationHost_->menuFactory_;
+    auto* menu=factory?factory(id,step.parameters.value("customOnly")=="true",choose,error):nullptr;
+    if(!busy_ || generation!=runId_){if(menu)menu->deleteLater();return;}
+    if(!menu){
+        finishInvocation(step,{},{},0,error.isEmpty()?QStringLiteral("当前执行环境不支持动作右键菜单。"):error);
+        return;
+    }
+    actionMenu_=menu;
+    // Windows can hide a menu before emitting QAction::triggered. Defer the
+    // decision one event-loop turn and consume each menu at most once.
+    const auto complete=[this,request,generation,step,selected,id,definition]{
+        if(!busy_ || generation!=runId_ || request!=menuRequest_)return;
+        closeActionMenu();
+        if(!*selected){finishInvocation(step,{},{},0,{});return;}
+        const auto& catalog=invocationHost_->actionCatalog_;
+        const auto* action=catalog?findAction(catalog(),id):nullptr;
+        if(!action || action->contextMenu!=definition){
+            finishInvocation(step,{},{},0,QStringLiteral("目标动作或菜单已更改，请重新打开菜单。"));return;
+        }
+        invokeActionStep(step,*selected);
+    };
+    const auto resume=[this,complete]{QTimer::singleShot(0,this,complete);};
+    connect(menu,&QMenu::aboutToHide,this,resume);
+    connect(menu,&QMenu::triggered,this,resume);
+    connect(menu,&QObject::destroyed,this,resume);
+    menu->popup(QCursor::pos());
+}
+
+void ActionRunner::invokeActionStep(const Step& step,const std::optional<MenuChoice>& choice)
 {
     auto* host=invocationHost_;
     const auto reject=[&](const QString& reason){
@@ -102,15 +154,16 @@ void ActionRunner::invokeActionStep(const Step& step)
         return;
     }
     if(!host->actionCatalog_){reject(QStringLiteral("当前执行环境没有本地动作列表。"));return;}
-    const bool self=operation=="runCurrent";
+    const bool self=operation=="runCurrent" || (choice && choice->id==action_.id);
     QString error;
     QVariant input;
-    if(!self && !context_.resolve(step.parameters.value("selector"),input,error)){reject(error);return;}
+    if(!self && !choice && !context_.resolve(step.parameters.value("selector"),input,error)){reject(error);return;}
     const auto& catalog=host->actionCatalog_();
-    const auto id=self?action_.id:resolveActionSelector(catalog,ExecutionContext::text(input),error);
+    const auto id=choice?choice->id:self?action_.id:resolveActionSelector(catalog,ExecutionContext::text(input),error);
     const auto* target=id.isEmpty()?nullptr:findAction(catalog,id);
     if(!target){reject(self?QStringLiteral("当前动作不在本地动作列表中。"):error);return;}
     const auto title=target->title;
+    if(operation=="menu" && !choice){openActionMenu(step,*target);return;}
     if(operation=="count"){
         finishInvocation(step,title,{},runningInstances(id),{});
         return;
@@ -141,13 +194,14 @@ void ActionRunner::invokeActionStep(const Step& step)
         reject(QStringLiteral("动作调用超过 16 层或正在运行的子动作达到 64 个。"));return;
     }
     const auto action=withPublicSubprograms(catalog,*target);
-    if(!context_.resolve(step.parameters.value("arguments"),input,error)){reject(error);return;}
-    const auto arguments=ExecutionContext::text(input);
+    if(!choice && !context_.resolve(step.parameters.value("arguments"),input,error)){reject(error);return;}
+    const auto arguments=choice?choice->parameters:ExecutionContext::text(input);
     if(self && selfArguments_.contains(arguments)){
         reject(QStringLiteral("运行当前动作时检测到相同参数的递归调用：%1").arg(title));return;
     }
-    const bool wait=step.parameters.value("wait","true")=="true";
-    const bool debug=step.parameters.value("debug")=="true" || (host->autoDebug_ && host->autoDebug_(id));
+    const bool wait=!choice && step.parameters.value("wait","true")=="true";
+    const bool debug=(choice?choice->debug:step.parameters.value("debug")=="true") ||
+                     (host->autoDebug_ && host->autoDebug_(id));
     auto* child=new ActionRunner(host);
     child->inheritInvocationScope(*this);
     // Allow one explicit restart with the original parameters, even when empty.

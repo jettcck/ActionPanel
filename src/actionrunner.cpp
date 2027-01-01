@@ -52,6 +52,7 @@ ActionRunner::ActionRunner(QObject* parent) : QObject(parent)
 ActionRunner::~ActionRunner()
 {
     busy_=false;
+    closeActionMenu();
     stopGroups();
     stopEach();
     script_.disconnect(this);
@@ -302,6 +303,8 @@ void ActionRunner::closeFrameTrace(qsizetype first,const QString& status,const Q
 void ActionRunner::finish(bool success, const QString& message)
 {
     const auto generation=runId_;
+    closeActionMenu();
+    if(!busy_ || generation!=runId_)return;
     if(waitingFor_){
         auto child=waitingFor_;
         waitingFor_.clear();

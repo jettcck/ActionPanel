@@ -104,6 +104,7 @@ struct Action {
     QString hotkeyParameters;
     QVector<ActionHotkey> additionalHotkeys;
     bool supportsRealtimeSearch = false;
+    QString contextMenu;
     bool operator==(const Action&) const = default;
 };
 

@@ -7,6 +7,7 @@
 #include "variablestate.h"
 #include "datamodules.h"
 #include <QInputDialog>
+#include <QMenu>
 #include <QJsonObject>
 #include <QApplication>
 #include <QClipboard>
@@ -33,6 +34,97 @@ ap::Action action(QVector<ap::Variable> variables,QVector<ap::Step> steps){retur
 class WorkflowTests:public QObject {
     Q_OBJECT
 private slots:
+    void runActionMenuParsingAndStorage()
+    {
+        const auto raw=QStringLiteral("////忽略\r\n[fa:Light_Cog:#ff0000]设置(提示(内容))\n  选项一|{value}|a\n  更多\n    选项二|_two\n----\n[+]工具\n[-]复制|copy\n[-]打开|open\n普通|");
+        QString error;
+        const auto items=ap::parseActionMenu(raw,&error);QVERIFY2(error.isEmpty(),qPrintable(error));
+        QCOMPARE(items.size(),4);QCOMPARE(items[0].icon,QString("fa:Light_Cog:#ff0000"));
+        QCOMPARE(items[0].title,QStringLiteral("设置"));QCOMPARE(items[0].description,QStringLiteral("提示(内容)"));
+        QCOMPARE(items[0].children.size(),2);QCOMPARE(items[0].children[0].data,QString("{value}|a"));
+        QCOMPARE(items[0].children[1].children.size(),1);QCOMPARE(items[0].children[1].children.first().data,QString("_two"));
+        QVERIFY(items[1].separator);QCOMPARE(items[2].children.size(),2);QCOMPARE(items[2].children.last().data,QString("open"));
+        QVERIFY(items[3].data.isEmpty());
+        QCOMPARE(ap::parseActionMenu("A\n\tB|yes\n\tC|no",&error).size(),1);QVERIFY(error.isEmpty());
+        for(const QString bad:{" A","A\n  B\n C","A\n\tB\n C","[-]A","----\n    Test|x","|x"}){
+            QVERIFY(ap::parseActionMenu(bad,&error).isEmpty());QVERIFY(!error.isEmpty());
+        }
+        QVERIFY(ap::parseActionMenu(QString("A\n").repeated(257),&error).isEmpty());QVERIFY(error.contains("256"));
+        QCOMPARE(ap::parseActionMenu(QString("A\n").repeated(257)).size(),256);
+        auto doc=ap::starterDocument();doc.actions[0].contextMenu=raw;
+        auto step=control(ap::StepType::RunAction);
+        step.parameters={{"operation","menu"},{"customOnly","true"},{"selector",doc.actions[0].id}};
+        doc.actions[1].steps={step};QVERIFY(ap::validateAction(doc.actions[1]).isEmpty());
+        for(const auto& field:QMap<QString,QString>{{"selector"," "},{"customOnly","yes"},{"result","text"},{"count","n"},{"actionName","title"}}.asKeyValueRange()){
+            auto invalid=step;invalid.parameters[field.first]=field.second;QVERIFY(!ap::validateStep(invalid).isEmpty());
+        }
+        auto json=ap::serialize(doc);ap::Document restored;
+        QVERIFY2(ap::deserialize(json,restored,error),qPrintable(error));QVERIFY(restored==doc);
+        auto entries=json.value("actions").toArray();auto item=entries.first().toObject();
+        item.remove("contextMenu");entries[0]=item;json["actions"]=entries;
+        QVERIFY(ap::deserialize(json,restored,error));QVERIFY(restored.actions.first().contextMenu.isEmpty());
+        item["contextMenu"]=true;entries[0]=item;json["actions"]=entries;QVERIFY(!ap::deserialize(json,restored,error));
+        item["contextMenu"]=QString(65537,'x');entries[0]=item;json["actions"]=entries;QVERIFY(!ap::deserialize(json,restored,error));
+    }
+    void runActionMenuWaitsForUserAndPassesRawParameters()
+    {
+        using T=ap::StepType;
+        auto target=action({}, {control(T::LoadPage,"{quicker_in_param}")});target.title="menuTarget";
+        auto menu=control(T::RunAction);menu.parameters={{"operation","menu"},{"selector","menuTarget"},{"customOnly","true"},
+            {"isSuccess","ok"},{"errorMessage","message"},{"stopIfFail","false"},{"arguments","{unused}"}};
+        auto parent=action({{"value",ap::VariableType::Text,"not used",{}},{"ok",ap::VariableType::Boolean},{"message"}},
+                           {menu,control(T::Return,"finished")});
+        ap::Document doc;doc.actions={parent,target};QStringList pages;
+        ap::ActionRunner runner;runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        runner.setPageLoader([&](const QString& value,QString&){pages<<value;return true;});
+        QPointer<QMenu> popup;bool only=false;QString id;
+        runner.setActionMenuFactory([&](const QString& targetId,bool custom,const ap::ActionMenuRun& choose,QString&){
+            popup=new QMenu;only=custom;id=targetId;
+            popup->addAction("choose",popup.data(),[choose]{choose("{value}|a",true);});
+            return popup.data();
+        });
+        runner.setDebugMode(true,false);
+        QSignalSpy done(&runner,&ap::ActionRunner::finished),ended(&runner,&ap::ActionRunner::invokedActionFinished);
+        int logs=0;connect(&runner,&ap::ActionRunner::invokedDebugLog,this,[&](const auto&){++logs;});
+        const auto show=[&]{done.clear();QVERIFY(runner.start(parent,0));QTRY_VERIFY(popup && popup->isVisible());};
+        show();QVERIFY(only);QCOMPARE(id,target.id);QVERIFY(done.isEmpty() && runner.busy());
+        popup->hide();popup->actions().first()->trigger();
+        QTRY_COMPARE(done.size(),1);QTRY_COMPARE(ended.size(),1);QVERIFY(done[0][0].toBool());
+        QCOMPARE(runner.returnValue(),QString("finished"));QCOMPARE(pages,QStringList{"{value}|a"});QCOMPARE(logs,1);
+        QVERIFY(runner.variables().value("ok").toBool());
+        const auto& trace=runner.debugLog().records().first();QVERIFY(trace.summary.contains(QStringLiteral("仅自定义菜单")));
+        QStringList labels;for(const auto& field:trace.inputs)labels<<field.label;
+        QVERIFY(labels.contains(QStringLiteral("仅显示动作的自定义菜单")));QVERIFY(!labels.contains(QStringLiteral("命令参数")));
+        show();popup->close();QTRY_COMPARE(done.size(),1);QVERIFY(runner.variables().value("ok").toBool());
+        QCOMPARE(pages.size(),1);QCOMPARE(ended.size(),1);
+        show();doc.actions[1].contextMenu="new|data";popup->actions().first()->trigger();
+        QTRY_COMPARE(done.size(),1);QVERIFY(!runner.variables().value("ok").toBool());
+        QVERIFY(runner.variables().value("message").toString().contains(QStringLiteral("已更改")));
+        QCOMPARE(ended.size(),1);
+        show();popup->actions().first()->trigger();runner.cancel();
+        QVERIFY(!popup || !popup->isVisible());QCOMPARE(done.size(),1);QVERIFY(!done[0][0].toBool());
+        parent.steps={control(T::Return,"fresh")};done.clear();QVERIFY(runner.start(parent,0));QVERIFY(done.wait(1500));
+        QCOMPARE(runner.returnValue(),QString("fresh"));QCOMPARE(pages.size(),1);QCOMPARE(ended.size(),1);
+    }
+    void runActionMenuUnavailableAndDestroyed()
+    {
+        using T=ap::StepType;
+        auto menu=control(T::RunAction);menu.parameters={{"operation","menu"},{"selector","Workflow"}};
+        auto current=action({}, {menu,control(T::Return,"resume")});
+        ap::Document doc;doc.actions={current};ap::ActionRunner runner;
+        runner.setActionCatalog([&]() -> const ap::Document& {return doc;});
+        QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        const auto run=[&]{done.clear();return runner.start(current,0) && done.wait(1500);};
+        QVERIFY(run());QVERIFY(!done.first()[0].toBool());QVERIFY(done.first()[1].toString().contains(QStringLiteral("不支持")));
+        runner.setActionMenuFactory([](const QString&,bool,const ap::ActionMenuRun&,QString& error)->QMenu*{
+            error=QStringLiteral("没有可用项");return nullptr;
+        });
+        QVERIFY(run());QVERIFY(!done.first()[0].toBool());QVERIFY(done.first()[1].toString().contains(QStringLiteral("没有可用项")));
+        runner.setActionMenuFactory([](const QString&,bool,const ap::ActionMenuRun&,QString&){
+            auto* popup=new QMenu;popup->addAction("x");popup->deleteLater();return popup;
+        });
+        QVERIFY(run());QVERIFY(done.first()[0].toBool());QCOMPARE(runner.returnValue(),QString("resume"));
+    }
     void runActionCurrentParametersSelectionAndDebug()
     {
         using T=ap::StepType;using V=ap::VariableType;

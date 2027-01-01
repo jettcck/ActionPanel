@@ -1,6 +1,7 @@
 #pragma once
 #include "model.h"
 #include "actionadornment.h"
+#include "actionmenu.h"
 #include <QDialog>
 #include <QHash>
 #include <QImage>
@@ -59,10 +60,12 @@ public:
     void showSearch(const QString& initialQuery = {}, bool replaceQuery = false);
     void toggleContextLock();
     void showActionMenu(const QString& id, const QPoint& position);
+    QMenu* createWorkflowActionMenu(const QString& id,bool customOnly,const ActionMenuRun& choose,QString& error);
 signals:
     void runRequested(const QString& id);
     void runWithParametersRequested(const QString& id, const QString& parameters);
     void debugRunRequested(const QString& id);
+    void debugWithParametersRequested(const QString& id,const QString& parameters);
     void autoDebugRequested(const QString& id);
     void editRequested();
     void editActionRequested(const QString& id);
@@ -128,7 +131,7 @@ private:
     void returnToScene();
     void choosePage(const QString& sceneId, const QString& pageId);
     void slotMenu(const QString& pageId, int slot, const QPoint& position);
-    void actionMenu(QMenu& menu,const QString& id);
+    void actionMenu(QMenu& menu,const QString& id,const ActionMenuRun& choose={});
     void clipboardAction(const QString& pageId,int slot,int operation);
     void pageMenu(bool global, const QPoint& position);
     void commit();

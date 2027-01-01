@@ -4,12 +4,14 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include "actionicon.h"
+#include "searchicon.h"
 #include "platform.h"
 #include "actionslotdrag.h"
 #include "actionclipboard.h"
 #include "pinyinsearch.h"
 #include <QKeyEvent>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QCursor>
 #include <QContextMenuEvent>
@@ -1377,21 +1379,61 @@ void PaletteWindow::choosePage(const QString& sceneId,const QString& pageId)
     currentPageIds_.insert(sceneId,pageId);
     rebuild();
 }
-void PaletteWindow::actionMenu(QMenu& menu,const QString& id)
+void PaletteWindow::actionMenu(QMenu& menu,const QString& id,const ActionMenuRun& choose)
 {
-    if(!findAction(document_,id))return;
-        menu.addAction(QStringLiteral("运行"),this,[this,id]{emit runRequested(id);});
-        menu.addAction(QStringLiteral("调试运行"),this,[this,id]{emit debugRunRequested(id);});
-        auto* autoDebug=menu.addAction(QStringLiteral("自动调试"),this,[this,id]{emit autoDebugRequested(id);});
-        autoDebug->setCheckable(true);autoDebug->setChecked(autoDebugActionId_==id);
-        autoDebug->setToolTip(QStringLiteral("此会话中触发该动作时自动记录调试日志；同一时间只启用一个动作。"));
-        menu.addAction(QStringLiteral("编辑动作"),this,[this,id]{emit editActionRequested(id);});
-        menu.addAction(QStringLiteral("复制"),this,[this,id]{QString error;if(!busy_&&!ActionClipboard::copy(document_,id,clipboardScope_,{},-1,false,error))setStatus(error);})->setEnabled(!busy_);
-        auto* info=menu.addMenu(QStringLiteral("信息"));
-        info->addAction(QStringLiteral("设置快捷键(热键)"),this,[this,id]{emit actionHotkeyRequested(id);});
-        auto* actionData=info->addMenu(QStringLiteral("动作数据"));
-        auto* clear=actionData->addAction(QStringLiteral("删除动作数据"),this,[this,id]{emit actionDataRequested(id,QApplication::keyboardModifiers()&Qt::ShiftModifier);});
-        clear->setEnabled(!busy_);clear->setToolTip(QStringLiteral("删除状态和徽标；按住 Shift 打开状态文件。"));
+    const auto* action=findAction(document_,id);
+    if(!action)return;
+    const auto symbol=[this](const QString& name){return searchSymbol("fa:"+name+":#168ee1",document_);};
+    const auto run=[this,id,choose](const QString& parameters,bool debug){
+        if(choose){choose(parameters,debug);return;}
+        if(busy_ || !findAction(document_,id))return;
+        if(debug)emit debugWithParametersRequested(id,parameters);
+        else emit runWithParametersRequested(id,parameters);
+    };
+    menu.addAction(symbol("play"),QStringLiteral("运行"),&menu,[this,id,choose]{
+        if(choose)choose({},false);else if(!busy_)emit runRequested(id);
+    });
+    menu.addAction(symbol("bug"),QStringLiteral("调试运行"),&menu,[this,id,choose]{
+        if(choose)choose({},true);else if(!busy_)emit debugRunRequested(id);
+    });
+    auto* autoDebug=menu.addAction(QStringLiteral("自动调试"),this,[this,id]{emit autoDebugRequested(id);});
+    autoDebug->setCheckable(true);autoDebug->setChecked(autoDebugActionId_==id);
+    autoDebug->setToolTip(QStringLiteral("此会话中触发该动作时自动记录调试日志；同一时间只启用一个动作。"));
+    menu.addAction(symbol("pencil-square-o"),QStringLiteral("编辑动作"),this,[this,id]{if(!busy_)emit editActionRequested(id);})->setEnabled(!busy_);
+    if(!action->contextMenu.trimmed().isEmpty()){
+        auto* separator=menu.addSeparator();
+        QString error;
+        if(appendActionMenu(menu,action->contextMenu,document_,run,error))menu.addSeparator();
+        else menu.removeAction(separator);
+    }
+    menu.addAction(symbol("files-o"),QStringLiteral("复制"),this,[this,id]{
+        QString error;
+        if(!busy_ && !ActionClipboard::copy(document_,id,clipboardScope_,{},-1,false,error))setStatus(error);
+    })->setEnabled(!busy_);
+    auto* info=menu.addMenu(symbol("info-circle"),QStringLiteral("信息"));
+    info->addAction(QStringLiteral("复制动作 ID"),this,[id]{QApplication::clipboard()->setText(id);});
+    info->addAction(QStringLiteral("设置快捷键(热键)"),this,[this,id]{emit actionHotkeyRequested(id);})->setEnabled(!busy_);
+    auto* actionData=info->addMenu(QStringLiteral("动作数据"));
+    auto* clear=actionData->addAction(QStringLiteral("删除动作数据"),this,[this,id]{
+        emit actionDataRequested(id,QApplication::keyboardModifiers()&Qt::ShiftModifier);
+    });
+    clear->setEnabled(!busy_);clear->setToolTip(QStringLiteral("删除状态和徽标；按住 Shift 打开状态文件。"));
+}
+
+QMenu* PaletteWindow::createWorkflowActionMenu(const QString& id,bool customOnly,const ActionMenuRun& choose,QString& error)
+{
+    error.clear();
+    const auto* target=findAction(document_,id);
+    if(!target){error=QStringLiteral("目标动作不存在。");return nullptr;}
+    auto* menu=new QMenu(this);
+    menu->setObjectName("workflowActionMenu");
+    if(!customOnly)actionMenu(*menu,id,choose);
+    else if(!appendActionMenu(*menu,target->contextMenu,document_,choose,error)){
+        if(error.isEmpty())error=QStringLiteral("目标动作没有自定义菜单。");
+        delete menu;
+        return nullptr;
+    }
+    return menu;
 }
 void PaletteWindow::showActionMenu(const QString& id,const QPoint& position)
 {

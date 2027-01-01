@@ -475,6 +475,9 @@ Controller::Controller(QString configPath, QObject* parent)
     runner_.setDebugProfile(commandProfileKey(store_.filePath()));
     runner_.setActionCatalog([this]() -> const Document& {return document_;},
                              [this](const QString& id){return autoDebugActionId_==id;});
+    runner_.setActionMenuFactory([this](const QString& id,bool customOnly,const ActionMenuRun& run,QString& error){
+        return palette_.createWorkflowActionMenu(id,customOnly,run,error);
+    });
     connect(&runner_,&ActionRunner::invokedDebugLog,this,&Controller::saveDebugLog);
     connect(&runner_,&ActionRunner::invokedActionFinished,this,[this](const QString& id,bool ok,const QString& message){
         log((ok?"INVOKED_OK ":"INVOKED_STOP ")+id+' '+message);
@@ -603,6 +606,9 @@ Controller::Controller(QString configPath, QObject* parent)
         runWithParameters(id, parameters, false, false);
     });
     connect(&palette_, &PaletteWindow::debugRunRequested, this,[this](const QString& id){runWithParameters(id,{},true,false);});
+    connect(&palette_,&PaletteWindow::debugWithParametersRequested,this,[this](const QString& id,const QString& parameters){
+        runWithParameters(id,parameters,true,false);
+    });
     connect(&palette_, &PaletteWindow::autoDebugRequested, this,&Controller::toggleAutoDebug);
     connect(&palette_, &PaletteWindow::editRequested, this, &Controller::showEditor);
     connect(&palette_, &PaletteWindow::manageRequested, this, &Controller::showManager);

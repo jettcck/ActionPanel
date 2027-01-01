@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.187.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.188.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -31,6 +31,7 @@ add_library(actionpanel_core STATIC
     src/paneltools.cpp src/paneltools.h
     src/actionicon.cpp src/actionicon.h
     src/actionadornment.cpp src/actionadornment.h
+    src/actionmenu.cpp src/actionmenu.h
     src/actioncontext.h
     src/actiondata.cpp src/actiondata.h
     src/actionslotdrag.cpp src/actionslotdrag.h

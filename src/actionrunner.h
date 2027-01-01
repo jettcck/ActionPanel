@@ -6,6 +6,7 @@
 #include "debuglog.h"
 #include "actionadornment.h"
 #include "actioncontext.h"
+#include "actionmenu.h"
 #include "variablestate.h"
 #include <QElapsedTimer>
 #include <QPointer>
@@ -34,6 +35,8 @@ public:
         autoDebug_=std::move(autoDebug);
     }
     int runningInstances(const QString& id) const;
+    using MenuFactory=std::function<QMenu*(const QString&,bool,const ActionMenuRun&,QString&)>;
+    void setActionMenuFactory(MenuFactory factory){menuFactory_=std::move(factory);}
     bool stoppedByPeer() const { return stoppedByPeer_; }
     bool start(const Action& action, platform::Window target, const QString& parameters = {},
                const ActionExtraContextData& extraContext = {});
@@ -89,7 +92,13 @@ private:
                        const QString& parameters, bool writeParameterVariables, bool persistState,
                        const ActionExtraContextData& extraContext);
     void executeNext();
-    void invokeActionStep(const Step& step);
+    struct MenuChoice {QString id;QString parameters;bool debug;};
+    void invokeActionStep(const Step& step,const std::optional<MenuChoice>& choice={});
+    void openActionMenu(const Step& step,const Action& target);
+    void closeActionMenu();
+    MenuFactory menuFactory_;
+    QPointer<QMenu> actionMenu_;
+    quint64 menuRequest_=0;
     void finishInvocation(const Step& step,const QString& title,const QString& value,
                           int count,const QString& failure);
     void cancelInvocations();

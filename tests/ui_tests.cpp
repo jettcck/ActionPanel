@@ -13761,6 +13761,189 @@ private slots:
         QVERIFY(w.document()==doc);
     }
 
+    void superSearchRunActionMenuParameters()
+    {
+        auto doc=ap::starterDocument();auto& source=doc.actions[0];
+        source.variables={{"value"},{"ok",ap::VariableType::Boolean}};
+        ap::Step run{ap::StepType::RunAction};run.parameters={{"selector",doc.actions[1].id},{"arguments","{value}"},
+            {"debug","true"},{"result","value"},{"isSuccess","ok"}};
+        source.steps={run};
+        ap::WorkflowWindow w;w.setDocument(doc,source.id);w.show();QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));
+        auto* edit=w.findChild<QPushButton*>("editWorkflowStep");
+        const auto path=qEnvironmentVariable("ACTIONPANEL_MENU_PREVIEW");
+        inspectModal(edit,[&](QDialog* d){
+            auto* type=d->findChild<QComboBox*>("parameter_operation");
+            auto* selector=d->findChild<QLineEdit*>("parameter_selector");
+            auto* custom=d->findChild<QCheckBox*>("parameter_customOnly");
+            auto* save=d->findChild<QPushButton*>("wsSave");QVERIFY(type && selector && custom && save);
+            QCOMPARE(type->count(),6);QCOMPARE(type->itemData(2).toString(),QString("menu"));
+            QVERIFY(!custom->isVisible() && !custom->isChecked());
+            type->setCurrentIndex(2);QCOMPARE(type->currentText(),QStringLiteral("显示动作右键菜单"));
+            QVERIFY(custom->isVisible() && selector->isVisible());QCOMPARE(custom->text(),QStringLiteral("仅显示动作的自定义菜单"));
+            for(const auto* key:{"arguments","debug","wait","silent","actionName","result","count"}){
+                auto* widget=d->findChild<QWidget*>(QStringLiteral("parameter_")+key);QVERIFY(widget && !widget->isVisible());
+            }
+            selector->clear();save->click();QVERIFY(d->findChild<QLabel*>("wsError")->isVisible());
+            selector->setText(doc.actions[1].id);custom->click();QCoreApplication::processEvents();
+            QCOMPARE(type->mapTo(d,QPoint()).x(),selector->mapTo(d,QPoint()).x());
+            QCOMPARE(type->mapTo(d,QPoint()).x(),custom->mapTo(d,QPoint()).x());
+            QVERIFY(d->findChild<QScrollArea*>()->horizontalScrollBar()->maximum()==0);
+            if(!path.isEmpty())QVERIFY(d->grab().save(path));
+            d->findChild<QToolButton*>("operationGeneral")->click();save->click();
+        });
+        const auto saved=w.document().actions.first().steps.first().parameters;
+        QCOMPARE(saved.value("operation"),QString("menu"));QCOMPARE(saved.value("customOnly"),QString("true"));
+        QCOMPARE(saved.value("selector"),doc.actions[1].id);QCOMPARE(saved.value("isSuccess"),QString("ok"));
+        QVERIFY(!saved.contains("arguments") && !saved.contains("debug") && !saved.contains("result"));
+        inspectModal(edit,[&](QDialog* d){
+            auto* type=d->findChild<QComboBox*>("parameter_operation");
+            auto* custom=d->findChild<QCheckBox*>("parameter_customOnly");
+            QVERIFY(custom->isVisible() && custom->isChecked());
+            type->setCurrentIndex(type->findData("stopOthers"));QVERIFY(!custom->isVisible());
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QVERIFY(!w.document().actions.first().steps.first().parameters.contains("customOnly"));
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");undo->click();undo->click();QVERIFY(w.document()==doc);
+    }
+    void superSearchRunActionMenuEditors()
+    {
+        auto doc=ap::starterDocument();const auto id=doc.actions.first().id;
+        ap::WorkflowWindow window;window.setDocument(doc,id);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* tabs=window.findChild<QTabWidget*>("workflowActionProperties");
+        auto* box=window.findChild<QPlainTextEdit*>("workflowActionMenu");
+        auto* edit=window.findChild<QPushButton*>("workflowEditActionMenu");
+        auto* undo=window.findChild<QPushButton*>("workflowUndo");QVERIFY(tabs && box && edit && undo);
+        QCOMPARE(tabs->tabText(0),QStringLiteral("外观"));QCOMPARE(tabs->tabText(1),QStringLiteral("选项"));
+        tabs->setCurrentIndex(1);QVERIFY(box->isVisible() && edit->isVisible());
+        window.setBusy(true);QVERIFY(box->isReadOnly() && !edit->isEnabled());window.setBusy(false);
+        box->setPlainText("X\n  a\n b");auto* error=window.findChild<QLabel*>("workflowActionMenuError");
+        QVERIFY(error && error->isVisible());undo->click();QVERIFY(window.document()==doc && !error->isVisible());
+        box->setPlainText("Open|_open");QCOMPARE(window.document().actions[0].contextMenu,QString("Open|_open"));
+        const auto raw=QStringLiteral("//// 示例\n[fa:Light_Flag]标记(添加标记)|_flag\n----\n[fa:Light_Cog]设置\n    名称|_name\n    颜色|_color");
+        const auto path=qEnvironmentVariable("ACTIONPANEL_MENU_PREVIEW");
+        inspectModal(edit,[&](QDialog* dialog){
+            auto* input=dialog->findChild<QPlainTextEdit*>("actionMenuText");
+            auto* preview=dialog->findChild<QPushButton*>("actionMenuPreview");
+            auto* msg=dialog->findChild<QLabel*>("actionMenuMessage");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();QVERIFY(input && preview && msg && buttons);
+            auto* save=buttons->button(QDialogButtonBox::Save);QCOMPARE(input->toPlainText(),QString("Open|_open"));
+            input->setPlainText("A\n B\n\tC|x");QVERIFY(!save->isEnabled() && !preview->isEnabled());QVERIFY(msg->text().contains("3"));
+            input->setPlainText(raw);QVERIFY(save->isEnabled() && preview->isEnabled());
+            bool seen=false;
+            QTimer::singleShot(0,dialog,[&]{
+                auto* popup=dialog->findChild<QMenu*>("actionMenuPreviewPopup");if(!popup)return;
+                popup->close();QCOMPARE(popup->actions().size(),3);
+                auto* action=popup->actions().first();QVERIFY(!action->icon().isNull());
+                QVERIFY(action->toolTip().contains(QStringLiteral("添加标记")));
+                QVERIFY(popup->actions().last()->menu());QCOMPARE(popup->actions().last()->menu()->actions().size(),2);
+                popup->actions().last()->menu()->actions().last()->trigger();seen=true;
+            });
+            preview->click();QVERIFY(seen);QVERIFY(msg->text().contains("_color"));
+            if(!path.isEmpty())QVERIFY(dialog->grab().save(path+".editor.png"));
+            save->click();
+        });
+        QCOMPARE(box->toPlainText(),raw);QCOMPARE(window.document().actions.first().contextMenu,raw);
+        if(!path.isEmpty())QVERIFY(tabs->grab().save(path+".options.png"));
+        auto saved=window.document();
+        undo->click();QCOMPARE(box->toPlainText(),QString("Open|_open"));undo->click();QVERIFY(window.document()==doc);
+        window.close();
+        ap::EditorWindow editor;editor.setDocument(saved);editor.editAction(id);editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* basic=editor.findChild<QPushButton*>("editActionMenu");
+        inspectModal(basic,[&](QDialog* dialog){
+            auto* input=dialog->findChild<QPlainTextEdit*>("actionMenuText");QCOMPARE(input->toPlainText(),raw);
+            input->clear();dialog->reject();
+        });
+        QVERIFY(editor.document()==saved);
+        inspectModal(basic,[](QDialog* dialog){
+            dialog->findChild<QPlainTextEdit*>("actionMenuText")->clear();
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+        });
+        QVERIFY(editor.document()==doc);
+    }
+    void workflowRunActionMenuRightShift()
+    {
+        auto doc=ap::starterDocument();auto& target=doc.actions[0];target.contextMenu="Test|{raw}";
+        ap::PaletteWindow panel;panel.setDocument(doc);
+        QSignalSpy run(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        QSignalSpy debug(&panel,&ap::PaletteWindow::debugWithParametersRequested);
+        ScopedShiftState keys;
+        for(const bool right:{false,true,false}){
+            bool triggered=false;
+            QTimer::singleShot(0,&panel,[&]{
+                auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!popup)return;
+                const auto cleanup=qScopeGuard([popup]{popup->close();});
+                auto* item=popup->findChild<QAction*>("customActionItem");QVERIFY(item);
+                QVERIFY(keys.set(!right,right));QCOMPARE(ap::platform::rightShiftPressed(),right);
+                item->trigger();triggered=true;QVERIFY(keys.set(false,false));
+            });
+            panel.showActionMenu(target.id,QPoint(10,10));QVERIFY(triggered);
+        }
+        QCOMPARE(run.size(),2);QCOMPARE(debug.size(),1);
+        QCOMPARE(debug.first()[0].toString(),target.id);QCOMPARE(debug.first()[1].toString(),QString("{raw}"));
+        QCOMPARE(run.first()[1].toString(),QString("{raw}"));
+    }
+    void workflowRunActionMenuPaletteAndController()
+    {
+        using T=ap::StepType;
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=ap::starterDocument();
+        doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& source=doc.actions.first();auto& target=doc.actions[1];
+        target.contextMenu=QStringLiteral("[fa:Light_Flag]A&B(提示)|{value}\n----\n[+]工具\n[-]打开|_open");
+        target.steps={{T::Return,"{quicker_in_param}"}};
+        ap::Step show{T::RunAction};show.parameters={{"operation","menu"},{"selector",target.id},{"customOnly","true"}};
+        source.steps={show,{T::Return,"continued"}};
+        auto full=show;full.parameters.remove("customOnly");doc.actions[2].steps={full,{T::Return,"full"}};
+        const auto path=dir.filePath("menu.json");ap::ActionStore store(path);QString error;QVERIFY2(store.save(doc,error),qPrintable(error));
+        DebugUrlCapture urls;ap::Controller controller(path);QVERIFY(controller.initialize(false,true));
+        auto& panel=controller.palette();
+        QSignalSpy triggered(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_MENU_PREVIEW");
+        bool visited=false;
+        QTimer::singleShot(0,&panel,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            const auto cleanup=qScopeGuard([menu]{menu->close();});
+            auto* group=menu->findChild<QAction*>("customActionSubmenu");QVERIFY(group && group->menu());
+            QCOMPARE(group->menu()->actions().first()->data().toString(),QString("_open"));
+            QVERIFY(menu->actions().size()>5);
+            if(!preview.isEmpty())QVERIFY(menu->grab().save(preview+".panel.png"));
+            group->menu()->actions().first()->trigger();visited=true;
+        });
+        panel.showActionMenu(target.id,QPoint(20,20));QVERIFY(visited);
+        QCOMPARE(triggered.size(),1);QCOMPARE(triggered[0][0].toString(),target.id);QCOMPARE(triggered[0][1].toString(),QString("_open"));
+        QTRY_VERIFY(controller.editor().findChild<QListWidget*>("actionsList")->isEnabled());
+        QVERIFY(!panel.createWorkflowActionMenu("missing",false,{},error));QVERIFY(!error.isEmpty());
+        QVERIFY(!panel.createWorkflowActionMenu(source.id,true,{},error));QVERIFY(error.contains(QStringLiteral("自定义菜单")));
+        panel.autoDebugRequested(target.id);
+        ap::ExternalCommand cmd{"run",source.id};cmd.waitMilliseconds=3500;
+        int done=0;ap::CommandReply reply;
+        const auto start=[&]{return controller.executeExternalAsync(cmd,[&](const auto& r){++done;reply=r;}).accepted;};
+        const auto active=[&]()->QMenu*{
+            for(auto* menu:panel.findChildren<QMenu*>("workflowActionMenu"))if(menu->isVisible())return menu;
+            return nullptr;
+        };
+        QVERIFY(start());QTRY_VERIFY(active());QCOMPARE(done,0);auto* popup=active();QCOMPARE(popup->actions().size(),3);
+        QCOMPARE(popup->actions().first()->text(),QString("A&&B"));QVERIFY(popup->actions()[1]->isSeparator());
+        QVERIFY(!popup->actions().first()->icon().isNull());
+        if(!preview.isEmpty())QVERIFY(popup->grab().save(preview+".custom.png"));
+        QTest::mouseClick(popup,Qt::LeftButton,Qt::NoModifier,popup->actionGeometry(popup->actions().first()).center());
+        QTRY_COMPARE(done,1);QVERIFY2(reply.success,qPrintable(reply.error));QCOMPARE(reply.result,QString("continued"));
+        QTRY_COMPARE(urls.urls.size(),1);QFile log(urls.urls.last().toLocalFile());QVERIFY(log.open(QIODevice::ReadOnly));
+        const auto html=QString::fromUtf8(log.readAll());QVERIFY(html.contains(target.id));QVERIFY(html.contains("{value}"));
+        QVERIFY(start());QTRY_VERIFY(active());QTest::keyClick(active(),Qt::Key_Escape);
+        QTRY_COMPARE(done,2);QVERIFY(reply.success);QCOMPARE(urls.urls.size(),1);
+        cmd.selector=doc.actions[2].id;QVERIFY(start());QTRY_VERIFY(active());popup=active();
+        QVERIFY(popup->actions().size()>5);
+        QAction* debug=nullptr;
+        for(auto* action:popup->actions()){
+            if(action->text()==QStringLiteral("编辑动作"))QVERIFY(!action->isEnabled());
+            if(action->text()==QStringLiteral("调试运行"))debug=action;
+        }
+        QVERIFY(debug && debug->isEnabled());panel.autoDebugRequested(target.id);
+        debug->trigger();QTRY_COMPARE(done,3);QVERIFY(reply.success);QCOMPARE(reply.result,QString("full"));
+        QTRY_COMPARE(urls.urls.size(),2);QVERIFY(!active());
+        ap::Document restored;QVERIFY(store.load(restored,error));QVERIFY(restored==doc);
+    }
     void superSearchRunActionCurrent()
     {
         auto doc=ap::starterDocument();auto& current=doc.actions.first();

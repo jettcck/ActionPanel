@@ -53,6 +53,7 @@ StepDescription describeStep(const Step& step)
                 details<<step.parameters.value("selector");
             if(runActionFieldActive(mode,"wait") && step.parameters.value("wait")=="false")details<<QStringLiteral("不等待");
             if(runActionFieldActive(mode,"debug") && step.parameters.value("debug")=="true")details<<QStringLiteral("调试");
+            if(mode=="menu" && step.parameters.value("customOnly")=="true")details<<QStringLiteral("仅自定义菜单");
             detail=details.join(QStringLiteral(" · "));
             const auto note=step.parameters.value("note").trimmed();
             if(!note.isEmpty())detail=note+"  "+detail;

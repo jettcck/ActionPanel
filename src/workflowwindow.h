@@ -11,6 +11,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QListWidget;
 class QPushButton;
 class QTableWidget;
@@ -175,6 +176,8 @@ private:
     IconEditor* icon_;
     QLineEdit* description_;
     QCheckBox* realtimeSearch_;
+    QPlainTextEdit* contextMenuEditor_;
+    QPushButton* expandMenu_;
     QLineEdit* actionHotkey_;
     QPushButton* applyActionHotkey_;
     QTableWidget* variables_;

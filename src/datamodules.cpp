@@ -713,6 +713,7 @@ bool runActionFieldActive(const QString& operation,const QString& key,bool wait)
     if(key=="arguments" || key=="wait" || key=="debug" || key=="actionName")return running;
     if(key=="result")return running && wait;
     if(key=="silent")return operation=="stop";
+    if(key=="customOnly")return operation=="menu";
     if(key=="count")return operation=="count";
     return true;
 }
@@ -757,6 +758,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
     if(type==StepType::RunAction)return {
         choices("operation",QStringLiteral("类型"),{{QStringLiteral("运行动作"),"run"},
             {QStringLiteral("停止动作"),"stop"},
+            {QStringLiteral("显示动作右键菜单"),"menu"},
             {QStringLiteral("运行当前动作（注意避免产生循环或递归）"),"runCurrent"},
             {QStringLiteral("停止当前动作的其它实例"),"stopOthers"},
             {QStringLiteral("获取动作运行个数"),"count"}}),
@@ -765,6 +767,7 @@ QVector<ModuleField> dataModuleFields(StepType type)
         field("wait",QStringLiteral("等待运行结束"),Kind::Boolean,"true"),
         field("debug",QStringLiteral("调试模式运行"),Kind::Boolean,"false"),
         field("silent",QStringLiteral("不显示提示消息"),Kind::Boolean,"false"),
+        field("customOnly",QStringLiteral("仅显示动作的自定义菜单"),Kind::Boolean,"false"),
         field("stopIfFail",QStringLiteral("失败后停止"),Kind::Boolean,"true"),
         field("isSuccess",QStringLiteral("是否成功"),Kind::Output),
         field("errorMessage",QStringLiteral("错误消息"),Kind::Output),

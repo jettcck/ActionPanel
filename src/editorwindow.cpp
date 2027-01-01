@@ -1,4 +1,5 @@
 #include "editorwindow.h"
+#include "actionmenu.h"
 #include "workflowrefactor.h"
 #include "launchoptions.h"
 #include "iconeditor.h"
@@ -138,7 +139,19 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     realtimeSearch_ = new QCheckBox(QStringLiteral("支持实时搜索（输入时传入 search: 查询词）"));
     realtimeSearch_->setObjectName("actionRealtimeSearch");
     realtimeSearch_->setToolTip(QStringLiteral("动作需要返回多行结果或 CustomSearchResult JSON。"));
-    metadata->addRow(QStringLiteral("搜索"), realtimeSearch_);
+    auto* searchOptions=new QHBoxLayout;
+    searchOptions->addWidget(realtimeSearch_);searchOptions->addStretch();
+    auto* menuEditor=button(QStringLiteral("右键菜单定义…"),"editActionMenu",searchOptions);
+    metadata->addRow(QStringLiteral("选项"),searchOptions);
+    connect(menuEditor,&QPushButton::clicked,this,[this]{
+        if(loading_ || !currentAction())return;
+        const auto id=currentAction()->id;
+        auto text=currentAction()->contextMenu;
+        if(editActionMenu(this,text,document_) && editorSurface_->isEnabled() && currentAction() &&
+           currentAction()->id==id && text!=currentAction()->contextMenu){
+            currentAction()->contextMenu=text;commit();
+        }
+    });
     auto* hotkeyRow=new QWidget;auto* hotkeyLayout=new QHBoxLayout(hotkeyRow);hotkeyLayout->setContentsMargins(0,0,0,0);
     actionHotkey_=new QLineEdit;actionHotkey_->setObjectName("actionHotkey");actionHotkey_->setMaxLength(128);actionHotkey_->setPlaceholderText(QStringLiteral("例如 Ctrl+Alt+F8；留空取消"));hotkeyLayout->addWidget(actionHotkey_);
     auto* applyActionHotkey=button(QStringLiteral("应用"),"applyActionHotkey",hotkeyLayout);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model.h"
+#include "actionmenu.h"
 #include "browsersearch.h"
 #include "platform.h"
 #include "automationtriggers.h"
@@ -49,14 +50,7 @@ enum class SearchResultKind {
     DictionaryEntry
 };
 
-struct SearchMenuItem {
-    QString title;
-    QString description;
-    QString data;
-    QString icon;
-    bool separator = false;
-    QVector<SearchMenuItem> children;
-};
+using SearchMenuItem=ActionMenuItem;
 
 struct SearchFileDetails {
     qint64 bytes = -1;
