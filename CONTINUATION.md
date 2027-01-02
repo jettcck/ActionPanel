@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.199.0 裁剪动作图标并保留原图
+
+- 已发布并回下载核验，提交 e0356b6。https://github.com/jettcck/ActionPanel/releases/tag/v1.199.0 无需重做。
+- 自 v1.140.0 后按标签计 59 轮，距 80 轮检查点还有 21 轮。核对图标库的风格、灰度、搜索和网页入口，保留离线字体来源，补齐选择器与腰栏工具窗口的差异。
+
 ## v1.198.0 在选择图标窗口复用已有图标
 
 - 已发布并回下载核验，提交 caf8168。https://github.com/jettcck/ActionPanel/releases/tag/v1.198.0 无需重做。
