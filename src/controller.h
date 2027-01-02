@@ -138,7 +138,7 @@ private:
     void clearKeyboardTracking();
     bool resetKeyboard(QString& error);
     bool floatAction(const QString& id,const QPoint& point,bool center,QString& error,
-                     const QString& process,bool fromPanel=false);
+                     const QString& process,bool fromPanel=false,const QString& sourcePageId={});
     bool floatPage(const QString& id,const QPoint& point,const QString& process,QString& error);
     bool addFloating(FloatingWidgetConfig cfg,const QString& process,QString& error);
     void refreshFloatingContent(FloatingWindow* window);

@@ -15689,6 +15689,232 @@ private slots:
         QVERIFY(previous==ap::actionDefinition(next.actions[0]));
     }
 
+    void superSearchFloatingActionMenus()
+    {
+        using T=ap::StepType;
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.panel.autoCheckUpdates=false;
+        doc.hotkey="Ctrl+Alt+Shift+F18";
+        const auto pageId=ap::findProfile(doc,"global")->pageIds.first();
+        auto& target=doc.actions[0];auto& other=doc.actions[1];
+        auto* source=ap::findPage(doc,pageId);
+        source->actionIds[0]=other.id;source->actionIds[1]=target.id;source->actionIds[2].clear();
+        target.contextMenu=QStringLiteral("[fa:Light_Flag]标记(设置标记)|{raw}|ok\n工具\n    设置|config");
+        other.contextMenu=QStringLiteral("其他|other");other.steps={{T::Return,"{quicker_in_param}"}};
+        ap::Step badge{T::StateStorage};badge.parameters={{"operation","setBadgeText"},{"badgeText","{quicker_in_param}"}};
+        ap::Step extra{T::StateStorage};extra.parameters={{"operation","setExtraMenu"},{"extraMenu",QStringLiteral("----\n[fa:pause]暂停|pause")}};
+        target.steps={badge,extra,{T::Return,"{quicker_in_param}"}};
+        QString error;const auto path=dir.filePath("float.json");
+        QVERIFY2(ap::ActionStore(path).save(doc,error),qPrintable(error));
+        DebugUrlCapture urls;ap::Controller ctrl(path);QVERIFY(ctrl.initialize(false,true));
+        const auto cleanup=qScopeGuard([&]{ctrl.shutdown();});
+        auto& panel=ctrl.palette();const auto center=QGuiApplication::primaryScreen()->availableGeometry().center();
+        panel.floatActionRequested(target.id,center,{},pageId);
+        panel.floatPageRequested(pageId,center,{});
+        QCOMPARE(ctrl.floatingWindows().size(),2);
+        auto* single=ctrl.floatingWindows().first().data();auto* page=ctrl.floatingWindows().last().data();
+        QCOMPARE(single->config().sourcePageId,pageId);
+        ap::FloatingWidgetConfig restored;
+        QVERIFY(ap::deserializeFloatingConfig(ap::serializeFloatingConfig(single->config()),restored,error));
+        QCOMPARE(restored,single->config());
+        QSignalSpy run(single,&ap::FloatingWindow::actionTriggered),debug(page,&ap::FloatingWindow::debugRequested);
+        auto* button=single->findChild<QPushButton*>("floatingAction");QVERIFY(button && button->isVisible());
+        const auto enter=[&]{
+            QEnterEvent event(QPointF(2,2),QPointF(2,2),page->pos()+QPoint(2,2));QApplication::sendEvent(page,&event);
+        };
+        enter();QVERIFY(!page->isCollapsed());
+        auto* second=page->findChild<QPushButton*>("floatingAction");
+        for(auto* item:page->findChildren<QPushButton*>("floatingAction"))if(item->property("slot").toInt()==1)second=item;
+        QVERIFY(second);QCOMPARE(second->property("actionId").toString(),target.id);
+        const auto pathPreview=qEnvironmentVariable("ACTIONPANEL_FLOAT_MENU_PREVIEW");
+        const auto open=[](QWidget* on,const QPoint& pos,auto inspect){
+            QObject pending;bool seen=false;
+            QTimer::singleShot(0,&pending,[&]{
+                QPointer<QMenu> menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+                const auto close=qScopeGuard([&]{if(menu && menu->isVisible())menu->close();});
+                QCOMPARE(menu->objectName(),QString("floatingContextMenu"));
+                seen=true;inspect(menu.data());
+            });
+            QContextMenuEvent event(QContextMenuEvent::Mouse,pos,on->mapToGlobal(pos));
+            QApplication::sendEvent(on,&event);QVERIFY(seen);
+        };
+        open(button,button->rect().center(),[&](QMenu* popup){
+            const auto actions=popup->actions();
+            QVERIFY(actions.size()>=13);
+            QCOMPARE(actions[0]->text(),QStringLiteral("关闭"));
+            QCOMPARE(actions[1]->objectName(),QString("floatingBindProcess"));
+            QVERIFY(actions[2]->isSeparator());
+            QCOMPARE(actions[3]->objectName(),QString("floatingEdit"));
+            QCOMPARE(actions[4]->objectName(),QString("copyMenuAction"));
+            QCOMPARE(actions[5]->objectName(),QString("floatingDebug"));
+            for(int i:{0,3,4,5})QVERIFY(!actions[i]->icon().isNull());
+            QVERIFY(popup->findChild<QMenu*>("actionMenuInfo"));
+            auto* floatPage=popup->findChild<QAction*>("floatingFloatPage");
+            auto* addPage=popup->findChild<QAction*>("floatingAddTextPage");
+            QVERIFY(floatPage && addPage);QCOMPARE(floatPage->data().toString(),pageId);QCOMPARE(addPage->data().toString(),pageId);
+            actions[4]->trigger();QVERIFY(ap::ActionClipboard::available());
+            auto copy=doc;QVERIFY(ap::ActionClipboard::paste(copy,"copy",pageId,2,error));
+            const auto* cloned=ap::findAction(copy,ap::findPage(copy,pageId)->actionIds[2]);
+            QVERIFY(cloned);QCOMPARE(cloned->contextMenu,target.contextMenu);
+            auto* first=popup->findChild<QAction*>("customActionItem",Qt::FindDirectChildrenOnly);QVERIFY(first);
+            QCOMPARE(first->data().toString(),QString("{raw}|ok"));
+            QVERIFY(!first->icon().isNull());QVERIFY(first->toolTip().contains(QStringLiteral("设置标记")));
+            auto* group=actions.value(actions.indexOf(first)+1);QVERIFY(group && group->menu());
+            QCOMPARE(group->menu()->actions()[0]->data().toString(),QString("config"));
+            QVERIFY(actions[actions.indexOf(first)+2]->isSeparator());
+            QTest::mouseClick(popup,Qt::LeftButton,Qt::NoModifier,popup->actionGeometry(first).center());
+        });
+        QCOMPARE(run.size(),1);QCOMPARE(run.first()[1].toString(),QString("{raw}|ok"));
+        QTRY_VERIFY(button->isEnabled());QTRY_VERIFY(!panel.extraActionMenu(target.id).isEmpty());
+        QCOMPARE(button,single->findChild<QPushButton*>("floatingAction"));
+        QCOMPARE(button->property("badgeText").toString(),QString("{raw}|ok"));
+        QCOMPARE(second->property("badgeText").toString(),QString("{raw}|ok"));
+        enter();
+        if(!pathPreview.isEmpty())QVERIFY(page->grab().save(pathPreview+".page.png"));
+        ScopedShiftState keys;
+        open(second,second->rect().center(),[&](QMenu* popup){
+            QEvent leave(QEvent::Leave);QApplication::sendEvent(page,&leave);QTest::qWait(260);
+            QVERIFY(!page->isCollapsed());QVERIFY(popup->isVisible());
+            const auto items=popup->findChildren<QAction*>("customActionItem",Qt::FindDirectChildrenOnly);
+            QCOMPARE(items.size(),2);auto* pause=items.last();QCOMPARE(pause->data().toString(),QString("pause"));
+            QVERIFY(popup->actions()[popup->actions().indexOf(pause)-1]->isSeparator());
+            if(!pathPreview.isEmpty())QVERIFY(popup->grab().save(pathPreview));
+            QVERIFY(keys.set(false,true));QVERIFY(ap::platform::rightShiftPressed());
+            pause->trigger();QVERIFY(keys.set(false,false));
+        });
+        QCOMPARE(debug.size(),1);QCOMPARE(debug.first()[0].toString(),target.id);QCOMPARE(debug.first()[1].toString(),QString("pause"));
+        QTRY_COMPARE(urls.urls.size(),1);QTRY_VERIFY(button->isEnabled());
+        QFile log(urls.urls.first().toLocalFile());QVERIFY(log.open(QIODevice::ReadOnly));QVERIFY(log.readAll().contains("pause"));
+        QCOMPARE(button->property("badgeText").toString(),QString("pause"));
+        QTRY_VERIFY(page->isCollapsed());enter();
+        open(page,second->mapTo(page,second->rect().center())+QPoint(second->width(),0),[](QMenu* popup){
+            QVERIFY(!popup->findChild<QAction*>("floatingEdit"));QVERIFY(!popup->findChild<QAction*>("customActionItem"));
+            QVERIFY(popup->findChild<QAction*>("floatingBindProcess"));
+        });
+        open(button,button->rect().center(),[&](QMenu* popup){
+            auto* stale=popup->findChild<QAction*>("customActionItem");QVERIFY(stale);
+            panel.setAdornment(target.id,{});
+            stale->trigger();
+        });
+        QCOMPARE(run.size(),1);QVERIFY(button->property("badgeText").toString().isEmpty());
+        QVERIFY(second->property("badgeText").toString().isEmpty());
+        open(button,button->rect().center(),[&](QMenu* popup){
+            auto* stale=popup->findChild<QAction*>("customActionItem");QVERIFY(stale);single->setActionsEnabled(false);
+            QVERIFY(!popup->isVisible());stale->trigger();single->setActionsEnabled(true);
+        });
+        QCOMPARE(run.size(),1);
+        open(button,button->rect().center(),[&](QMenu* popup){
+            auto* stale=popup->findChild<QAction*>("customActionItem");QVERIFY(stale);
+            auto edited=doc;edited.actions[0].contextMenu="New|changed";ctrl.editor().documentEdited(edited);
+            QVERIFY(!popup->isVisible());stale->trigger();
+        });
+        QCOMPARE(run.size(),1);
+    }
+    void superSearchFloatingGridMenus()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.panel.autoCheckUpdates=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& first=doc.actions[0];auto& next=doc.actions[1];first.contextMenu="First|one";
+        first.steps={{ap::StepType::Return,"{quicker_in_param}"}};next.steps=first.steps;
+        const auto file=dir.filePath("manual-grid.json");QString error;QVERIFY(ap::ActionStore(file).save(doc,error));
+        ap::Controller ctrl(file);QVERIFY(ctrl.initialize(false,true));
+        const auto cleanup=qScopeGuard([&]{ctrl.shutdown();});
+        ap::FloatingWidgetConfig grid;grid.id="grid";grid.kind=ap::FloatingKind::ActionGrid;grid.title=QStringLiteral("快捷工具");
+        grid.size=QSize(260,105);grid.columns=2;grid.actionIds={first.id,next.id};grid.parameters="default";
+        ap::FloatingWidgetConfig single;single.id="single";single.actionId=next.id;single.parameters="default";
+        single.title=QStringLiteral("快捷动作");single.size=QSize(130,62);
+        ctrl.settingsWindow().floatingConfigsChanged({grid,single});
+        QCOMPARE(ctrl.floatingWindows().size(),2);
+        auto* window=ctrl.floatingWindows().first().data();auto* button=ctrl.floatingWindows().last().data();
+        QVERIFY(window && button && window->isVisible() && button->isVisible());
+        ap::ActionAdornment dynamic{"ON","#ff0000","#ffffff","fa:check:#00ff00",QStringLiteral("仅附加|")};
+        ctrl.palette().setAdornments({{next.id,dynamic}});
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_FLOAT_MENU_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(window->grab().save(preview+".grid.png"));
+        const auto badgeRed=[](QWidget* area,QPoint pos){
+            // Count the background within the badge. The text can cover any one pixel.
+            const auto image=area->grab().toImage();
+            int red=0;
+            for(int y=-3;y<=9;++y)for(int x=-12;x<=2;++x){
+                const auto color=image.pixelColor((pos+QPoint(x,y))*image.devicePixelRatio());
+                if(color.red()>210 && color.green()<60 && color.blue()<60)++red;
+            }
+            return red>50;
+        };
+        QVERIFY(badgeRed(window,{246,32}));QVERIFY(!badgeRed(window,{121,32}));QVERIFY(badgeRed(button,{125,6}));
+        QSignalSpy run(window,&ap::FloatingWindow::actionTriggered);
+        const auto inspect=[&](QPoint pos,QString data,bool activate){
+            QObject pending;bool seen=false;
+            QTimer::singleShot(0,&pending,[&]{
+                auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+                const auto cleanupPopup=qScopeGuard([menu]{menu->close();});
+                auto* item=menu->findChild<QAction*>("customActionItem");
+                if(data.isNull())QVERIFY(!item);
+                else{
+                    QVERIFY(item);QCOMPARE(item->data().toString(),data);
+                    if(activate)item->trigger();
+                }
+                seen=true;
+            });
+            QContextMenuEvent event(QContextMenuEvent::Mouse,pos,window->mapToGlobal(pos));
+            QApplication::sendEvent(window,&event);QVERIFY(seen);
+        };
+        inspect({40,44},"one",false);inspect({130,34},{},false);inspect({170,15},{},false);
+        QCOMPARE(run.size(),0);
+        inspect({170,52},QStringLiteral(""),true);QCOMPARE(run.size(),1);
+        QCOMPARE(run.first()[0].toString(),next.id);QVERIFY(run.first()[1].toString().isEmpty());
+        QTRY_VERIFY(ctrl.editor().findChild<QListWidget*>("actionsList")->isEnabled());
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,{170,52});QCOMPARE(run.size(),2);
+        QCOMPARE(run.last()[1].toString(),QString("default"));
+        QTRY_VERIFY(ctrl.editor().findChild<QListWidget*>("actionsList")->isEnabled());
+        ctrl.palette().setAdornments({});QVERIFY(!badgeRed(window,{246,32}));QVERIFY(!badgeRed(button,{125,6}));
+    }
+    void floatingMenuOriginAndShutdownWhileDebugging()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.panel.autoCheckUpdates=false;doc.hotkey="Ctrl+Alt+Shift+F18";
+        auto& target=doc.actions[0];target.steps={{ap::StepType::Wait,"5000"}};
+        const auto first=ap::findProfile(doc,"global")->pageIds.first(),second=ap::findProfile(doc,"generic")->pageIds.first();
+        ap::findPage(doc,first)->actionIds[0]=target.id;
+        ap::findPage(doc,second)->actionIds[0]=target.id;
+        const auto file=dir.filePath("floating-exit.json");QString error;QVERIFY(ap::ActionStore(file).save(doc,error));
+        DebugUrlCapture urls;ap::Controller ctrl(file);QVERIFY(ctrl.initialize(false,true));
+        auto& panel=ctrl.palette();
+        ap::FloatingWidgetConfig legacy;legacy.actionId=target.id;legacy.parameters="from-default";legacy.id="legacy";
+        ctrl.settingsWindow().floatingConfigsChanged({legacy});
+        QCOMPARE(ctrl.floatingWindows().size(),1);
+        auto* win=ctrl.floatingWindows().first().data();QVERIFY(win && win->isVisible());
+        QSignalSpy request(&panel,&ap::PaletteWindow::addTextPageRequested);
+        QSignalSpy debug(win,&ap::FloatingWindow::debugRequested);
+        bool inspected=false;
+        QObject pending;
+        QTimer::singleShot(0,&pending,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu)return;
+            const auto close=qScopeGuard([menu]{menu->close();});
+            QAction *pageMenu=nullptr,*textMenu=nullptr;
+            for(auto* entry:menu->actions()){
+                if(entry->objectName()=="floatingFloatPage")pageMenu=entry;
+                if(entry->objectName()=="floatingAddTextPage")textMenu=entry;
+            }
+            QVERIFY(pageMenu && pageMenu->menu() && textMenu && textMenu->menu());
+            QVERIFY(pageMenu->menu()->actions().size()>=2);
+            for(auto* entry:textMenu->menu()->actions())if(entry->data().toString()==second)entry->trigger();
+            auto* start=menu->findChild<QAction*>("floatingDebug");QVERIFY(start);start->trigger();inspected=true;
+        });
+        QContextMenuEvent context(QContextMenuEvent::Mouse,win->rect().center(),win->geometry().center());
+        QApplication::sendEvent(win,&context);
+        QVERIFY(inspected);QCOMPARE(request.size(),1);QCOMPARE(request.first().first().toString(),second);
+        QCOMPARE(debug.size(),1);QCOMPARE(debug.first().last().toString(),QString("from-default"));
+        QVERIFY(!ctrl.editor().findChild<QListWidget*>("actionsList")->isEnabled());
+        bool modal=false;
+        QTimer::singleShot(0,&pending,[&]{
+            if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){modal=true;box->reject();}
+        });
+        ctrl.shutdown();
+        QVERIFY(!modal);QVERIFY(!panel.isVisible());QVERIFY(urls.urls.isEmpty());QVERIFY(ctrl.floatingWindows().isEmpty());
+        QVERIFY(!ctrl.executeExternal({"run",target.id}).accepted);
+        QVERIFY(!QDir(dir.filePath("debug-logs")).entryList({"*.html"},QDir::Files).isEmpty());
+    }
     void superSearchFloatingGroups()
     {
         QTemporaryDir dir;
@@ -15917,6 +16143,7 @@ private slots:
         QCOMPARE(button.size(),1);
         QCOMPARE(button.first().at(0).toString(),id);
         QCOMPARE(button.first().at(2).toString(),QString("Photo.Exe"));
+        QCOMPARE(button.first().at(3).toString(),global);
         QCOMPARE(page.size(),1);
         QCOMPARE(page.first().at(0).toString(),global);
         QTest::mouseClick(empty,Qt::RightButton,Qt::ControlModifier);
@@ -15937,6 +16164,7 @@ private slots:
         drag(Qt::LeftButton,Qt::AltModifier,outside);
         QCOMPARE(button.size(),3);
         QCOMPARE(button.last().at(1).toPoint(),outside);
+        QCOMPARE(button.last().at(3).toString(),global);
         QVERIFY(run.isEmpty() && edit.isEmpty());
         panel.setBusy(true);
         QTest::mouseClick(empty,Qt::RightButton,Qt::ControlModifier);

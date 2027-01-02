@@ -130,7 +130,7 @@ protected:
         p.setPen(QColor(appearance.iconColor));
         QFont iconFont("Segoe UI Symbol", empty ? 19 : 23); p.setFont(iconFont);
         const bool hideName=appearance.hideNames&&(!symbol.isEmpty()||!image.isNull())&&!empty;
-        const bool compact=height()<62 && (objectName()=="dashboardAction" || objectName()=="textFloatAction");
+        const bool compact=height()<62 && (objectName()=="dashboardAction" || objectName()=="textFloatAction" || objectName()=="floatingAction");
         if(compact){iconFont.setPixelSize(20);p.setFont(iconFont);}
         const int iconHeight=hideName?height()-8:compact ? height()-26 : std::max(28,height()-34);
         const QRect iconRect(0,4,width(),iconHeight);const auto glyph=empty?QStringLiteral("＋"):symbol;
@@ -145,7 +145,6 @@ protected:
             p.drawText(iconRect,Qt::AlignCenter,glyph);
         }
         if(!empty){
-            const int side=std::min({18,width()/3,height()/3});
             if(!triggerKey.isEmpty()){
                 QFont keyFont("Segoe UI");
                 keyFont.setPixelSize(triggerKey.size()>3 ? 10 : 13);
@@ -154,13 +153,7 @@ protected:
                 const auto label=triggerKey=="Backspace" ? QStringLiteral("⌫") : triggerKey;
                 p.drawText(QRect(3,1,width()-6,16),Qt::AlignLeft|Qt::AlignVCenter,label);
             }
-            if(!adornment.icon.isEmpty())p.drawImage(QRect(2,triggerKey.isEmpty()?2:18,side,side),badgeIcon(adornment.icon,qRound(side*devicePixelRatioF())));
-            if(!adornment.text.isEmpty()){
-                QFont badgeFont=QApplication::font();badgeFont.setPixelSize(10);badgeFont.setBold(true);p.setFont(badgeFont);
-                const int badgeWidth=std::clamp(p.fontMetrics().horizontalAdvance(adornment.text)+6,14,std::max(14,width()/2));
-                const QRect badge(width()-badgeWidth-2,2,badgeWidth,15);p.setPen(Qt::NoPen);p.setBrush(QColor(adornment.background));p.drawRoundedRect(badge,3,3);
-                p.setPen(QColor(adornment.foreground));p.drawText(badge.adjusted(2,0,-2,0),Qt::AlignCenter,p.fontMetrics().elidedText(adornment.text,Qt::ElideRight,badgeWidth-4));
-            }
+            paintActionBadges(p,rect(),adornment,triggerKey.isEmpty()?2:18);
         }
         if(hideName)return;
         QFont textFont=QApplication::font();QStringList families;for(const auto& family:{appearance.fontFamily,appearance.fontFamily2})if(!family.trimmed().isEmpty())families.append(family);
@@ -1070,11 +1063,13 @@ void PaletteWindow::setHostName(const QString& hostName)
 void PaletteWindow::setAdornments(const QMap<QString,ActionAdornment>& adornments)
 {
     adornments_=adornments;for(auto* button:findChildren<QPushButton*>("tile"))if(auto* tile=dynamic_cast<Tile*>(button))tile->setAdornment(adornments_.value(tile->property("actionId").toString()));
+    emit adornmentsChanged(adornments_);
 }
 void PaletteWindow::setAdornment(const QString& id,const ActionAdornment& adornment)
 {
     adornments_.insert(id,adornment);for(auto* button:findChildren<QPushButton*>("tile"))if(button->property("actionId").toString()==id)
         if(auto* tile=dynamic_cast<Tile*>(button))tile->setAdornment(adornment);
+    emit adornmentsChanged(adornments_);
 }
 void PaletteWindow::applyAppearance()
 {
@@ -1411,18 +1406,105 @@ void PaletteWindow::actionMenu(QMenu& menu,const QString& id,const ActionMenuRun
         if(appendActionMenu(menu,action->contextMenu,document_,run,error,extra))menu.addSeparator();
         else menu.removeAction(separator);
     }
-    menu.addAction(symbol("files-o"),QStringLiteral("复制"),this,[this,id]{
+    const auto active=[this,id]{return findAction(document_,id)!=nullptr;};
+    appendCopyAction(menu,id,active);
+    appendActionInfo(menu,id,active);
+}
+
+void PaletteWindow::appendCopyAction(QMenu& menu,const QString& id,const std::function<bool()>& active)
+{
+    auto* copy=menu.addAction(searchSymbol("fa:files-o:#168ee1",document_),QStringLiteral("复制"),this,[this,id,active]{
         QString error;
-        if(!busy_ && !ActionClipboard::copy(document_,id,clipboardScope_,{},-1,false,error))setStatus(error);
+        if(!busy_ && active() && !ActionClipboard::copy(document_,id,clipboardScope_,{},-1,false,error))setStatus(error);
+    });
+    copy->setObjectName("copyMenuAction");
+    copy->setEnabled(!busy_);
+    copy->setToolTip(QStringLiteral("复制动作到剪贴板"));
+}
+
+void PaletteWindow::appendActionInfo(QMenu& menu,const QString& id,const std::function<bool()>& active)
+{
+    auto* info=menu.addMenu(searchSymbol("fa:info-circle:#168ee1",document_),QStringLiteral("信息"));
+    info->setObjectName("actionMenuInfo");
+    info->addAction(QStringLiteral("复制动作 ID"),this,[id,active]{if(active())QApplication::clipboard()->setText(id);});
+    info->addAction(QStringLiteral("设置快捷键(热键)"),this,[this,id,active]{
+        if(!busy_ && active())emit actionHotkeyRequested(id);
     })->setEnabled(!busy_);
-    auto* info=menu.addMenu(symbol("info-circle"),QStringLiteral("信息"));
-    info->addAction(QStringLiteral("复制动作 ID"),this,[id]{QApplication::clipboard()->setText(id);});
-    info->addAction(QStringLiteral("设置快捷键(热键)"),this,[this,id]{emit actionHotkeyRequested(id);})->setEnabled(!busy_);
     auto* actionData=info->addMenu(QStringLiteral("动作数据"));
-    auto* clear=actionData->addAction(QStringLiteral("删除动作数据"),this,[this,id]{
-        emit actionDataRequested(id,QApplication::keyboardModifiers()&Qt::ShiftModifier);
+    auto* clear=actionData->addAction(QStringLiteral("删除动作数据"),this,[this,id,active]{
+        if(!busy_ && active())emit actionDataRequested(id,QApplication::keyboardModifiers()&Qt::ShiftModifier);
     });
     clear->setEnabled(!busy_);clear->setToolTip(QStringLiteral("删除状态、徽标和附加菜单。按住 Shift 打开状态文件。"));
+}
+
+void PaletteWindow::appendFloatingActionMenu(QMenu& menu,const QString& id,const QString& sourcePage,
+                                            const QPoint& point,const QString& process,const QString& parameters,
+                                            const std::function<bool()>& active,const ActionMenuRun& run)
+{
+    const auto* target=findAction(document_,id);
+    if(!target || !active())return;
+    const auto symbol=[this](const QString& name){return searchSymbol("fa:"+name+":#159de5",document_);};
+    appendCopyAction(menu,id,active);
+    auto* debug=menu.addAction(symbol("bug"),QStringLiteral("调试运行"),this,[active,run,parameters]{
+        if(active())run(parameters,true);
+    });
+    debug->setObjectName("floatingDebug");
+    debug->setToolTip(QStringLiteral("使用悬浮按钮的参数调试运行"));
+    const auto extra=extraActionMenu(id);
+    if(!target->contextMenu.isEmpty() || !extra.isEmpty()){
+        auto* separator=menu.addSeparator();
+        const auto choose=[this,id,active,run,fixed=target->contextMenu,extra](const QString& input,bool trace){
+            if(!active())return;
+            const auto* current=findAction(document_,id);
+            if(!current || current->contextMenu!=fixed || extraActionMenu(id)!=extra){
+                setStatus(QStringLiteral("动作菜单已更新，请重新打开。"));return;
+            }
+            run(input,trace);
+        };
+        QString error;
+        if(!appendActionMenu(menu,target->contextMenu,document_,choose,error,extra))menu.removeAction(separator);
+    }
+    const auto onPage=[this,id](const QString& pageId){
+        const auto* page=localTextPage(pageId);
+        if(!page)return false;
+        const auto slot=page->actionIds.indexOf(id);
+        return slot>=0 && slot<textPageSlotCount(pageId);
+    };
+    QStringList pages;
+    if(onPage(sourcePage))pages<<sourcePage;
+    else for(const auto& page:document_.pages)if(onPage(page.id))pages<<page.id;
+    if(!pages.isEmpty()){
+        menu.addSeparator();
+        const auto addPageAction=[&](bool text){
+            const auto label=text?QStringLiteral("添加动作页到文本悬浮窗"):QStringLiteral("悬浮动作页");
+            const auto invoke=[this,active,onPage,text,point,process](const QString& pageId){
+                if(!active() || !onPage(pageId))return;
+                if(text)emit addTextPageRequested(pageId);
+                else emit floatPageRequested(pageId,point,process);
+            };
+            const auto icon=symbol(text?"plus-square-o":"arrow-circle-o-up");
+            QAction* action=nullptr;
+            if(pages.size()==1){
+                action=menu.addAction(icon,label,this,[invoke,page=pages.first()]{invoke(page);});
+                action->setData(pages.first());
+                action->setToolTip(localTextPage(pages.first())->title);
+            }else{
+                auto* options=menu.addMenu(icon,label);
+                action=options->menuAction();
+                int index=0;
+                for(const auto& page:pages){
+                    const auto title=QString(localTextPage(page)->title).replace("&","&&");
+                    auto* entry=options->addAction(QString::number(++index)+" · "+title,this,[invoke,page]{invoke(page);});
+                    entry->setData(page);
+                    entry->setToolTip(page);
+                }
+            }
+            action->setObjectName(text?"floatingAddTextPage":"floatingFloatPage");
+        };
+        addPageAction(false);addPageAction(true);
+    }
+    menu.addSeparator();
+    appendActionInfo(menu,id,active);
 }
 
 QMenu* PaletteWindow::createWorkflowActionMenu(const QString& id,bool customOnly,const ActionMenuRun& choose,QString& error)
@@ -1451,8 +1533,8 @@ void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& positi
     const auto id=page->actionIds[slot]; QMenu menu(this);
     if(!id.isEmpty()){
         actionMenu(menu,id);
-        auto* floating=menu.addAction(QStringLiteral("悬浮"),this,[this,id,position]{
-            emit floatActionRequested(id,position,process_);
+        auto* floating=menu.addAction(QStringLiteral("悬浮"),this,[this,id,position,pageId]{
+            emit floatActionRequested(id,position,process_,pageId);
         });
         floating->setObjectName("panelFloatAction");
         floating->setEnabled(!busy_ && findAction(document_,id));
@@ -1633,6 +1715,10 @@ QPushButton* PaletteWindow::createTextFloatButton(QWidget* parent,const QString&
     const auto* action=findAction(document_,actionId);
     if(!action)return nullptr;
     auto* tile=pageActionButton(parent,action,document_.panel,adornments_.value(actionId),busy_,"textFloatAction");
+    connect(this,&PaletteWindow::adornmentsChanged,tile,[tile,actionId](const QMap<QString,ActionAdornment>& values){
+        const auto next=values.value(actionId);
+        if(next!=tile->adornment)tile->setAdornment(next);
+    });
     tile->setFocusPolicy(Qt::NoFocus);
     return tile;
 }
@@ -1881,7 +1967,7 @@ bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
                     if(floatPageGesture_ && !dragged)
                         emit floatPageRequested(source->property("pageId").toString(),point,process_);
                     else if(!floatPageGesture_ && dragged && !frameGeometry().contains(point))
-                        emit floatActionRequested(source->property("actionId").toString(),point,process_);
+                        emit floatActionRequested(source->property("actionId").toString(),point,process_,source->property("pageId").toString());
                 }
                 return true;
             }

@@ -1,8 +1,10 @@
 #pragma once
+#include "actionadornment.h"
 
 #include <QColor>
 #include <QJsonObject>
 #include <QPoint>
+#include <QPointer>
 #include <QSize>
 #include <QString>
 #include <QWidget>
@@ -10,6 +12,7 @@
 #include <functional>
 
 class QPushButton;
+class QMenu;
 
 namespace ap {
 
@@ -23,6 +26,7 @@ struct FloatingWidgetConfig {
     QString actionId;
     QStringList actionIds; // manually configured grid
     QString pageId; // linked page, resolved against the current document
+    QString sourcePageId; // origin of a single button, not a linked page
     bool pinned = false;
     bool panelButton = false;
     QString attachedTo;
@@ -53,6 +57,8 @@ public:
     void setPanelContent(const QString& title, const QStringList& ids, const TileFactory& createTile);
     void setActiveProcess(const QString& process);
     void setActionsEnabled(bool enabled);
+    void setAdornments(const QMap<QString,ActionAdornment>& values);
+    bool acceptsMenuChoice(const QMenu* menu) const;
     void setPlacement(const QPoint& position,const QString& attachedTo);
     void setPanelBackground(const QColor& color,const QImage& image,int opacity);
     bool isCollapsed() const { return !config_.pageId.isEmpty() && !expanded_; }
@@ -61,6 +67,7 @@ public:
     static QPoint defaultNotePosition(const QRect& available, const QSize& size, int index);
 
 signals:
+    void populateActionMenu(QMenu* menu,const QString& actionId);
     void actionTriggered(const QString& actionId, const QString& parameters);
     void editRequested(const QString& actionId);
     void debugRequested(const QString& actionId,const QString& parameters);
@@ -89,10 +96,15 @@ private:
     void dragTo(const QPoint& global);
     void endMove();
     void activate(const QString& id, Qt::KeyboardModifiers modifiers);
+    QString actionAt(const QPoint& point) const;
+    void dismissMenu();
     QRectF gridCellRect(int index) const;
     int hitTestGridCell(const QPoint& localPos) const;
     FloatingWidgetConfig config_;
     QMap<QString, QString> actionTitles_;
+    QMap<QString,ActionAdornment> adornments_;
+    QPointer<QMenu> openMenu_;
+    bool actionsEnabled_=true;
     QString activeProcess_;
     QColor panelColor_{"#cecece"};
     QImage panelImage_;

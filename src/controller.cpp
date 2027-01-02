@@ -1079,10 +1079,10 @@ Controller::Controller(QString configPath, QObject* parent)
         QString error;
         if(!enableTextFloat(false,error))status(error);
     });
-    connect(&palette_,&PaletteWindow::floatActionRequested,this,[this](const QString& id,const QPoint& point,const QString& process){
+    connect(&palette_,&PaletteWindow::floatActionRequested,this,[this](const QString& id,const QPoint& point,const QString& process,const QString& sourcePageId){
         QString error;
         if(busy())return;
-        if(!floatAction(id,point,true,error,process,true))status(error);
+        if(!floatAction(id,point,true,error,process,true,sourcePageId))status(error);
         else if(!palette_.pinned())palette_.hide();
     });
     connect(&palette_,&PaletteWindow::floatPageRequested,this,[this](const QString& id,const QPoint& point,const QString& process){
@@ -2272,10 +2272,20 @@ void Controller::shutdown()
     if (quitting_) return;
     if (settings_.isVisible() && !settings_.apply()) { settings_.raise(); settings_.activateWindow(); return; }
     if (dirty_ && !save()) { showEditor(); return; }
+    // Cancellation synchronously publishes the final status. Do not reopen the
+    // palette or a debug log while the application is shutting down.
+    QScopedValueRollback<bool> closing(quitting_,true);
     superSearch_.hide();
-    cancelExecution();QString error;if(!runner_.flushState(error)){status(QStringLiteral("状态保存失败，未退出：%1").arg(error));log("STATE_EXIT_FLUSH_ERROR "+error);return;}
+    cancelExecution();
+    QString error;
+    if(!runner_.flushState(error)){
+        status(QStringLiteral("状态保存失败，未退出：%1").arg(error));
+        log("STATE_EXIT_FLUSH_ERROR "+error);
+        return;
+    }
+    closing.commit();
     workflow_.finishDefinitionSession();
-    quitting_ = true;hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
+    hotkeyRelease_.cancel(); trigger_.setPaused(true); gesture_.cancel(); automation_.stopScheduler();
     palette_.dismissDashboard();
     textFloat_.hide();
     selectionAssist_.hide();
@@ -2724,7 +2734,7 @@ void Controller::moveFloatingGroup(const QString& id,const QPoint& desired,bool 
 }
 
 bool Controller::floatAction(const QString& id,const QPoint& point,bool center,QString& error,
-                             const QString& process,bool fromPanel)
+                             const QString& process,bool fromPanel,const QString& sourcePageId)
 {
     if(quitting_) { error=QStringLiteral("ActionPanel 正在退出。");return false; }
     const auto* action=findAction(document_,id);
@@ -2736,6 +2746,7 @@ bool Controller::floatAction(const QString& id,const QPoint& point,bool center,Q
     cfg.title=action->title;
     cfg.actionId=id;
     cfg.panelButton=fromPanel;
+    if(fromPanel)cfg.sourcePageId=sourcePageId;
     if(fromPanel){
         cfg.size=QSize(document_.panel.tileWidth+2,document_.panel.tileHeight+2);
         int nearest=std::numeric_limits<int>::max();
@@ -2866,6 +2877,24 @@ void Controller::rebuildFloatingWindows()
     for (const auto& cfg : std::as_const(floatingConfigs_)) {
         if(dormantFloatingIds_.contains(cfg.id))continue;
         auto* win = new FloatingWindow(cfg);
+        win->setAdornments(palette_.adornments());
+        win->setActionsEnabled(!busy());
+        connect(&palette_,&PaletteWindow::adornmentsChanged,win,&FloatingWindow::setAdornments);
+        connect(win,&FloatingWindow::populateActionMenu,this,[this,win](QMenu* menu,const QString& id){
+            const auto* action=findAction(document_,id);
+            if(!action || quitting_ || busy())return;
+            const auto valid=[owner=QPointer<Controller>(this),win,menu,id]{
+                return owner && !owner->quitting_ && !owner->busy() && win->acceptsMenuChoice(menu) &&
+                       findAction(owner->document_,id);
+            };
+            const auto choose=[win,id](const QString& params,bool debug){
+                if(debug)emit win->debugRequested(id,params);
+                else emit win->actionTriggered(id,params);
+            };
+            const auto& config=win->config();
+            palette_.appendFloatingActionMenu(*menu,id,config.pageId.isEmpty()?config.sourcePageId:config.pageId,
+                win->geometry().center(),floatingProcess(),config.parameters,valid,choose);
+        });
         win->setActionTitles(titles);
         refreshFloatingContent(win);
         connect(win,&FloatingWindow::editRequested,this,[this](const QString& id){

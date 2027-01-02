@@ -1,5 +1,6 @@
 #include "actionadornment.h"
 #include "actionmenu.h"
+#include <QApplication>
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -70,6 +71,26 @@ QImage badgeIcon(const QString& specification,int size)
     QPainter painter(&image);painter.setRenderHint(QPainter::TextAntialiasing);painter.setPen(QColor(parts[2]));
     QFont font(family);font.setPixelSize(std::max(1,size-2));painter.setFont(font);
     painter.drawText(image.rect(),Qt::AlignCenter,QString(QChar(icons().value(parts[1]).toInt())));return image;
+}
+void paintActionBadges(QPainter& painter,const QRect& bounds,const ActionAdornment& value,int iconOffset)
+{
+    if(bounds.isEmpty() || (value.icon.isEmpty() && value.text.isEmpty()))return;
+    painter.save();
+    painter.setClipRect(bounds,Qt::IntersectClip);
+    if(!value.icon.isEmpty()){
+        const int side=std::min({18,bounds.width()/3,bounds.height()/3});
+        const int pixels=qRound(side*painter.device()->devicePixelRatioF());
+        if(pixels>0)painter.drawImage(QRect(bounds.left()+2,bounds.top()+iconOffset,side,side),badgeIcon(value.icon,pixels));
+    }
+    if(!value.text.isEmpty()){
+        QFont font=QApplication::font();font.setPixelSize(10);font.setBold(true);painter.setFont(font);
+        const int width=std::clamp(painter.fontMetrics().horizontalAdvance(value.text)+6,14,std::max(14,bounds.width()/2));
+        const QRect badge(bounds.right()-width-1,bounds.top()+2,width,15);
+        painter.setPen(Qt::NoPen);painter.setBrush(QColor(value.background));painter.drawRoundedRect(badge,3,3);
+        painter.setPen(QColor(value.foreground));
+        painter.drawText(badge.adjusted(2,0,-2,0),Qt::AlignCenter,painter.fontMetrics().elidedText(value.text,Qt::ElideRight,width-4));
+    }
+    painter.restore();
 }
 AdornmentStore::AdornmentStore(QString directory):directory_(std::move(directory)){}
 QString AdornmentStore::filePath() const

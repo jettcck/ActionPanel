@@ -46,6 +46,7 @@ public:
                        std::optional<bool> deviceActivity);
     void setAdornments(const QMap<QString,ActionAdornment>& adornments);
     void setAdornment(const QString& id,const ActionAdornment& adornment);
+    const QMap<QString,ActionAdornment>& adornments() const { return adornments_; }
     QString extraActionMenu(const QString& id) const {return adornments_.value(id).extraMenu;}
     void setAutoDebugAction(const QString& id) { autoDebugActionId_=id; }
     void setClipboardScope(const QString& scope) { clipboardScope_=scope; }
@@ -61,8 +62,12 @@ public:
     void showSearch(const QString& initialQuery = {}, bool replaceQuery = false);
     void toggleContextLock();
     void showActionMenu(const QString& id, const QPoint& position);
+    void appendFloatingActionMenu(QMenu& menu,const QString& id,const QString& sourcePage,
+                                  const QPoint& point,const QString& process,const QString& parameters,
+                                  const std::function<bool()>& active,const ActionMenuRun& run);
     QMenu* createWorkflowActionMenu(const QString& id,bool customOnly,const ActionMenuRun& choose,QString& error);
 signals:
+    void adornmentsChanged(const QMap<QString,ap::ActionAdornment>& values);
     void runRequested(const QString& id);
     void runWithParametersRequested(const QString& id, const QString& parameters);
     void debugRunRequested(const QString& id);
@@ -87,7 +92,7 @@ signals:
     void exportActionListRequested();
     void resetTextNotesRequested();
     void addTextPageRequested(const QString& pageId);
-    void floatActionRequested(const QString& id,const QPoint& point,const QString& process);
+    void floatActionRequested(const QString& id,const QPoint& point,const QString& process,const QString& sourcePageId={});
     void floatPageRequested(const QString& pageId,const QPoint& point,const QString& process);
     void textPagesChanged();
     void keyboardStatusRequested();
@@ -133,6 +138,8 @@ private:
     void choosePage(const QString& sceneId, const QString& pageId);
     void slotMenu(const QString& pageId, int slot, const QPoint& position);
     void actionMenu(QMenu& menu,const QString& id,const ActionMenuRun& choose={});
+    void appendCopyAction(QMenu& menu,const QString& id,const std::function<bool()>& active);
+    void appendActionInfo(QMenu& menu,const QString& id,const std::function<bool()>& active);
     void clipboardAction(const QString& pageId,int slot,int operation);
     void pageMenu(bool global, const QPoint& position);
     void commit();

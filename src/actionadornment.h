@@ -5,6 +5,8 @@
 #include <QMetaType>
 #include <QString>
 
+class QPainter;
+
 namespace ap {
 struct ActionAdornment {
     QString text;
@@ -16,6 +18,7 @@ struct ActionAdornment {
 };
 bool validBadgeIcon(const QString& specification);
 QImage badgeIcon(const QString& specification, int size);
+void paintActionBadges(QPainter& painter,const QRect& bounds,const ActionAdornment& value,int iconOffset=2);
 class AdornmentStore {
 public:
     explicit AdornmentStore(QString directory = {});

@@ -52,6 +52,7 @@ QJsonObject serializeFloatingConfig(const FloatingWidgetConfig& c)
         {"actionId", c.actionId},
         {"actionIds", ids},
         {"pageId", c.pageId},
+        {"sourcePageId", c.sourcePageId},
         {"pinned", c.pinned},
         {"panelButton", c.panelButton},
         {"attachedTo", c.attachedTo},
@@ -90,6 +91,7 @@ bool deserializeFloatingConfig(const QJsonObject& obj, FloatingWidgetConfig& c, 
     if(next.kind==FloatingKind::ActionGrid)next.pageId=obj.value("pageId").toString();
     next.pinned=!next.pageId.isEmpty() && obj.value("pinned").toBool();
     next.panelButton=next.kind==FloatingKind::ActionButton && obj.value("panelButton").toBool();
+    if(next.panelButton)next.sourcePageId=obj.value("sourcePageId").toString();
     if(next.kind==FloatingKind::ActionButton)next.attachedTo=obj.value("attachedTo").toString();
     next.columns = std::clamp(obj.value("columns").toInt(3), 1, 6);
     next.parameters = obj.value("parameters").toString();
@@ -116,13 +118,14 @@ FloatingWindow::FloatingWindow(const FloatingWidgetConfig& config, QWidget* pare
     collapseTimer_.setSingleShot(true);
     collapseTimer_.setInterval(220);
     connect(&collapseTimer_,&QTimer::timeout,this,[this]{
-        if(!dragging_ && !config_.pinned && !underMouse())expandPage(false);
+        if(!openMenu_ && !dragging_ && !config_.pinned && !underMouse())expandPage(false);
     });
     applyConfig(config);
 }
 
 void FloatingWindow::applyConfig(const FloatingWidgetConfig& config)
 {
+    dismissMenu();
     config_ = config;
     Qt::WindowFlags flags = Qt::FramelessWindowHint | Qt::Tool;
     if (config_.topmost)
@@ -194,6 +197,7 @@ private:
 
 void FloatingWindow::setPanelContent(const QString& title,const QStringList& ids,const TileFactory& createTile)
 {
+    dismissMenu();
     if(content_){
         dragging_=false;
         content_->hide();
@@ -243,6 +247,7 @@ void FloatingWindow::setPanelContent(const QString& title,const QStringList& ids
         auto* tile=createTile(content_,ids.at(i));
         if(!tile)continue;
         tile->setObjectName("floatingAction");
+        tile->setProperty("actionId",ids.at(i));
         tile->setProperty("slot",i);
         const int col=i%columns,row=i/columns;
         tile->setFixedSize((col+1)*w/columns-col*w/columns,(row+1)*h/rows-row*h/rows);
@@ -255,8 +260,19 @@ void FloatingWindow::setPanelContent(const QString& title,const QStringList& ids
 
 void FloatingWindow::setActionsEnabled(bool enabled)
 {
+    actionsEnabled_=enabled;
+    if(!enabled)dismissMenu();
     if(content_)for(auto* tile:content_->findChildren<QPushButton*>("floatingAction"))
         tile->setEnabled(enabled);
+}
+
+void FloatingWindow::setAdornments(const QMap<QString,ActionAdornment>& values)
+{
+    // Panel-backed buttons receive updates directly from their tile factory.
+    if(config_.panelButton || !config_.pageId.isEmpty())return;
+    if(config_.kind!=FloatingKind::ActionButton && config_.kind!=FloatingKind::ActionGrid)return;
+    adornments_=values;
+    update();
 }
 
 void FloatingWindow::setActiveProcess(const QString& name)
@@ -315,12 +331,13 @@ void FloatingWindow::enterEvent(QEnterEvent* event)
 
 void FloatingWindow::leaveEvent(QEvent* event)
 {
-    if(expanded_ && !config_.pinned && !dragging_)collapseTimer_.start();
+    if(!openMenu_ && expanded_ && !config_.pinned && !dragging_)collapseTimer_.start();
     QWidget::leaveEvent(event);
 }
 
 void FloatingWindow::hideEvent(QHideEvent* event)
 {
+    dismissMenu();
     if(dragging_ && moved_ && config_.kind==FloatingKind::ActionButton)emit moveCancelled();
     if(dragging_ && content_)for(auto* tile:content_->findChildren<QPushButton*>("floatingAction"))tile->setDown(false);
     dragging_=false;
@@ -331,7 +348,7 @@ void FloatingWindow::hideEvent(QHideEvent* event)
 
 void FloatingWindow::activate(const QString& id,Qt::KeyboardModifiers modifiers)
 {
-    if(id.isEmpty())return;
+    if(id.isEmpty() || !actionsEnabled_)return;
     if((config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid) &&
        platform::rightShiftPressed())emit debugRequested(id,config_.parameters);
     else if(modifiers & Qt::ShiftModifier)emit editRequested(id);
@@ -547,11 +564,14 @@ void FloatingWindow::paintEvent(QPaintEvent*)
             const QString aid = config_.actionIds[i];
             const QString caption = actionTitles_.value(aid, aid.left(8));
             p.drawText(cell.adjusted(4, 2, -4, -2), Qt::AlignCenter | Qt::TextWordWrap, caption);
+            paintActionBadges(p,cell.toAlignedRect(),adornments_.value(aid));
         }
     } else if (config_.kind == FloatingKind::TextNote) {
         p.drawText(r.adjusted(10, 8, -10, -8), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, label);
     } else {
         p.drawText(r.adjusted(6, 4, -6, -4), Qt::AlignCenter | Qt::TextWordWrap, label);
+        if(config_.kind==FloatingKind::ActionButton)
+            paintActionBadges(p,rect(),adornments_.value(config_.actionId));
     }
 }
 
@@ -599,21 +619,85 @@ void FloatingWindow::mouseReleaseEvent(QMouseEvent* event)
     QWidget::mouseReleaseEvent(event);
 }
 
+QString FloatingWindow::actionAt(const QPoint& point) const
+{
+    if(config_.kind==FloatingKind::ActionButton)return config_.actionId;
+    if(config_.kind!=FloatingKind::ActionGrid || isCollapsed())return {};
+    if(config_.pageId.isEmpty())return config_.actionIds.value(hitTestGridCell(point));
+    if(!content_)return {};
+    auto* tile=content_->childAt(content_->mapFrom(this,point));
+    return tile && tile->property("slot").isValid()?tile->property("actionId").toString():QString();
+}
+
+bool FloatingWindow::acceptsMenuChoice(const QMenu* menu) const
+{
+    return actionsEnabled_ && isVisible() && menu && openMenu_==menu;
+}
+
+void FloatingWindow::dismissMenu()
+{
+    auto popup=openMenu_;
+    openMenu_=nullptr;
+    if(popup)popup->close();
+}
+
 void FloatingWindow::contextMenuEvent(QContextMenuEvent* event)
 {
+    event->accept();
+    if(openMenu_ || dragging_)return;
     collapseTimer_.stop();
-    QMenu menu(this);
-    if(config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid){
-        const auto bound=!config_.boundProcess.isEmpty();
-        const auto label=bound?QStringLiteral("取消关联到进程：%1").arg(config_.boundProcess):
-            QStringLiteral("关联到进程：%1").arg(activeProcess_);
-        auto* bind=menu.addAction(label,this,&FloatingWindow::toggleBinding);
+    QPointer<FloatingWindow> self(this);
+    QPointer<QMenu> popup=new QMenu(this);
+    openMenu_=popup;
+    auto& menu=*popup;
+    menu.setObjectName("floatingContextMenu");
+    const bool actions=config_.kind==FloatingKind::ActionButton || config_.kind==FloatingKind::ActionGrid;
+    if(actions){
+        menu.setStyleSheet(QStringLiteral(R"(
+            QMenu { background:#f6f6f6; color:#171717; border:1px solid #a6a6a6; padding:3px; }
+            QMenu::item { border:1px solid transparent; padding:3px 23px 3px 15px; }
+            QMenu::item:selected { background:#c4e3f4; border-color:#19a4ed; }
+            QMenu::item:disabled { color:#919191; }
+            QMenu::icon { left:4px; }
+            QMenu::separator { height:1px; margin:2px 1px 2px 28px; background:#d7d7d7; }
+        )"));
+        menu.setToolTipsVisible(true);
+        menu.setMinimumWidth(213);
+    }
+    const auto symbol=[](const QString& name,const QString& color="#159de5"){
+        return QIcon(QPixmap::fromImage(badgeIcon("fa:"+name+":"+color,32)));
+    };
+    auto* close=menu.addAction(actions?symbol("times","#222222"):QIcon(),
+                               actions?QStringLiteral("关闭"):QStringLiteral("关闭悬浮窗"),this,&FloatingWindow::requestClose);
+    close->setObjectName("floatingCloseMenu");
+    if(actions){
+        const auto id=actionAt(event->pos());
+        const bool bound=!config_.boundProcess.isEmpty();
+        const QString process=bound?config_.boundProcess:activeProcess_;
+        auto* bind=menu.addAction(process.isEmpty()?QStringLiteral("关联到当前进程"):
+            (bound?QStringLiteral("取消关联到进程：%1"):QStringLiteral("关联到进程：%1")).arg(QString(process).replace("&","&&")),
+            this,[this,process,bound]{
+                if(bound || process==activeProcess_)toggleBinding();
+            });
         bind->setObjectName("floatingBindProcess");
-        bind->setEnabled(bound || !activeProcess_.isEmpty());
-        if(config_.kind==FloatingKind::ActionButton && !config_.actionId.isEmpty())
-            menu.addAction(QStringLiteral("编辑"),this,[this]{emit editRequested(config_.actionId);});
+        bind->setToolTip(QStringLiteral("根据进程是否激活自动显示或隐藏悬浮按钮"));
+        bind->setEnabled(!process.isEmpty());
+        if(!id.isEmpty()){
+            menu.addSeparator();
+            auto* edit=menu.addAction(symbol("pencil"),QStringLiteral("编辑"),this,[this,id,popup]{
+                if(acceptsMenuChoice(popup))emit editRequested(id);
+            });
+            edit->setToolTip(QStringLiteral("编辑动作"));
+            edit->setObjectName("floatingEdit");
+            edit->setEnabled(actionsEnabled_);
+            if(actionsEnabled_)emit populateActionMenu(popup,id);
+            if(!self || !popup)return;
+            if(popup!=openMenu_){popup->deleteLater();return;}
+        }
+        menu.addSeparator();
     }
     auto* topAct = menu.addAction(QStringLiteral("窗口置顶"));
+    if(!actions){menu.removeAction(close);menu.addAction(close);}
     topAct->setCheckable(true);
     topAct->setChecked(config_.topmost);
     connect(topAct, &QAction::toggled, this, [this](bool checked) {
@@ -622,10 +706,11 @@ void FloatingWindow::contextMenuEvent(QContextMenuEvent* event)
         show();
         emit configChanged(config_);
     });
-    auto* closeAct = menu.addAction(QStringLiteral("关闭悬浮窗"));
-    connect(closeAct,&QAction::triggered,this,&FloatingWindow::requestClose);
     menu.exec(event->globalPos());
-    if(expanded_ && !config_.pinned && !underMouse())collapseTimer_.start();
+    if(popup)popup->deleteLater();
+    if(!self)return;
+    if(openMenu_==popup)openMenu_=nullptr;
+    if(!openMenu_ && expanded_ && !config_.pinned && !underMouse())collapseTimer_.start();
 }
 
 } // namespace ap
