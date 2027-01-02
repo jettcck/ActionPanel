@@ -251,10 +251,8 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     fallbackRow_ = new QWidget;
     auto* fallbackLayout = new QHBoxLayout(fallbackRow_);
     fallbackLayout->setContentsMargins(0, 0, 0, 0);
-    fallbackPath_ = new QLineEdit;
-    fallbackPath_->setObjectName("fallbackPath");
-    fallbackPath_->setAccessibleName(QStringLiteral("备用路径"));
-    fallbackPath_->setPlaceholderText(QStringLiteral("主路径不存在时使用，可填写变量"));
+    fallbackPath_=fallbackEditor("fallbackPath");
+    fallbackPath_->setPlaceholderText(QStringLiteral("每行一个路径，支持变量"));
     fallbackLayout->addWidget(new QLabel(QStringLiteral("备用路径")));
     fallbackLayout->addWidget(fallbackPath_, 1);
     parameters->addRow(fallbackRow_);
@@ -334,12 +332,13 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     connect(value_, &QPlainTextEdit::textChanged, this, stepChanged);
     connect(arguments_, &QLineEdit::textChanged, this, stepChanged);
     connect(directory_, &QLineEdit::textChanged, this, stepChanged);
-    connect(fallbackPath_, &QLineEdit::textChanged, this, [this](const QString& path) {
+    connect(fallbackPath_, &QPlainTextEdit::textChanged, this, [this] {
         if (loading_) return;
         auto* step = currentStep();
         if (!step || (step->type != StepType::OpenProgram && step->type != StepType::OpenFile &&
                       step->type != StepType::OpenFolder)) return;
-        if (path.isEmpty()) step->parameters.remove("fallbackPath");
+        const auto path=fallbackPath_->toPlainText();
+        if (path.trimmed().isEmpty()) step->parameters.remove("fallbackPath");
         else step->parameters.insert("fallbackPath", path);
         commit();
     });
@@ -465,7 +464,7 @@ void EditorWindow::selectStep()
     browser_->setEnabled(basic);
     windowStyle_->load(step?*step:Step{},step!=nullptr);
     windowStyle_->setEnabled(basic);
-    fallbackPath_->setText(step ? step->parameters.value("fallbackPath") : QString());
+    fallbackPath_->setPlainText(step ? step->parameters.value("fallbackPath") : QString());
     scriptLanguage_->setCurrentIndex(step ? scriptLanguage_->findData(step->arguments) : -1);
     pageTarget_->clear(); pageTarget_->addItem(QStringLiteral("选择动作页"), QString());
     for (const auto& page : document_.pages) pageTarget_->addItem(page.title + " · " + page.id.left(8), page.id);

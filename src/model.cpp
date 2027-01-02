@@ -18,6 +18,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <QRegularExpression>
+#include <algorithm>
 #include <functional>
 #include <utility>
 #include <cmath>
@@ -1363,6 +1364,16 @@ bool deserialize(const QJsonObject& json, Document& document, QString& error)
     return true;
 }
 
+QStringList fallbackPaths(const QString& input)
+{
+    QStringList result;
+    for(const auto& line:input.split('\n',Qt::SkipEmptyParts)){
+        const auto path=line.trimmed();
+        if(!path.isEmpty())result.append(path);
+    }
+    return result;
+}
+
 QString validateStep(const Step& step, bool allowDynamic)
 {
     if(step.postDelayMs<0||step.postDelayMs>60000)return QStringLiteral("后续延迟应为 0–60000 毫秒的整数。");
@@ -1467,9 +1478,12 @@ QString validateStep(const Step& step, bool allowDynamic)
             return folder ? QFileInfo(path).isDir() : QFileInfo(path).isFile();
         };
         if (!valid(step.value)) {
-            const auto fallback = step.parameters.value("fallbackPath");
-            if (allowDynamic && !step.value.trimmed().isEmpty() && !QFileInfo::exists(step.value)
-                && !fallback.trimmed().isEmpty() && (dynamic(fallback) || valid(fallback))) break;
+            if(allowDynamic && !step.value.trimmed().isEmpty() && !QFileInfo::exists(step.value)){
+                const auto alternatives=fallbackPaths(step.parameters.value("fallbackPath"));
+                if(std::any_of(alternatives.cbegin(),alternatives.cend(),[&](const QString& candidate){
+                    return dynamic(candidate) || valid(candidate);
+                }))break;
+            }
             return (folder ? QStringLiteral("文件夹不存在：%1") : QStringLiteral("文件不存在：%1")).arg(step.value);
         }
         break;

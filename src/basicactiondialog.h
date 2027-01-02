@@ -56,7 +56,9 @@ private:
     QWidget* body_;
     QFormLayout* form_;
     QComboBox *type_,*language_,*page_;
-    QLineEdit *target_,*arguments_,*directory_,*fallback_,*title_,*description_;
+    QLineEdit *target_,*arguments_,*directory_,*title_,*description_;
+    QPlainTextEdit* fallback_;
+    QLabel* fallbackHint_;
     QPlainTextEdit* content_;
     QWidget* targetRow_;
     QLabel *targetLabel_,*contentLabel_,*error_;

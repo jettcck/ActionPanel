@@ -4236,7 +4236,7 @@ private slots:
             bool checked=false;
             QTimer::singleShot(0,&designer,[&]{
                 auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
-                auto* field=dialog->findChild<QLineEdit*>("workflowFallbackPath");
+                auto* field=dialog->findChild<QPlainTextEdit*>("workflowFallbackPath");
                 auto* dir=dialog->findChild<QLineEdit*>("workflowDirectory");
                 auto* activate=dialog->findChild<QCheckBox*>("activateExisting");
                 auto* administrator=dialog->findChild<QCheckBox*>("runAsAdministrator");
@@ -4248,9 +4248,9 @@ private slots:
                         shortcut->text()==before.parameters.value("activationShortcut") &&
                         administrator && administrator->isVisibleTo(dialog)==(row==0) &&
                         administrator->isChecked()==(before.parameters.value("runAsAdmin")=="true") : !activate && !shortcut && !administrator) &&
-                    (row==3 ? !field : field && field->isVisibleTo(dialog) && field->text()==before.parameters.value("fallbackPath"));
+                    (row==3 ? !field : field && field->isVisibleTo(dialog) && field->toPlainText()==before.parameters.value("fallbackPath"));
                 if(!checked){dialog->reject();return;}
-                if(field)field->setText(path);
+                if(field)field->setPlainText(path);
                 if(row==0)dir->setText("0");
                 if(activate){activate->setChecked(!path.isEmpty());shortcut->setText(path.isEmpty()?QString():accept?"^%z":"^%w");}
                 if(administrator)administrator->setChecked(accept && row==0);
@@ -4288,11 +4288,11 @@ private slots:
                                     {ap::StepType::OpenFolder,"folder",{},{}},
                                     {ap::StepType::CopyText,"text",{},{}}};
         ap::EditorWindow editor;editor.setDocument(doc);editor.show();
-        auto* field=editor.findChild<QLineEdit*>("fallbackPath");QVERIFY(field&&field->isVisibleTo(&editor));
+        auto* field=editor.findChild<QPlainTextEdit*>("fallbackPath");QVERIFY(field&&field->isVisibleTo(&editor));
         auto* directory=editor.findChild<QLineEdit*>("workingDirectory");QVERIFY(directory);
         auto* steps=editor.findChild<QListWidget*>("stepsList");QVERIFY(steps);
         QVERIFY(directory->placeholderText().contains("0") && directory->placeholderText().contains("1"));
-        directory->setText("1");field->setText("fallback.exe");
+        directory->setText("1");field->setPlainText("fallback.exe");
         const auto image=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath(
             "../artifacts/launch-options-"+QGuiApplication::platformName()+".png");
         auto* scroll=editor.findChild<QScrollArea*>("actionEditorScroll");QVERIFY(scroll);
@@ -4301,10 +4301,10 @@ private slots:
         QVERIFY(scroll->viewport()->rect().contains(field->mapTo(scroll->viewport(),field->rect().center())));
         auto* surface=editor.findChild<QWidget*>("stepSurface");QVERIFY(surface);
         QVERIFY(surface->grab().save(image));
-        steps->setCurrentRow(1);QVERIFY(field->isVisibleTo(&editor)&&field->text().isEmpty());field->setText("fallback.txt");
-        steps->setCurrentRow(2);QVERIFY(field->isVisibleTo(&editor)&&field->text().isEmpty());field->setText("other");
+        steps->setCurrentRow(1);QVERIFY(field->isVisibleTo(&editor)&&field->toPlainText().isEmpty());field->setPlainText("fallback.txt");
+        steps->setCurrentRow(2);QVERIFY(field->isVisibleTo(&editor)&&field->toPlainText().isEmpty());field->setPlainText("other");
         steps->setCurrentRow(3);QVERIFY(!field->isVisibleTo(&editor));
-        steps->setCurrentRow(0);QCOMPARE(directory->text(),QString("1"));QCOMPARE(field->text(),QString("fallback.exe"));
+        steps->setCurrentRow(0);QCOMPARE(directory->text(),QString("1"));QCOMPARE(field->toPlainText(),QString("fallback.exe"));
         const auto& result=editor.document().actions.first().steps;
         QCOMPARE(result[1].parameters.value("fallbackPath"),QString("fallback.txt"));
         QCOMPARE(result[2].parameters.value("fallbackPath"),QString("other"));QVERIFY(result[3].parameters.isEmpty());
@@ -14390,7 +14390,7 @@ private slots:
         auto* activate=d.findChild<QCheckBox*>("activateExisting");QVERIFY(activate);activate->setChecked(true);
         d.findChild<QLineEdit*>("activationShortcut")->setText("^%w");
         d.findChild<QLineEdit*>("draftDirectory")->setText("1");
-        d.findChild<QLineEdit*>("draftFallback")->setText("backup.exe");
+        d.findChild<QPlainTextEdit*>("draftFallback")->setPlainText("backup.exe");
         icon->setIcon("fa:Light_Flag",{});
         d.resize(800,470);QCoreApplication::processEvents();
         QVERIFY(scroll->horizontalScrollBar()->maximum()==0);QVERIFY(scroll->geometry().right()<icon->mapTo(&d,QPoint()).x());
@@ -20736,6 +20736,154 @@ private slots:
         QVERIFY(designer.document()==expected);
         designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==disk);
         designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==expected);
+    }
+
+    void multiPathFallbackRouting()
+    {
+        using T=ap::StepType;
+        QCOMPARE(ap::fallbackPaths(" \r\n a.exe  \r\n\n b b.exe \n"),(QStringList{"a.exe","b b.exe"}));
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        const auto missing=temp.filePath("missing");
+        const auto first=temp.filePath(QStringLiteral("备用 1.txt")),second=temp.filePath("second.txt");
+        for(const auto& path:{first,second}){QFile file(path);QVERIFY(file.open(QIODevice::WriteOnly));}
+        ap::Step open{T::OpenFile,missing};
+        open.parameters["fallbackPath"]=temp.path()+"\r\n"+missing+"\r\n  "+first+" \n"+second;
+        QVERIFY(ap::validateStep(open).isEmpty());
+        ap::Step folder{T::OpenFolder,missing};
+        folder.parameters["fallbackPath"]=first+"\n  {folder}  \r\n{never}\r\n";
+        ap::Action action{ap::newId(),"Fallback",{},{},{open,folder}};
+        action.variables={{"folder",ap::VariableType::Text,temp.path()}};
+        QVERIFY(ap::stepUsesVariable(folder,"folder"));QVERIFY(ap::unusedWorkflowVariables(action,{}).isEmpty());
+        QString error;QVERIFY2(ap::renameWorkflowVariable(action,{},"folder","root",error),qPrintable(error));
+        QCOMPARE(action.steps[1].parameters.value("fallbackPath"),first+"\n  {root}  \r\n{never}\r\n");
+        const auto original=action;
+        DebugUrlCapture capture;ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY2(done.first()[0].toBool(),qPrintable(done.first()[1].toString()));done.clear();
+        QCOMPARE(capture.urls,(QList<QUrl>{QUrl::fromLocalFile(first),QUrl::fromLocalFile(temp.path())}));
+        QVERIFY(action==original);capture.urls.clear();
+        action.steps.resize(1);
+        action.steps[0].parameters["fallbackPath"]="{missingVariable}\n$${root}/second.txt\n"+first;
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.takeFirst()[0].toBool());
+        QCOMPARE(capture.urls,QList<QUrl>{QUrl::fromLocalFile(second)});capture.urls.clear();
+        action.steps[0].value=first;action.steps[0].parameters["fallbackPath"]="{unused}\n"+second;
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.takeFirst()[0].toBool());
+        QCOMPARE(capture.urls,QList<QUrl>{QUrl::fromLocalFile(first)});
+        action.steps[0].value=missing;action.steps[0].parameters["fallbackPath"]=temp.path()+"\n "+missing;
+        QVERIFY(!ap::validateAction(action).isEmpty());
+        action.steps[0].parameters["fallbackPath"]="\n {missingVariable} \n"+missing;
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(!done.takeFirst()[0].toBool());
+        QCOMPARE(capture.urls.size(),1);
+        const auto shortcut=temp.filePath("existing.lnk");
+        QVERIFY(QFile::link(QCoreApplication::applicationFilePath(),shortcut));
+        action.steps[0]={T::OpenProgram,missing+".exe","\"test arg\"","1"};
+        action.steps[0].parameters={{"fallbackPath",missing+".lnk\n"+shortcut+"\nms-settings:bluetooth"},{"windowStyle","minimized"}};
+        QStringList called;bool accepted=false;
+        runner.setStyledShellLauncher([&](const QString& name,const QStringList& args,const QString& path,
+                                          bool elevated,int show,QString& message){
+            called.append(name);
+            if(!accepted){message="declined";return false;}
+            return !elevated && args==QStringList{"test arg"} && show==SW_SHOWMINIMIZED &&
+                   (name==shortcut?path==temp.path():path.isEmpty());
+        });
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(!done.first()[0].toBool());
+        const auto reason=done.takeFirst()[1].toString();QVERIFY2(reason.contains("declined"),qPrintable(reason));
+        QCOMPARE(called,QStringList{shortcut});accepted=true;called.clear();
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.takeFirst()[0].toBool());
+        QCOMPARE(called,QStringList{shortcut});called.clear();
+        action.steps[0].value="ms-settings:bluetooth";action.steps[0].workingDirectory.clear();
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.takeFirst()[0].toBool());
+        QCOMPARE(called,QStringList{"ms-settings:bluetooth"});called.clear();
+        action.steps[0].value=missing+".exe";action.steps[0].parameters["fallbackPath"]=missing+".lnk\n"+missing+".exe";
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(!done.takeFirst()[0].toBool());QVERIFY(called.isEmpty());
+    }
+
+    void superSearchMultiPathDraft()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& a=doc.actions.first();
+        a.steps={{T::OpenProgram,"notepad.exe","notes.txt","1"}};
+        auto& step=a.steps.first();
+        step.parameters={{"windowStyle","normal"},{"activateExisting","true"},{"activationShortcut","^%w"},
+            {"fallbackPath","  first.exe\r\n\r\nsecond.exe  "}};
+        ap::BasicActionDialog d(doc,a);
+        ap::Action saved;d.saveAction=[&](const ap::Action& next,QString&){saved=next;return true;};
+        d.resize(800,555);d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* path=d.findChild<QPlainTextEdit*>("draftFallback");
+        auto* target=d.findChild<QLineEdit*>("draftTarget");
+        auto* activate=d.findChild<QCheckBox*>("activateExisting");
+        auto* shortcut=d.findChild<QLineEdit*>("activationShortcut");
+        auto* help=d.findChild<QLabel*>("draftShortcutHint");
+        auto* type=d.findChild<QComboBox*>("draftType");
+        QVERIFY(path && target && activate && shortcut && type && help);
+        QCOMPARE(path->toPlainText(),QString("  first.exe\n\nsecond.exe  "));
+        QVERIFY(path->isVisible() && shortcut->isVisible() && help->isVisible() && path->tabChangesFocus());
+        QCOMPARE(shortcut->mapTo(&d,QPoint()).x(),path->mapTo(&d,QPoint()).x());
+        QCOMPARE(target->mapTo(&d,QPoint()).x(),path->mapTo(&d,QPoint()).x());
+        LibraryUrlCapture capture;
+        emit help->linkActivated("https://getquicker.net/KC/Help/Doc/sendkeys");
+        QCOMPARE(capture.urls,QList<QUrl>{QUrl("https://getquicker.net/KC/Help/Doc/sendkeys")});
+        activate->setChecked(false);QVERIFY(!shortcut->isVisible() && !help->isVisible());
+        activate->setChecked(true);QCOMPARE(shortcut->text(),QString("^%w"));
+        shortcut->setText("^%");QVERIFY(d.findChild<QLabel*>("activationShortcutError")->isVisible());
+        shortcut->setText("^%w");QVERIFY(!d.findChild<QLabel*>("activationShortcutError")->isVisible());
+        auto* scroll=d.findChild<QScrollArea*>("draftScroll");QVERIFY(scroll);
+        QCoreApplication::processEvents();QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_PATHS_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(d.grab().save(preview));
+        d.accept();QVERIFY(saved==a);
+        ap::BasicActionDialog change(doc,a);change.saveAction=d.saveAction;change.show();
+        auto* field=change.findChild<QPlainTextEdit*>("draftFallback");
+        auto* kinds=change.findChild<QComboBox*>("draftType");QVERIFY(field && kinds);
+        const QString paths="C:/Tools/one.exe\nD:/Tools/two.exe\n{last}";
+        field->setPlainText(paths);
+        kinds->setCurrentIndex(kinds->findData(int(T::OpenUrl)));
+        QVERIFY(!field->isVisible() && !change.findChild<QLineEdit*>("activationShortcut")->isVisible());
+        kinds->setCurrentIndex(kinds->findData(int(T::OpenFile)));
+        QVERIFY(field->isVisible() && field->toPlainText().isEmpty());
+        kinds->setCurrentIndex(kinds->findData(int(T::OpenProgram)));QCOMPARE(field->toPlainText(),paths);
+        change.accept();auto expected=a;expected.steps[0].parameters["fallbackPath"]=paths;QVERIFY(saved==expected);
+    }
+
+    void superSearchMultiPathEditors()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.steps={{T::OpenProgram,"app.exe"},{T::OpenFolder,"folder"},{T::OpenFile,"doc.txt"},{T::CopyText,"value"}};
+        const auto paths=QStringLiteral("C:/Apps/备选一.exe\nD:/Apps/备选二.exe");
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        auto* field=editor.findChild<QPlainTextEdit*>("fallbackPath");
+        auto* steps=editor.findChild<QListWidget*>("stepsList");QVERIFY(steps && field);
+        for(int i=0;i<3;++i){
+            steps->setCurrentRow(i);QVERIFY(field->isVisible());
+            field->setPlainText(paths+QString::number(i));
+        }
+        steps->setCurrentRow(3);QVERIFY(!field->isVisible());
+        steps->setCurrentRow(0);QCOMPARE(field->toPlainText(),paths+"0");
+        const auto before=editor.document();ap::Document restored;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(before),restored,error),qPrintable(error));QVERIFY(restored==before);
+        QVERIFY(ap::scoreActionSearch(restored.actions.first(),QStringLiteral("备选二"))>0);
+        ap::WorkflowWindow designer;designer.setDocument(restored,action.id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit);
+        const auto change=[&](bool save){
+            tree->setCurrentItem(tree->topLevelItem(0));bool checked=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+                auto* path=dialog->findChild<QPlainTextEdit*>("workflowFallbackPath");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                if(!path || !buttons || path->toPlainText()!=paths+"0"){dialog->reject();return;}
+                path->setPlainText(paths+"\n{next}");checked=true;
+                buttons->button(save?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+                if(dialog->isVisible())dialog->reject();
+            });
+            edit->click();return checked;
+        };
+        QVERIFY(change(false));QVERIFY(designer.document()==before);
+        QVERIFY(change(true));QCOMPARE(designer.document().actions.first().steps.first().parameters.value("fallbackPath"),paths+"\n{next}");
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==before);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()!=before);
     }
 
     void basicEditPreservesStoredValues()

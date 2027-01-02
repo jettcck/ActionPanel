@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.205.0 根据[运行程序手册](https://getquicker.net/KC/Manual/Doc/run-or-open)及[表单截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649401484173-5ced55e5-5631-416a-b9ef-2d562f291e44.png)，备用路径改用多行编辑，激活窗口快捷键与其他输入框左侧对齐，增加按键语法链接。三个编辑入口都使用原有的 `fallbackPath` 字段。变量求值失败时继续查找、按类型匹配文件或目录、启动失败后停止的规则由本项目定义，原版对这些边界的处理未实测。
+
 v1.204.0 根据[运行程序手册](https://getquicker.net/KC/Manual/Doc/run-or-open)和[运行程序截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649401484173-5ced55e5-5631-416a-b9ef-2d562f291e44.png)，在工作目录下增加窗口风格和说明文字。截图可确认“普通(Normal)”及控件位置。其余三项按 Windows 的启动显示方式实现，原版下拉文字及顺序尚未实测。用隐藏子进程读回启动标志，通过拦截验证 Shell 和管理员启动请求。未弹出 UAC 或切换桌面窗口。
 
 v1.203.0 对照[打开网址手册](https://getquicker.net/KC/Manual/Doc/open-url)、[浏览器列表](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649301916929-698fd05d-d81f-4b8b-a73d-b5ca77a0cb59.png)和[自定义路径](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649302575951-3d1623ce-6cf3-42bd-a00e-4b51e3d974be.png)，三个编辑入口提供相同的九个选项。使用 Windows 网页控件承载本地浏览器，在隐藏窗口访问本机测试站点。外部启动参数、App 模式、前台程序匹配和 Windows 11 的 IE 处理已用拦截测试核对。真实浏览器前台联测、原版未识别前台浏览器时的行为和同屏像素核验未执行。

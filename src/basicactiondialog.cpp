@@ -103,6 +103,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
         "QDialog#basicActionDialog QCheckBox{color:#18222e;font-size:13px;padding:1px;}"
         "QDialog#basicActionDialog QLabel#draftError{color:#a03426;}"
         "QDialog#basicActionDialog QLabel#launchStyleHint,QDialog#basicActionDialog QLabel#draftDirectoryHint{color:#77818d;}"
+        "QDialog#basicActionDialog QLabel#draftShortcutHint,QDialog#basicActionDialog QLabel#draftFallbackHint{color:#77818d;}"
         "QFrame#draftSeparator{background:#d2d2d2;border:0;}"));
     draft_.id=newId();draft_.icon.clear();
     auto* outer=new QVBoxLayout(this);outer->setContentsMargins(12,12,12,14);outer->setSpacing(8);
@@ -160,9 +161,14 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     style_=new WindowStyleOptions(form_,new DraftCombo);
     connect(style_,&WindowStyleOptions::changed,this,&BasicActionDialog::edited);
     options_=new LaunchOptions;form_->addRow(QStringLiteral("选项"),options_);
-    fallback_=new QLineEdit;fallback_->setObjectName("draftFallback");
-    fallback_->setPlaceholderText(QStringLiteral("主路径不存在时尝试此路径"));
+    options_->placeShortcut(form_);
+    fallback_=fallbackEditor("draftFallback");
     form_->addRow(QStringLiteral("备用路径"),fallback_);
+    fallbackHint_=new QLabel(QStringLiteral("设定备选路径，每行一个。用于多个设备路径不一致的情况。"));
+    fallbackHint_->setObjectName("draftFallbackHint");
+    fallbackHint_->setWordWrap(true);
+    fallbackHint_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+    form_->addRow(new QLabel,fallbackHint_);
     const auto rule=[](bool vertical){
         auto* frame=new QFrame;frame->setObjectName("draftSeparator");
         if(vertical)frame->setFixedWidth(1);else frame->setFixedHeight(1);
@@ -196,9 +202,10 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     connect(icon_,&IconEditor::iconError,this,&BasicActionDialog::showError);
     connect(icon_,&IconEditor::changed,this,&BasicActionDialog::edited);
     connect(title_,&QLineEdit::textChanged,icon_,&IconEditor::setTitle);
-    for(auto* field:{title_,description_,target_,arguments_,directory_,fallback_})
+    for(auto* field:{title_,description_,target_,arguments_,directory_})
         connect(field,&QLineEdit::textChanged,this,&BasicActionDialog::edited);
     connect(content_,&QPlainTextEdit::textChanged,this,&BasicActionDialog::edited);
+    connect(fallback_,&QPlainTextEdit::textChanged,this,&BasicActionDialog::edited);
     connect(options_,&LaunchOptions::changed,this,&BasicActionDialog::edited);
     for(auto* combo:{page_,language_})connect(combo,&QComboBox::currentIndexChanged,this,&BasicActionDialog::edited);
     connect(type_,&QComboBox::currentIndexChanged,this,&BasicActionDialog::selectType);
@@ -298,8 +305,9 @@ Step BasicActionDialog::readFields() const
     if(type==StepType::OpenProgram || type==StepType::RunScript)step.workingDirectory=directory_->text().trimmed();
     if(type==StepType::OpenProgram || type==StepType::OpenFile)options_->save(step);
     if(type==StepType::OpenProgram || type==StepType::OpenFile || type==StepType::OpenFolder){
-        if(fallback_->text().trimmed().isEmpty())step.parameters.remove("fallbackPath");
-        else step.parameters.insert("fallbackPath",fallback_->text().trimmed());
+        const auto text=fallback_->toPlainText();
+        if(text.trimmed().isEmpty())step.parameters.remove("fallbackPath");
+        else step.parameters.insert("fallbackPath",text);
     }
     return step;
 }
@@ -329,6 +337,8 @@ void BasicActionDialog::selectType()
     form_->setRowVisible(directoryHint_,program);
     style_->load(step,program);
     form_->setRowVisible(options_,program || file);form_->setRowVisible(fallback_,program || file || folder);
+    options_->showShortcut(program || file);
+    form_->setRowVisible(fallbackHint_,program || file || folder);
     form_->setRowVisible(getIcon_,url);
     browser_->load(step,url);
     browse_->setVisible(program || file || folder);browse_->setText(folder?QStringLiteral("浏览…"):QStringLiteral("选择…"));
@@ -346,7 +356,7 @@ void BasicActionDialog::selectType()
     arguments_->setText(program?step.arguments:QString());
     directory_->setText(step.workingDirectory);
     directory_->setPlaceholderText(program?QString():QStringLiteral("可选"));
-    options_->load(step);fallback_->setText(step.parameters.value("fallbackPath"));
+    options_->load(step);fallback_->setPlainText(step.parameters.value("fallbackPath"));
     // Keep untouched values in their stored form, including CRLF and explicit defaults.
     loadedStep_=step;loadedFields_=readFields();
     loading_=false;

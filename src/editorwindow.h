@@ -77,7 +77,7 @@ private:
     QPlainTextEdit* value_;
     QLineEdit* arguments_;
     QLineEdit* directory_;
-    QLineEdit* fallbackPath_;
+    QPlainTextEdit* fallbackPath_;
     QWidget* fallbackRow_;
     LaunchOptions* launchOptions_;
     WindowStyleOptions* windowStyle_;

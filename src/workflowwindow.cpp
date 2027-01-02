@@ -3717,11 +3717,10 @@ public:
             activation->load(source);
             form->addRow(activation);
         }
-        QLineEdit* fallbackPath = nullptr;
+        QPlainTextEdit* fallbackPath = nullptr;
         if (type == StepType::OpenProgram || type == StepType::OpenFile || type == StepType::OpenFolder) {
-            fallbackPath = new QLineEdit(source.parameters.value("fallbackPath"));
-            fallbackPath->setObjectName("workflowFallbackPath");
-            fallbackPath->setPlaceholderText(QStringLiteral("主路径不存在时使用，可填写变量"));
+            fallbackPath=fallbackEditor("workflowFallbackPath",source.parameters.value("fallbackPath"));
+            fallbackPath->setPlaceholderText(QStringLiteral("每行一个路径，支持变量"));
             form->addRow(QStringLiteral("备用路径"), fallbackPath);
         }
         auto* output=new QComboBox;output->setObjectName("workflowOutput");output->addItem(QStringLiteral("不输出"),QString());
@@ -3755,9 +3754,10 @@ public:
             if (activation) activation->save(result);
             if (browser) browser->save(result);
             if (style) style->save(result);
-            if (fallbackPath) {
-                if (fallbackPath->text().isEmpty()) result.parameters.remove("fallbackPath");
-                else result.parameters.insert("fallbackPath", fallbackPath->text());
+            if(fallbackPath && fallbackPath->toPlainText()!=QString(result.parameters.value("fallbackPath")).replace("\r\n","\n").replace('\r','\n')){
+                const auto paths=fallbackPath->toPlainText();
+                if(paths.trimmed().isEmpty())result.parameters.remove("fallbackPath");
+                else result.parameters.insert("fallbackPath",paths);
             }
             result.output=hasOutput?output->currentData().toString():QString();result.secondaryOutput.clear();result.enabled=enabled->isChecked();
             accept();

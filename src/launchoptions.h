@@ -7,6 +7,7 @@ class QComboBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 
 namespace ap {
 class WindowStyleOptions final : public QObject {
@@ -24,10 +25,14 @@ private:
     QLabel* hint_;
 };
 
+QPlainTextEdit* fallbackEditor(const QString& name,const QString& text={});
+
 class LaunchOptions : public QWidget {
     Q_OBJECT
 public:
     explicit LaunchOptions(QWidget* parent = nullptr);
+    void placeShortcut(QFormLayout* form);
+    void showShortcut(bool visible);
     void load(const Step& step);
     void save(Step& step) const;
 signals:
@@ -37,6 +42,9 @@ private:
     QCheckBox* activate_;
     QCheckBox* administrator_;
     QLineEdit* shortcut_;
+    QFormLayout* externalForm_=nullptr;
+    QLabel* shortcutHint_=nullptr;
+    bool externalVisible_=false;
     QLabel* error_;
 };
 }

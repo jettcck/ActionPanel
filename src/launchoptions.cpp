@@ -5,6 +5,9 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QSignalBlocker>
 #include <QPainter>
 #include <QStyleOptionButton>
@@ -67,6 +70,19 @@ void WindowStyleOptions::save(Step& step) const
 
 void WindowStyleOptions::setEnabled(bool enabled){style_->setEnabled(enabled);}
 
+QPlainTextEdit* fallbackEditor(const QString& name,const QString& text)
+{
+    auto* field=new QPlainTextEdit(text);
+    field->setObjectName(name);
+    field->setAccessibleName(QStringLiteral("备用路径"));
+    field->setTabChangesFocus(true);
+    field->setWordWrapMode(QTextOption::WrapAnywhere);
+    field->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+    field->setFixedHeight(qMax(72,field->fontMetrics().lineSpacing()*3+20));
+    field->setToolTip(QStringLiteral("主路径不存在时按行依次查找。每行一个路径，可使用变量。"));
+    return field;
+}
+
 LaunchOptions::LaunchOptions(QWidget* parent) : QWidget(parent)
 {
     auto* form = new QFormLayout(this);
@@ -95,6 +111,35 @@ LaunchOptions::LaunchOptions(QWidget* parent) : QWidget(parent)
     connect(administrator_, &QCheckBox::toggled, this, [this] { emit changed(); });
     connect(activate_, &QCheckBox::toggled, this, update);
     connect(shortcut_, &QLineEdit::textChanged, this, update);
+    refresh();
+}
+
+void LaunchOptions::placeShortcut(QFormLayout* form)
+{
+    if(externalForm_)return;
+    auto* previous=static_cast<QFormLayout*>(layout());
+    // Keep the shortcut field aligned with the path and working directory in the two-column dialog.
+    const auto row=previous->takeRow(shortcut_);
+    if(row.labelItem)delete row.labelItem->widget();
+    delete row.labelItem;
+    delete row.fieldItem;
+    previous->removeWidget(error_);
+    externalForm_=form;
+    form->addRow(QStringLiteral("激活窗口快捷键"),shortcut_);
+    shortcutHint_=new QLabel(QStringLiteral("可选。使用模拟按键语法。 <a href=\"https://getquicker.net/KC/Help/Doc/sendkeys\">参考文档</a>"));
+    shortcutHint_->setObjectName("draftShortcutHint");
+    shortcutHint_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    shortcutHint_->setWordWrap(true);
+    shortcutHint_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+    connect(shortcutHint_,&QLabel::linkActivated,this,[](const QString& url){QDesktopServices::openUrl(QUrl(url));});
+    form->addRow(new QLabel,shortcutHint_);
+    form->addRow(new QLabel,error_);
+    showShortcut(false);
+}
+
+void LaunchOptions::showShortcut(bool visible)
+{
+    externalVisible_=visible;
     refresh();
 }
 
@@ -129,6 +174,10 @@ void LaunchOptions::refresh()
     if (active && !shortcut_->text().trimmed().isEmpty())
         parseActivationShortcut(shortcut_->text(), spec, error);
     error_->setText(error);
-    error_->setVisible(!error.isEmpty());
+    if(externalForm_){
+        externalForm_->setRowVisible(shortcut_,externalVisible_ && active);
+        externalForm_->setRowVisible(shortcutHint_,externalVisible_ && active);
+        externalForm_->setRowVisible(error_,externalVisible_ && !error.isEmpty());
+    }else error_->setVisible(!error.isEmpty());
 }
 }

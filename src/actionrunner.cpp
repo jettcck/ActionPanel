@@ -879,16 +879,36 @@ bool ActionRunner::resolveStep(const Step& source,Step& result,QString& error)
         error = QStringLiteral("启动路径为空或包含无效字符。");
         return false;
     }
-    const auto fallback = source.parameters.value("fallbackPath");
-    // Resolve the alternative only when necessary. Never retry after a launch error.
-    if (program) result.value = result.value.trimmed();
-    auto executable = program ? locateProgram(result.value) : QString();
-    if (!fallback.trimmed().isEmpty() && executable.isEmpty() && !QFileInfo::exists(result.value)) {
-        if (!context_.resolve(fallback, value, error)) return false;
-        result.value = ExecutionContext::text(value);
-        if (program) {
-            result.value = result.value.trimmed();
-            executable = locateProgram(result.value);
+    // Stop at the first matching target. Never try a different path after a launch error.
+    if(program)result.value=result.value.trimmed();
+    auto executable=program?locateProgram(result.value):QString();
+    const auto protocol=[](const QString& target){
+        const QUrl url(target,QUrl::StrictMode);
+        return url.isValid() && url.scheme().size()>1 && !url.isLocalFile();
+    };
+    if(executable.isEmpty() && !QFileInfo::exists(result.value) && !(program && protocol(result.value))){
+        const auto candidates=fallbackPaths(source.parameters.value("fallbackPath"));
+        QString firstError;
+        bool found=false;
+        for(const auto& line:candidates){
+            QString message;
+            if(!context_.resolve(line,value,message)){
+                if(firstError.isEmpty())firstError=message;
+                continue;
+            }
+            const auto path=ExecutionContext::text(value).trimmed();
+            if(path.isEmpty() || path.contains(QChar::Null) || path.contains('\n') || path.contains('\r'))continue;
+            if(program){
+                executable=locateProgram(path);
+                if(executable.isEmpty() && !protocol(path))continue;
+            }else if(result.type==StepType::OpenFolder?!QFileInfo(path).isDir():!QFileInfo(path).isFile())continue;
+            result.value=path;
+            found=true;
+            break;
+        }
+        if(!found && !candidates.isEmpty()){
+            error=firstError.isEmpty()?QStringLiteral("找不到主路径或可用的备用路径：%1").arg(result.value):firstError;
+            return false;
         }
     }
     if (!program) return true;

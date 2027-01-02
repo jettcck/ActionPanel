@@ -425,6 +425,7 @@ QString newId();
 Document starterDocument();
 QJsonObject serialize(const Document& document);
 bool deserialize(const QJsonObject& json, Document& document, QString& error);
+QStringList fallbackPaths(const QString& input);
 QString validateStep(const Step& step, bool allowDynamic = true);
 QString validateAction(const Action& action);
 bool validVariableName(const QString& name);

@@ -82,6 +82,19 @@ void renameSteps(QVector<Step>& steps,bool local,const QString& targetScope,cons
                     auto path=step.parameters.find("browserPath");
                     if(path!=step.parameters.end())reference(path.value());
                 }
+                if(step.type==StepType::OpenProgram || step.type==StepType::OpenFolder || step.type==StepType::OpenFile){
+                    auto paths=step.parameters.find("fallbackPath");
+                    if(paths!=step.parameters.end()){
+                        auto lines=paths.value().split('\n');
+                        for(auto& line:lines){
+                            const auto original=line.trimmed();
+                            if(original.isEmpty())continue;
+                            const auto replacement=renamedVariableReference(original,oldName,newName);
+                            if(replacement!=original)line.replace(line.indexOf(original),original.size(),replacement);
+                        }
+                        paths.value()=lines.join('\n');
+                    }
+                }
             }
         }
         // Keys name the callee's variables; values belong to the caller's scope.
