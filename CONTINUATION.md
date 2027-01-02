@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.206.0 用运行程序动作打开文档和目录
+
+- 已发布并回下载核验，提交 8d57110。https://github.com/jettcck/ActionPanel/releases/tag/v1.206.0 无需重做。
+- 自 v1.140.0 后按标签计 66 轮，距 80 轮检查点还有 14 轮。按运行程序截图补齐长路径换行显示与程序参数展开编辑。
+
 ## v1.205.0 备用路径支持逐行查找
 
 - 已发布并回下载核验，提交 9e94565。https://github.com/jettcck/ActionPanel/releases/tag/v1.205.0 无需重做。
