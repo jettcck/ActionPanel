@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.205.0 备用路径支持逐行查找
+
+- 已发布并回下载核验，提交 9e94565。https://github.com/jettcck/ActionPanel/releases/tag/v1.205.0 无需重做。
+- 自 v1.140.0 后按标签计 65 轮，距 80 轮检查点还有 15 轮。根据公开手册补齐程序路径、文件夹与普通文档的关联打开和编辑。
+
 ## v1.204.0 运行程序时可设置窗口风格
 
 - 已发布并回下载核验，提交 1fc936d。https://github.com/jettcck/ActionPanel/releases/tag/v1.204.0 无需重做。
