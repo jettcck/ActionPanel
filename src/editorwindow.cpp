@@ -613,6 +613,10 @@ void EditorWindow::applyApplication(const Action& initial, int row, const QStrin
     });
     if (updated == next.actions.end()) return;
     auto& step = updated->steps[row];
+    if(step.type==StepType::OpenProgram && type==StepType::OpenFile &&
+       (!step.arguments.isEmpty() || !step.workingDirectory.isEmpty() ||
+        step.parameters.value("runAsAdmin")=="true" || step.parameters.contains("windowStyle")))
+        type=StepType::OpenProgram;
     step.type = type;
     step.value = file.absoluteFilePath();
     QString iconWarning;
@@ -620,7 +624,10 @@ void EditorWindow::applyApplication(const Action& initial, int row, const QStrin
         const auto label = (type==StepType::OpenFolder?file.fileName():file.completeBaseName()).left(title_->maxLength());
         updated->title = label.isEmpty() ? file.fileName().left(title_->maxLength()) : label;
         if(updated->title.isEmpty())updated->title=initial.title;
-        if (fromBrowser && type!=StepType::OpenProgram) {
+        if(type==StepType::OpenProgram){
+            const auto selectedIcon=programActionIcon(step.value,iconWarning);
+            if(!selectedIcon.isEmpty())updated->iconFile=selectedIcon;
+        }else if (fromBrowser) {
             const auto packed=fileActionIcon(step.value,folder,iconWarning);
             if(!packed.isEmpty())updated->iconFile=packed;
         } else updated->iconFile = step.value;
@@ -663,9 +670,7 @@ void EditorWindow::browsePath()
                     : QStringLiteral("全部文件 (*)"), nullptr, QFileDialog::DontResolveSymlinks);
     if (path.isEmpty()) return;
     if (program) {
-        const auto suffix = QFileInfo(path).suffix().toLower();
-        const bool shortcut = QStringList{"lnk", "appref-ms", "url"}.contains(suffix);
-        applyApplication(initial, row, path, shortcut ? StepType::OpenFile : StepType::OpenProgram);
+        applyApplication(initial,row,path,StepType::OpenProgram);
         return;
     }
     applyApplication(initial,row,path,step.type,true);

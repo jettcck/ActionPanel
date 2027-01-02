@@ -20886,6 +20886,123 @@ private slots:
         designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()!=before);
     }
 
+    void openProgramAssociationRouting()
+    {
+        using T=ap::StepType;
+        QTemporaryDir root;QVERIFY(root.isValid());
+        const auto doc=root.filePath(QStringLiteral("文 档.txt"));
+        const auto directory=root.filePath("Directory.exe");
+        const auto empty=root.filePath("NoExtension");
+        QVERIFY(QDir().mkpath(directory));
+        for(const auto& path:{doc,empty}){QFile file(path);QVERIFY(file.open(QIODevice::WriteOnly));file.close();}
+        for(const auto& path:{doc,directory,empty,QString("Application.appref-ms")})QVERIFY(ap::isShellLaunchTarget(path));
+        QVERIFY(!ap::isShellLaunchTarget(root.filePath("missing.exe")));
+        QVERIFY(!ap::isShellLaunchTarget(QCoreApplication::applicationFilePath()));
+        QVERIFY(!ap::isShellLaunchTarget("loader.COM"));
+        QStringList commands;QString dir;bool rejected=false;
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        runner.setStyledShellLauncher([&](const QString& target,const QStringList& args,const QString& work,
+                                          bool elevated,int show,QString& message){
+            commands.append(target);dir=work;
+            if(rejected){message="association failed";return false;}
+            return args==QStringList{"one value","two"} && !elevated && show==SW_SHOWMINIMIZED;
+        });
+        ap::Step step{T::OpenProgram,doc,"\"one value\" two","1"};
+        step.parameters={{"windowStyle","minimized"},{"fallbackPath","{unused}"}};
+        ap::Action action{ap::newId(),"Association",{},{},{step}};
+        for(const auto& path:{doc,directory,empty}){
+            action.steps.first().value=path;
+            QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+            QVERIFY2(done.first()[0].toBool(),qPrintable(done.first()[1].toString()));done.clear();
+            QCOMPARE(commands.takeLast(),path);
+            QCOMPARE(dir,path==directory?path:root.path());
+        }
+        action.steps[0].value=root.filePath("absent");
+        action.steps[0].parameters["fallbackPath"]=directory+"\n"+doc;
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.takeFirst()[0].toBool());
+        QCOMPARE(commands.takeLast(),directory);QCOMPARE(dir,directory);
+        rejected=true;action.steps[0].value=doc;
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(!done.first()[0].toBool());
+        QVERIFY(done.takeFirst()[1].toString().contains("association failed"));QCOMPARE(commands,QStringList{doc});
+        QString error;QVERIFY(ap::embeddedActionIcon(ap::programActionIcon(doc,error)));
+        QVERIFY(ap::embeddedActionIcon(ap::programActionIcon(directory,error)));
+        QCOMPARE(ap::programActionIcon(QCoreApplication::applicationFilePath(),error),QCoreApplication::applicationFilePath());
+    }
+
+    void superSearchProgramDocumentDraft()
+    {
+        using T=ap::StepType;
+        QTemporaryDir temp;QVERIFY(temp.isValid());const auto file=temp.filePath(QStringLiteral("季度.汇总.txt"));
+        QFile f(file);QVERIFY(f.open(QIODevice::WriteOnly));f.close();
+        const auto shortcut=temp.filePath("test.lnk");QVERIFY(QFile::link(file,shortcut));
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.steps={{T::OpenProgram,"notepad.exe","--sample","1"}};
+        action.steps[0].parameters={{"windowStyle","maximized"},{"fallbackPath","alt.exe"}};
+        ap::BasicActionDialog d(doc,action);ap::Action saved;
+        d.saveAction=[&](const auto& result,QString&){saved=result;return true;};
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* browse=d.findChild<QAction*>("draftBrowseFile");
+        auto* target=d.findChild<QLineEdit*>("draftTarget");
+        auto* type=d.findChild<QComboBox*>("draftType");
+        auto* title=d.findChild<QLineEdit*>("draftTitle");QVERIFY(browse && target && type && title);
+        auto choose=[&](const QString& path,bool stale=false){
+            bool visited=false;QObject pending;
+            QTimer::singleShot(0,&pending,[&]{
+                auto* picker=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());if(!picker)return;
+                const auto cleanup=qScopeGuard([picker]{if(picker->isVisible())picker->reject();});
+                visited=true;
+                if(path.isEmpty())return;
+                if(stale)title->setText("changed");
+                picker->selectNameFilter(picker->nameFilters().last());
+                picker->setDirectory(temp.path());picker->selectFile(QFileInfo(path).fileName());
+                QVERIFY(QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection));
+            });
+            browse->trigger();return visited;
+        };
+        QVERIFY(choose({}));QCOMPARE(target->text(),QString("notepad.exe"));
+        QVERIFY(choose(file,true));QCOMPARE(target->text(),QString("notepad.exe"));QCOMPARE(title->text(),QString("changed"));
+        QVERIFY(choose(file));QCOMPARE(title->text(),QStringLiteral("季度.汇总"));QCOMPARE(target->text(),file);
+        QVERIFY(ap::embeddedActionIcon(d.findChild<ap::IconEditor*>("draftIconEditor")->file()));
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_ASSOCIATION_PREVIEW");
+        QCoreApplication::processEvents();if(!preview.isEmpty())QVERIFY(d.grab().save(preview));
+        QVERIFY(choose(shortcut));QCOMPARE(type->currentData().toInt(),int(T::OpenProgram));
+        QCOMPARE(target->text(),shortcut);QCOMPARE(title->text(),QString("test"));
+        d.accept();QVERIFY(!d.isVisible());auto expected=action.steps[0];expected.value=shortcut;
+        QVERIFY(saved.steps.first()==expected);QCOMPARE(saved.iconFile,shortcut);
+    }
+
+    void superSearchProgramDocumentEditor()
+    {
+        using T=ap::StepType;
+        QTemporaryDir temp;QVERIFY(temp.isValid());const auto docPath=temp.filePath(QStringLiteral("合同.示例.txt"));
+        QFile f(docPath);QVERIFY(f.open(QIODevice::WriteOnly));f.close();
+        const auto shortcut=temp.filePath("note.lnk");QVERIFY(QFile::link(docPath,shortcut));
+        auto doc=ap::starterDocument();auto& a=doc.actions.first();
+        a.steps={{T::OpenProgram,"notepad.exe","--document","1"}};
+        a.steps[0].parameters={{"windowStyle","maximized"},{"fallbackPath","backup.exe"},{"custom","kept"}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        browseFileIcon(editor,docPath);
+        const auto selected=editor.document();auto expected=a.steps[0];expected.value=docPath;
+        QVERIFY(selected.actions.first().steps.first()==expected);
+        QCOMPARE(selected.actions.first().title,QStringLiteral("合同.示例"));
+        QVERIFY(ap::embeddedActionIcon(selected.actions.first().iconFile));
+        auto* picker=openApplicationPicker(editor);QVERIFY(picker);
+        QTRY_VERIFY_WITH_TIMEOUT(picker->findChild<QPushButton*>("refreshApplications")->isEnabled(),15000);
+        QVERIFY(picker->includeApplication(shortcut));
+        picker->findChild<QPushButton*>("saveApplication")->click();
+        expected.value=shortcut;QVERIFY(editor.document().actions.first().steps.first()==expected);
+        QCOMPARE(editor.document().actions.first().title,QString("note"));
+        QCOMPARE(editor.document().actions.first().iconFile,shortcut);
+        QVERIFY(editor.findChild<QLineEdit*>("stepArguments")->isVisible());
+        QCOMPARE(editor.findChild<QComboBox*>("launchWindowStyle")->currentData().toString(),QString("maximized"));
+        ap::Document roundTrip;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(editor.document()),roundTrip,error),qPrintable(error));
+        QVERIFY(roundTrip==editor.document());
+    }
+
     void basicEditPreservesStoredValues()
     {
         using T=ap::StepType;

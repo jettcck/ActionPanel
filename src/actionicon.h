@@ -10,6 +10,7 @@ QString packIconBitmap(const QImage& image);
 bool croppableIcon(const QString& path);
 QImage cropIconSource(const QString& path);
 QString fileActionIcon(const QString& value,bool folder,QString& error);
+QString programActionIcon(const QString& path,QString& error);
 bool canPasteActionIcon(const QMimeData* mime);
 QString pastedActionIcon(const QMimeData* mime,QString& error);
 bool fitsActionIcon(const Document& document,const QString& actionId,const QString& path,QString& error);

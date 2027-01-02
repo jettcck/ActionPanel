@@ -35,10 +35,13 @@ QString locateProgram(const QString& name)
     const auto path = name.trimmed();
     if (path.isEmpty() || path.contains(QChar::Null)) return {};
     const auto normalized = QDir::fromNativeSeparators(path);
-    if (!normalized.contains('/') && !normalized.contains(':'))
-        return QStandardPaths::findExecutable(path);
     const QFileInfo file(normalized);
-    if (file.exists()) return file.isFile() ? file.absoluteFilePath() : QString();
+    if (!normalized.contains('/') && !normalized.contains(':')){
+        if(file.isDir())return file.absoluteFilePath();
+        const auto executable=QStandardPaths::findExecutable(path);
+        if(!executable.isEmpty())return executable;
+    }
+    if (file.isFile() || file.isDir()) return file.absoluteFilePath();
     if (file.suffix().isEmpty() && QFileInfo(normalized + ".exe").isFile())
         return QFileInfo(normalized + ".exe").absoluteFilePath();
     return {};
@@ -918,7 +921,8 @@ bool ActionRunner::resolveStep(const Step& source,Step& result,QString& error)
             error = QStringLiteral("找不到程序所在目录：%1").arg(result.value);
             return false;
         }
-        result.workingDirectory = QFileInfo(executable).absolutePath();
+        const QFileInfo selected(executable);
+        result.workingDirectory=selected.isDir()?selected.absoluteFilePath():selected.absolutePath();
     }
     return true;
 }

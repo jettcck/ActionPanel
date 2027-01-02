@@ -425,7 +425,10 @@ void BasicActionDialog::choosePath(bool installed)
         picker->setAttribute(Qt::WA_DeleteOnClose);
         connect(picker,&QDialog::accepted,this,[this,picker,revision]{
             if(revision!=revision_ || !isVisible() || busy_)return;
-            if(const auto selected=picker->selectedApplication())applyPath(selected->key,selected->type,true);
+            if(const auto selected=picker->selectedApplication()){
+                const auto type=current_==StepType::OpenProgram?StepType::OpenProgram:selected->type;
+                applyPath(selected->key,type,true);
+            }
         });
         picker->open();return;
     }
@@ -435,8 +438,7 @@ void BasicActionDialog::choosePath(bool installed)
             current_==StepType::OpenProgram?QStringLiteral("程序与快捷方式 (*.exe *.com *.lnk *.appref-ms *.url);;全部文件 (*)"):
             QStringLiteral("全部文件 (*)"),nullptr,QFileDialog::DontResolveSymlinks);
     if(file.isEmpty() || revision!=revision_ || !isVisible() || busy_)return;
-    const bool link=QStringList{"lnk","appref-ms","url"}.contains(QFileInfo(file).suffix().toLower());
-    applyPath(file,link && current_==StepType::OpenProgram?StepType::OpenFile:*current_,false);
+    applyPath(file,*current_,false);
 }
 
 void BasicActionDialog::applyPath(const QString& path,StepType type,bool fromPicker)
@@ -448,8 +450,8 @@ void BasicActionDialog::applyPath(const QString& path,StepType type,bool fromPic
     const auto name=folder?file.fileName():file.completeBaseName();
     title_->setText(name.isEmpty()?file.fileName():name);
     QString warning;
-    const auto selected=fromPicker || type==StepType::OpenProgram?file.absoluteFilePath():
-        fileActionIcon(file.absoluteFilePath(),folder,warning);
+    const auto selected=type==StepType::OpenProgram?programActionIcon(file.absoluteFilePath(),warning):
+        fromPicker?file.absoluteFilePath():fileActionIcon(file.absoluteFilePath(),folder,warning);
     if(!selected.isEmpty())icon_->setIcon(icon_->symbol(),selected);
     edited();showError(warning);
 }

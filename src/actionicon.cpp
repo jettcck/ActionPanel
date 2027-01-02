@@ -239,6 +239,17 @@ QString fileActionIcon(const QString& value,bool folder,QString& error)
     return packed;
 }
 
+QString programActionIcon(const QString& path,QString& error)
+{
+    const QFileInfo file(path);
+    static const QStringList programs{"exe","lnk","url","appref-ms"};
+    if(file.isFile() && programs.contains(file.suffix().toLower())){
+        error.clear();
+        return file.absoluteFilePath();
+    }
+    return fileActionIcon(path,file.isDir(),error);
+}
+
 bool fitsActionIcon(const Document& document,const QString& actionId,const QString& path,QString& error)
 {
     auto candidate=document;

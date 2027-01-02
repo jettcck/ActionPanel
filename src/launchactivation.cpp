@@ -155,9 +155,15 @@ bool isShellLaunchTarget(const QString& program)
     static const QRegularExpression scheme(QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*:"));
     static const QRegularExpression drivePath(QStringLiteral("^[A-Za-z]:"));
     if (scheme.match(value).hasMatch() && !drivePath.match(value).hasMatch()) return true;
-    const auto suffix = QFileInfo(value).suffix().toLower();
-    return suffix == QStringLiteral("msc") || suffix == QStringLiteral("cpl") ||
-        suffix == QStringLiteral("lnk") || suffix == QStringLiteral("url");
+    const QFileInfo file(value);
+    const auto suffix=file.suffix().toLower();
+    if(suffix=="msc" || suffix=="cpl" || suffix=="lnk" || suffix=="url" || suffix=="appref-ms")return true;
+    const auto local=QDir::fromNativeSeparators(value);
+    // Do not probe a network share just to classify an executable name.
+    if(local.startsWith("//"))return suffix!="exe" && suffix!="com";
+    if(file.isDir())return true;
+    if(suffix=="exe" || suffix=="com")return false;
+    return file.isFile();
 }
 
 bool runProgramWithShellExecute(const QString& program, const QStringList& arguments,
