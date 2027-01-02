@@ -21,6 +21,9 @@ class BasicActionDialog final : public QDialog {
     Q_OBJECT
 public:
     BasicActionDialog(const Document& document,std::optional<StepType> type,QWidget* owner=nullptr);
+    BasicActionDialog(const Document& document,const Action& action,QWidget* owner=nullptr);
+    static bool supports(const Action& action);
+    QString actionId() const {return draft_.id;}
     static bool supports(StepType type);
     std::function<bool(const Action&,QString&)> saveAction;
     void setBusy(bool busy);
@@ -29,6 +32,8 @@ protected:
     void hideEvent(QHideEvent* event) override;
 private:
     Step value() const;
+    Step readFields() const;
+    bool fitsIcon(const QString& path,QString& message) const;
     void selectType();
     void edited();
     void showError(const QString& text);
@@ -39,6 +44,8 @@ private:
     void applyPath(const QString& path,StepType type,bool fromPicker);
     Document snapshot_;
     Action draft_;
+    QString originalSymbol_,originalFile_;
+    Step loadedStep_,loadedFields_;
     QMap<StepType,Step> steps_;
     std::optional<StepType> current_;
     bool loading_=false,busy_=false;

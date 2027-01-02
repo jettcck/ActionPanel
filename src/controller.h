@@ -81,6 +81,7 @@ private:
     bool controlApplication(const ApplicationControlRequest& request,ApplicationControlResult& result,QString& error);
     bool editAction(const QString& id);
     void createBasicAction(const QString& pageId,int slot,std::optional<StepType> type);
+    bool showBasicDraft(const QString& pageId,int slot,std::optional<StepType> type,std::optional<Action> initial);
     void showPalette();
     void refreshPaletteContext(const QString& surface = {});
     void showEditor();

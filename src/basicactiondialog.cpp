@@ -180,7 +180,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     outer->addLayout(footer);
     icon_->setDocumentReader([this]()->const Document&{return snapshot_;});
     icon_->setPasteCheck([this](const QString& path,QString& message){
-        auto next=snapshot_;next.actions.append(draft_);return fitsActionIcon(next,draft_.id,path,message);
+        return fitsIcon(path,message);
     });
     connect(icon_,&IconEditor::iconError,this,&BasicActionDialog::showError);
     connect(icon_,&IconEditor::changed,this,&BasicActionDialog::edited);
@@ -218,11 +218,64 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     else target_->setFocus();
 }
 
+bool BasicActionDialog::supports(const Action& action)
+{
+    if(action.steps.size()!=1 || !action.variables.isEmpty() || !action.subprograms.isEmpty())return false;
+    const auto& step=action.steps.first();
+    return supports(step.type) && step.children.isEmpty() && step.otherwise.isEmpty();
+}
+
+BasicActionDialog::BasicActionDialog(const Document& document,const Action& action,QWidget* owner)
+    :BasicActionDialog(document,std::nullopt,owner)
+{
+    if(!supports(action)){setBusy(true);showError(QStringLiteral("请在组合动作编辑器中编辑此动作。"));return;}
+    setWindowTitle(QStringLiteral("编辑动作 · %1").arg(action.title));
+    draft_=action;
+    const auto& step=action.steps.first();
+    steps_.insert(step.type,step);
+    loading_=true;
+    title_->setMaxLength(qMax(80,int(action.title.size())));
+    description_->setMaxLength(qMax(180,int(action.description.size())));
+    title_->setText(action.title);description_->setText(action.description);
+    icon_->setIcon(action.icon,action.iconFile);
+    originalSymbol_=icon_->symbol();originalFile_=icon_->file();
+    type_->setCurrentIndex(type_->findData(int(step.type)));
+    loading_=false;
+    selectType();
+    if(step.type==StepType::OpenProgram)resize(width(),qMin(470,screen()->availableGeometry().height()-60));
+    if(step.type==StepType::LoadPage)page_->setFocus();
+    else if(!content_->isHidden())content_->setFocus();
+    else target_->setFocus();
+}
+
+bool BasicActionDialog::fitsIcon(const QString& path,QString& message) const
+{
+    auto next=snapshot_;
+    if(draft_.steps.isEmpty())next.actions.append(draft_);
+    return fitsActionIcon(next,draft_.id,path,message);
+}
+
 Step BasicActionDialog::value() const
 {
     if(!current_)return {};
+    const auto ui=readFields();
+    auto step=loadedStep_;
+    if(ui.value!=loadedFields_.value)step.value=ui.value;
+    if(ui.arguments!=loadedFields_.arguments)step.arguments=ui.arguments;
+    if(ui.workingDirectory!=loadedFields_.workingDirectory)step.workingDirectory=ui.workingDirectory;
+    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath"}){
+        if(ui.parameters.value(key)==loadedFields_.parameters.value(key))continue;
+        if(ui.parameters.contains(key))step.parameters.insert(key,ui.parameters.value(key));
+        else step.parameters.remove(key);
+    }
+    return step;
+}
+
+Step BasicActionDialog::readFields() const
+{
+    if(!current_)return {};
     const auto type=*current_;
-    Step step=steps_.value(type);step.type=type;
+    Step step;step.type=type;
     if(type==StepType::LoadPage)step.value=page_->currentData().toString();
     else if(type==StepType::PasteText || type==StepType::CopyText || type==StepType::RunScript)
         step.value=content_->toPlainText();
@@ -248,7 +301,11 @@ void BasicActionDialog::selectType()
     const auto type=current_.value_or(StepType::OpenProgram);
     auto step=steps_.value(type);step.type=type;
     if(type==StepType::Wait && !steps_.contains(type))step.value="500";
-    if(type==StepType::RunScript && step.arguments.isEmpty())step.arguments="powershell";
+    if(type==StepType::RunScript && !steps_.contains(type))step.arguments="powershell";
+    if(!steps_.contains(type) && !draft_.steps.isEmpty()){
+        step.enabled=draft_.steps.first().enabled;
+        step.postDelayMs=draft_.steps.first().postDelayMs;
+    }
     const bool program=current_==StepType::OpenProgram,file=current_==StepType::OpenFile,folder=current_==StepType::OpenFolder;
     const bool script=current_==StepType::RunScript,page=current_==StepType::LoadPage,url=current_==StepType::OpenUrl;
     const bool text=script || current_==StepType::PasteText || current_==StepType::CopyText;
@@ -269,11 +326,13 @@ void BasicActionDialog::selectType()
     content_->setAccessibleName(contentLabel_->text());
     content_->setPlaceholderText(current_==StepType::PasteText?QStringLiteral("留空时粘贴剪贴板内容"):QString());
     page_->setCurrentIndex(page?qMax(0,page_->findData(step.value)):0);
-    language_->setCurrentIndex(script?qMax(0,language_->findData(step.arguments)):0);
+    language_->setCurrentIndex(script?language_->findData(step.arguments):0);
     arguments_->setText(program?step.arguments:QString());
     directory_->setText(step.workingDirectory);
     directory_->setPlaceholderText(program?QStringLiteral("0 为资源管理器当前目录，1 为程序所在目录"):QStringLiteral("可选"));
     options_->load(step);fallback_->setText(step.parameters.value("fallbackPath"));
+    // Keep untouched values in their stored form, including CRLF and explicit defaults.
+    loadedStep_=step;loadedFields_=readFields();
     loading_=false;
     refreshIcon();
     showError({});
@@ -321,8 +380,8 @@ void BasicActionDialog::fetchWebsite()
         if(site_!=job || revision_!=revision || !isVisible() || busy_)return;
         cancelWebsite();refreshIcon();
         if(path.isEmpty()){showError(message);return;}
-        auto next=snapshot_;next.actions.append(draft_);QString issue;
-        if(!fitsActionIcon(next,draft_.id,path,issue)){showError(issue);return;}
+        QString issue;
+        if(!fitsIcon(path,issue)){showError(issue);return;}
         icon_->setIcon(icon_->symbol(),path);
         if(!name.isEmpty() && (title_->text().trimmed().isEmpty() || title_->text()==target_->text() ||
            title_->text()==stepTypeLabel(StepType::OpenUrl)))title_->setText(name);
@@ -374,7 +433,9 @@ void BasicActionDialog::accept()
     if(!current_ || busy_ || !isVisible() || !saveAction)return;
     auto action=draft_;
     action.title=title_->text();action.description=description_->text();
-    action.icon=icon_->symbol();action.iconFile=icon_->file();
+    if(action.steps.isEmpty() || icon_->symbol()!=originalSymbol_ || icon_->file()!=originalFile_){
+        action.icon=icon_->symbol();action.iconFile=icon_->file();
+    }
     action.steps={value()};
     auto error=validateAction(action);
     if(!error.isEmpty()){

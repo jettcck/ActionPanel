@@ -20383,10 +20383,12 @@ private slots:
         run(editAction.id,"missing-id",false);
         QVERIFY(!ctrl.editor().isVisible() && !ctrl.superSearchWindow().isVisible());
         run(editAction.id,basic.title);
-        QVERIFY(ctrl.editor().isVisible());
-        auto* title=ctrl.editor().findChild<QLineEdit*>("actionTitle");
+        auto* draft=ctrl.editor().findChild<ap::BasicActionDialog*>("basicActionDialog");
+        QVERIFY(draft && draft->isVisible() && !ctrl.editor().isVisible());
+        auto* title=draft->findChild<QLineEdit*>("draftTitle");
         QVERIFY(title && title->text()==basic.title);
-        ctrl.editor().hide();
+        QTRY_VERIFY(draft->findChild<QPushButton*>("draftSave")->isEnabled());
+        draft->reject();
         run(editAction.id,composite.id);
         bool found=false;
         for(auto* w:QApplication::topLevelWidgets())if(w->isVisible()){
@@ -20395,6 +20397,118 @@ private slots:
         }
         QVERIFY(found);
         ctrl.shutdown();
+    }
+
+    void basicEditPreservesStoredValues()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.title=QString(106,'T');action.description=QString(213,'d');
+        action.icon="fa:Solid_Pen:#31A7EE";action.hotkey="Ctrl+Shift+F18";
+        action.hotkeyParameters="parameter";action.hotkeyWhitelist="notepad.exe";action.hotkeyWaitForRelease=true;
+        ap::ActionHotkey extra;extra.id="extra";extra.binding.combination="Ctrl+Shift+F17";
+        extra.binding.parameters="other";action.additionalHotkeys={extra};
+        action.supportsRealtimeSearch=true;action.contextMenu="Menu|custom";
+        ap::Step step{T::PasteText,"first\r\nsecond\r\n"};step.postDelayMs=425;
+        step.parameters={{"custom","retained"}};action.steps={step};
+        QVERIFY(ap::BasicActionDialog::supports(action));
+        auto complex=action;complex.steps[0].children={{T::Wait,"20"}};QVERIFY(!ap::BasicActionDialog::supports(complex));
+        complex=action;complex.variables={{"data"}};QVERIFY(!ap::BasicActionDialog::supports(complex));
+        ap::BasicActionDialog d(doc,action);
+        ap::Action saved;d.saveAction=[&](const auto& result,QString&){saved=result;return true;};
+        d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));QCOMPARE(d.actionId(),action.id);
+        auto* title=d.findChild<QLineEdit*>("draftTitle");auto* type=d.findChild<QComboBox*>("draftType");
+        auto* text=d.findChild<QPlainTextEdit*>("draftContent");QVERIFY(title && type && text);
+        QCOMPARE(title->text(),action.title);QCOMPARE(d.findChild<QLineEdit*>("draftDescription")->text(),action.description);
+        QCOMPARE(text->toPlainText(),QString("first\nsecond\n"));
+        type->setCurrentIndex(type->findData(int(T::OpenProgram)));d.findChild<QLineEdit*>("draftTarget")->setText("calc");
+        type->setCurrentIndex(type->findData(int(T::PasteText)));title->setText("Other");
+        d.accept();QVERIFY(!d.isVisible());auto expected=action;expected.title="Other";QVERIFY(saved==expected);
+        action.steps[0]={T::OpenProgram," notepad.exe ","a b","1"};
+        action.steps[0].postDelayMs=777;
+        action.steps[0].parameters={{"runAsAdmin","false"},{"activateExisting","false"},{"fallbackPath"," alt.exe "},{"custom","ok"}};
+        ap::BasicActionDialog program(doc,action);program.saveAction=d.saveAction;
+        program.show();QVERIFY(QTest::qWaitForWindowExposed(&program));program.accept();QVERIFY(saved==action);
+        ap::BasicActionDialog change(doc,action);change.saveAction=d.saveAction;change.show();
+        auto* kinds=change.findChild<QComboBox*>("draftType");kinds->setCurrentIndex(kinds->findData(int(T::Wait)));
+        change.accept();QVERIFY(!change.isVisible());QCOMPARE(saved.steps.first().type,T::Wait);
+        QCOMPARE(saved.steps.first().postDelayMs,777);QVERIFY(saved.steps.first().parameters.isEmpty());
+        QVERIFY(saved.steps.first().workingDirectory.isEmpty() && saved.steps.first().arguments.isEmpty());
+        QCOMPARE(saved.hotkey,action.hotkey);QVERIFY(saved.additionalHotkeys==action.additionalHotkeys);
+    }
+
+    void superSearchBasicEditLinkedPages()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());ap::ActionStore store(dir.filePath("config.json"));
+        auto doc=ap::starterDocument();doc.panel.autoCheckUpdates=false;doc.panel.middleButton=false;
+        auto& item=doc.actions[1];item.title="Shared";item.icon="fa:Light_Flag";item.description="original";
+        item.contextMenu="Item|parameter";item.steps.first().parameters={{"custom","kept"}};
+        item.steps.first().postDelayMs=11;const auto id=item.id;
+        const auto global=doc.pages[0].id,context=doc.pages[1].id;
+        doc.pages[0].actionIds[1]=id;doc.pages[1].actionIds[10]=id;
+        QString error;QVERIFY2(store.save(doc,error),qPrintable(error));ap::Controller ctrl(store.filePath());
+        QVERIFY(ctrl.initialize(false,true));auto& panel=ctrl.palette();auto& editor=ctrl.editor();
+        panel.present();panel.findChild<QPushButton*>("pinPanel")->click();
+        const auto current=[&]()->ap::BasicActionDialog*{
+            for(auto* d:editor.findChildren<ap::BasicActionDialog*>())if(d->isVisible())return d;
+            return nullptr;
+        };
+        auto* tile=slotWidget(panel,global,1,"tile");QVERIFY(tile);
+        QVERIFY(slotClipboardMenu(tile,QStringLiteral("编辑动作")));auto* dialog=current();
+        QVERIFY(dialog && QTest::qWaitForWindowExposed(dialog));QCOMPARE(dialog->actionId(),id);
+        QVERIFY(!editor.isVisible());QVERIFY(panel.isVisible());
+        QCOMPARE(dialog->findChild<QLineEdit*>("draftTitle")->text(),item.title);
+        dialog->findChild<QLineEdit*>("draftTitle")->setText("discarded");
+        panel.editActionRequested(doc.actions[2].id);QCOMPARE(current(),dialog);QCOMPARE(dialog->actionId(),id);
+        QTest::keyClick(dialog,Qt::Key_Escape);QVERIFY(!current());ap::Document loaded;
+        QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc && editor.document()==doc);
+        panel.editActionRequested(id);dialog=current();QVERIFY(dialog && QTest::qWaitForWindowExposed(dialog));
+        auto* title=dialog->findChild<QLineEdit*>("draftTitle");auto* path=dialog->findChild<QLineEdit*>("draftTarget");
+        auto* args=dialog->findChild<QLineEdit*>("draftArguments");auto* save=dialog->findChild<QPushButton*>("draftSave");
+        QVERIFY(title && path && args && save);QCOMPARE(path->text(),item.steps.first().value);
+        title->setText(QStringLiteral("共享记事本"));args->setText("notes.txt");
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_BASIC_EDIT_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(dialog->grab().save(preview));
+        auto newer=doc;newer.actions.first().description="unrelated";editor.setDocument(newer);editor.documentEdited(newer);
+        save->click();QVERIFY(!current());QVERIFY(store.load(loaded,error));
+        newer.actions[1].title=QStringLiteral("共享记事本");newer.actions[1].steps.first().arguments="notes.txt";
+        QVERIFY(loaded==newer);QVERIFY(editor.document()==newer);QVERIFY(loaded.pages==doc.pages);
+        QCOMPARE(ap::findPage(loaded,context)->actionIds[10],id);QCOMPARE(ap::findPage(loaded,global)->actionIds[1],id);
+        auto* first=slotWidget(panel,global,1,"tile");auto* second=slotWidget(panel,context,10,"tile");
+        QVERIFY(first && second);QCOMPARE(first->accessibleName(),newer.actions[1].title);QCOMPARE(second->accessibleName(),first->accessibleName());
+        ctrl.shutdown();
+    }
+
+    void superSearchBasicEditFailureAndConflict()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());const auto file=dir.filePath("draft.json");const auto backup=dir.filePath("saved.json");
+        ap::ActionStore store(file);QString error;auto doc=ap::starterDocument();
+        doc.panel.autoCheckUpdates=false;doc.panel.middleButton=false;const auto id=doc.actions[1].id;
+        QVERIFY(store.save(doc,error));ap::Controller ctrl(file);QVERIFY(ctrl.initialize(false,true));
+        auto& editor=ctrl.editor();
+        const auto open=[&]()->ap::BasicActionDialog*{
+            ctrl.palette().editActionRequested(id);
+            for(auto* d:editor.findChildren<ap::BasicActionDialog*>())if(d->isVisible())return d;
+            return nullptr;
+        };
+        auto* d=open();QVERIFY(d && QTest::qWaitForWindowExposed(d));
+        auto* title=d->findChild<QLineEdit*>("draftTitle");title->setText("retry");
+        QVERIFY(QFile::rename(file,backup));QVERIFY(QDir().mkdir(file));
+        d->accept();QVERIFY(d->isVisible());QVERIFY(editor.document()==doc);QCOMPARE(title->text(),QString("retry"));
+        QVERIFY(!d->findChild<QLabel*>("draftError")->text().isEmpty());
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_BASIC_EDIT_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(d->grab().save(preview+".retry.png"));
+        QVERIFY(QDir().rmdir(file));QVERIFY(QFile::rename(backup,file));
+        d->accept();QVERIFY(!d->isVisible());doc.actions[1].title="retry";ap::Document loaded;
+        QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc && editor.document()==doc);
+        d=open();QVERIFY(d);d->findChild<QLineEdit*>("draftTitle")->setText("older");
+        doc.actions[1].title="newer";editor.setDocument(doc);editor.documentEdited(doc);
+        d->accept();QVERIFY(d->isVisible());QVERIFY(editor.document()==doc);
+        QVERIFY(d->findChild<QLabel*>("draftError")->text().contains(QStringLiteral("原动作已修改或删除")));
+        d->reject();d=open();QVERIFY(d);ap::removePlacements(doc,id);doc.actions.removeAt(1);
+        editor.setDocument(doc);editor.documentEdited(doc);d->accept();
+        QVERIFY(d->isVisible());QVERIFY(editor.document()==doc);d->reject();ctrl.shutdown();
+        QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc);
     }
 
     void superSearchWorkflowOutputs()

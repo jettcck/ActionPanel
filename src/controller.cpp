@@ -1,5 +1,6 @@
 #include "controller.h"
 #include "basicactiondialog.h"
+#include <algorithm>
 #include "actionicon.h"
 #include "debuglocation.h"
 #include "definitionhistory.h"
@@ -1802,32 +1803,53 @@ void Controller::createBasicAction(const QString& pageId,int slot,std::optional<
     const auto* page=findPage(document_,pageId);
     if(quitting_ || busy() || !page || slot<0 || slot>=page->actionIds.size() ||
        document_.actions.size()>=1000 || (type && !BasicActionDialog::supports(*type)))return;
+    showBasicDraft(pageId,slot,type,std::nullopt);
+}
+
+bool Controller::showBasicDraft(const QString& pageId,int slot,std::optional<StepType> type,std::optional<Action> initial)
+{
+    if(quitting_)return false;
     if(basicDraft_ && basicDraft_->isVisible()){
-        basicDraft_->raise();basicDraft_->activateWindow();return;
+        basicDraft_->raise();basicDraft_->activateWindow();
+        const bool same=initial && basicDraft_->actionId()==initial->id;
+        if(!same)status(QStringLiteral("请先保存或取消正在编辑的基础动作。"));
+        return same;
     }
-    const auto previous=page->actionIds[slot];
-    const auto title=QStringLiteral("%1 · %2 行 %3 列").arg(page->title).arg(slot/4+1).arg(slot%4+1);
-    auto* draft=new BasicActionDialog(document_,type,&editor_);
+    const auto* page=findPage(document_,pageId);
+    if(!initial && (!page || slot<0 || slot>=page->actionIds.size()))return false;
+    const auto previous=initial?QString():page->actionIds[slot];
+    auto* draft=initial?new BasicActionDialog(document_,*initial,&editor_):
+        new BasicActionDialog(document_,type,&editor_);
     basicDraft_=draft;
-    draft->setWindowTitle(title);
+    if(!initial)draft->setWindowTitle(QStringLiteral("%1 · %2 行 %3 列").arg(page->title).arg(slot/4+1).arg(slot%4+1));
     draft->setAttribute(Qt::WA_DeleteOnClose);
-    draft->saveAction=[this,draft,pageId,slot,previous](const Action& action,QString& error){
+    draft->setBusy(busy());
+    draft->saveAction=[this,draft,pageId,slot,previous,initial](const Action& action,QString& error){
         if(quitting_ || busy() || basicDraft_!=draft || !draft->isVisible()){
             error=QStringLiteral("当前无法保存，请等待动作运行结束。");return false;
         }
-        const auto* target=findPage(document_,pageId);
-        if(!target || slot>=target->actionIds.size() || target->actionIds[slot]!=previous){
-            error=QStringLiteral("目标动作页或槽位已变化，请重新打开编辑器。");return false;
+        auto next=document_;
+        if(initial){
+            auto it=std::find_if(next.actions.begin(),next.actions.end(),[&](const Action& a){return a.id==initial->id;});
+            if(it==next.actions.end() || *it!=*initial || action.id!=initial->id){
+                error=QStringLiteral("原动作已修改或删除，未覆盖当前配置。请重新打开编辑器。");return false;
+            }
+            if(action==*initial)return true;
+            *it=action;
+        }else{
+            auto* target=findPage(next,pageId);
+            if(!target || slot>=target->actionIds.size() || target->actionIds[slot]!=previous){
+                error=QStringLiteral("目标动作页或槽位已变化，请重新打开编辑器。");return false;
+            }
+            if(next.actions.size()>=1000 || findAction(next,action.id)){
+                error=QStringLiteral("动作数量已达上限或标识已被使用。");return false;
+            }
+            next.actions.append(action);
+            target->actionIds[slot]=action.id;
         }
-        if(document_.actions.size()>=1000 || findAction(document_,action.id)){
-            error=QStringLiteral("动作数量已达上限或标识已被使用。");return false;
-        }
-        if(action.steps.first().type==StepType::LoadPage && !findPage(document_,action.steps.first().value)){
+        if(action.steps.first().type==StepType::LoadPage && !findPage(next,action.steps.first().value)){
             error=QStringLiteral("目标动作页已移除。");return false;
         }
-        auto next=document_;
-        next.actions.append(action);
-        findPage(next,pageId)->actionIds[slot]=action.id;
         if(!store_.save(next,error))return false;
         updateDocument(next,nullptr,true);
         status(QStringLiteral("已保存动作 %1").arg(action.title));
@@ -1835,20 +1857,18 @@ void Controller::createBasicAction(const QString& pageId,int slot,std::optional<
     };
     if(!palette_.pinned())palette_.hide();
     draft->show();draft->raise();draft->activateWindow();
+    return draft->isVisible();
 }
 
 bool Controller::editAction(const QString& id)
 {
     const auto* action=findAction(document_,id);
-    if(!action)return false;
-    if(!action->variables.isEmpty() || !action->subprograms.isEmpty() || action->steps.size()!=1 ||
-       static_cast<int>(action->steps.first().type)>static_cast<int>(StepType::LoadPage)){
+    if(!action || quitting_)return false;
+    if(!BasicActionDialog::supports(*action)){
         showWorkflow(id);
         return workflow_.isVisible();
     }
-    showEditor();
-    editor_.editAction(id);
-    return editor_.isVisible();
+    return showBasicDraft({},-1,action->steps.first().type,*action);
 }
 
 void Controller::showEditor()
