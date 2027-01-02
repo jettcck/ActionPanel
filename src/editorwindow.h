@@ -13,6 +13,7 @@ class QPushButton;
 
 namespace ap {
 class IconEditor;
+class WebsiteIcon;
 class LaunchOptions;
 class EditorWindow : public QMainWindow {
     Q_OBJECT
@@ -35,6 +36,7 @@ signals:
     void configFolderRequested();
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 private:
     Action* currentAction();
     Step* currentStep();
@@ -45,6 +47,9 @@ private:
     void updateStepFields();
     void chooseInstalledApplication();
     void browsePath();
+    void fetchWebsiteIcon();
+    void cancelWebsiteIcon();
+    void updateWebsiteButton();
     void applyApplication(const Action& initial, int row, const QString& path, StepType type, bool fromBrowser=false);
     void commit();
     void addAction();
@@ -79,6 +84,8 @@ private:
     QPushButton* run_;
     QPushButton* cancel_;
     QPushButton* browse_;
+    QPushButton* websiteButton_;
+    WebsiteIcon* website_=nullptr;
     QWidget* argumentsRow_;
     QWidget* directoryRow_;
 };

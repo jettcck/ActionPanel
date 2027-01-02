@@ -35,6 +35,8 @@
 #include "hotkey.h"
 #include "panelappearance.h"
 #include "actionicon.h"
+#include "websiteicon.h"
+#include <QBuffer>
 #include "iconeditor.h"
 #include "vectoricon.h"
 #include "platform.h"
@@ -2265,6 +2267,163 @@ private slots:
         extract->click();QCOMPARE(workflow.document().actions[0].iconFile,ap::fileActionIcon(file.fileName(),false,error));
         workflow.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(workflow.document()==doc);
         workflow.setBusy(true);QVERIFY(!extract->isEnabled());
+    }
+
+private:
+    struct IconSite {
+        QTcpServer http;
+        QList<QByteArray> paths;
+        QByteArray png;
+        bool sentCookie=false;
+        bool open()
+        {
+            QImage stamp(32,16,QImage::Format_ARGB32);stamp.fill(QColor("#066db1"));
+            QBuffer out(&png);if(!out.open(QIODevice::WriteOnly) || !stamp.save(&out,"PNG"))return false;
+            out.close();
+            QObject::connect(&http,&QTcpServer::newConnection,&http,[this]{
+                while(auto* socket=http.nextPendingConnection()){
+                    QObject::connect(socket,&QTcpSocket::readyRead,&http,[this,socket,raw=QByteArray()]()mutable{
+                        raw+=socket->readAll();if(!raw.contains("\r\n\r\n"))return;
+                        const auto path=raw.split(' ').value(1);
+                        paths.append(path);sentCookie|=raw.toLower().contains("\r\ncookie:");
+                        QByteArray body,type="text/html; charset=utf-8",status="200 OK",extra;
+                        if(path=="/delay")return;
+                        if(path=="/start"){status="302 Found";extra="Location: /sub/page\r\n";}
+                        else if(path=="/sub/page"){
+                            extra="Set-Cookie: test=1\r\n";
+                            body=QStringLiteral("<html><head><!-- <title>ignored</title> -->"
+                                "<script>var text = '<title>ignored</title>';</script>"
+                                "<title>  日程 &amp;   计划  </title>"
+                                "<link data-rel='icon' href='ignored.png'>"
+                                "<LINK HREF='../a.png?x=1&amp;y=2#logo' REL='shortcut ICON'>"
+                                "</head></html>").toUtf8();
+                        }else if(path=="/a.png?x=1&y=2"){type="image/png";body=png;}
+                        else if(path=="/static"){
+                            body="<title>Static</title><link rel=icon href=/logo.svg>";
+                        }else if(path=="/logo.svg"){
+                            type="image/svg+xml";
+                            body="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5'><rect width='5' height='5' fill='#81b307'/></svg>";
+                        }else if(path=="/fallback"){
+                            body="<title>Fallback</title><link href='/broken' rel='icon'><link rel='icon' href='/too-big'>"
+                                 "<link rel='icon' href='http://127.0.0.1:1/logo.png'>";
+                        }else if(path=="/broken"){
+                            status="301 Moved Permanently";extra="Location: file:///C:/test.png\r\n";
+                        }else if(path=="/too-big"){
+                            type="image/png";body=png.leftJustified(525000,'x');
+                        }else if(path=="/bigpage"){
+                            body="<head><title>Large</title><link rel='icon' href='/logo.svg'></head>";
+                            body=body.leftJustified(620000,'x');
+                        }else if(path=="/favicon.ico" && !paths.contains("/missing")){
+                            type="image/x-icon";body=png;
+                        }else{status="404 Not Found";body="missing";}
+                        socket->write("HTTP/1.1 "+status+"\r\nContent-Type: "+type+"\r\n"+extra+
+                                      "Connection: close\r\nContent-Length: "+QByteArray::number(body.size())+"\r\n\r\n"+body);
+                        socket->disconnectFromHost();
+                    });
+                }
+            });
+            return http.listen(QHostAddress::LocalHost,0);
+        }
+        QString address(const QString& suffix) const
+        {
+            return QStringLiteral("http://127.0.0.1:%1").arg(http.serverPort())+suffix;
+        }
+    };
+
+private slots:
+    void websiteIconFetchAndFallback()
+    {
+        for(const auto* invalid:{"","example.com","file:///C:/item.ico","https://a:b@example.com",
+                                "ftp://example.org","https://{host}/","javascript:alert(1)","http://example.com:0"}){
+            QVERIFY(!ap::WebsiteIcon::accepts(invalid));
+        }
+        QVERIFY(ap::WebsiteIcon::accepts("https://example.com/page?x=1#abc"));
+        IconSite site;QVERIFY(site.open());ap::WebsiteIcon job;
+        QSignalSpy done(&job,&ap::WebsiteIcon::finished);
+        job.fetch(site.address("/start#not-sent"));
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(),1,4000);
+        QCOMPARE(site.paths,QList<QByteArray>({"/start","/sub/page","/a.png?x=1&y=2"}));QVERIFY(!site.sentCookie);
+        const auto first=done.takeFirst();
+        QCOMPARE(first[1].toString(),QStringLiteral("日程 & 计划"));QVERIFY(first[2].toString().isEmpty());
+        QCOMPARE(ap::loadActionIcon(first[0].toString()).pixelColor(3,3),QColor("#066db1"));
+        site.paths.clear();job.fetch(site.address("/fallback"));QTRY_COMPARE_WITH_TIMEOUT(done.size(),1,4000);
+        QCOMPARE(site.paths,QList<QByteArray>({"/fallback","/broken","/too-big","/favicon.ico"}));
+        QCOMPARE(done.takeFirst()[0].toString(),first[0].toString());
+        job.fetch(site.address("/bigpage"));QTRY_COMPARE_WITH_TIMEOUT(done.size(),1,4000);
+        const auto svg=done.takeFirst();QCOMPARE(svg[1].toString(),QString("Large"));
+        QVERIFY(svg[0].toString().startsWith("data:image/svg+xml;base64,"));
+        QCOMPARE(ap::loadActionIcon(svg[0].toString()).pixelColor(1,1),QColor("#81b307"));
+        job.fetch(site.address("/missing"));QTRY_COMPARE_WITH_TIMEOUT(done.size(),1,4000);
+        const auto missing=done.takeFirst();QVERIFY(missing[0].toString().isEmpty());QVERIFY(!missing[2].toString().isEmpty());
+        job.fetch("file:///C:/a.png");QCOMPARE(done.size(),1);QVERIFY(!done.takeFirst()[2].toString().isEmpty());
+    }
+
+    void superSearchWebsiteIconEditor()
+    {
+        IconSite site;QVERIFY(site.open());
+        auto doc=ap::starterDocument();auto& item=doc.actions[0];
+        item.steps={{ap::StepType::OpenUrl,site.address("/start")}};item.title=QStringLiteral("新动作");
+        item.icon="fa:Light_Flag";item.iconFile="old.png";const auto id=item.id;
+        ap::EditorWindow editor;editor.setDocument(doc);editor.editAction(id);editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* fetch=editor.findChild<QPushButton*>("fetchWebsiteIcon");
+        auto* value=editor.findChild<QPlainTextEdit*>("stepValue");
+        auto* scroll=editor.findChild<QScrollArea*>("actionEditorScroll");
+        QVERIFY(fetch && fetch->isVisible() && fetch->isEnabled() && value && scroll);
+        QCOMPARE(fetch->text(),QStringLiteral("获取网站图标"));QVERIFY(site.paths.isEmpty());
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited),run(&editor,&ap::EditorWindow::runRequested);
+        fetch->click();QCOMPARE(fetch->text(),QStringLiteral("取消获取"));
+        QTRY_COMPARE_WITH_TIMEOUT(edits.size(),1,4000);QVERIFY(run.isEmpty());
+        const auto first=editor.document().actions[0].iconFile;
+        QVERIFY(ap::embeddedActionIcon(first));
+        item.iconFile=first;item.title=QStringLiteral("日程 & 计划");QVERIFY(editor.document()==doc);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionTitle")->text(),item.title);
+        QVERIFY(!editor.findChild<QLabel*>("actionIconPreview")->pixmap().isNull());
+        QCOMPARE(fetch->text(),QStringLiteral("获取网站图标"));
+        scroll->ensureWidgetVisible(fetch);QCoreApplication::processEvents();
+        QVERIFY(fetch->mapTo(&editor,QPoint(0,0)).y()>=value->mapTo(&editor,QPoint(0,value->height())).y());
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_WEBSITE_ICON_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(editor.grab().save(preview));
+        item.title=QStringLiteral("我的快捷方式");item.steps[0].value=site.address("/static");
+        editor.setDocument(doc);fetch->click();QTRY_COMPARE_WITH_TIMEOUT(edits.size(),2,4000);
+        item.iconFile=editor.document().actions[0].iconFile;QVERIFY(item.iconFile.startsWith("data:image/svg+xml;base64,"));
+        QVERIFY(editor.document()==doc);QVERIFY(run.isEmpty());
+        QTemporaryDir temp;QVERIFY(temp.isValid());ap::ActionStore store(temp.filePath("web.json"));QString error;
+        QVERIFY2(store.save(doc,error),qPrintable(error));ap::Document roundtrip;QVERIFY(store.load(roundtrip,error));QVERIFY(roundtrip==doc);
+        item.steps[0].value=site.address("/missing");editor.setDocument(doc);fetch->click();
+        QTRY_VERIFY_WITH_TIMEOUT(editor.statusBar()->currentMessage().contains(QStringLiteral("未获取到")),4000);
+        QCOMPARE(edits.size(),2);QVERIFY(editor.document()==doc);
+    }
+
+    void superSearchWebsiteIconCancellation()
+    {
+        IconSite site;QVERIFY(site.open());auto doc=ap::starterDocument();
+        auto& item=doc.actions[0];item.steps={{ap::StepType::OpenUrl,site.address("/delay")}};
+        const auto id=item.id;
+        ap::EditorWindow editor;editor.setDocument(doc);editor.editAction(id);editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* fetch=editor.findChild<QPushButton*>("fetchWebsiteIcon");QVERIFY(fetch);
+        auto* value=editor.findChild<QPlainTextEdit*>("stepValue");QVERIFY(value);
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        const auto begin=[&]{
+            site.paths.clear();fetch->click();QTRY_VERIFY_WITH_TIMEOUT(site.paths.contains("/delay"),2000);
+            QCOMPARE(fetch->text(),QStringLiteral("取消获取"));
+        };
+        begin();fetch->click();QCOMPARE(fetch->text(),QStringLiteral("获取网站图标"));
+        begin();editor.setBusy(true);QVERIFY(!fetch->isEnabled());editor.setBusy(false);
+        QCOMPARE(fetch->text(),QStringLiteral("获取网站图标"));QVERIFY(edits.isEmpty());
+        begin();editor.hide();QCOMPARE(fetch->text(),QStringLiteral("获取网站图标"));
+        editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        begin();editor.editAction(doc.actions[1].id);QVERIFY(!fetch->isVisible());
+        QVERIFY(editor.document()==doc);QVERIFY(edits.isEmpty());
+        editor.editAction(id);begin();value->setPlainText("file:///c:/test.txt");
+        QVERIFY(!fetch->isEnabled());QCOMPARE(fetch->text(),QStringLiteral("获取网站图标"));
+        QCOMPARE(edits.size(),1);QCOMPARE(editor.document().actions[0].iconFile,item.iconFile);
+        item.steps[0].value=site.address("/start");item.steps.append(ap::Step{ap::StepType::Wait,"50"});
+        item.title=QStringLiteral("新动作");editor.setDocument(doc);
+        fetch->click();QTRY_COMPARE_WITH_TIMEOUT(edits.size(),2,4000);
+        item.iconFile=editor.document().actions[0].iconFile;QVERIFY(ap::embeddedActionIcon(item.iconFile));
+        QVERIFY(editor.document()==doc);
     }
 
     void clipboardIconConversion()

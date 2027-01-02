@@ -4,6 +4,7 @@
 #include "launchoptions.h"
 #include "iconeditor.h"
 #include "actionicon.h"
+#include "websiteicon.h"
 #include "paneltools.h"
 #include <QMenu>
 #include <QFileInfo>
@@ -200,7 +201,16 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     browse_ = new QPushButton(QStringLiteral("选择…"));
     browse_->setObjectName("browseStep");
     pathRow->addWidget(browse_, 0, Qt::AlignTop);
-    parameters->addRow(valueLabel_, pathRow);
+    websiteButton_=new QPushButton(QStringLiteral("获取网站图标"));
+    websiteButton_->setObjectName("fetchWebsiteIcon");
+    websiteButton_->setToolTip(QStringLiteral("请求当前网页和同站点图标。单步骤新动作也会填写网页标题。"));
+    websiteButton_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+    websiteButton_->hide();
+    connect(websiteButton_,&QPushButton::clicked,this,&EditorWindow::fetchWebsiteIcon);
+    auto* valueLayout=new QVBoxLayout;
+    valueLayout->setSpacing(2);valueLayout->addLayout(pathRow);
+    valueLayout->addWidget(websiteButton_,0,Qt::AlignLeft);
+    parameters->addRow(valueLabel_,valueLayout);
     argumentsRow_ = new QWidget;
     auto* argumentLayout = new QHBoxLayout(argumentsRow_); argumentLayout->setContentsMargins(0, 0, 0, 0);
     arguments_ = new QLineEdit; arguments_->setObjectName("stepArguments");
@@ -350,7 +360,11 @@ void EditorWindow::setDocument(const Document& document)
 void EditorWindow::setHotkeyText(const QString& text) { document_.hotkey = text; hotkey_->setText(text); }
 void EditorWindow::editAction(const QString& id) { refreshActions(id); }
 void EditorWindow::setStatus(const QString& text) { statusBar()->showMessage(text); }
-void EditorWindow::setBusy(bool busy) { editorSurface_->setEnabled(!busy); actions_->setEnabled(!busy); cancel_->setVisible(busy); }
+void EditorWindow::setBusy(bool busy)
+{
+    if(busy)cancelWebsiteIcon();
+    editorSurface_->setEnabled(!busy && currentAction());actions_->setEnabled(!busy);cancel_->setVisible(busy);
+}
 
 Action* EditorWindow::currentAction()
 {
@@ -414,6 +428,7 @@ void EditorWindow::refreshSteps(int row)
 
 void EditorWindow::selectStep()
 {
+    cancelWebsiteIcon();
     loading_ = true;
     const auto* step = currentStep();
     const bool basic=step && static_cast<int>(step->type)<=static_cast<int>(StepType::LoadPage) && step->children.isEmpty() && step->otherwise.isEmpty();
@@ -434,6 +449,7 @@ void EditorWindow::selectStep()
 void EditorWindow::updateStepFields()
 {
     icon_->setIconSource(currentAction(),currentStep());
+    updateWebsiteButton();
     const auto* step = currentStep();
     const auto type = step ? step->type : StepType::CopyText;
     scriptLanguage_->setVisible(step && type == StepType::RunScript);
@@ -467,6 +483,74 @@ void EditorWindow::updateStepFields()
     }
     if (!step) hint = QStringLiteral("添加或选择一个步骤，编辑它的参数。");
     valueLabel_->setText(label); value_->setPlaceholderText(placeholder); parameterHint_->setText(hint);
+}
+
+void EditorWindow::updateWebsiteButton()
+{
+    const auto* step=currentStep();
+    const bool show=step && step->type==StepType::OpenUrl;
+    websiteButton_->setVisible(show);
+    websiteButton_->setEnabled(show && (website_ || WebsiteIcon::accepts(step->value)));
+    websiteButton_->setText(website_?QStringLiteral("取消获取"):QStringLiteral("获取网站图标"));
+}
+
+void EditorWindow::cancelWebsiteIcon()
+{
+    if(!website_)return;
+    website_->cancel();website_->deleteLater();website_=nullptr;
+    updateWebsiteButton();
+    statusBar()->clearMessage();
+}
+
+void EditorWindow::fetchWebsiteIcon()
+{
+    if(website_){cancelWebsiteIcon();return;}
+    const auto* step=currentStep();
+    if(!step || step->type!=StepType::OpenUrl || !WebsiteIcon::accepts(step->value) ||
+       !actions_->isEnabled() || !value_->isEnabled() || !isVisible())return;
+    const auto initial=*currentAction();
+    const auto row=steps_->currentRow();
+    auto* job=new WebsiteIcon(this);
+    website_=job;updateWebsiteButton();
+    connect(job,&WebsiteIcon::finished,this,[this,initial,row,job](const QString& image,const QString& title,const QString& error){
+        if(website_!=job)return;
+        cancelWebsiteIcon();
+        if(!isVisible() || !actions_->isEnabled() || !value_->isEnabled() ||
+           !currentAction() || *currentAction()!=initial || steps_->currentRow()!=row)return;
+        if(image.isEmpty()){setStatus(error);return;}
+        const bool fill=initial.steps.size()==1 && !title.isEmpty() &&
+            (initial.title.trimmed().isEmpty() || initial.title==QStringLiteral("新动作") ||
+             initial.title==initial.steps[row].value);
+        auto candidate=document_;
+        auto itemIt=std::find_if(candidate.actions.begin(),candidate.actions.end(),[&](const Action& a){return a.id==initial.id;});
+        if(itemIt==candidate.actions.end())return;
+        auto& changed=*itemIt;
+        if(fill)changed.title=title;
+        QString issue;
+        if(!fitsActionIcon(candidate,initial.id,image,issue)){setStatus(issue);return;}
+        changed.iconFile=image;
+        if(candidate!=document_){
+            document_=std::move(candidate);
+            loading_=true;
+            const auto* action=currentAction();
+            title_->setText(action->title);
+            icon_->setIcon(action->icon,action->iconFile);
+            auto* item=actions_->currentItem();
+            item->setText(QStringLiteral("%1\n%2").arg(action->title,action->description));
+            item->setIcon(actionIcon(action->iconFile,action->icon,document_.panel.iconColor));
+            loading_=false;
+            commit();
+        }
+        setStatus(fill?QStringLiteral("已获取网站图标和标题。"):QStringLiteral("已获取网站图标。"));
+    });
+    setStatus(QStringLiteral("正在获取网站图标…"));
+    job->fetch(initial.steps[row].value);
+}
+
+void EditorWindow::hideEvent(QHideEvent* event)
+{
+    cancelWebsiteIcon();
+    QMainWindow::hideEvent(event);
 }
 
 void EditorWindow::chooseInstalledApplication()
@@ -561,7 +645,12 @@ void EditorWindow::browsePath()
     applyApplication(initial,row,path,step.type,true);
 }
 
-void EditorWindow::commit() { emit documentEdited(document_); }
+void EditorWindow::commit()
+{
+    cancelWebsiteIcon();
+    updateWebsiteButton();
+    emit documentEdited(document_);
+}
 
 void EditorWindow::addAction()
 {

@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.196.0 对照[获取网站图标演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/gif/272392/1553048214950-7be9ec76-bdcf-47f1-b486-1dda173e7d5d.gif)，在“打开网址”输入框下方加入“获取网站图标”。按点击异步获取 Favicon 和网页标题，支持取消和站内回退。网页标题仅自动填入单步骤的空标题、“新动作”或当前网址标题。仅测试本地 HTTP 服务，跨域图标、需要登录或执行脚本的网站及原版网络行为待核对。
+
 v1.195.0 对照[获取文件图标演示](https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/gif/272392/1553048214949-04e7a317-13da-4bea-8f7e-a0d6f4de3a0d.gif)，补齐单步骤文件浏览后的标题、图标和面板预览。普通文档按 Windows 文件关联取图标，文件夹使用目录图标。保留多步骤动作的自定义外观。文件预览缩略图、目录个性化图标和原版同屏比对待补。
 
 v1.194.0 对照[为动作设置图标](https://getquicker.net/KC/Manual/Doc/set-action-icon)和[矢量图标手册](https://getquicker.net/KC/Manual/Doc/svg-icon)，支持动作右键和编辑器预览卡片粘贴本地图片、截图与小型静态 SVG。用配置内嵌方式保存，保留路径选择方式。裁剪、云图标及真实系统剪贴板的同机对照待补。
