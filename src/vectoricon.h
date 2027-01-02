@@ -2,7 +2,10 @@
 #include <QColor>
 #include <QImage>
 #include <QStringList>
+#include <functional>
 
+class QDialog;
+class QMimeData;
 class QWidget;
 namespace ap {
 struct VectorGlyph {
@@ -21,4 +24,10 @@ struct VectorChoice {
     QString spec() const;
 };
 bool chooseVectorIcon(QWidget* owner,VectorChoice& choice,const QColor& defaultColor=QColor("#008000"));
+struct Document;
+using IconDocument=std::function<const Document&()>;
+QDialog* createVectorLibrary(QWidget* owner,IconDocument read);
+void refreshVectorLibrary(QDialog* dialog,bool busy);
+bool isVectorIconDrag(const QMimeData* mime);
+QString vectorIconDrop(const QMimeData* mime,const Document& document,bool consume);
 } // namespace ap

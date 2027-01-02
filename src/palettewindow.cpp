@@ -1,6 +1,7 @@
 #include "palettewindow.h"
 #include "panelappearance.h"
 #include "paneltools.h"
+#include "vectoricon.h"
 #include <QDesktopServices>
 #include <QUrl>
 #include "actionicon.h"
@@ -900,9 +901,11 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
         pinned_=on;
         const bool visible=isVisible();
         const bool active=isActiveWindow();
+        const bool restoreLibrary=iconLibrary_ && iconLibrary_->isVisible();
         setWindowFlag(Qt::WindowStaysOnTopHint,on);
         if (visible) {
             show();
+            if(restoreLibrary)iconLibrary_->show();
             if (active) { raise(); activateWindow(); }
         }
     });
@@ -975,12 +978,14 @@ PaletteWindow::PaletteWindow(QWidget* parent) : QDialog(parent, Qt::Tool | Qt::F
     auto* tools = iconTool(PanelSymbol::Tools, QStringLiteral("工具窗口菜单"), "panelTools", waist);
     auto* toolsMenu = new QMenu(this);
     toolsMenu->setObjectName("panelToolsMenu");
-    toolsMenu->addAction(QStringLiteral("工具箱"), this, [this]{ showTools(false); })->setObjectName("showToolbox");
-    toolsMenu->addAction(QStringLiteral("已安装的软件"), this, [this]{ showTools(true); })->setObjectName("showApplications");
-    toolsMenu->addAction(QStringLiteral("动作库"), this, [this]{
+    const auto toolIcon=[](const QString& name){return actionIcon({},"fa:"+name+":#222222");};
+    toolsMenu->addAction(toolIcon("Light_List"),QStringLiteral("工具箱"),this,[this]{showTools(false);})->setObjectName("showToolbox");
+    toolsMenu->addAction(toolIcon("Brands_Windows"),QStringLiteral("已安装的软件"),this,[this]{showTools(true);})->setObjectName("showApplications");
+    toolsMenu->addAction(toolIcon("Light_ExternalLink"),QStringLiteral("动作库"),this,[this]{
         if (!QDesktopServices::openUrl(QUrl(QStringLiteral("https://getquicker.net/Share"))))
             setStatus(QStringLiteral("打开动作库失败。"));
     })->setObjectName("openActionLibrary");
+    toolsMenu->addAction(toolIcon("Light_Flag"),QStringLiteral("图标库"),this,&PaletteWindow::showVectorLibrary)->setObjectName("showVectorLibrary");
     connect(tools, &QPushButton::clicked, this, [tools, toolsMenu]{
         toolsMenu->popup(tools->mapToGlobal(QPoint(0, tools->height())));
     });
@@ -1116,6 +1121,7 @@ void PaletteWindow::hideEvent(QHideEvent* event){
     pendingPanelPress_=0;
     if(toolbox_)toolbox_->hide();
     if(applications_)applications_->hide();
+    if(iconLibrary_)iconLibrary_->hide();
     QDialog::hideEvent(event);platform::destroyGlassBackdrop(glassWindow_);glassWindow_=0;setProperty("glassActive",false);setProperty("glassWindowId",0);}
 void PaletteWindow::moveEvent(QMoveEvent* event){QDialog::moveEvent(event);if(glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));}
 void PaletteWindow::resizeEvent(QResizeEvent* event){QDialog::resizeEvent(event);if(glassWindow_)platform::positionGlassBackdrop(glassWindow_,static_cast<platform::Window>(winId()));}
@@ -1633,6 +1639,7 @@ void PaletteWindow::setBusy(bool busy)
     if(dashboard_)static_cast<PageDashboard*>(dashboard_.data())->setRunning(busy);
     if(toolbox_)toolbox_->setBusy(busy);
     if(applications_)applications_->setBusy(busy);
+    refreshVectorLibrary(iconLibrary_,busy);
     for(auto* tile:findChildren<QPushButton*>("tile")) tile->setEnabled(!busy);
 }
 void PaletteWindow::setSyncState(SyncState state)
@@ -1790,6 +1797,36 @@ void PaletteWindow::present(bool atCursor,quint64 press,OpenSource source)
     show(); raise(); activateWindow(); setFocus();
     pendingPanelPress_=(atCursor && !busy_ && document_.panel.runOnPanelRelease) ? press : 0;
 }
+void PaletteWindow::showVectorLibrary()
+{
+    if(!isVisible())return;
+    if(toolbox_)toolbox_->hide();
+    if(applications_)applications_->hide();
+    if(!search_->isHidden()){
+        search_->hide();search_->clear();rebuild();
+    }
+    if(!iconLibrary_){
+        iconLibrary_=createVectorLibrary(this,[this]()->const Document&{return document_;});
+        iconLibrary_->installEventFilter(this);
+    }
+    refreshVectorLibrary(iconLibrary_,busy_);
+    if(!iconLibrary_->isVisible()){
+        const auto screenArea=screen()->availableGeometry();
+        const auto panel=frameGeometry();
+        const int right=screenArea.right()-panel.right()-10;
+        const int left=panel.left()-screenArea.left()-10;
+        const bool useRight=right>=iconLibrary_->width() || right>=left;
+        const int available=useRight?right:left;
+        if(available>=iconLibrary_->minimumWidth())
+            iconLibrary_->resize(qMin(588,available),qMin(680,screenArea.height()-48));
+        const int x=useRight?panel.right()+8:panel.left()-iconLibrary_->width()-8;
+        iconLibrary_->move(platform::clampWindowToScreen(QPoint(x,panel.top()),iconLibrary_->size(),screenArea));
+    }
+    iconLibrary_->showNormal();iconLibrary_->raise();iconLibrary_->activateWindow();
+    auto* input=iconLibrary_->findChild<QLineEdit*>("vectorSearch");
+    input->setFocus();input->selectAll();
+}
+
 void PaletteWindow::showTools(bool applications)
 {
     if (!isVisible()) return;
@@ -1798,6 +1835,7 @@ void PaletteWindow::showTools(bool applications)
         search_->clear();
         rebuild();
     }
+    if(iconLibrary_)iconLibrary_->hide();
     auto*& window = applications ? applications_ : toolbox_;
     if (auto* previous = applications ? toolbox_ : applications_) previous->hide();
     if (!window) {
@@ -1810,6 +1848,7 @@ void PaletteWindow::showTools(bool applications)
 
 void PaletteWindow::refreshTools()
 {
+    refreshVectorLibrary(iconLibrary_,busy_);
     if (toolbox_ && toolbox_->isVisible()) toolbox_->refreshActions(document_);
     if (applications_ && applications_->isVisible()) applications_->invalidateDrags();
 }
@@ -1819,6 +1858,7 @@ void PaletteWindow::checkPanelFocus()
     QTimer::singleShot(0, this, [this] {
         if (!isVisible() || pinned_ || isActiveWindow() || QApplication::activePopupWidget()
             || QApplication::activeModalWidget()) return;
+        if(iconLibrary_ && iconLibrary_->isVisible() && iconLibrary_->isActiveWindow())return;
         for (auto* window : {toolbox_, applications_})
             if (window && window->isVisible() && window->isActiveWindow()) return;
         hide();
@@ -1907,7 +1947,7 @@ bool PaletteWindow::toolDrop(QWidget* widget, QEvent* event)
 
 bool PaletteWindow::eventFilter(QObject* watched,QEvent* event)
 {
-    if ((watched == toolbox_ || watched == applications_) && event->type() == QEvent::WindowDeactivate)
+    if ((watched == toolbox_ || watched == applications_ || watched == iconLibrary_) && event->type() == QEvent::WindowDeactivate)
         checkPanelFocus();
     if ((event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)
         && toolDrop(qobject_cast<QWidget*>(watched), event)) return true;

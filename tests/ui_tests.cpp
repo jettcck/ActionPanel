@@ -3380,7 +3380,8 @@ private slots:
         auto* menu=panel.findChild<QMenu*>("panelToolsMenu");QVERIFY(menu);
         QStringList labels;
         for(auto* item:menu->actions())labels.append(item->text());
-        QCOMPARE(labels,QStringList({QStringLiteral("工具箱"),QStringLiteral("已安装的软件"),QStringLiteral("动作库")}));
+        QCOMPARE(labels,QStringList({QStringLiteral("工具箱"),QStringLiteral("已安装的软件"),QStringLiteral("动作库"),QStringLiteral("图标库")}));
+        for(auto* item:menu->actions())QVERIFY(!item->icon().isNull());
         panel.showSearch("none",true);
         QVERIFY(chooseTool(panel,"showToolbox"));
         auto* tools=panel.findChild<ap::PanelToolsWindow*>("panelToolbox");QVERIFY(tools);
@@ -3405,6 +3406,142 @@ private slots:
         QCOMPARE(library.urls,QList<QUrl>({QUrl("https://getquicker.net/Share")}));
         QVERIFY(manager.isEmpty());
         panel.findChild<QPushButton*>("footerManage")->click();QCOMPARE(manager.size(),1);
+    }
+
+    void superSearchVectorLibraryDrops()
+    {
+        auto doc=ap::starterDocument();
+        const auto global=ap::findProfile(doc,"global")->pageIds[0];
+        const auto context=ap::findProfile(doc,"generic")->pageIds[0];
+        const auto first=doc.actions.first().id;
+        doc.actions.first().iconFile="C:/missing/icon.png";
+        doc.actions.first().hotkey="Ctrl+Alt+F12";
+        ap::findPage(doc,context)->actionIds[15]=first;
+        ap::findPage(doc,context)->actionIds[14]=doc.actions.at(1).id;
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        panel.findChild<QPushButton*>("pinPanel")->click();
+        ap::ProfileManager manager;manager.setDocument(doc);manager.selectProfile("generic");manager.show();
+        connect(&panel,&ap::PaletteWindow::documentEdited,&manager,&ap::ProfileManager::setDocument);
+        connect(&manager,&ap::ProfileManager::documentEdited,&panel,&ap::PaletteWindow::setDocument);
+        QSignalSpy runs(&panel,&ap::PaletteWindow::runRequested),arguments(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        QSignalSpy changes(&panel,&ap::PaletteWindow::documentEdited),edits(&manager,&ap::ProfileManager::documentEdited);
+        panel.showSearch("none",true);
+        QVERIFY(chooseTool(panel,"showVectorLibrary"));
+        auto* library=panel.findChild<QDialog*>("vectorIconDialog");QVERIFY(library && library->isVisible());
+        QVERIFY(!library->isModal() && panel.isVisible() && panel.findChild<QLineEdit*>("actionSearch")->isHidden());
+        QCOMPARE(library->windowTitle(),QStringLiteral("内置图标选择器"));
+        auto* grid=library->findChild<QListView*>("vectorGrid");
+        auto* input=library->findChild<QLineEdit*>("vectorSearch");
+        auto* color=library->findChild<QLineEdit*>("vectorColor");
+        auto* hint=library->findChild<QLabel*>("vectorDragHint");QVERIFY(grid && input && color && hint && hint->isVisible());
+        QCOMPARE(grid->dragDropMode(),QAbstractItemView::DragOnly);
+        QCOMPARE(grid->defaultDropAction(),Qt::CopyAction);
+        QVERIFY(grid->dragEnabled());QVERIFY(!grid->acceptDrops());
+        const auto drag=[grid]{return grid->model()->mimeData({grid->currentIndex()});};
+        input->setText("Light_Flag");color->setText("#b72c82");
+        QVERIFY(grid->currentIndex().flags()&Qt::ItemIsDragEnabled);
+        const auto path=qEnvironmentVariable("ACTIONPANEL_LIBRARY_PREVIEW");
+        if(!path.isEmpty())QVERIFY(library->grab().save(path));
+        const auto previousText=QApplication::clipboard()->text();
+        const auto restore=qScopeGuard([previousText]{QApplication::clipboard()->setText(previousText);});
+        bool menuSeen=false;
+        QTimer::singleShot(0,library,[&]{
+            auto* menu=grid->findChild<QMenu*>("vectorCopyMenu");if(!menu)return;
+            menu->close();QCOMPARE(menu->actions().size(),1);
+            QCOMPARE(menu->actions().first()->text(),QStringLiteral("复制图标名"));
+            menu->actions().first()->trigger();menuSeen=true;
+        });
+        const auto second=grid->model()->index(1,0);
+        QVERIFY(second.isValid());
+        grid->customContextMenuRequested(grid->visualRect(second).center());
+        QVERIFY(menuSeen);QCOMPARE(QApplication::clipboard()->text(),second.data().toString());
+        grid->setCurrentIndex(grid->model()->index(0,0));grid->setFocus();
+        QTest::keyClick(grid,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(),QString("Light_Flag"));
+        QScopedPointer<QMimeData> data(drag());QVERIFY(data && !data->hasText() && !data->hasUrls());
+        auto* target=slotWidget(panel,global,0);QVERIFY(target && target->property("actionId")==first);
+        QVERIFY(placeTool(target,data.data(),Qt::ControlModifier));QCOMPARE(changes.size(),1);
+        doc.actions[0].icon="fa:Light_Flag:#b72c82";doc.actions[0].iconFile.clear();
+        QVERIFY(manager.document()==doc);
+        QVERIFY(library->isVisible());QCOMPARE(input->text(),QString("Light_Flag"));
+        QVERIFY(!placeTool(slotWidget(panel,global,1),data.data()));
+        data.reset(drag());QVERIFY(data);
+        QVERIFY(!placeTool(slotWidget(panel,global,0),data.data()));
+        QVERIFY(!placeTool(slotWidget(panel,global,11),data.data()));
+        QVERIFY(placeTool(slotWidget(manager,context,14,"slotDragHandle"),data.data()));
+        doc.actions[1].icon=doc.actions[0].icon;doc.actions[1].iconFile.clear();
+        QCOMPARE(edits.size(),1);QVERIFY(manager.document()==doc);
+        input->setText("Solid_Pen");color->clear();
+        data.reset(drag());QVERIFY(data);
+        QVERIFY(placeTool(slotWidget(manager,context,15,"slotAction"),data.data()));
+        doc.actions[0].icon="fa:Solid_Pen";QCOMPARE(edits.size(),2);
+        QVERIFY(manager.document()==doc);
+        QVERIFY(library->isVisible() && panel.isVisible());
+        QVERIFY(chooseTool(panel,"showVectorLibrary"));
+        QCOMPARE(panel.findChildren<QDialog*>("vectorIconDialog").size(),1);
+        QCOMPARE(input->text(),QString("Solid_Pen"));
+        QVERIFY(chooseTool(panel,"showToolbox"));QVERIFY(!library->isVisible());
+        QVERIFY(chooseTool(panel,"showVectorLibrary"));QVERIFY(library->isVisible());
+        QVERIFY(!panel.findChild<ap::PanelToolsWindow*>("panelToolbox")->isVisible());
+        QVERIFY(runs.isEmpty() && arguments.isEmpty());
+        QCOMPARE(changes.size(),1);QCOMPARE(edits.size(),2);
+        panel.hide();QVERIFY(!library->isVisible());
+    }
+    void superSearchVectorLibraryStaleDrops()
+    {
+        auto doc=ap::starterDocument();const auto global=ap::findProfile(doc,"global")->pageIds.first();
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        QVERIFY(chooseTool(panel,"showVectorLibrary"));
+        auto* library=panel.findChild<QDialog*>("vectorIconDialog");QVERIFY(library && library->isVisible() && panel.isVisible());
+        auto* grid=library->findChild<QListView*>("vectorGrid");auto* input=library->findChild<QLineEdit*>("vectorSearch");
+        input->setText("Solid_Pen");
+        panel.findChild<QPushButton*>("pinPanel")->click();
+        QVERIFY(library->isVisible() && grid->isVisible() && panel.pinned());
+        QCOMPARE(input->text(),QString("Solid_Pen"));
+        auto* color=library->findChild<QLineEdit*>("vectorColor");
+        const auto drag=[grid]{return grid->model()->mimeData({grid->currentIndex()});};
+        QSignalSpy edits(&panel,&ap::PaletteWindow::documentEdited),run(&panel,&ap::PaletteWindow::runWithParametersRequested);
+        input->setText("Solid_Pen");color->setText("#bad");
+        QVERIFY(!drag());color->clear();
+        const auto target=[&]{return slotWidget(panel,global,0);};
+        QScopedPointer<QMimeData> data(drag());QVERIFY(data);
+        const auto format=data->formats().first();
+        QMimeData fake;fake.setData(format,QByteArray(16,'X'));QVERIFY(!placeTool(target(),&fake));
+        data->setText("not an action");QVERIFY(!placeTool(target(),data.data()));QVERIFY(run.isEmpty());
+        for(int i=0;i<5;++i){
+            input->setText("Solid_Pen");color->clear();data.reset(drag());QVERIFY(data);
+            auto* tile=target();QVERIFY(tile);
+            QDragEnterEvent enter(QPoint(10,10),Qt::CopyAction,data.data(),Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(tile,&enter);QVERIFY(enter.isAccepted());
+            if(i==0)input->setText("Light_Angry");
+            if(i==1)color->setText("#00aa88");
+            if(i==2){panel.setBusy(true);QVERIFY(!drag());panel.setBusy(false);}
+            if(i==3)library->hide();
+            if(i==4){
+                auto changed=doc;std::swap(ap::findPage(changed,global)->actionIds[0],ap::findPage(changed,global)->actionIds[1]);
+                panel.setDocument(changed);tile=target();QVERIFY(tile);
+            }
+            QDropEvent drop(QPointF(10,10),Qt::CopyAction,data.data(),Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(tile,&drop);QVERIFY(!drop.isAccepted());
+            if(i==3)QVERIFY(chooseTool(panel,"showVectorLibrary"));
+        }
+        QVERIFY(edits.isEmpty() && run.isEmpty());
+    }
+    void controllerVectorIconDropPersists()
+    {
+        QTemporaryDir folder;auto doc=ap::starterDocument();doc.panel.middleButton=false;doc.hotkey="Ctrl+Alt+Shift+F22";
+        const auto global=ap::findProfile(doc,"global")->pageIds[0];
+        ap::ActionStore store(folder.filePath("config.json"));QString error;QVERIFY(store.save(doc,error));
+        ap::Controller controller(store.filePath());QVERIFY(controller.initialize(false,true));
+        auto& panel=controller.palette();panel.present();panel.findChild<QPushButton*>("pinPanel")->click();
+        QVERIFY(chooseTool(panel,"showVectorLibrary"));
+        auto* grid=panel.findChild<QListView*>("vectorGrid");
+        panel.findChild<QLineEdit*>("vectorSearch")->setText("Brands_Github");
+        QScopedPointer<QMimeData> data(grid->model()->mimeData({grid->currentIndex()}));QVERIFY(data);
+        QVERIFY(placeTool(slotWidget(panel,global,0),data.data()));
+        doc.actions[0].icon="fa:Brands_Github";doc.actions[0].iconFile.clear();
+        QVERIFY(controller.editor().document()==doc);
+        controller.shutdown();ap::Document loaded;QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc);
     }
 
     void paletteToolboxDropsAndCopies()

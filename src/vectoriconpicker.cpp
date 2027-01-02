@@ -1,4 +1,14 @@
 #include "vectoricon.h"
+#include "model.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QMenu>
+#include <QShortcut>
+#include <QHideEvent>
+#include <QMimeData>
+#include <QPointer>
+#include <QUuid>
+#include <optional>
 #include <QAbstractListModel>
 #include <QColorDialog>
 #include <QComboBox>
@@ -29,8 +39,70 @@ protected:
     }
 };
 
+constexpr auto IconMime="application/x-actionpanel-vector-icon";
+
+class LibraryDrag {
+public:
+    IconDocument read;
+    QPointer<QListView> grid;
+    QString color;
+    bool valid=false;
+    struct Offer {
+        QByteArray token;
+        QString spec;
+        Document document;
+    };
+    mutable std::optional<Offer> offer;
+
+    void invalidate() {offer.reset();}
+    QMimeData* create(const VectorGlyph& glyph) const
+    {
+        offer.reset();
+        if(!read || !valid || !grid || !grid->isVisible() || !grid->isEnabled())return nullptr;
+        const auto spec=VectorChoice{glyph.name,color}.spec();
+        offer.emplace(Offer{QUuid::createUuid().toRfc4122(),spec,read()});
+        auto* mime=new QMimeData;
+        mime->setData(IconMime,offer->token);
+        return mime;
+    }
+    QString resolve(const QByteArray& token,const Document& target,bool consume)
+    {
+        if(!offer || offer->token!=token || !valid || !grid || !grid->isVisible() || !grid->isEnabled() ||
+           !read || read()!=offer->document || target!=offer->document)return {};
+        const auto spec=offer->spec;
+        if(consume)invalidate();
+        return spec;
+    }
+};
+
+class IconLibrary final : public QDialog {
+public:
+    explicit IconLibrary(QWidget* owner):QDialog(owner,Qt::Tool){}
+    LibraryDrag source;
+protected:
+    void hideEvent(QHideEvent* event) override
+    {
+        source.invalidate();
+        QDialog::hideEvent(event);
+    }
+};
+
 class GlyphList final : public QAbstractListModel {
 public:
+    LibraryDrag* source=nullptr;
+    Qt::ItemFlags flags(const QModelIndex& index) const override
+    {
+        const auto flags=QAbstractListModel::flags(index);
+        return index.isValid() && source && source->valid?flags|Qt::ItemIsDragEnabled:flags;
+    }
+    Qt::DropActions supportedDragActions() const override{return Qt::CopyAction;}
+    QStringList mimeTypes() const override{return source?QStringList{IconMime}:QStringList{};}
+    QMimeData* mimeData(const QModelIndexList& indexes) const override
+    {
+        if(!source || indexes.size()!=1 || indexes.first().model()!=this)return nullptr;
+        const auto* item=glyph(indexes.first().row());
+        return item?source->create(*item):nullptr;
+    }
     explicit GlyphList(QObject* owner):QAbstractListModel(owner){}
     int rowCount(const QModelIndex& parent={}) const override
     {
@@ -92,11 +164,9 @@ public:
         painter->restore();
     }
 };
-} // namespace
 
-bool chooseVectorIcon(QWidget* owner,VectorChoice& choice,const QColor& defaultColor)
+void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaultColor,LibraryDrag* source)
 {
-    QDialog dialog(owner);
     dialog.setObjectName("vectorIconDialog");
     dialog.setWindowTitle(QStringLiteral("内置图标选择器"));
     const auto space=dialog.screen()->availableGeometry().size();
@@ -137,6 +207,8 @@ bool chooseVectorIcon(QWidget* owner,VectorChoice& choice,const QColor& defaultC
     auto* grid=new QListView;
     grid->setObjectName("vectorGrid");grid->setAccessibleName(QStringLiteral("内置图标"));
     auto* model=new GlyphList(grid);
+    model->source=source;
+    if(source)source->grid=grid;
     auto* delegate=new GlyphDelegate(grid);
     grid->setViewMode(QListView::IconMode);grid->setMovement(QListView::Static);
     grid->setUniformItemSizes(true);grid->setResizeMode(QListView::Adjust);
@@ -166,18 +238,23 @@ bool chooseVectorIcon(QWidget* owner,VectorChoice& choice,const QColor& defaultC
     ok->setText(QStringLiteral("确定(&O)"));ok->setMinimumSize(108,34);ok->setDefault(true);
     auto* cancel=buttons->button(QDialogButtonBox::Cancel);
     cancel->setText(QStringLiteral("取消"));cancel->setMinimumSize(78,34);
-    layout->addWidget(buttons);
+
     const auto sync=[=]{
         const auto* item=model->glyph(grid->currentIndex().row());
         static const QRegularExpression rgb("^#[0-9A-Fa-f]{6}$");
         const bool valid=color->text().isEmpty() || rgb.match(color->text()).hasMatch();
         ok->setEnabled(item && valid);
+        if(source){
+            source->invalidate();
+            source->valid=item && valid;
+            source->color=color->text();
+        }
         label->setText(!valid?QStringLiteral("颜色需为 #RRGGBB"):item?item->name:QStringLiteral("未找到匹配的图标"));
         label->setToolTip(label->text());
         if(valid){
             const bool follow=color->text().isEmpty();
-            delegate->color=follow?QColor("#0096ad"):QColor(color->text());
-            QPixmap sample(16,16);sample.fill(follow?defaultColor:delegate->color);
+            delegate->color=follow?(source?QColor(color->placeholderText()):QColor("#0096ad")):QColor(color->text());
+            QPixmap sample(16,16);sample.fill(follow?QColor(color->placeholderText()):delegate->color);
             custom->setIcon(QIcon(sample));
         }
         grid->viewport()->update();
@@ -215,22 +292,105 @@ bool chooseVectorIcon(QWidget* owner,VectorChoice& choice,const QColor& defaultC
     QObject::connect(filter,&QPushButton::clicked,&dialog,[=]{apply();grid->setFocus();});
     QObject::connect(color,&QLineEdit::textChanged,&dialog,sync);
     QObject::connect(reset,&QPushButton::clicked,color,&QLineEdit::clear);
-    QObject::connect(custom,&QPushButton::clicked,&dialog,[&]{
-        const auto selected=QColorDialog::getColor(QColor::isValidColorName(color->text())?QColor(color->text()):defaultColor,
+    QObject::connect(custom,&QPushButton::clicked,&dialog,[&dialog,color]{
+        const auto selected=QColorDialog::getColor(QColor::isValidColorName(color->text())?QColor(color->text()):QColor(color->placeholderText()),
                                                     &dialog,QStringLiteral("图标颜色"),QColorDialog::DontUseNativeDialog);
         if(selected.isValid())color->setText(selected.name());
     });
     QObject::connect(grid->selectionModel(),&QItemSelectionModel::currentChanged,&dialog,sync);
-    QObject::connect(grid,&QListView::doubleClicked,&dialog,[&](const QModelIndex& index){
-        if(index.isValid() && ok->isEnabled())dialog.accept();
-    });
-    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
-    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(source){
+        auto* hint=new QLabel(QStringLiteral("拖到动作上设置图标，右键复制图标名。"));
+        auto* shortcut=new QShortcut(QKeySequence::Copy,grid);
+        shortcut->setContext(Qt::WidgetShortcut);
+        QObject::connect(shortcut,&QShortcut::activated,grid,[grid]{
+            if(grid->currentIndex().isValid())QApplication::clipboard()->setText(grid->currentIndex().data().toString());
+        });
+        grid->setContextMenuPolicy(Qt::CustomContextMenu);
+        QObject::connect(grid,&QWidget::customContextMenuRequested,grid,[grid](const QPoint& point){
+            const auto index=grid->indexAt(point);
+            if(!grid->isEnabled() || !index.isValid())return;
+            grid->setCurrentIndex(index);
+            const auto name=index.data().toString();
+            QMenu menu(grid);menu.setObjectName("vectorCopyMenu");
+            menu.addAction(QStringLiteral("复制图标名"),&menu,[grid,name]{
+                if(grid->isVisible() && grid->isEnabled() && grid->currentIndex().data().toString()==name)
+                    QApplication::clipboard()->setText(name);
+            });
+            menu.exec(grid->viewport()->mapToGlobal(point));
+        });
+        hint->setWordWrap(true);hint->setObjectName("vectorDragHint");
+        ok->hide();cancel->setText(QStringLiteral("关闭"));
+        auto* footer=new QHBoxLayout;
+        footer->addWidget(hint,1);footer->addWidget(buttons);layout->addLayout(footer);
+        grid->setDragDropMode(QAbstractItemView::DragOnly);
+        grid->setDefaultDropAction(Qt::CopyAction);
+        QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    }else{
+        layout->addWidget(buttons);
+        QObject::connect(grid,&QListView::doubleClicked,&dialog,[&dialog,ok](const QModelIndex& index){
+            if(index.isValid() && ok->isEnabled())dialog.accept();
+        });
+        QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    }
     apply();query->setFocus();
-    if(dialog.exec()!=QDialog::Accepted || !ok->isEnabled())return false;
-    const auto* selected=model->glyph(grid->currentIndex().row());
-    if(!selected)return false;
-    choice={selected->name,color->text()};
+}
+} // namespace
+
+bool chooseVectorIcon(QWidget* owner,VectorChoice& choice,const QColor& defaultColor)
+{
+    QDialog dialog(owner);
+    setupPicker(dialog,choice,defaultColor,nullptr);
+    if(dialog.exec()!=QDialog::Accepted)return false;
+    const auto* grid=dialog.findChild<QListView*>("vectorGrid");
+    const auto* buttons=dialog.findChild<QDialogButtonBox*>();
+    const auto* color=dialog.findChild<QLineEdit*>("vectorColor");
+    if(!buttons->button(QDialogButtonBox::Ok)->isEnabled() || !grid->currentIndex().isValid())return false;
+    choice={grid->currentIndex().data().toString(),color->text()};
     return true;
+}
+
+QDialog* createVectorLibrary(QWidget* owner,IconDocument read)
+{
+    auto* library=new IconLibrary(owner);
+    library->source.read=std::move(read);
+    setupPicker(*library,{},QColor(library->source.read().panel.iconColor),&library->source);
+    return library;
+}
+
+void refreshVectorLibrary(QDialog* dialog,bool busy)
+{
+    auto* library=dynamic_cast<IconLibrary*>(dialog);
+    if(!library)return;
+    library->source.invalidate();
+    library->source.grid->setEnabled(!busy);
+    const auto color=QColor(library->source.read().panel.iconColor);
+    auto* input=library->findChild<QLineEdit*>("vectorColor");
+    input->setPlaceholderText(color.name());
+    if(input->text().isEmpty()){
+        auto* grid=library->source.grid.data();
+        static_cast<GlyphDelegate*>(grid->itemDelegate())->color=color;
+        grid->viewport()->update();
+        QPixmap sample(16,16);sample.fill(color);
+        library->findChild<QPushButton*>("vectorCustom")->setIcon(QIcon(sample));
+    }
+}
+
+bool isVectorIconDrag(const QMimeData* mime)
+{
+    return mime && mime->hasFormat(IconMime);
+}
+QString vectorIconDrop(const QMimeData* mime,const Document& document,bool consume)
+{
+    if(!isVectorIconDrag(mime) || mime->formats().size()!=1)return {};
+    const auto token=mime->data(IconMime);
+    if(token.size()!=16)return {};
+    for(auto* window:QApplication::topLevelWidgets()){
+        auto* library=dynamic_cast<IconLibrary*>(window);
+        if(!library)continue;
+        const auto spec=library->source.resolve(token,document,consume);
+        if(!spec.isEmpty())return spec;
+    }
+    return {};
 }
 } // namespace ap

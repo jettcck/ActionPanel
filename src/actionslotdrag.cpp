@@ -1,4 +1,5 @@
 #include "actionslotdrag.h"
+#include "vectoricon.h"
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDrag>
@@ -71,6 +72,32 @@ bool ActionSlotDrag::eventFilter(QObject* watched,QEvent* event)
     }
     if(event->type()!=QEvent::DragEnter&&event->type()!=QEvent::DragMove&&event->type()!=QEvent::Drop)return false;
     auto* drop=static_cast<QDropEvent*>(event);
+    if(isVectorIconDrag(drop->mimeData())){
+        drop->ignore();
+        if(!widget->isVisible() || !widget->isEnabled() || (allowed_ && !allowed_()) ||
+           !(drop->possibleActions() & Qt::CopyAction))return true;
+        const auto& document=read_();
+        const auto* page=findPage(document,pageId_);
+        if(!page || slot_<0 || slot_>=page->actionIds.size())return true;
+        const auto id=page->actionIds.at(slot_);
+        const auto* current=findAction(document,id);
+        if(!current || id.isEmpty())return true;
+        const bool final=event->type()==QEvent::Drop;
+        const auto spec=vectorIconDrop(drop->mimeData(),document,final);
+        if(spec.isEmpty() || (current->icon==spec && current->iconFile.isEmpty()))return true;
+        drop->setDropAction(Qt::CopyAction);
+        drop->accept();
+        if(final){
+            auto next=document;
+            for(auto& action:next.actions)if(action.id==id){
+                action.icon=spec;
+                action.iconFile.clear();
+                break;
+            }
+            commit_(std::move(next));
+        }
+        return true;
+    }
     // Let external file/text drops pass through to the target widget (e.g. PaletteWindow drop-to-run).
     if(!drop->mimeData()||!drop->mimeData()->hasFormat(SlotMime))return false;
     drop->ignore();

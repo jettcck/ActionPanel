@@ -119,9 +119,11 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 private:
     void showTools(bool applications);
+    void showVectorLibrary();
     void refreshTools();
     void checkPanelFocus();
     bool toolDrop(QWidget* widget, QEvent* event);
+    QDialog* iconLibrary_ = nullptr;
     PanelToolsWindow* toolbox_ = nullptr;
     PanelToolsWindow* applications_ = nullptr;
     void rebuild();
