@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.202.0 使用双栏窗口编辑已有基础动作
+
+- 已发布并回下载核验，提交 a3283f4。https://github.com/jettcck/ActionPanel/releases/tag/v1.202.0 无需重做。
+- 自 v1.140.0 后按标签计 62 轮，距 80 轮检查点还有 18 轮。对照打开网址手册、参考图和目前的 URL 执行路径，补齐指定浏览器打开及参数输入。
+
 ## v1.201.0 从面板空槽直接新建基础动作
 
 - 已发布并回下载核验，提交 5902dc0。https://github.com/jettcck/ActionPanel/releases/tag/v1.201.0 无需重做。
