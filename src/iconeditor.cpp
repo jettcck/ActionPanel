@@ -1,5 +1,6 @@
 #include "iconeditor.h"
 #include "actionicon.h"
+#include "actioncaption.h"
 #include "vectoricon.h"
 #include "model.h"
 #include <QApplication>
@@ -23,8 +24,9 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
     layout->setContentsMargins(0,0,0,0);layout->setSpacing(4);
     auto* tile=new QWidget;
     tile->setObjectName(prefix+"IconTile");
-    tile->setFixedSize(88,86);
-    tile->setStyleSheet("QWidget#"+tile->objectName()+"{background:white;border:1px solid #c9cdd1;border-radius:0;}");
+    tile->setFixedSize(88,88);
+    tile->setStyleSheet("QWidget#"+tile->objectName()+"{background:#e9f5f8;border:1px solid #757575;border-radius:0;}"
+                        "QWidget#"+tile->objectName()+":focus{border-color:#2588d9;}");
     auto* card=new QVBoxLayout(tile);
     card->setSpacing(0);card->setContentsMargins(2,4,2,4);
     preview_=new QLabel;
@@ -33,7 +35,8 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
     card->addWidget(preview_,0,Qt::AlignCenter);
     caption_=new QLabel;
     caption_->setObjectName(prefix+"IconCaption");caption_->setAlignment(Qt::AlignCenter);
-    caption_->setStyleSheet("color:#8a919a;font-size:13px;");
+    caption_->setStyleSheet("color:#5f605f;background:transparent;padding:0;");
+    caption_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     caption_->setTextFormat(Qt::PlainText);
     card->addWidget(caption_);
     tile->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -171,8 +174,23 @@ void IconEditor::apply(const QString& value,const QString& path)
 }
 void IconEditor::setTitle(const QString& title)
 {
-    caption_->setText(caption_->fontMetrics().elidedText(title,Qt::ElideRight,80));
-    caption_->setToolTip(title.toHtmlEscaped());
+    title_=title;
+    updateCaption();
+}
+void IconEditor::updateCaption()
+{
+    const bool onlyText=preview_->isHidden();
+    const bool multiline=actionCaption(title_).contains('\n');
+    const int previewHeight=multiline?36:48;
+    preview_->setFixedHeight(previewHeight);
+    const auto room=QSize(80,onlyText?74:76-previewHeight);
+    auto font=caption_->font();
+    font.setPixelSize(onlyText?15:13);
+    const auto layout=fitCaption(title_,room,font,onlyText || multiline);
+    caption_->setFont(layout.font);
+    caption_->setText(layout.text);
+    caption_->setToolTip(actionCaption(title_).toHtmlEscaped());
+    caption_->setAccessibleName(actionCaption(title_));
 }
 void IconEditor::setAppearance(const QString& color,const QString& title)
 {
@@ -211,11 +229,13 @@ void IconEditor::updatePreview()
     QString error;
     const auto image=actionImage(file(),symbol(),defaultColor_,&error);
     preview_->clear();
+    preview_->setVisible(!image.isNull() || !symbol().isEmpty());
+    updateCaption();
     if(image.isNull()){
         preview_->setStyleSheet("font-family:'Segoe UI Symbol';font-size:32px;color:"+QColor(defaultColor_).name()+";");
         preview_->setText(symbol().left(16));
     }else{
-        const int size=qRound(40*devicePixelRatioF());
+        const int size=qRound(qMin(40,preview_->height()-2)*devicePixelRatioF());
         auto pixmap=QPixmap::fromImage(image).scaled(size,size,Qt::KeepAspectRatio,Qt::SmoothTransformation);
         pixmap.setDevicePixelRatio(devicePixelRatioF());preview_->setPixmap(pixmap);
     }

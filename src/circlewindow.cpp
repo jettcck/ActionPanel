@@ -1,5 +1,6 @@
 #include "circlewindow.h"
 #include "actionicon.h"
+#include "actioncaption.h"
 #include "actionslotdrag.h"
 #include <QApplication>
 #include <QDragEnterEvent>
@@ -285,7 +286,7 @@ void CircleWindow::paintEvent(QPaintEvent*)
             auto font=painter.font(); font.setPixelSize(qRound(std::clamp(r/17,9.0,13.0))); painter.setFont(font); painter.setPen(QColor(s.labelColor));
             const int labelWidth=qRound(r*(count==16 ? 0.34 : 0.52));
             painter.drawText(QRectF(at.x()-labelWidth/2.0,at.y()+(hasIcon ? 8 : -14),labelWidth,30),
-                Qt::AlignHCenter|Qt::AlignTop|Qt::TextWordWrap,action.title);
+                Qt::AlignHCenter|Qt::AlignTop|Qt::TextWordWrap,entryAction?actionCaption(action.title):action.title);
         }
     }
     if (selected_>=0 && !editing_) {

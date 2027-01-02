@@ -5,6 +5,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include "actionicon.h"
+#include "actioncaption.h"
 #include "searchicon.h"
 #include "platform.h"
 #include "actionslotdrag.h"
@@ -133,7 +134,11 @@ protected:
         const bool hideName=appearance.hideNames&&(!symbol.isEmpty()||!image.isNull())&&!empty;
         const bool compact=height()<62 && (objectName()=="dashboardAction" || objectName()=="textFloatAction" || objectName()=="floatingAction");
         if(compact){iconFont.setPixelSize(20);p.setFont(iconFont);}
-        const int iconHeight=hideName?height()-8:compact ? height()-26 : std::max(28,height()-34);
+        const bool textOnly=!empty && symbol.isEmpty() && image.isNull();
+        const bool multiline=!empty && actionCaption(caption).contains('\n');
+        const int textSpace=multiline?qMin(40,height()/2):(compact?21:28);
+        const int iconHeight=hideName?height()-8:multiline?qMax(1,height()-textSpace-5):
+            compact ? height()-26 : std::max(28,height()-34);
         const QRect iconRect(0,4,width(),iconHeight);const auto glyph=empty?QStringLiteral("＋"):symbol;
         if(!empty&&!image.isNull()){
             const int side=std::max(1,std::min({32,iconRect.width()-8,iconRect.height()-4}));const QSize scaled=image.size().scaled(side,side,Qt::KeepAspectRatio);
@@ -160,9 +165,12 @@ protected:
         QFont textFont=QApplication::font();QStringList families;for(const auto& family:{appearance.fontFamily,appearance.fontFamily2})if(!family.trimmed().isEmpty())families.append(family);
         if(!families.isEmpty())textFont.setFamilies(families);textFont.setPixelSize(appearance.fontSize);textFont.setWeight(static_cast<QFont::Weight>(appearance.fontWeight));
         const auto label = empty ? QStringLiteral("添加动作") : caption;
-        if(appearance.shrinkText)while(textFont.pixelSize()>9&&QFontMetrics(textFont).horizontalAdvance(label)>width()-6)textFont.setPixelSize(textFont.pixelSize()-1);
-        p.setFont(textFont);p.setPen(QColor(appearance.textColor));
-        p.drawText(QRect(3,height()-(compact ? 21 : 28),width()-6,compact ? 20 : 26), Qt::AlignHCenter | Qt::AlignTop, p.fontMetrics().elidedText(label, Qt::ElideRight, width()-6));
+        const int inset=triggerKey.isEmpty()?3:17;
+        const auto area=textOnly?rect().adjusted(3,inset,-3,-3):
+            QRect(3,height()-textSpace,width()-6,textSpace-1);
+        const auto layout=fitCaption(label,area.size(),textFont,appearance.shrinkText);
+        p.setFont(layout.font);p.setPen(QColor(appearance.textColor));
+        p.drawText(area,textOnly?Qt::AlignCenter:Qt::AlignHCenter|Qt::AlignTop,layout.text);
     }
     void dragEnterEvent(QDragEnterEvent* event) override
     {
@@ -234,8 +242,8 @@ Tile* pageActionButton(QWidget* parent,const Action* action,const PanelSettings&
     button->setAutoDefault(false);
     button->setAcceptDrops(false);
     button->setProperty("actionId",action->id);
-    button->setAccessibleName(action->title);
-    button->setToolTip(action->title+'\n'+action->description);
+    button->setAccessibleName(actionCaption(action->title));
+    button->setToolTip(actionCaption(action->title)+'\n'+action->description);
     button->appearance=appearance;
     button->appearance.buttonSpacing=0;
     button->appearance.cornerRadius=0;
@@ -1204,7 +1212,7 @@ void PaletteWindow::buildRegion(bool global)
                 tile->triggerKey=document_.panel.panelTriggerKeys.value(position);
             tile->setProperty("triggerKey",tile->triggerKey);
             tile->symbol=action->icon;tile->image=actionImage(action->iconFile,action->icon,document_.panel.iconColor); tile->caption=action->title; tile->setProperty("actionId",action->id);
-            tile->setAccessibleName(action->title); tile->setToolTip(action->title+'\n'+action->description);
+            tile->setAccessibleName(actionCaption(action->title)); tile->setToolTip(actionCaption(action->title)+'\n'+action->description);
             tile->setAdornment(adornments_.value(action->id));
             tile->setEnabled(!busy_); connect(tile,&QPushButton::clicked,this,[this,actionId=action->id]{activateAction(actionId);});
             tile->onExternalDrop=[this,actionId=action->id](const QString& payload){
@@ -1334,7 +1342,7 @@ void PaletteWindow::rebuild()
             const auto& action=*actionPtr;
             const int searchWidth=std::min(document_.panel.tileWidth,std::max(1,(qobject_cast<QScrollArea*>(searchScroll_)->viewport()->width()-3*document_.panel.buttonSpacing)/4));
             auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(searchWidth,document_.panel.tileHeight);tile->setObjectName("tile"); tile->symbol=action.icon;tile->image=actionImage(action.iconFile,action.icon,document_.panel.iconColor); tile->caption=action.title;
-            tile->setProperty("actionId",action.id); tile->setAccessibleName(action.title); tile->setToolTip(action.description); tile->setEnabled(!busy_);
+            tile->setProperty("actionId",action.id);tile->setAccessibleName(actionCaption(action.title));tile->setToolTip(action.description);tile->setEnabled(!busy_);
             tile->setAdornment(adornments_.value(action.id));
             tile->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(tile,&QPushButton::customContextMenuRequested,this,[this,tile,id=action.id](const QPoint& point){QMenu menu(this);actionMenu(menu,id);menu.exec(tile->mapToGlobal(point));});

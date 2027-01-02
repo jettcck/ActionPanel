@@ -35,6 +35,7 @@
 #include "hotkey.h"
 #include "panelappearance.h"
 #include "actionicon.h"
+#include "actioncaption.h"
 #include "websiteicon.h"
 #include <QBuffer>
 #include "iconeditor.h"
@@ -2426,6 +2427,102 @@ private slots:
         QVERIFY(editor.document()==doc);
     }
 
+    void actionCaptionLayout()
+    {
+        QCOMPARE(ap::actionCaption(QStringLiteral("测试12345\\n新的一行")),QStringLiteral("测试12345\n新的一行"));
+        QCOMPARE(ap::actionCaption("A\r\nB\rC\nD"),QString("A\nB\nC\nD"));
+        QCOMPARE(ap::actionCaption("ab\\\\ncd"),QString("ab\\ncd"));
+        QCOMPARE(ap::actionCaption("A\\tB\\rC\\"),QString("A\\tB\\rC\\"));
+        QFont font("Microsoft YaHei UI");font.setPixelSize(15);
+        const auto two=ap::fitCaption("abc\\ndef",QSize(80,74),font);
+        QCOMPARE(two.text,QString("abc\ndef"));QCOMPARE(two.font.pixelSize(),15);
+        QVERIFY(two.height>QFontMetrics(two.font).height() && two.height<=74);
+        const auto narrowLayout=ap::fitCaption("abcdefghijklm\\nabc",QSize(58,38),font);
+        QVERIFY(narrowLayout.font.pixelSize()<15 && narrowLayout.height<=38);
+        for(const auto& line:narrowLayout.text.split('\n'))QVERIFY(QFontMetrics(narrowLayout.font).horizontalAdvance(line)<=59);
+        const auto clipped=ap::fitCaption("first\\nsecond\\nthird\\nfourth",QSize(80,24),font,false);
+        QVERIFY(!clipped.text.contains('\n'));QVERIFY(clipped.text.endsWith(QChar(0x2026)));
+        QCOMPARE(clipped.font.pixelSize(),15);QVERIFY(ap::fitCaption("A",QSize(),font).text.isEmpty());
+    }
+
+    void superSearchMultilineIconEditor()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        const auto original=QStringLiteral("测试12345\\n新的一行");
+        action.title=original;action.icon="fa:Light_Flag";action.iconFile.clear();
+        ap::WorkflowWindow window;window.setDocument(doc,action.id);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* input=window.findChild<QLineEdit*>("workflowTitle");
+        auto* preview=window.findChild<QLabel*>("workflowIconPreview");
+        auto* caption=window.findChild<QLabel*>("workflowIconCaption");
+        auto* tile=window.findChild<QWidget*>("workflowIconTile");
+        auto* clear=window.findChild<QPushButton*>("workflowClearIcon");
+        QVERIFY(input && preview && caption && tile && clear);
+        QCOMPARE(input->text(),original);QVERIFY(!preview->isHidden());
+        QVERIFY(caption->text().contains('\n'));QVERIFY(!caption->geometry().intersects(preview->geometry()));
+        clear->click();QCoreApplication::processEvents();
+        QVERIFY(preview->isHidden());QVERIFY(!clear->isEnabled());
+        QCOMPARE(caption->text(),QStringLiteral("测试12345\n新的一行"));
+        QCOMPARE(caption->accessibleName(),caption->text());
+        QVERIFY(qAbs(caption->geometry().center().y()-tile->rect().center().y())<=2);
+        QVERIFY(caption->height()>=caption->fontMetrics().height()+caption->fontMetrics().lineSpacing());
+        const auto path=qEnvironmentVariable("ACTIONPANEL_CAPTION_PREVIEW");
+        if(!path.isEmpty())QVERIFY(window.findChild<QTabWidget*>("workflowActionProperties")->grab().save(path));
+        auto after=doc;after.actions[0].icon.clear();QVERIFY(window.document()==after);
+        window.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(window.document()==doc);QVERIFY(!preview->isHidden());
+        window.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(window.document()==after);QVERIFY(preview->isHidden());
+        ap::Document saved;QString error;QVERIFY2(ap::deserialize(ap::serialize(window.document()),saved,error),qPrintable(error));
+        QCOMPARE(saved.actions.first().title,original);
+        ap::EditorWindow basic;basic.setDocument(saved);basic.editAction(action.id);
+        auto* title=basic.findChild<QLineEdit*>("actionTitle");auto* label=basic.findChild<QLabel*>("actionIconCaption");
+        QVERIFY(title && label);QCOMPARE(title->text(),original);QCOMPARE(label->text(),caption->text());
+        title->setText("one\\n\\ntwo");QCOMPARE(label->text(),QString("one\n\ntwo"));
+        QCOMPARE(basic.document().actions.first().title,QString("one\\n\\ntwo"));
+    }
+
+    void superSearchMultilineActionTile()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();const auto id=action.id;
+        action.title="AAA\\nBBB";action.icon.clear();action.iconFile.clear();
+        doc.panel.hoverZoom=false;doc.panel.textColor="#dc1849";doc.panel.buttonColor="#ffffff";
+        doc.panel.hoverColor="#ffffff";doc.panel.hideNames=true;for(auto& key:doc.panel.panelTriggerKeys)key.clear();
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();QCoreApplication::processEvents();
+        const auto current=[&]()->QPushButton*{
+            for(auto* b:panel.findChildren<QPushButton*>("tile"))
+                if(b->isVisibleTo(&panel) && b->property("actionId").toString()==id)return b;
+            return nullptr;
+        };
+        auto* tile=current();QVERIFY(tile);QCOMPARE(tile->accessibleName(),QString("AAA\nBBB"));
+        QVERIFY(tile->toolTip().startsWith("AAA\nBBB\n"));
+        const auto painted=[](const QImage& image){
+            QRect area;
+            for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+                const auto p=image.pixelColor(x,y);
+                if(p.red()>p.green()+86 && p.red()>p.blue()+56)area=area.united(QRect(x,y,1,1));
+            }
+            return area;
+        };
+        const auto first=tile->grab().toImage();
+        const auto bounds=painted(first);QVERIFY(!bounds.isEmpty());
+        QVERIFY(bounds.height()>first.height()/5);
+        QVERIFY(qAbs(bounds.center().y()-first.height()/2)<first.height()/7);
+        const auto path=qEnvironmentVariable("ACTIONPANEL_CAPTION_PREVIEW");
+        if(!path.isEmpty())QVERIFY(first.save(path+".tile.png"));
+        auto* floating=panel.createTextFloatButton(&panel,id);QVERIFY(floating);
+        QCOMPARE(floating->accessibleName(),tile->accessibleName());floating->resize(70,60);
+        QVERIFY(!painted(floating->grab().toImage()).isEmpty());
+        action.title="AAA\nBBB";panel.setDocument(doc);QCoreApplication::processEvents();QVERIFY(current());
+        QCOMPARE(painted(current()->grab().toImage()),bounds);
+        action.icon="fa:Light_Flag:#2870e2";panel.setDocument(doc);QCoreApplication::processEvents();QVERIFY(current());
+        QVERIFY(painted(current()->grab().toImage()).isEmpty());
+        doc.panel.hideNames=false;panel.setDocument(doc);QCoreApplication::processEvents();QVERIFY(current());
+        const auto with=painted(current()->grab().toImage());QVERIFY(!with.isEmpty());
+        QVERIFY(with.top()>first.height()/3);
+        ap::FloatingWidgetConfig cfg;cfg.kind=ap::FloatingKind::ActionGrid;cfg.actionIds={id};cfg.columns=1;cfg.size=QSize(156,112);
+        ap::FloatingWindow grid(cfg);grid.setActionTitles({{id,"AAA\\nBBB"}});
+        const auto gridImage=grid.grab().toImage();grid.setActionTitles({{id,"AAA\nBBB"}});
+        QCOMPARE(grid.grab().toImage(),gridImage);
+    }
+
     void clipboardIconConversion()
     {
         QTemporaryDir dir;QVERIFY(dir.isValid());
@@ -2821,11 +2918,17 @@ private slots:
             ++count;QVERIFY(palette.rect().contains(QRect(tile->mapTo(&palette,QPoint()),tile->size())));
             if(tile->property("region")=="global"){if(tile->property("slot")==0)first=tile;if(tile->property("slot")==1)second=tile;if(tile->property("slot")==11)empty=tile;}}
         QCOMPARE(count,28);QVERIFY(first);QVERIFY(second);QVERIFY(empty);QCOMPARE(second->x()-first->x(),81);
-        QTest::mouseMove(&palette,QPoint(1,1));first->clearFocus();empty->clearFocus();
+        // Send panel-local moves through Qt's window hit testing at fractional DPI.
+        const auto hover=[&](QWidget* target){
+            const auto point=target->mapTo(&palette,QPoint(30,30));
+            QCOMPARE(palette.childAt(point),target);
+            QTest::mouseMove(palette.windowHandle(),point);
+        };
+        QTest::mouseMove(palette.windowHandle(),QPoint(1,1));first->clearFocus();empty->clearFocus();
         const auto pixel=[&](QWidget* widget,QPoint at){const auto shot=palette.grab();const auto point=widget->mapTo(&palette,at);return shot.toImage().pixelColor(QPoint(qRound(point.x()*shot.devicePixelRatio()),qRound(point.y()*shot.devicePixelRatio())));};
         QCOMPARE(pixel(first,QPoint(0,0)),QColor("#204060"));QCOMPARE(pixel(first,QPoint(20,4)),QColor("#ffffff"));
-        QTest::mouseMove(first,QPoint(30,30));QTRY_VERIFY(first->underMouse());QTRY_COMPARE(pixel(first,QPoint(20,4)),QColor("#ff0000"));
-        QTest::mouseMove(empty,QPoint(30,30));QTRY_VERIFY(empty->underMouse());QTRY_COMPARE(pixel(empty,QPoint(20,4)),QColor("#0000ff"));
+        hover(first);QTRY_VERIFY(first->underMouse());QTRY_COMPARE(pixel(first,QPoint(20,4)),QColor("#ff0000"));
+        hover(empty);QTRY_VERIFY(empty->underMouse());QTRY_COMPARE(pixel(empty,QPoint(20,4)),QColor("#0000ff"));
         palette.setBusy(true);QCOMPARE(palette.height(),689);QVERIFY(palette.findChild<QPushButton*>("cancelRun")->isVisibleTo(&palette));
         const auto artifact=QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().absoluteFilePath("../artifacts/panel-appearance-"+QGuiApplication::platformName()+".png");QVERIFY(palette.grab().save(artifact));
     }

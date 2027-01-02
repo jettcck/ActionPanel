@@ -1,4 +1,5 @@
 #include "floatingwindow.h"
+#include "actioncaption.h"
 #include "model.h"
 #include "platform.h"
 #include <QApplication>
@@ -545,20 +546,27 @@ void FloatingWindow::paintEvent(QPaintEvent*)
     p.setPen(fg);
     const auto drawAction=[&](QRectF area,const QString& id,const QString& caption){
         const auto image=actionImages_.value(id);
+        const bool multiline=actionCaption(caption).contains('\n');
+        const int reserve=multiline && area.height()>=62?34:18;
         if(!image.isNull() && area.width()>=32 && area.height()>=26){
             const bool above=area.height()>=46;
-            const int side=qMin(32,int(qMin(area.width()-4,area.height()-(above?21:4))));
+            const int side=qMin(32,int(qMin(area.width()-4,area.height()-(above?reserve+3:4))));
             const auto size=image.size().scaled(side,side,Qt::KeepAspectRatio);
-            const QPointF center=above?QPointF(area.center().x(),area.top()+(area.height()-18)/2)
+            const QPointF center=above?QPointF(area.center().x(),area.top()+(area.height()-reserve)/2)
                 :QPointF(area.left()+side/2.,area.center().y());
             QRectF target(QPointF(),size);
             target.moveCenter(center);
             p.setRenderHint(QPainter::SmoothPixmapTransform);
             p.drawImage(target,image);
-            if(above)area.setTop(area.bottom()-18);
+            if(above)area.setTop(area.bottom()-reserve);
             else area.setLeft(area.left()+side+4);
-            p.drawText(area,Qt::AlignCenter,p.fontMetrics().elidedText(caption,Qt::ElideRight,qMax(0,int(area.width()))));
-        }else p.drawText(area,Qt::AlignCenter|Qt::TextWordWrap,caption);
+        }else if(!multiline){
+            p.drawText(area,Qt::AlignCenter|Qt::TextWordWrap,actionCaption(caption));return;
+        }
+        p.save();
+        const auto layout=fitCaption(caption,area.size().toSize(),p.font(),multiline);
+        p.setFont(layout.font);p.drawText(area,Qt::AlignCenter,layout.text);
+        p.restore();
     };
     const QString label = !config_.text.isEmpty() ? config_.text
         : (!config_.title.isEmpty() ? config_.title : QStringLiteral("✦"));

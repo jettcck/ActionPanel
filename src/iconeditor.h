@@ -24,11 +24,13 @@ signals:
     void iconError(const QString& message);
 private:
     void updatePreview();
+    void updateCaption();
     void apply(const QString& symbol,const QString& file);
     QLineEdit *symbol_,*file_;
     QLabel *preview_,*caption_;
     QPushButton *program_,*color_,*follow_,*clear_;
     PasteCheck validatePaste_;
+    QString title_;
     QString embedded_;
     QString programFile_;
     bool sourceFolder_=false;
