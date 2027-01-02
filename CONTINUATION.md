@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.207.0 长路径自动折行，参数和网址可展开编辑
+
+- 已发布并回下载核验，提交 ca62f44。https://github.com/jettcck/ActionPanel/releases/tag/v1.207.0 无需重做。
+- 自 v1.140.0 后按标签计 67 轮，距 80 轮检查点还有 13 轮。按发送文本手册实现输入方式与末尾回车选项。
+
 ## v1.206.0 用运行程序动作打开文档和目录
 
 - 已发布并回下载核验，提交 8d57110。https://github.com/jettcck/ActionPanel/releases/tag/v1.206.0 无需重做。
