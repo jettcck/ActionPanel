@@ -1,6 +1,7 @@
 #include "iconeditor.h"
 #include "actionicon.h"
 #include "vectoricon.h"
+#include "model.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QMenu>
@@ -134,10 +135,22 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
     connect(follow_,&QPushButton::clicked,this,[this]{apply(symbol().section(':',0,1),{});updatePreview();});
     connect(clear_,&QPushButton::clicked,this,[this]{apply(file().isEmpty()?QString():symbol(),{});});
     connect(program_,&QPushButton::clicked,this,[this]{
-        auto path=programFile_;if(!QFileInfo(path).isFile())path=QStandardPaths::findExecutable(path);
-        if(!path.isEmpty())apply(symbol(),QFileInfo(path).absoluteFilePath());
+        if(!isEnabled() || programFile_.isEmpty())return;
+        const auto before=revision_;
+        QString path,error;
+        if(sourceProgram_){
+            auto file=programFile_;
+            if(!QFileInfo(file).isFile())file=QStandardPaths::findExecutable(file);
+            if(!file.isEmpty())path=QFileInfo(file).absoluteFilePath();
+            else error=QStringLiteral("未找到程序，已保留原图标。");
+        }else path=fileActionIcon(programFile_,sourceFolder_,error);
+        if(revision_!=before || !isEnabled())return;
+        if(path.isEmpty() || (validatePaste_ && !validatePaste_(path,error))){
+            emit iconError(error);return;
+        }
+        apply(symbol(),path);
     });
-    setProgramFile({});updatePreview();
+    setIconSource(nullptr);updatePreview();
 }
 
 void IconEditor::setIcon(const QString& symbol,const QString& file)
@@ -172,7 +185,27 @@ QString IconEditor::file() const
     const auto path=file_->text().trimmed();
     return path.isEmpty()?embedded_:path;
 }
-void IconEditor::setProgramFile(const QString& file){programFile_=file;program_->setEnabled(!file.isEmpty());}
+void IconEditor::setIconSource(const Action* action,const Step* selected)
+{
+    const auto eligible=[](const Step& step){
+        return step.type==StepType::OpenProgram || step.type==StepType::OpenFile || step.type==StepType::OpenFolder;
+    };
+    const Step* source=selected && eligible(*selected)?selected:nullptr;
+    if(action && !source){
+        for(const auto& step:action->steps){
+            if(!eligible(step) || step.value.trimmed().isEmpty())continue;
+            if(!source || step.type==StepType::OpenProgram)source=&step;
+            if(step.type==StepType::OpenProgram)break;
+        }
+    }
+    programFile_=source?source->value.trimmed():QString();
+    sourceFolder_=source && source->type==StepType::OpenFolder;
+    sourceProgram_=source && source->type==StepType::OpenProgram;
+    const auto label=sourceFolder_?QStringLiteral("使用文件夹图标"):
+        (sourceProgram_ || !source?QStringLiteral("使用程序图标"):QStringLiteral("使用文件图标"));
+    program_->setAccessibleName(label);program_->setToolTip(label);
+    program_->setEnabled(!programFile_.isEmpty());
+}
 void IconEditor::updatePreview()
 {
     QString error;

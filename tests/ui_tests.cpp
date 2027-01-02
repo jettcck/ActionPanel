@@ -2145,6 +2145,128 @@ private slots:
         doc.panel.glass=true;palette.setDocument(doc);native=reinterpret_cast<HWND>(palette.property("glassWindowId").toULongLong());palette.hide();QVERIFY(!palette.property("glassActive").toBool());if(native)QVERIFY(!IsWindow(native));
         settings.findChild<QPushButton*>("settingsResetAppearance")->click();QVERIFY(settings.apply());QVERIFY(!doc.panel.glass);QVERIFY(doc.panel.hoverZoom);
     }
+    static void browseFileIcon(ap::EditorWindow& editor,const QString& path,const std::function<void()>& before={})
+    {
+        const bool old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        auto* browse=editor.findChild<QPushButton*>("browseStep");QVERIFY(browse && browse->isEnabled());
+        const bool folder=editor.findChild<QComboBox*>("stepType")->currentData().toInt()==int(ap::StepType::OpenFolder);
+        auto* menu=browse->findChild<QMenu*>("stepPathMenu");QVERIFY(menu);
+        auto* command=menu->findChild<QAction*>("browseLocalPath");QVERIFY(command);
+        if(!folder){browse->click();QVERIFY(menu->isVisible());menu->close();}
+        bool visited=false;
+        QObject pending;
+        QTimer::singleShot(0,&pending,[&]{
+            auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+            visited=true;
+            if(before)before();
+            if(path.isEmpty())return;
+            dialog->setDirectory(QFileInfo(path).absolutePath());
+            dialog->selectFile(QFileInfo(path).fileName());
+            QVERIFY(QMetaObject::invokeMethod(dialog,"accept",Qt::DirectConnection));
+            QVERIFY(!dialog->isVisible());
+        });
+        if(folder)browse->click();else command->trigger();
+        QVERIFY(visited);
+    }
+
+    void fileIconSourceRendering()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        QFile item(temp.filePath(QStringLiteral("产品.报告.txt")));QVERIFY(item.open(QIODevice::WriteOnly));
+        item.write("example");item.close();
+        QString error;
+        const auto path=item.fileName();
+        const auto doc=ap::fileActionIcon(path,false,error);
+        QVERIFY2(ap::embeddedActionIcon(doc),qPrintable(error));QVERIFY(!ap::loadActionIcon(doc).isNull());
+        QFile file(temp.filePath("sample.txt"));QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        QCOMPARE(ap::fileActionIcon(file.fileName(),false,error),doc);
+        const auto folder=ap::fileActionIcon(temp.path(),true,error);
+        QVERIFY2(!ap::loadActionIcon(folder).isNull(),qPrintable(error));
+        const auto program=ap::fileActionIcon(qEnvironmentVariable("SystemRoot")+"/explorer.exe",false,error);
+        QVERIFY2(!ap::loadActionIcon(program).isNull(),qPrintable(error));
+        QVERIFY(ap::fileActionIcon(temp.path(),false,error).isEmpty());QVERIFY(!error.isEmpty());
+        QVERIFY(ap::fileActionIcon(path,true,error).isEmpty());QVERIFY(!error.isEmpty());
+        QVERIFY(ap::fileActionIcon("https://example.com/profile.txt",false,error).isEmpty());
+        QVERIFY(ap::fileActionIcon("//example.invalid/share/_doc.txt",false,error).isEmpty());
+        QVERIFY(item.remove());QVERIFY(ap::fileActionIcon(path,false,error).isEmpty());
+        QVERIFY(!ap::loadActionIcon(doc).isNull());
+    }
+
+    void superSearchFileIconBrowse()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        QFile item(temp.filePath(QStringLiteral("本周.总结.txt")));QVERIFY(item.open(QIODevice::WriteOnly));item.close();
+        auto doc=ap::starterDocument();auto& entry=doc.actions[0];
+        entry.steps={{ap::StepType::OpenFile,item.fileName()}};
+        entry.steps[0].parameters["fallbackPath"]=temp.filePath("copy.txt");
+        entry.icon="fa:Light_Flag";entry.iconFile="before.png";
+        const auto id=entry.id;
+        const auto config=temp.filePath("panel.json");
+        ap::ActionStore store(config);QString error;QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Controller controller(config);QVERIFY(controller.initialize(true,false));
+        auto& editor=controller.editor();editor.editAction(id);editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited),run(&editor,&ap::EditorWindow::runRequested);
+        browseFileIcon(editor,{});QVERIFY(edits.isEmpty() && editor.document()==doc);
+        browseFileIcon(editor,item.fileName());QCOMPARE(edits.size(),1);QVERIFY(run.isEmpty());
+        entry.title=QStringLiteral("本周.总结");entry.iconFile=ap::fileActionIcon(item.fileName(),false,error);
+        QVERIFY(!entry.iconFile.isEmpty());QVERIFY(editor.document()==doc);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionTitle")->text(),entry.title);
+        QCOMPARE(editor.findChild<QLabel*>("actionIconCaption")->text(),entry.title);
+        QVERIFY(!editor.findChild<QLabel*>("actionIconPreview")->pixmap().isNull());
+        auto* tools=editor.findChild<ap::IconEditor*>("actionIconEditor");QVERIFY(tools);
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_FILE_ICON_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(tools->grab().save(preview));
+        ap::Document saved;QTRY_VERIFY(store.load(saved,error) && saved==doc);
+        const auto old=entry.iconFile;
+        QVERIFY(item.remove());QVERIFY(!ap::loadActionIcon(saved.actions[0].iconFile).isNull());
+        auto* source=editor.findChild<QPushButton*>("actionProgramIcon");QVERIFY(source && source->isEnabled());
+        QCOMPARE(source->toolTip(),QStringLiteral("使用文件图标"));
+        source->click();QCOMPARE(edits.size(),1);QCOMPARE(editor.document().actions[0].iconFile,old);
+        QVERIFY(editor.statusBar()->currentMessage().contains(QStringLiteral("不存在")));
+    }
+
+    void superSearchFileIconMultiStep()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());
+        QFile file(temp.filePath("notes.txt"));QVERIFY(file.open(QIODevice::WriteOnly));file.close();
+        const auto dir=temp.filePath("reports.2026");QVERIFY(QDir().mkpath(dir));
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        action.steps={{ap::StepType::OpenFolder,temp.path()}};
+        action.title=QStringLiteral("旧标题");action.icon="fa:Light_Flag";action.iconFile.clear();
+        const auto id=action.id;
+        ap::EditorWindow editor;editor.setDocument(doc);editor.editAction(id);editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        browseFileIcon(editor,dir);QCOMPARE(edits.size(),1);
+        QString error;action.iconFile=ap::fileActionIcon(dir,true,error);QVERIFY(!action.iconFile.isEmpty());
+        action.title="reports.2026";action.steps[0].value=dir;
+        QVERIFY(editor.document()==doc);
+        action.steps.prepend(ap::Step{ap::StepType::Wait,"30"});
+        action.steps[1]={ap::StepType::OpenFile,{}};
+        action.title=QStringLiteral("组合动作自定义标题");
+        editor.setDocument(doc);auto* rows=editor.findChild<QListWidget*>("stepsList");QVERIFY(rows);rows->setCurrentRow(1);
+        auto* source=editor.findChild<QPushButton*>("actionProgramIcon");QVERIFY(source && !source->isEnabled());
+        browseFileIcon(editor,file.fileName());QCOMPARE(edits.size(),2);
+        action.steps[1].value=file.fileName();QVERIFY(editor.document()==doc);QCOMPARE(rows->currentRow(),1);
+        QVERIFY(source->isEnabled());source->click();QCOMPARE(edits.size(),3);
+        action.iconFile=ap::fileActionIcon(file.fileName(),false,error);QVERIFY(editor.document()==doc);
+        auto replacement=doc;replacement.actions[0].title="External change";
+        browseFileIcon(editor,file.fileName(),[&]{editor.setDocument(replacement);});
+        QCOMPARE(edits.size(),3);QVERIFY(editor.document()==replacement);
+        rows->setCurrentRow(1);
+        browseFileIcon(editor,file.fileName(),[&]{editor.setBusy(true);});
+        editor.setBusy(false);QVERIFY(editor.document()==replacement);QCOMPARE(edits.size(),3);
+
+        action.iconFile.clear();
+        ap::WorkflowWindow workflow;workflow.setDocument(doc,id);
+        auto* extract=workflow.findChild<QPushButton*>("workflowProgramIcon");QVERIFY(extract && extract->isEnabled());
+        extract->click();QCOMPARE(workflow.document().actions[0].iconFile,ap::fileActionIcon(file.fileName(),false,error));
+        workflow.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(workflow.document()==doc);
+        workflow.setBusy(true);QVERIFY(!extract->isEnabled());
+    }
+
     void clipboardIconConversion()
     {
         QTemporaryDir dir;QVERIFY(dir.isValid());

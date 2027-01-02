@@ -1,6 +1,7 @@
 #include "actionicon.h"
 #include "actionadornment.h"
 #include "actionstore.h"
+#include "searchicon.h"
 #include <QBuffer>
 #include <QRegularExpression>
 #include <QFile>
@@ -190,13 +191,36 @@ QString pastedActionIcon(const QMimeData* mime,QString& error)
     return result;
 }
 
+QString fileActionIcon(const QString& value,bool folder,QString& error)
+{
+    error.clear();
+    const auto path=QDir::fromNativeSeparators(value.trimmed());
+    if(path.isEmpty() || path.contains(QChar::Null) || path.startsWith("//") || !QDir::isAbsolutePath(path)){
+        error=QStringLiteral("请选择本地文件或文件夹。");
+        return {};
+    }
+    const QFileInfo file(path);
+    if(folder?!file.isDir():!file.isFile()){
+        error=folder?QStringLiteral("文件夹已不存在。"):QStringLiteral("文件已不存在。");
+        return {};
+    }
+    QImage image;
+    const auto suffix=file.suffix().toLower();
+    static const QStringList ownIcon{"exe","dll","icl","lnk","url","appref-ms","ico"};
+    if(!folder && ownIcon.contains(suffix))image=loadActionIcon(file.absoluteFilePath());
+    if(image.isNull())image=searchFileTypeIcon(file.absoluteFilePath(),folder).pixmap(48,48).toImage();
+    const auto packed=packBitmap(image);
+    if(packed.isEmpty())error=QStringLiteral("没有可用的系统图标，已保留原图标。");
+    return packed;
+}
+
 bool fitsActionIcon(const Document& document,const QString& actionId,const QString& path,QString& error)
 {
     auto candidate=document;
     for(auto& action:candidate.actions)if(action.id==actionId){
         action.iconFile=path;
         if(QJsonDocument(serialize(candidate)).toJson(QJsonDocument::Indented).size()>ActionStore::MaxBytes){
-            error=QStringLiteral("粘贴后配置将超过 8 MB，已保留原图标。");
+            error=QStringLiteral("更换图标后配置将超过 8 MB，已保留原图标。");
             return false;
         }
         error.clear();

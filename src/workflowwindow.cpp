@@ -4763,7 +4763,7 @@ void WorkflowWindow::refresh()
 {
     loading_=true;const auto selected=scope_->currentData().toString();scope_->clear();scope_->addItem(QStringLiteral("主程序"),QString());
     icon_->setAppearance(document_.panel.iconColor,action()?action()->title:QString());
-    if(const auto* a=action()){title_->setText(a->title);icon_->setIcon(a->icon,a->iconFile);QString program;for(const auto& step:a->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);description_->setText(a->description);for(const auto& sub:a->subprograms)scope_->addItem(sub.name,sub.name);}
+    if(const auto* a=action()){title_->setText(a->title);icon_->setIcon(a->icon,a->iconFile);icon_->setIconSource(a);description_->setText(a->description);for(const auto& sub:a->subprograms)scope_->addItem(sub.name,sub.name);}
     if(action())for(const auto& sub:std::as_const(document_.publicSubprograms)){
         const auto target=publicTarget(sub.name);
         scope_->addItem(ModuleToolbox::publicProgramIcon(),target,target);
@@ -5597,6 +5597,7 @@ void WorkflowWindow::deleteSubprogram(const QString& name)
 void WorkflowWindow::commit()
 {
     if(loading_||busy_||document_==committed_)return;
+    icon_->setIconSource(action());
     undoHistory_.append(committed_);if(undoHistory_.size()>100)undoHistory_.removeFirst();redoHistory_.clear();committed_=document_;
     updateHistoryButtons();statusBar()->showMessage(QStringLiteral("修改已提交自动保存"));emit documentEdited(document_);
 }

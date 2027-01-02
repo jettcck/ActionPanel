@@ -294,7 +294,7 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
         if (loading_) return;
         auto* step = currentStep(); if (!step) return;
         step->value = value_->toPlainText(); step->arguments = arguments_->text(); step->workingDirectory = directory_->text();
-        QString program;for(const auto& entry:currentAction()->steps)if(entry.type==StepType::OpenProgram){program=entry.value;break;}icon_->setProgramFile(program);
+        icon_->setIconSource(currentAction(),step);
         if (auto* item = steps_->currentItem()) item->setText(stepCaption(*step, steps_->currentRow()));
         commit();
     };
@@ -396,7 +396,7 @@ void EditorWindow::selectAction()
     actionHotkey_->setText(action ? action->hotkey : QString());
     icon_->setAppearance(document_.panel.iconColor,title_->text());
     icon_->setIcon(action ? action->icon : QString(),action ? action->iconFile : QString());
-    QString program;if(action)for(const auto& step:action->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);
+    icon_->setIconSource(action);
     loading_ = false;
     refreshSteps();
 }
@@ -433,7 +433,7 @@ void EditorWindow::selectStep()
 
 void EditorWindow::updateStepFields()
 {
-    QString program;if(const auto* action=currentAction())for(const auto& entry:action->steps)if(entry.type==StepType::OpenProgram){program=entry.value;break;}icon_->setProgramFile(program);
+    icon_->setIconSource(currentAction(),currentStep());
     const auto* step = currentStep();
     const auto type = step ? step->type : StepType::CopyText;
     scriptLanguage_->setVisible(step && type == StepType::RunScript);
@@ -483,17 +483,20 @@ void EditorWindow::chooseInstalledApplication()
     picker->open();
 }
 
-void EditorWindow::applyApplication(const Action& initial, int row, const QString& path, StepType type)
+void EditorWindow::applyApplication(const Action& initial, int row, const QString& path, StepType type, bool fromBrowser)
 {
     // The asynchronous picker may outlive a refresh, a running action or a change of selection.
     const auto* action = currentAction();
     if (!isVisible() || !actions_->isEnabled() || !value_->isEnabled() || !action ||
         !(*action == initial) || steps_->currentRow() != row || !currentStep()) {
-        setStatus(QStringLiteral("动作或步骤已变化，请重新选择软件。"));
+        setStatus(QStringLiteral("动作或步骤已变化，请重新选择。"));
         return;
     }
     const QFileInfo file(path);
-    if (!file.isFile() || !file.isReadable()) { setStatus(QStringLiteral("启动项不可用。")); return; }
+    const bool folder=type==StepType::OpenFolder;
+    if((folder?!file.isDir():!file.isFile()) || !file.isReadable()){
+        setStatus(QStringLiteral("文件或文件夹不可用。"));return;
+    }
     auto next = document_;
     auto updated = std::find_if(next.actions.begin(), next.actions.end(), [&initial](const Action& item) {
         return item.id == initial.id;
@@ -502,10 +505,15 @@ void EditorWindow::applyApplication(const Action& initial, int row, const QStrin
     auto& step = updated->steps[row];
     step.type = type;
     step.value = file.absoluteFilePath();
+    QString iconWarning;
     if (updated->steps.size() == 1) {
-        const auto label = file.completeBaseName().left(title_->maxLength());
+        const auto label = (type==StepType::OpenFolder?file.fileName():file.completeBaseName()).left(title_->maxLength());
         updated->title = label.isEmpty() ? file.fileName().left(title_->maxLength()) : label;
-        updated->iconFile = step.value;
+        if(updated->title.isEmpty())updated->title=initial.title;
+        if (fromBrowser && type!=StepType::OpenProgram) {
+            const auto packed=fileActionIcon(step.value,folder,iconWarning);
+            if(!packed.isEmpty())updated->iconFile=packed;
+        } else updated->iconFile = step.value;
     }
     if (*updated == initial) return;
     Document checked;
@@ -527,6 +535,7 @@ void EditorWindow::applyApplication(const Action& initial, int row, const QStrin
     loading_ = false;
     refreshSteps(row);
     commit();
+    if(!iconWarning.isEmpty())setStatus(iconWarning);
 }
 
 void EditorWindow::browsePath()
@@ -549,8 +558,7 @@ void EditorWindow::browsePath()
         applyApplication(initial, row, path, shortcut ? StepType::OpenFile : StepType::OpenProgram);
         return;
     }
-    if (isVisible() && actions_->isEnabled() && value_->isEnabled() && currentAction() &&
-        *currentAction() == initial && steps_->currentRow() == row) value_->setPlainText(path);
+    applyApplication(initial,row,path,step.type,true);
 }
 
 void EditorWindow::commit() { emit documentEdited(document_); }

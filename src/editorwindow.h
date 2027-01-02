@@ -45,7 +45,7 @@ private:
     void updateStepFields();
     void chooseInstalledApplication();
     void browsePath();
-    void applyApplication(const Action& initial, int row, const QString& path, StepType type);
+    void applyApplication(const Action& initial, int row, const QString& path, StepType type, bool fromBrowser=false);
     void commit();
     void addAction();
     void deleteAction();

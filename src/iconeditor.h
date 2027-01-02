@@ -5,6 +5,8 @@ class QLineEdit;
 class QLabel;
 class QPushButton;
 namespace ap {
+struct Action;
+struct Step;
 class IconEditor : public QWidget {
     Q_OBJECT
 public:
@@ -14,7 +16,7 @@ public:
     void setTitle(const QString& title);
     QString symbol() const;
     QString file() const;
-    void setProgramFile(const QString& file);
+    void setIconSource(const Action* action,const Step* selected=nullptr);
     using PasteCheck=std::function<bool(const QString&,QString&)>;
     void setPasteCheck(PasteCheck check){validatePaste_=std::move(check);}
 signals:
@@ -29,6 +31,8 @@ private:
     PasteCheck validatePaste_;
     QString embedded_;
     QString programFile_;
+    bool sourceFolder_=false;
+    bool sourceProgram_=false;
     QString defaultColor_=QStringLiteral("#696969");
     quint64 revision_=0;
     bool loading_=false;
