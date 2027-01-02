@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.191.0 对照[插入图标名](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1591801726638-e609fc8d-a6d2-4dd7-8418-1943770442a7.png)、[内置图标选择器](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1587007600742-3fbe7d41-adc7-41ba-8aaa-e407e7fbd59f.png)和[矢量图标手册](https://getquicker.net/KC/Manual/Doc/svg-icon)，接入菜单行的右键插入、名称筛选、悬停提示、颜色、预览与撤销。使用 Lucide 和 Font Awesome Free。动作外观、批量拖放与同屏像素对照待补。
+
 v1.190.0 对照[悬浮动作按钮](https://getquicker.net/KC/Manual/Doc/floating-button)、[右键菜单示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1585788240586-1256ac0b-3f2d-4023-9f4a-f26df160f363.png)和[悬浮动作页](https://getquicker.net/KC/Manual/Doc/floating-page)，接入关闭、关联进程、编辑、复制、调试运行、动作页、信息、自定义菜单及徽标刷新。旧配置的页面选择规则见 `reference/run-action.md`。保留窗口置顶，更新分享、动作网页、原版同屏与真实多屏鼠标行为待补。
 
 v1.189.0 对照[状态存取手册](https://getquicker.net/KC/Help/Doc/statestorage)和[附加菜单示例](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1595828340532-0bb78753-2f7d-4297-95fe-2dc762528057.png)，新增运行时设置和清除附加菜单。固定项优先显示。参数、输出、注释和停用选项分组排列。存储方式和旧菜单失效规则见 `reference/state-storage.md`。原版同 DPI 外观和悬浮按钮菜单待核对。

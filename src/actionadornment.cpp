@@ -1,5 +1,6 @@
 #include "actionadornment.h"
 #include "actionmenu.h"
+#include "vectoricon.h"
 #include <QApplication>
 #include <QColor>
 #include <QDir>
@@ -59,15 +60,19 @@ bool decode(const QJsonObject& fields,ActionAdornment& result,QString& error)
 bool validBadgeIcon(const QString& specification)
 {
     if(specification.isEmpty())return true;
-    const auto parts=specification.split(':');return parts.size()==3&&parts[0]=="fa"&&icons().contains(parts[1])&&colorValid(parts[2]);
+    const auto parts=specification.split(':');
+    return parts.size()==3 && parts[0]=="fa" && colorValid(parts[2]) &&
+           (icons().contains(parts[1]) || vectorGlyph(parts[1]));
 }
 QImage badgeIcon(const QString& specification,int size)
 {
     if(specification.isEmpty()||size<1||size>1024||!validBadgeIcon(specification))return {};
+    const auto parts=specification.split(':');
+    if(const auto* glyph=vectorGlyph(parts[1]))return renderVectorGlyph(*glyph,QColor(parts[2]),size);
     static const auto family=[]{initializeBadgeResources();const auto id=QFontDatabase::addApplicationFont(":/badges/fontawesome-webfont.ttf");
         const auto families=QFontDatabase::applicationFontFamilies(id);return families.isEmpty()?QString():families.first();}();
     if(family.isEmpty())return {};
-    const auto parts=specification.split(':');QImage image(size,size,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
+    QImage image(size,size,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
     QPainter painter(&image);painter.setRenderHint(QPainter::TextAntialiasing);painter.setPen(QColor(parts[2]));
     QFont font(family);font.setPixelSize(std::max(1,size-2));painter.setFont(font);
     painter.drawText(image.rect(),Qt::AlignCenter,QString(QChar(icons().value(parts[1]).toInt())));return image;

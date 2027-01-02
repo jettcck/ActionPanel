@@ -128,6 +128,17 @@ QIcon vectorSymbol(const QString& spec,const PanelSettings& panel)
     if (fields.size()>3) return {};
     const auto color=fields.size()==3 ? fields.at(2) : QColor(panel.iconColor).name();
     auto name=fields.at(1);
+    static QCache<QString,QIcon> icons(128);
+    const auto direct="fa:"+name+":"+color;
+    if(const auto* cached=icons.object(direct))return *cached;
+    if(validBadgeIcon(direct)){
+        const auto image=badgeIcon(direct,96);
+        if(!image.isNull()){
+            const QIcon icon(QPixmap::fromImage(image));
+            icons.insert(direct,new QIcon(icon));
+            return icon;
+        }
+    }
     const auto style=name.section('_',0,0).toLower();
     const bool outline=style=="light" || style=="regular" || style=="thin";
     if (outline || style=="solid" || style=="brands" || style=="duotone")
@@ -147,7 +158,6 @@ QIcon vectorSymbol(const QString& spec,const PanelSettings& panel)
     if (outline && validBadgeIcon(key(name+"-o"))) name+="-o";
     const auto iconSpec=key(name);
     if (!validBadgeIcon(iconSpec)) return {};
-    static QCache<QString,QIcon> icons(128);
     if (const auto* cached=icons.object(iconSpec)) return *cached;
     const QIcon icon(QPixmap::fromImage(badgeIcon(iconSpec,96)));
     if (!icon.isNull()) icons.insert(iconSpec,new QIcon(icon));

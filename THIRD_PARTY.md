@@ -17,6 +17,12 @@ The Windows deployment includes Microsoft Visual C++ 2022 runtime DLLs from the 
 
 Font Awesome 4.7.0 by Dave Gandy (Copyright Dave Gandy 2016) supplies the embedded badge icon font, licensed under SIL OFL 1.1. The icon name/codepoint map is extracted from its MIT-licensed CSS. License texts: `licenses/Font-Awesome-OFL-1.1.txt` and `licenses/Font-Awesome-MIT.txt`. Unmodified font source: https://github.com/FortAwesome/Font-Awesome/tree/v4.7.0/fonts ; CSS source: https://github.com/FortAwesome/Font-Awesome/blob/v4.7.0/css/font-awesome.css . The font and map are compiled into the application; no system font installation is performed.
 
+## Vector icon picker
+
+The embedded Light face comes from [lucide-static 1.98.0](https://www.npmjs.com/package/lucide-static/v/1.98.0). Copyright © 2026 Lucide Icons and Contributors. The [Lucide license](licenses/Lucide.txt) includes the ISC and Feather notices. The embedded Solid, Regular and Brands faces come from [Font Awesome Free 6.7.2](https://www.npmjs.com/package/@fortawesome/fontawesome-free/v/6.7.2). Copyright © 2024 Fonticons, Inc. The [Font Awesome Free license](licenses/Font-Awesome-Free.txt) covers fonts under SIL OFL 1.1 and code under MIT.
+
+All four TTF files are unmodified. The compact name and code point index derives from the Lucide code point map and Font Awesome Free family metadata. It groups alternate names, converts names to PascalCase and adds a style prefix. No font installation or online access is required.
+
 ## Search data
 
 The offline English–Chinese index in search-data/english.apd is generated from [ECDICT](https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a) by Linwei and contributors. The MIT license is included in licenses/ECDICT-MIT.txt. The index contains printable ASCII headwords with Chinese translations and optional phonetics. It folds case for lookup and groups records into compressed blocks.

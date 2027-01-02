@@ -1485,6 +1485,7 @@ void setupStateStorageDialog(QDialog* dialog,QVBoxLayout* layout,QSpinBox* delay
             line->addWidget(editor,1);
             auto* expand=new QToolButton;
             expand->setObjectName("stateMenuExpand");expand->setText(QStringLiteral("↗"));
+            enableMenuIconInsertion(editor);
             expand->setProperty("operationTool",true);expand->setToolTip(QStringLiteral("展开编辑和预览"));
             expand->setAccessibleName(expand->toolTip());expand->setFixedSize(25,26);
             line->addWidget(expand,0,Qt::AlignVCenter);
@@ -4131,7 +4132,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     contextMenuEditor_->setMinimumHeight(72);
     contextMenuEditor_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Ignored);
     contextMenuEditor_->setPlaceholderText(QStringLiteral("每行填写 标题|参数\n例如 设置|_settings"));
-    contextMenuEditor_->setContextMenuPolicy(Qt::CustomContextMenu);
+    enableMenuIconInsertion(contextMenuEditor_,expandMenu_);
     menuOptions->addWidget(contextMenuEditor_,1);
     auto* menuError=new QLabel;
     menuError->setObjectName("workflowActionMenuError");menuError->setWordWrap(true);
@@ -4157,14 +4158,6 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
         auto text=action()->contextMenu;
         if(editActionMenu(this,text,document_) && !busy_ && action() && action()->id==id &&
            text!=action()->contextMenu)contextMenuEditor_->setPlainText(text);
-    });
-    connect(contextMenuEditor_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
-        std::unique_ptr<QMenu> menu(contextMenuEditor_->createStandardContextMenu());
-        auto* expand=new QAction(expandMenu_->text(),menu.get());
-        expand->setEnabled(expandMenu_->isEnabled());
-        connect(expand,&QAction::triggered,expandMenu_,&QPushButton::click);
-        menu->insertAction(menu->actions().value(0),expand);
-        menu->exec(contextMenuEditor_->viewport()->mapToGlobal(point));
     });
     connect(applyActionHotkey_,&QPushButton::clicked,this,&WorkflowWindow::applyHotkey);
     auto* varsBar=new QHBoxLayout;varsBar->addWidget(new QLabel(QStringLiteral("变量")));varsBar->addStretch();

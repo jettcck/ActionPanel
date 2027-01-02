@@ -36,6 +36,7 @@
 #include "panelappearance.h"
 #include "actionicon.h"
 #include "iconeditor.h"
+#include "vectoricon.h"
 #include "platform.h"
 #include "workflowrefactor.h"
 #include "actiondata.h"
@@ -262,6 +263,37 @@ class UiTests : public QObject {
         });
         button->click();
         QVERIFY(visited);
+    }
+
+    static void inspectMenuIcon(QPlainTextEdit* edit,const std::function<void(QDialog*)>& inspect,
+                                bool enabled=true,QPoint point=QPoint(-1,-1))
+    {
+        bool seen=false,opened=false;
+        QObject pending;
+        QTimer::singleShot(0,&pending,[&]{
+            auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if(!popup)return;
+            popup->close();
+            auto* command=popup->findChild<QAction*>("insertMenuIcon");
+            QVERIFY(command);
+            QCOMPARE(command->text(),QStringLiteral("插入图标名"));
+            QCOMPARE(command->isEnabled(),enabled);
+            seen=true;
+            if(!enabled)return;
+            QTimer::singleShot(0,&pending,[&]{
+                auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!d || d==edit->window())return;
+                const auto cleanup=qScopeGuard([d]{if(d->isVisible())d->reject();});
+                QCOMPARE(d->objectName(),QString("vectorIconDialog"));
+                opened=true;
+                inspect(d);
+            });
+            command->trigger();
+        });
+        if(point==QPoint(-1,-1))point=edit->cursorRect().center();
+        edit->customContextMenuRequested(point);
+        QVERIFY(seen);
+        QCOMPARE(opened,enabled);
     }
 
     static int resultGroupCount(QTabBar* tabs,const QString& title)
@@ -13916,6 +13948,179 @@ private slots:
         QVERIFY(!w.document().actions.first().steps.first().parameters.contains("customOnly"));
         auto* undo=w.findChild<QPushButton*>("workflowUndo");undo->click();undo->click();QVERIFY(w.document()==doc);
     }
+    void vectorIconCatalog()
+    {
+        const auto& all=ap::vectorGlyphs();
+        QCOMPARE(all.size(),4295);
+        int aliases=0;
+        for(const auto& glyph:all){
+            QVERIFY2(ap::vectorGlyph(glyph.name)==&glyph,qPrintable(glyph.name));
+            const auto image=ap::renderVectorGlyph(glyph,QColor("#0066ef"),24);
+            QVERIFY2(!image.isNull(),qPrintable(glyph.name));
+            bool drawn=false;
+            for(int i=0;i<image.height() && !drawn;++i){
+                const auto* scan=reinterpret_cast<const QRgb*>(image.constScanLine(i));
+                for(int j=0;j<image.width();++j)if(qAlpha(scan[j])>15){drawn=true;break;}
+            }
+            QVERIFY2(drawn,qPrintable(glyph.name));
+            for(const auto& alias:glyph.aliases){
+                const auto key=glyph.name.section('_',0,0)+"_"+alias;
+                QVERIFY2(ap::vectorGlyph(key)==&glyph,qPrintable(key));
+                ++aliases;
+            }
+        }
+        QCOMPARE(aliases,1007);
+        QVERIFY(ap::vectorGlyph("Light_Letters")!=ap::vectorGlyph("Light_LetterS"));
+        QCOMPARE(ap::vectorGlyph("regular_folder-open"),ap::vectorGlyph("Regular_FolderOpen"));
+        QCOMPARE(ap::vectorGlyph("Solid_Cog"),ap::vectorGlyph("Solid_Gear"));
+        QVERIFY(!ap::vectorGlyph("Unknown_Flag"));
+        QVERIFY(!ap::vectorGlyph("Light_"));
+        QVERIFY(!ap::vectorGlyph("Solid_UnknownThing"));
+        QVERIFY(ap::validBadgeIcon("fa:Light_Angry:#008866"));
+        QVERIFY(!ap::validBadgeIcon("fa:Light_Angry:#888"));
+        QVERIFY(!ap::validBadgeIcon("fa:Light_Angry"));
+        QVERIFY(!ap::badgeIcon("fa:Brands_Github:#234567",32).isNull());
+        QVERIFY(!ap::badgeIcon("fa:check:#00ff00",24).isNull());
+        const auto& glyph=all.first();
+        QVERIFY(ap::renderVectorGlyph(glyph,Qt::green,1025).isNull());
+        QVERIFY(ap::renderVectorGlyph(glyph,QColor(),24).isNull());
+    }
+
+    void superSearchRunActionMenuIconPicker()
+    {
+        auto doc=ap::starterDocument();
+        const auto id=doc.actions[0].id;
+        const auto raw=QStringLiteral("工具\n    标记(添加标记)|_flag|原文");
+        doc.actions[0].contextMenu=raw;
+        ap::WorkflowWindow w;w.setDocument(doc,id);w.show();QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QTabWidget*>("workflowActionProperties")->setCurrentIndex(1);
+        auto* box=w.findChild<QPlainTextEdit*>("workflowActionMenu");QVERIFY(box && box->isVisible());
+        auto cursor=box->textCursor();cursor.setPosition(7);cursor.setPosition(9,QTextCursor::KeepAnchor);box->setTextCursor(cursor);
+        const auto path=qEnvironmentVariable("ACTIONPANEL_VECTOR_PREVIEW");
+        inspectMenuIcon(box,[&](QDialog* d){
+            auto* query=d->findChild<QLineEdit*>("vectorSearch");
+            auto* style=d->findChild<QComboBox*>("vectorStyle");
+            auto* grid=d->findChild<QListView*>("vectorGrid");
+            auto* filter=d->findChild<QPushButton*>("vectorFilter");
+            auto* color=d->findChild<QLineEdit*>("vectorColor");
+            auto* reset=d->findChild<QPushButton*>("vectorDefault");
+            auto* name=d->findChild<QLabel*>("vectorName");
+            auto* ok=d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            QVERIFY(query && style && grid && filter && color && reset && name && ok);
+            QCOMPARE(style->count(),4);QCOMPARE(style->currentData().toString(),QString("Light"));
+            QCOMPARE(grid->model()->rowCount(),2235);
+            QVERIFY(grid->viewport()->height()>0 && grid->viewport()->width()>200);
+            QVERIFY(!style->geometry().intersects(query->geometry()));
+            QVERIFY(!query->geometry().intersects(filter->geometry()));
+            QVERIFY(!grid->geometry().intersects(color->geometry()));
+            QVERIFY(d->rect().contains(reset->geometry()));
+            if(!path.isEmpty())QVERIFY(d->grab().save(path));
+            query->setText("zzz_glyph_not_found");QCOMPARE(grid->model()->rowCount(),0);
+            QVERIFY(!ok->isEnabled());QVERIFY(name->text().contains(QStringLiteral("未找到")));
+            query->setText("fa:Brands_GitHub:#ff4422");filter->click();
+            QCOMPARE(style->currentData().toString(),QString("Brands"));
+            QCOMPARE(grid->currentIndex().data(Qt::ToolTipRole).toString(),QString("Brands_Github"));
+            style->setCurrentIndex(style->findData("Regular"));query->setText("folder-open");
+            QCOMPARE(grid->currentIndex().data().toString(),QString("Regular_FolderOpen"));
+            query->setText("solid_cog");QCOMPARE(grid->currentIndex().data().toString(),QString("Solid_Gear"));
+            query->setText("Light_Angry");QCOMPARE(name->text(),QString("Light_Angry"));
+            color->setText("bad");QVERIFY(!ok->isEnabled());reset->click();QVERIFY(ok->isEnabled() && color->text().isEmpty());
+            color->setText("#A20F58");QVERIFY(ok->isEnabled());QCOMPARE(name->text(),QString("Light_Angry"));
+            if(!path.isEmpty())QVERIFY(d->grab().save(path+".filtered.png"));
+            ok->click();
+        });
+        const auto token=QString("[fa:Light_Angry:#A20F58]");
+        auto expected=raw;expected.insert(7,token);
+        QCOMPARE(box->toPlainText(),expected);QCOMPARE(w.document().actions.first().contextMenu,expected);
+        QCOMPARE(box->textCursor().position(),7+token.size());
+        inspectMenuIcon(box,[](QDialog* d){
+            QCOMPARE(d->findChild<QLineEdit*>("vectorColor")->text(),QString("#A20F58"));
+            QCOMPARE(d->findChild<QLabel*>("vectorName")->text(),QString("Light_Angry"));
+            d->findChild<QLineEdit*>("vectorSearch")->setText("Light_Flag");
+            d->reject();
+        });
+        QCOMPARE(box->toPlainText(),expected);
+        w.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(w.document()==doc);
+        w.setBusy(true);inspectMenuIcon(box,{},false);w.setBusy(false);
+        inspectMenuIcon(box,[&](QDialog* d){
+            w.setBusy(true);
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QVERIFY(w.document()==doc);w.setBusy(false);
+    }
+
+    void superSearchRunActionMenuIconEditing()
+    {
+        auto doc=ap::starterDocument();auto& action=doc.actions[0];
+        const auto raw=QStringLiteral("[+]工具\n[-] [fa:Solid_Pen:#555555] 编辑(提示)|{参数}|raw\n----\n//// 注释");
+        action.contextMenu=raw;action.variables={{"options"}};
+        ap::Step state{ap::StepType::StateStorage};state.parameters={{"operation","setExtraMenu"},{"extraMenu","Open|"}};
+        action.steps={state};
+        ap::WorkflowWindow w;w.setDocument(doc,action.id);w.show();QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.findChild<QTabWidget*>("workflowActionProperties")->setCurrentIndex(1);
+        auto* expand=w.findChild<QPushButton*>("workflowEditActionMenu");
+        inspectModal(expand,[&](QDialog* dialog){
+            auto* input=dialog->findChild<QPlainTextEdit*>("actionMenuText");QVERIFY(input);
+            auto cursor=input->textCursor();cursor.setPosition(int(raw.indexOf("----")));input->setTextCursor(cursor);
+            inspectMenuIcon(input,{},false);
+            cursor.movePosition(QTextCursor::End);input->setTextCursor(cursor);inspectMenuIcon(input,{},false);
+            input->selectAll();inspectMenuIcon(input,{},false);
+            cursor.setPosition(0);input->setTextCursor(cursor);
+            cursor.movePosition(QTextCursor::NextBlock);
+            inspectMenuIcon(input,[](QDialog* d){
+                auto* query=d->findChild<QLineEdit*>("vectorSearch");
+                auto* grid=d->findChild<QListView*>("vectorGrid");
+                QCOMPARE(grid->currentIndex().data().toString(),QString("Solid_Pen"));
+                QCOMPARE(d->findChild<QLineEdit*>("vectorColor")->text(),QString("#555555"));
+                d->findChild<QPushButton*>("vectorDefault")->click();
+                query->setText("Light_Flag");QCOMPARE(grid->currentIndex().data().toString(),QString("Light_Flag"));
+                const auto center=grid->visualRect(grid->currentIndex()).center();
+                QVERIFY(grid->viewport()->rect().contains(center));
+                QTest::mouseClick(grid->viewport(),Qt::LeftButton,Qt::NoModifier,center);
+                QTest::mouseDClick(grid->viewport(),Qt::LeftButton,Qt::NoModifier,center);
+            },true,input->cursorRect(cursor).center());
+            auto changed=raw;changed.replace("fa:Solid_Pen:#555555","fa:Light_Flag");
+            QCOMPARE(input->toPlainText(),changed);
+            input->undo();QCOMPARE(input->toPlainText(),raw);input->redo();QCOMPARE(input->toPlainText(),changed);
+            input->moveCursor(QTextCursor::Start);
+            inspectMenuIcon(input,[](QDialog* d){
+                d->findChild<QLineEdit*>("vectorSearch")->setText("Solid_Toolbox");
+                d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            });
+            QCOMPARE(input->toPlainText(),changed.insert(3,"[fa:Solid_Toolbox]"));
+            bool seen=false;
+            QTimer::singleShot(0,dialog,[&]{
+                auto* popup=dialog->findChild<QMenu*>("actionMenuPreviewPopup");if(!popup)return;
+                popup->close();auto* parent=popup->actions().first();
+                QVERIFY(parent->menu() && !parent->icon().isNull());
+                auto* item=parent->menu()->actions().first();QVERIFY(!item->icon().isNull());
+                QCOMPARE(item->data().toString(),QStringLiteral("{参数}|raw"));
+                seen=true;
+            });
+            dialog->findChild<QPushButton*>("actionMenuPreview")->click();QVERIFY(seen);
+            inspectMenuIcon(input,[&](QDialog* d){
+                input->setPlainText("Updated|x");d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            });
+            QCOMPARE(input->toPlainText(),QString("Updated|x"));dialog->reject();
+        });
+        QVERIFY(w.document()==doc);
+        auto* tree=w.findChild<QTreeWidget*>("workflowTree");tree->setCurrentItem(tree->topLevelItem(0));
+        inspectModal(w.findChild<QPushButton*>("editWorkflowStep"),[&](QDialog* d){
+            auto* input=d->findChild<QPlainTextEdit*>("parameter_extraMenu");
+            auto* source=d->findChild<QComboBox*>("stateMenuSource");QVERIFY(input && source);
+            source->setCurrentIndex(source->findData("{options}"));QVERIFY(input->isReadOnly());
+            inspectMenuIcon(input,{},false);source->setCurrentIndex(0);QVERIFY(!input->isReadOnly());
+            inspectMenuIcon(input,[](QDialog* chooser){
+                chooser->findChild<QLineEdit*>("vectorSearch")->setText("Regular_FolderOpen");
+                chooser->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            });
+            QCOMPARE(input->toPlainText(),QString("[fa:Regular_FolderOpen]Open|"));
+            d->findChild<QPushButton*>("wsSave")->click();
+        });
+        QCOMPARE(w.document().actions.first().steps.first().parameters.value("extraMenu"),QString("[fa:Regular_FolderOpen]Open|"));
+        w.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(w.document()==doc);
+    }
+
     void superSearchRunActionMenuEditors()
     {
         auto doc=ap::starterDocument();const auto id=doc.actions.first().id;

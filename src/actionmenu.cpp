@@ -2,6 +2,11 @@
 #include "model.h"
 #include "platform.h"
 #include "searchicon.h"
+#include "vectoricon.h"
+#include <QPointer>
+#include <QRegularExpression>
+#include <QTextBlock>
+#include <memory>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -150,6 +155,84 @@ bool appendActionMenu(QMenu& menu,const QString& raw,const Document& doc,const A
     return append(append,menu,entries);
 }
 
+namespace {
+struct MenuIconTarget {
+    int first=-1;
+    int last=-1;
+    VectorChoice choice;
+};
+
+MenuIconTarget menuIconTarget(QPlainTextEdit* edit,const QPoint& point)
+{
+    if(edit->isReadOnly() || !edit->isEnabled())return {};
+    auto cursor=edit->textCursor();
+    if(cursor.hasSelection()){
+        if(cursor.selectedText().contains(QChar::ParagraphSeparator))return {};
+    }else if(edit->viewport()->rect().contains(point)){
+        cursor=edit->cursorForPosition(point);
+    }
+    const auto block=cursor.block();
+    const auto line=block.text();
+    static const QRegularExpression indent(R"(^\s*(?:\[[+-]\]\s*)?)");
+    const int start=int(indent.match(line).capturedLength());
+    const auto text=line.mid(start);
+    if(text.startsWith("////") || text.trimmed()=="----")return {};
+    MenuIconTarget result;
+    result.first=result.last=block.position()+start;
+    const auto close=text.indexOf(']');
+    if(text.startsWith('[') && close>0 && !text.left(close).contains('|')){
+        result.last+=int(close)+1;
+        const auto spec=text.mid(1,close-1);
+        if(spec.startsWith("fa:",Qt::CaseInsensitive)){
+            result.choice={spec.section(':',1,1),spec.section(':',2,2)};
+        }
+    }
+    return result;
+}
+} // namespace
+
+void enableMenuIconInsertion(QPlainTextEdit* edit,QAbstractButton* expand)
+{
+    edit->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(edit,&QWidget::customContextMenuRequested,edit,[edit,expand](const QPoint& point){
+        std::unique_ptr<QMenu> menu(edit->createStandardContextMenu());
+        menu->setObjectName("menuTextTools");
+        const auto before=menu->actions().value(0);
+        if(expand){
+            auto* item=new QAction(expand->text(),menu.get());
+            item->setEnabled(expand->isEnabled());
+            QObject::connect(item,&QAction::triggered,expand,&QAbstractButton::click);
+            menu->insertAction(before,item);
+        }
+        const auto target=menuIconTarget(edit,point);
+        auto* insert=new QAction(QStringLiteral("插入图标名"),menu.get());
+        insert->setObjectName("insertMenuIcon");
+        insert->setEnabled(target.first>=0);
+        const auto revision=edit->document()->revision();
+        QObject::connect(insert,&QAction::triggered,edit,[edit,target,revision]{
+            auto choice=target.choice;
+            const QPointer<QPlainTextEdit> guard(edit);
+            if(target.first<0 || edit->document()->revision()!=revision || edit->isReadOnly() ||
+               !chooseVectorIcon(edit,choice) || !guard || edit->isReadOnly() || !edit->isEnabled() ||
+               edit->document()->revision()!=revision)return;
+            const auto token="["+choice.spec()+"]";
+            if(edit->toPlainText().size()+token.size()-(target.last-target.first)>65536)return;
+            auto cursor=edit->textCursor();
+            cursor.setPosition(target.first);
+            cursor.setPosition(target.last,QTextCursor::KeepAnchor);
+            if(cursor.selectedText()==token)return;
+            cursor.beginEditBlock();
+            cursor.insertText(token);
+            cursor.endEditBlock();
+            edit->setTextCursor(cursor);
+            edit->ensureCursorVisible();
+        });
+        menu->insertAction(before,insert);
+        menu->insertSeparator(before);
+        menu->exec(edit->viewport()->mapToGlobal(point));
+    });
+}
+
 bool editActionMenu(QWidget* owner,QString& raw,const Document& doc)
 {
     QDialog dialog(owner);
@@ -162,6 +245,7 @@ bool editActionMenu(QWidget* owner,QString& raw,const Document& doc)
     hint->setWordWrap(true);layout->addWidget(hint);
     auto* edit=new QPlainTextEdit(raw);
     edit->setObjectName("actionMenuText");
+    enableMenuIconInsertion(edit);
     edit->setLineWrapMode(QPlainTextEdit::NoWrap);
     edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     edit->setTabStopDistance(4*edit->fontMetrics().horizontalAdvance(' '));
@@ -180,7 +264,7 @@ bool editActionMenu(QWidget* owner,QString& raw,const Document& doc)
     const auto validate=[=]{
         QString error;const auto entries=parseActionMenu(edit->toPlainText(),&error);
         save->setEnabled(error.isEmpty());preview->setEnabled(!entries.isEmpty());
-        message->setText(error.isEmpty()?QStringLiteral("预览时点击菜单项可查看传入 quicker_in_param 的参数。"):error);
+        message->setText(error.isEmpty()?QStringLiteral("右键可插入图标名。预览时点击菜单项可查看传入 quicker_in_param 的参数。"):error);
         message->setStyleSheet(error.isEmpty()?QString():QStringLiteral("color:#cb3535"));
     };
     QObject::connect(edit,&QPlainTextEdit::textChanged,&dialog,validate);

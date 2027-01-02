@@ -7,7 +7,7 @@
 | setBadgeText | badgeText 徽标文字、badgeBackground 背景色（缺省红 #ff0000）、badgeForeground 文字色（缺省白 #ffffff） |
 | setBadgeIcon | badgeIcon：fa:名称:#RRGGBB，如 fa:check:#00ff00 |
 
-各文本参数支持变量、插值和表达式。徽标操作无需 key；参数窗隐藏状态键和读写字段，仅显示相关徽标参数和可选 success 输出。颜色严格为六位十六进制 #RRGGBB；空颜色取默认值。图标名称使用 Font Awesome 4.7，共 786 个名称/别名；不同版本 Quicker 图标库可能有额外名称，尚未完整对照。字体和名称映射来自 FortAwesome 官方 v4.7.0，直接编译到资源中，不需安装字体，原文件及许可出处见 THIRD_PARTY.md。
+各文本参数支持变量、插值和表达式。徽标操作无需 key；参数窗隐藏状态键和读写字段，仅显示相关徽标参数和可选 success 输出。颜色严格为六位十六进制 #RRGGBB；空颜色取默认值。保留 Font Awesome 4.7 的 786 个名称和别名。v1.191.0 起，徽标还可以填写 `fa:Light_Angry:#008866` 等带风格的名称。覆盖范围见[图标库说明](run-action.md)，许可见 THIRD_PARTY.md。
 
 success 输出先在上下文副本转换，再写磁盘，避免输出类型失败后仍修改徽标。无效颜色/名称或 IO 失败且选择 success 时输出 false；未选择则步骤失败。只有成功写入才发出更新事件。后续步骤失败不会回滚已经设置的徽标。子程序使用主动作 ID；局部运行显式徽标操作同样生效。设置文字保留图标，设置图标保留文字和颜色，清空各自参数只清除各自内容。
 

@@ -3,6 +3,8 @@
 #include <QVector>
 #include <functional>
 
+class QAbstractButton;
+class QPlainTextEdit;
 class QMenu;
 class QWidget;
 namespace ap {
@@ -23,5 +25,6 @@ QVector<ActionMenuItem> parseActionMenu(const QString& raw,QString* error=nullpt
 using ActionMenuRun=std::function<void(const QString&,bool)>;
 bool appendActionMenu(QMenu& menu,const QString& raw,const Document& doc,const ActionMenuRun& run,QString& error,
                       const QString& extra={});
+void enableMenuIconInsertion(QPlainTextEdit* edit,QAbstractButton* expand=nullptr);
 bool editActionMenu(QWidget* owner,QString& raw,const Document& doc);
 } // namespace ap

@@ -2,5 +2,10 @@
   <qresource prefix="/badges">
     <file>fontawesome-webfont.ttf</file>
     <file>fontawesome-icons.json</file>
+    <file>icons/catalog.tsv</file>
+    <file>icons/Light.ttf</file>
+    <file>icons/Regular.ttf</file>
+    <file>icons/Solid.ttf</file>
+    <file>icons/Brands.ttf</file>
   </qresource>
 </RCC>
