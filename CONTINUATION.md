@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.203.0 打开网址可选择浏览器和 App 模式
+
+- 已发布并回下载核验，提交 44573aa。https://github.com/jettcck/ActionPanel/releases/tag/v1.203.0 无需重做。
+- 自 v1.140.0 后按标签计 63 轮，距 80 轮检查点还有 17 轮。按运行程序表单接入窗口风格，覆盖普通、最大化、最小化、隐藏和参数传递。
+
 ## v1.202.0 使用双栏窗口编辑已有基础动作
 
 - 已发布并回下载核验，提交 a3283f4。https://github.com/jettcck/ActionPanel/releases/tag/v1.202.0 无需重做。
