@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.208.0 发送文本支持模拟键入和末尾回车
+
+- 已发布并回下载核验，提交 c898221。https://github.com/jettcck/ActionPanel/releases/tag/v1.208.0 无需重做。
+- 自 v1.140.0 后按标签计 68 轮，距 80 轮检查点还有 12 轮。按键盘输入手册实现包含组合键、单个按键、文本串和等待的有序输入列表。
+
 ## v1.207.0 长路径自动折行，参数和网址可展开编辑
 
 - 已发布并回下载核验，提交 ca62f44。https://github.com/jettcck/ActionPanel/releases/tag/v1.207.0 无需重做。
