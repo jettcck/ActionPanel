@@ -2786,6 +2786,113 @@ private slots:
         QCOMPARE(edits.size(),1);QVERIFY(ap::embeddedActionIcon(editor.document().actions.first().iconFile));
     }
 
+    void vectorPickerKeyboardAndStyles()
+    {
+        ap::VectorChoice choice{"Regular_Flag","#F2406A"};
+        QObject pending;
+        bool confirmed=false;
+        QTimer::singleShot(0,&pending,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);
+            const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+            auto* input=dialog->findChild<QLineEdit*>("vectorSearch");
+            auto* grid=dialog->findChild<QListView*>("vectorGrid");
+            auto* style=dialog->findChild<QComboBox*>("vectorStyle");
+            auto* color=dialog->findChild<QLineEdit*>("vectorColor");
+            auto* gray=dialog->findChild<QPushButton*>("vectorGray");
+            QVERIFY(input && grid && style && color && gray);
+            dialog->activateWindow();QVERIFY(QTest::qWaitForWindowActive(dialog));
+            QCOMPARE(grid->currentIndex().data().toString(),QString("Regular_Flag"));
+            input->setText("no-such-icon-abc123");QTest::keyClick(input,Qt::Key_Return);
+            QVERIFY(dialog->isVisible() && !grid->currentIndex().isValid());
+            QCOMPARE(dialog->focusWidget(),input);
+            input->setText(" [fa:Solid_Cog:#A040BC] ");
+            QTest::keyClick(input,Qt::Key_Enter);
+            QVERIFY(dialog->isVisible());QCOMPARE(dialog->focusWidget(),grid);
+            QCOMPARE(grid->currentIndex().data().toString(),QString("Solid_Gear"));
+            QCOMPARE(style->currentData().toString(),QString("Solid"));QCOMPARE(color->text(),choice.color);
+            QTest::keyClick(grid,Qt::Key_F,Qt::ControlModifier);
+            QCOMPARE(dialog->focusWidget(),input);QCOMPARE(input->selectedText(),input->text());
+            input->setText("[fa:Light_Flag]");style->setCurrentIndex(style->findData("Regular"));
+            QCOMPARE(input->text(),QString("Flag"));QCOMPARE(grid->currentIndex().data().toString(),QString("Regular_Flag"));
+            input->setText("Light_LetterS");QCOMPARE(grid->currentIndex().data().toString(),QString("Light_LetterS"));
+            gray->click();input->setText("[fa:Brands_GitHub:#0066ee]");
+            input->setFocus();QTest::keyClick(input,Qt::Key_Return);
+            QVERIFY(dialog->isVisible());QCOMPARE(dialog->focusWidget(),grid);
+            color->setText("bad");QTest::keyClick(grid,Qt::Key_Return);QVERIFY(dialog->isVisible());
+            color->setText("#F2406A");QTest::keyClick(grid,Qt::Key_Return);confirmed=true;
+        });
+        QVERIFY(ap::chooseVectorIcon(nullptr,choice));QVERIFY(confirmed);
+        QCOMPARE(choice.spec(),QString("fa:Brands_Github:#F2406A"));
+    }
+
+    void superSearchVectorGrayPreview()
+    {
+        auto doc=ap::starterDocument();doc.panel.iconColor="#118644";
+        std::unique_ptr<QDialog> library(ap::createVectorLibrary(nullptr,[&]()->const ap::Document&{return doc;}));
+        library->show();QVERIFY(QTest::qWaitForWindowExposed(library.get()));
+        auto* input=library->findChild<QLineEdit*>("vectorSearch");
+        auto* gray=library->findChild<QPushButton*>("vectorGray");
+        auto* grid=library->findChild<QListView*>("vectorGrid");
+        auto* color=library->findChild<QLineEdit*>("vectorColor");
+        auto* sample=library->findChild<QPushButton*>("vectorCustom");
+        QVERIFY(input && gray && grid && color && sample);QVERIFY(!gray->isChecked());
+        const auto hasColor=[&](QColor expected){
+            const auto pixels=grid->viewport()->grab().toImage();
+            int hits=0;
+            for(int y=0;y<pixels.height();++y)for(int x=0;x<pixels.width();++x)
+                if(pixels.pixelColor(x,y)==expected && ++hits>=8)return true;
+            return false;
+        };
+        const auto drag=[grid]{return grid->model()->mimeData({grid->currentIndex()});};
+        input->setText("Solid_Pen");
+        QVERIFY(hasColor(QColor("#118644")));
+        QScopedPointer<QMimeData> data(drag());QVERIFY(data);
+        gray->click();QVERIFY(gray->isChecked());QVERIFY(ap::vectorIconDrop(data.data(),doc,true).isEmpty());
+        QVERIFY(hasColor(QColor("#696969")));QVERIFY(color->text().isEmpty());
+        doc.panel.iconColor="#de2436";ap::refreshVectorLibrary(library.get(),false);
+        QVERIFY(hasColor(QColor("#696969")));QCOMPARE(color->placeholderText(),QString("#de2436"));
+        data.reset(drag());QVERIFY(data);QCOMPARE(ap::vectorIconDrop(data.data(),doc,true),QString("fa:Solid_Pen"));
+        gray->click();QVERIFY(hasColor(QColor("#de2436")));
+        color->setText("#3143bd");gray->click();QVERIFY(hasColor(QColor("#696969")));
+        QCOMPARE(sample->icon().pixmap(16,16).toImage().pixelColor(6,6),QColor("#3143bd"));
+        data.reset(drag());QVERIFY(data);QCOMPARE(ap::vectorIconDrop(data.data(),doc,true),QString("fa:Solid_Pen:#3143bd"));
+        color->setText("#xyz");QVERIFY(!drag());gray->click();QVERIFY(!drag());
+        color->clear();QVERIFY(hasColor(QColor("#de2436")));
+        ap::refreshVectorLibrary(library.get(),true);gray->click();QVERIFY(!drag());
+        ap::refreshVectorLibrary(library.get(),false);QVERIFY(hasColor(QColor("#696969")));
+    }
+
+    void superSearchVectorWebAndLayout()
+    {
+        LibraryUrlCapture urls;
+        auto doc=ap::starterDocument();const auto initial=doc;
+        std::unique_ptr<QDialog> library(ap::createVectorLibrary(nullptr,[&]()->const ap::Document&{return doc;}));
+        library->show();QVERIFY(QTest::qWaitForWindowExposed(library.get()));
+        auto* input=library->findChild<QLineEdit*>("vectorSearch");
+        auto* grid=library->findChild<QListView*>("vectorGrid");
+        auto* web=library->findChild<QPushButton*>("vectorWeb");
+        auto* gray=library->findChild<QPushButton*>("vectorGray");
+        auto* filter=library->findChild<QPushButton*>("vectorFilter");
+        QVERIFY(input && web && gray && grid && filter);
+        QVERIFY(!web->icon().isNull());QVERIFY(web->accessibleName().contains("Font Awesome"));
+        QVERIFY(urls.urls.isEmpty());gray->click();
+        const auto path=qEnvironmentVariable("ACTIONPANEL_VECTOR_TOOLS_PREVIEW");
+        if(!path.isEmpty())QVERIFY(library->grab().save(path));
+        library->resize(380,300);QCoreApplication::processEvents();
+        QVERIFY(library->rect().contains(web->geometry()));QVERIFY(input->width()>=55);
+        QVERIFY(filter->geometry().right()<gray->geometry().left());
+        QVERIFY(gray->geometry().right()<web->geometry().left());
+        QVERIFY(web->geometry().bottom()<grid->geometry().top());
+        input->setText("[fa:Light_CircleArrowRight:#ffffff]");QTest::keyClick(input,Qt::Key_Return);
+        QCOMPARE(grid->currentIndex().data().toString(),QString("Light_CircleArrowRight"));
+        QVERIFY(library->isVisible());QVERIFY(urls.urls.isEmpty());
+        if(!path.isEmpty())QVERIFY(library->grab().save(path+".small.png"));
+        web->click();QCOMPARE(urls.urls.size(),1);
+        QCOMPARE(urls.urls.first(),QUrl("https://fontawesome.com/icons?d=gallery"));
+        QVERIFY(library->isVisible());QVERIFY(doc==initial);QVERIFY(gray->isChecked());
+        QCOMPARE(input->text(),QString("[fa:Light_CircleArrowRight:#ffffff]"));
+    }
+
     void clipboardIconConversion()
     {
         QTemporaryDir dir;QVERIFY(dir.isValid());

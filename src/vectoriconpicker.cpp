@@ -2,6 +2,9 @@
 #include "model.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QKeyEvent>
+#include <QUrl>
 #include <QMenu>
 #include <QShortcut>
 #include <QHideEvent>
@@ -26,6 +29,29 @@
 
 namespace ap {
 namespace {
+class FilterInput final : public QLineEdit {
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        // A search must not trigger the dialog's default OK button.
+        if(event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter){
+            event->accept();
+            if(hasAcceptableInput())emit returnPressed();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+};
+
+QString iconQuery(QString text)
+{
+    text=text.trimmed();
+    if(text.startsWith("[fa:",Qt::CaseInsensitive) && text.endsWith(']'))
+        text=text.sliced(1,text.size()-2);
+    if(text.startsWith("fa:",Qt::CaseInsensitive))text=text.section(':',1,1);
+    return text.trimmed();
+}
+
 class StyleCombo final : public QComboBox {
 protected:
     void paintEvent(QPaintEvent* event) override
@@ -146,6 +172,7 @@ class GlyphDelegate final : public QStyledItemDelegate {
 public:
     explicit GlyphDelegate(QListView* owner):QStyledItemDelegate(owner){}
     QColor color=QColor("#0096ad");
+    bool gray=false;
     QSize sizeHint(const QStyleOptionViewItem&,const QModelIndex&) const override{return {64,58};}
     void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override
     {
@@ -157,7 +184,7 @@ public:
             painter->setBrush(option.state & QStyle::State_Selected?QColor("#dbf0ff"):QColor("#eff9ff"));
             painter->drawRect(option.rect.adjusted(0,0,-1,-1));
         }
-        const auto image=renderVectorGlyph(*glyph,color,qRound(40*painter->device()->devicePixelRatioF()));
+        const auto image=renderVectorGlyph(*glyph,gray?QColor("#696969"):color,qRound(40*painter->device()->devicePixelRatioF()));
         QRect bounds(0,0,40,40);
         bounds.moveCenter(option.rect.center());
         painter->drawImage(bounds,image);
@@ -184,6 +211,9 @@ void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaul
         "QDialog#vectorIconDialog QLineEdit:focus{border:1px solid #2196ff;}"
         "QDialog#vectorIconDialog QPushButton{color:#141d26;background:#fff;border:1px solid #84b9e9;padding:4px 10px;}"
         "QDialog#vectorIconDialog QPushButton:hover,QDialog#vectorIconDialog QPushButton:default{background:#e7f5ff;}"
+        "QDialog#vectorIconDialog QPushButton#vectorGray,QDialog#vectorIconDialog QPushButton#vectorWeb{padding:0;}"
+        "QDialog#vectorIconDialog QPushButton#vectorGray:checked{background:#e2effb;border:1px solid #328cd6;}"
+        "QDialog#vectorIconDialog QPushButton#vectorGray:focus,QDialog#vectorIconDialog QPushButton#vectorWeb:focus{border-color:#2483e5;}"
         "QDialog#vectorIconDialog QPushButton:disabled{color:#989fa7;border-color:#ddd;}"
         "QDialog#vectorIconDialog QLabel{color:#485565;}"));
     auto* layout=new QVBoxLayout(&dialog);
@@ -196,13 +226,26 @@ void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaul
     const auto* original=vectorGlyph(choice.name);
     if(original)style->setCurrentIndex(style->findData(original->name.section('_',0,0)));
     style->setMinimumSize(96,28);
-    auto* query=new QLineEdit;
+    auto* query=new FilterInput;
     query->setObjectName("vectorSearch");query->setClearButtonEnabled(true);
     query->setPlaceholderText(QStringLiteral("按图标名筛选"));query->setAccessibleName(query->placeholderText());
     query->setMaxLength(128);query->setMinimumHeight(28);query->setMaximumWidth(225);
     auto* filter=new QPushButton(QStringLiteral("筛选"));filter->setObjectName("vectorFilter");
     filter->setMinimumHeight(28);filter->setAutoDefault(false);
-    top->addWidget(style);top->addSpacing(10);top->addWidget(query,1);top->addWidget(filter);top->addStretch();
+    auto* gray=new QPushButton(QStringLiteral("灰"));
+    gray->setObjectName("vectorGray");gray->setCheckable(true);gray->setAutoDefault(false);
+    gray->setFixedSize(36,28);gray->setAccessibleName(QStringLiteral("灰色预览"));
+    gray->setToolTip(QStringLiteral("用灰色预览图标，不改变已选颜色"));
+    auto* web=new QPushButton;
+    web->setObjectName("vectorWeb");web->setAutoDefault(false);web->setFixedSize(36,28);
+    web->setAccessibleName(QStringLiteral("在浏览器中打开 Font Awesome 图标库"));
+    web->setToolTip(web->accessibleName());
+    if(const auto* globe=vectorGlyph("Light_Globe")){
+        auto pix=QPixmap::fromImage(renderVectorGlyph(*globe,QColor("#208dff"),48));
+        pix.setDevicePixelRatio(3.0);web->setIcon(QIcon(pix));web->setIconSize(QSize(16,16));
+    }else web->setText(QStringLiteral("网"));
+    top->addWidget(style);top->addSpacing(10);top->addWidget(query,1);top->addWidget(filter);
+    top->addSpacing(10);top->addWidget(gray);top->addSpacing(10);top->addWidget(web);top->addStretch();
     layout->addLayout(top);
     auto* grid=new QListView;
     grid->setObjectName("vectorGrid");grid->setAccessibleName(QStringLiteral("内置图标"));
@@ -253,15 +296,15 @@ void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaul
         label->setToolTip(label->text());
         if(valid){
             const bool follow=color->text().isEmpty();
-            delegate->color=follow?(source?QColor(color->placeholderText()):QColor("#0096ad")):QColor(color->text());
-            QPixmap sample(16,16);sample.fill(follow?QColor(color->placeholderText()):delegate->color);
+            const auto actual=follow?(source?QColor(source->read().panel.iconColor):defaultColor):QColor(color->text());
+            delegate->color=follow && !source?QColor("#0096ad"):actual;
+            QPixmap sample(16,16);sample.fill(actual);
             custom->setIcon(QIcon(sample));
         }
         grid->viewport()->update();
     };
     const auto apply=[=]{
-        auto text=query->text().trimmed();
-        if(text.startsWith("fa:",Qt::CaseInsensitive))text=text.section(':',1,1);
+        auto text=iconQuery(query->text());
         if(text.contains('_')){
             const auto prefix=text.section('_',0,0);
             for(int i=0;i<style->count();++i){
@@ -278,8 +321,8 @@ void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaul
         sync();
     };
     QObject::connect(style,&QComboBox::currentIndexChanged,&dialog,[=]{
-        const auto text=query->text().trimmed();
-        const auto prefix=text.section('_',0,0).section(':',-1);
+        const auto text=iconQuery(query->text());
+        const auto prefix=text.section('_',0,0);
         for(int i=0;text.contains('_') && i<style->count();++i){
             if(style->itemData(i).toString().compare(prefix,Qt::CaseInsensitive))continue;
             const QSignalBlocker guard(query);
@@ -289,7 +332,26 @@ void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaul
         apply();
     });
     QObject::connect(query,&QLineEdit::textChanged,&dialog,apply);
-    QObject::connect(filter,&QPushButton::clicked,&dialog,[=]{apply();grid->setFocus();});
+    const auto focusResults=[=]{
+        apply();
+        if(grid->isEnabled() && grid->currentIndex().isValid())grid->setFocus();
+        else query->setFocus();
+    };
+    QObject::connect(filter,&QPushButton::clicked,&dialog,focusResults);
+    QObject::connect(query,&QLineEdit::returnPressed,&dialog,focusResults);
+    auto* find=new QShortcut(QKeySequence::Find,&dialog);
+    QObject::connect(find,&QShortcut::activated,query,[query]{query->setFocus();query->selectAll();});
+    QObject::connect(gray,&QPushButton::toggled,&dialog,[=](bool on){
+        if(source)source->invalidate();
+        delegate->gray=on;
+        grid->viewport()->update();
+    });
+    QObject::connect(web,&QPushButton::clicked,&dialog,[=]{
+        if(!QDesktopServices::openUrl(QUrl(QStringLiteral("https://fontawesome.com/icons?d=gallery")))){
+            label->setText(QStringLiteral("无法打开网页，请检查默认浏览器。"));
+            label->setToolTip(label->text());
+        }
+    });
     QObject::connect(color,&QLineEdit::textChanged,&dialog,sync);
     QObject::connect(reset,&QPushButton::clicked,color,&QLineEdit::clear);
     QObject::connect(custom,&QPushButton::clicked,&dialog,[&dialog,color]{
@@ -327,6 +389,10 @@ void setupPicker(QDialog& dialog,const VectorChoice& choice,const QColor& defaul
         QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     }else{
         layout->addWidget(buttons);
+        auto* confirm=new QShortcut(QKeySequence(Qt::Key_Return),grid);
+        confirm->setKeys({QKeySequence(Qt::Key_Return),QKeySequence(Qt::Key_Enter)});
+        confirm->setContext(Qt::WidgetShortcut);
+        QObject::connect(confirm,&QShortcut::activated,ok,&QPushButton::click);
         QObject::connect(grid,&QListView::doubleClicked,&dialog,[&dialog,ok](const QModelIndex& index){
             if(index.isValid() && ok->isEnabled())dialog.accept();
         });
