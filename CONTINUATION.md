@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.204.0 运行程序时可设置窗口风格
+
+- 已发布并回下载核验，提交 1fc936d。https://github.com/jettcck/ActionPanel/releases/tag/v1.204.0 无需重做。
+- 自 v1.140.0 后按标签计 64 轮，距 80 轮检查点还有 16 轮。按对照图补齐多行备用路径和顺序查找，核对变量、空行及启动失败行为。
+
 ## v1.203.0 打开网址可选择浏览器和 App 模式
 
 - 已发布并回下载核验，提交 44573aa。https://github.com/jettcck/ActionPanel/releases/tag/v1.203.0 无需重做。
