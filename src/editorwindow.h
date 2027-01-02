@@ -15,6 +15,7 @@ namespace ap {
 class IconEditor;
 class WebsiteIcon;
 class LaunchOptions;
+class WindowStyleOptions;
 class BrowserOptions;
 class EditorWindow : public QMainWindow {
     Q_OBJECT
@@ -79,6 +80,7 @@ private:
     QLineEdit* fallbackPath_;
     QWidget* fallbackRow_;
     LaunchOptions* launchOptions_;
+    WindowStyleOptions* windowStyle_;
     BrowserOptions* browser_;
     QLabel* parameterHint_;
     QLabel* count_;

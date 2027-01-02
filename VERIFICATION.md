@@ -3588,3 +3588,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 44573aa，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.203.0。
 - ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.203.0-remote-verification.json。
+
+## v1.204.0 运行程序时可设置窗口风格
+
+- 完整 CTest 7/7 通过，耗时 203.26 秒。离屏搜索专项 241 项通过，含初始化与清理。外置日志为 v1.204.0-package.log 和 v1.204.0-search-offscreen.txt。
+- 完整 UI 测试 513 项通过、3 项跳过。运行程序窗口风格专项 29 项，三档缩放各 110 项通过。隐藏子进程读回启动标志和工作目录。拦截 Shell 及管理员启动请求，核对显示方式、参数、旧动作、类型切换、取消与撤销。详见 v1.204.0-launch-style-focus.txt 和 v1.204.0-launch-style-ui-*.txt。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
+- 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
+- ActionPanel-1.204.0-win-x64.zip 共 34,003,902 字节，SHA-256 为 86ff4183b99793d7ad6d085555b8c825624d6f0e88197553bc77a0e6a8e2b877。EXE SHA-256 为 b44a48484949aed177da93380dbc6c3e0aed84c194b7bfe91240ff0dba9734fa。

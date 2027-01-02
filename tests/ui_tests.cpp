@@ -4084,6 +4084,8 @@ private slots:
     void launchDirectoryProbe()
     {
         qInfo().noquote() << "probe-directory" << QDir::currentPath().toUtf8().toHex();
+        STARTUPINFOW info{};info.cb=sizeof(info);GetStartupInfoW(&info);
+        qInfo().noquote() << "probe-show" << ((info.dwFlags & STARTF_USESHOWWINDOW)?int(info.wShowWindow):-1);
     }
 
     void launchFallbackAndProgramDirectory()
@@ -20593,6 +20595,147 @@ private slots:
         }
         QVERIFY(found);
         ctrl.shutdown();
+    }
+
+    void launchWindowStyleRouting()
+    {
+        using T=ap::StepType;
+        const QList<QPair<QString,int>> cases{{"normal",SW_SHOWNORMAL},{"hidden",SW_HIDE},
+            {"minimized",SW_SHOWMINIMIZED},{"maximized",SW_SHOWMAXIMIZED}};
+        QCOMPARE(ap::launchShowCommand({}),SW_SHOWNORMAL);
+        QCOMPARE(ap::launchShowCommand("wrong"),-1);
+        ap::Step step{T::OpenProgram,"{program}"};
+        step.parameters["windowStyle"]="wrong";
+        QVERIFY(!ap::validateStep(step).isEmpty());
+        step.value="tool.exe";QVERIFY(!ap::validateStep(step,false).isEmpty());
+        ap::ActionRunner runner;QSignalSpy done(&runner,&ap::ActionRunner::finished);
+        int called=0,mode=-1;bool admin=false;
+        runner.setStyledShellLauncher([&](const QString& command,const QStringList& args,const QString& dir,
+                                          bool elevate,int show,QString&){
+            ++called;mode=show;admin=elevate;
+            return command=="sample.lnk" && args==QStringList{"two words"} && dir.isEmpty();
+        });
+        step.value="sample.lnk";step.arguments="\"two words\"";
+        ap::Action action{ap::newId(),"Style",{},{},{step}};
+        for(const auto& entry:cases){
+            const auto& key=entry.first;
+            QCOMPARE(ap::launchShowCommand(key),entry.second);
+            for(bool elevated:{false,true}){
+                int observed=-1;QString error;
+                QVERIFY(ap::runProgramWithShellExecute("sample.lnk",{"A B"},{},elevated,error,
+                    [&](const ap::ShellExecuteRequest& request,DWORD&){
+                        observed=request.showCommand;
+                        return request.requestElevated==elevated && request.verb==(elevated?"runas":"open") &&
+                               request.commandLineArguments=="\"A B\"";
+                    },entry.second));
+                QCOMPARE(observed,entry.second);
+                action.steps[0].parameters={{"windowStyle",key},{"runAsAdmin",elevated?"true":"false"}};
+                called=0;mode=-1;QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+                QVERIFY2(done.first()[0].toBool(),qPrintable(done.first()[1].toString()));done.clear();
+                QCOMPARE(called,1);QCOMPARE(admin,elevated);QCOMPARE(mode,entry.second);
+            }
+        }
+        action.steps[0].parameters.clear();QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);
+        QVERIFY(done.takeFirst()[0].toBool());QCOMPARE(mode,SW_SHOWNORMAL);
+        // Only request the hidden style for the real child. The other cases use captured requests.
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        const auto report=dir.filePath("hidden launch.txt");
+        action.steps[0]={T::OpenProgram,QCoreApplication::applicationFilePath(),
+                         QStringLiteral("launchDirectoryProbe -o \"%1\",txt").arg(report),dir.path()};
+        action.steps[0].parameters["windowStyle"]="hidden";
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(done.size(),1);QVERIFY(done.takeFirst()[0].toBool());
+        const auto result=[&]{
+            QFile file(report);return file.open(QIODevice::ReadOnly)?file.readAll():QByteArray();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(result().contains("Finished testing"),7000);
+        QVERIFY2(result().contains("probe-show 0"),result().constData());
+        QVERIFY2(result().contains("probe-directory "+dir.path().toUtf8().toHex()),result().constData());
+    }
+
+    void superSearchWindowStyleDraft()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.steps={{T::OpenProgram,"notepad.exe","notes.txt","1"}};
+        action.steps[0].parameters={{"activateExisting","true"},{"activationShortcut","^%w"},{"extra","unchanged"}};
+        ap::Action saved;
+        ap::BasicActionDialog d(doc,action);
+        d.saveAction=[&](const ap::Action& next,QString&){saved=next;return true;};
+        d.resize(800,555);d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* style=d.findChild<QComboBox*>("launchWindowStyle");
+        auto* type=d.findChild<QComboBox*>("draftType");auto* hint=d.findChild<QLabel*>("launchStyleHint");
+        auto* dir=d.findChild<QLabel*>("draftDirectoryHint");QVERIFY(style && type && hint && dir);
+        QCOMPARE(style->count(),4);QCOMPARE(style->currentText(),QStringLiteral("普通(Normal)"));
+        QVERIFY(style->isVisible() && dir->isVisible() && hint->isVisible());
+        style->setCurrentIndex(style->findData("maximized"));
+        type->setCurrentIndex(type->findData(int(T::OpenFile)));
+        QVERIFY(!style->isVisible() && !dir->isVisible() && !hint->isVisible());
+        type->setCurrentIndex(type->findData(int(T::RunScript)));
+        QVERIFY(!style->isVisible() && !dir->isVisible());
+        type->setCurrentIndex(type->findData(int(T::OpenProgram)));
+        QCOMPARE(style->currentData().toString(),QString("maximized"));
+        auto* scroll=d.findChild<QScrollArea*>("draftScroll");QVERIFY(scroll);
+        QCoreApplication::processEvents();QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_STYLE_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(d.grab().save(preview));
+        d.setBusy(true);QVERIFY(!style->isEnabled());d.setBusy(false);
+        d.accept();QVERIFY(!d.isVisible());auto expected=action;expected.steps[0].parameters["windowStyle"]="maximized";
+        QVERIFY(saved==expected);
+        ap::BasicActionDialog clear(doc,saved);clear.saveAction=d.saveAction;clear.show();
+        auto* selector=clear.findChild<QComboBox*>("launchWindowStyle");QVERIFY(selector);
+        QCOMPARE(selector->currentData().toString(),QString("maximized"));
+        selector->setCurrentIndex(0);clear.accept();QVERIFY(saved==action);
+        action.steps[0].parameters["windowStyle"]="normal";
+        ap::BasicActionDialog legacy(doc,action);legacy.saveAction=d.saveAction;legacy.show();legacy.accept();
+        QVERIFY(saved==action);
+    }
+
+    void superSearchWindowStyleEditors()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.steps={{T::OpenProgram,"tool.exe","--run","1"},{T::OpenFile,"notes.txt"},{T::OpenProgram,"second.exe"}};
+        action.steps[0].parameters={{"runAsAdmin","true"},{"fallbackPath","alt.exe"}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        auto* steps=editor.findChild<QListWidget*>("stepsList");
+        auto* style=editor.findChild<QComboBox*>("launchWindowStyle");
+        QVERIFY(steps && style && style->isVisible());QCOMPARE(style->currentIndex(),0);
+        style->setCurrentIndex(style->findData("minimized"));
+        steps->setCurrentRow(1);QVERIFY(!style->isVisible());
+        steps->setCurrentRow(2);QVERIFY(style->isVisible());QCOMPARE(style->currentIndex(),0);
+        style->setCurrentIndex(style->findData("hidden"));steps->setCurrentRow(0);
+        QCOMPARE(style->currentData().toString(),QString("minimized"));
+        auto expected=doc;expected.actions[0].steps[0].parameters["windowStyle"]="minimized";
+        expected.actions[0].steps[2].parameters["windowStyle"]="hidden";QVERIFY(editor.document()==expected);
+        auto* type=editor.findChild<QComboBox*>("stepType");QVERIFY(type);
+        type->setCurrentIndex(type->findData(int(T::Wait)));
+        QVERIFY(!style->isVisible());QVERIFY(!editor.document().actions[0].steps[0].parameters.contains("windowStyle"));
+        ap::Document disk;QString error;QVERIFY2(ap::deserialize(ap::serialize(expected),disk,error),qPrintable(error));
+        QVERIFY(disk==expected);
+        ap::WorkflowWindow designer;designer.setDocument(disk,action.id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");QVERIFY(edit);
+        const auto change=[&](bool save){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool checked=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+                auto* field=dialog->findChild<QComboBox*>("launchWindowStyle");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>();
+                if(!field || !field->isVisible() || !buttons || field->currentData()!="minimized"){
+                    dialog->reject();return;
+                }
+                field->setCurrentIndex(field->findData("maximized"));checked=true;
+                buttons->button(save?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+                if(dialog->isVisible())dialog->reject();
+            });
+            edit->click();return checked;
+        };
+        QVERIFY(change(false));QVERIFY(designer.document()==disk);
+        QVERIFY(change(true));expected.actions[0].steps[0].parameters["windowStyle"]="maximized";
+        QVERIFY(designer.document()==expected);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==disk);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==expected);
     }
 
     void basicEditPreservesStoredValues()

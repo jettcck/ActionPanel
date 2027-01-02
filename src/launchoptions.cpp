@@ -1,6 +1,7 @@
 #include "launchoptions.h"
 #include "launchactivation.h"
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -29,6 +30,43 @@ protected:
     }
 };
 }
+WindowStyleOptions::WindowStyleOptions(QFormLayout* form,QComboBox* combo)
+    :QObject(form),form_(form),style_(combo?combo:new QComboBox)
+{
+    style_->setObjectName("launchWindowStyle");
+    style_->setAccessibleName(QStringLiteral("窗口风格"));
+    style_->setMaximumWidth(240);
+    style_->setPlaceholderText(QStringLiteral("请选择有效的窗口风格"));
+    for(const auto& entry:launchStyles())style_->addItem(entry.label,entry.key);
+    form_->addRow(QStringLiteral("窗口风格"),style_);
+    hint_=new QLabel(QStringLiteral("设置期望的窗口风格，是否有效依赖于具体的软件。"));
+    hint_->setObjectName("launchStyleHint");
+    hint_->setWordWrap(true);
+    hint_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+    form_->addRow(new QLabel,hint_);
+    connect(style_,&QComboBox::currentIndexChanged,this,&WindowStyleOptions::changed);
+}
+
+void WindowStyleOptions::load(const Step& step,bool show)
+{
+    const QSignalBlocker block(this);
+    const bool visible=show && step.type==StepType::OpenProgram;
+    const auto key=visible?step.parameters.value("windowStyle"):QString();
+    style_->setCurrentIndex(key.isEmpty()?0:style_->findData(key));
+    form_->setRowVisible(style_,visible);
+    form_->setRowVisible(hint_,visible);
+}
+
+void WindowStyleOptions::save(Step& step) const
+{
+    if(step.type!=StepType::OpenProgram || style_->currentIndex()<0)return;
+    const auto key=style_->currentData().toString();
+    if(key!="normal")step.parameters["windowStyle"]=key;
+    else if(step.parameters.value("windowStyle")!="normal")step.parameters.remove("windowStyle");
+}
+
+void WindowStyleOptions::setEnabled(bool enabled){style_->setEnabled(enabled);}
+
 LaunchOptions::LaunchOptions(QWidget* parent) : QWidget(parent)
 {
     auto* form = new QFormLayout(this);

@@ -3701,6 +3701,11 @@ public:
         auto* directory=new QLineEdit(source.workingDirectory);directory->setObjectName("workflowDirectory");form->addRow(QStringLiteral("工作目录"),directory);
         if (type == StepType::OpenProgram)
             directory->setPlaceholderText(QStringLiteral("留空或填写目录，0 为当前资源管理器目录，1 为程序所在目录"));
+        WindowStyleOptions* style=nullptr;
+        if(type==StepType::OpenProgram){
+            style=new WindowStyleOptions(form);
+            style->load(source);
+        }
         BrowserOptions* browser=nullptr;
         if(type==StepType::OpenUrl){
             browser=new BrowserOptions(form);
@@ -3749,6 +3754,7 @@ public:
             result.arguments=type==StepType::RunScript?choice->currentData().toString():args->text();result.workingDirectory=directory->text();
             if (activation) activation->save(result);
             if (browser) browser->save(result);
+            if (style) style->save(result);
             if (fallbackPath) {
                 if (fallbackPath->text().isEmpty()) result.parameters.remove("fallbackPath");
                 else result.parameters.insert("fallbackPath", fallbackPath->text());

@@ -69,7 +69,14 @@ public:
     void setPageLoader(std::function<bool(const QString&, QString&)> loader) { pageLoader_ = std::move(loader); }
     void setApplicationControlHandler(ApplicationControlHandler handler) { controlApplication_ = std::move(handler); }
     using ShellLauncher = std::function<bool(const QString&, const QStringList&, const QString&, bool, QString&)>;
-    void setShellLauncher(ShellLauncher launcher) { shellLauncher_ = std::move(launcher); }
+    using StyledShellLauncher = std::function<bool(const QString&, const QStringList&, const QString&, bool, int, QString&)>;
+    void setStyledShellLauncher(StyledShellLauncher launcher) { shellLauncher_ = std::move(launcher); }
+    void setShellLauncher(ShellLauncher launcher)
+    {
+        if(!launcher){shellLauncher_={};return;}
+        shellLauncher_=[launch=std::move(launcher)](const QString& program,const QStringList& args,
+            const QString& dir,bool elevated,int,QString& error){return launch(program,args,dir,elevated,error);};
+    }
     bool setStateDirectory(const QString& directory);
     bool flushState(QString& error) const { return stateStore_->flush(error); }
     bool flushActionState(const QString& id, QString& error) const { return stateStore_->flushAction(id,error); }
@@ -247,7 +254,7 @@ private:
     QByteArray scriptError_;
     std::function<bool(const QString&, QString&)> pageLoader_;
     ApplicationControlHandler controlApplication_;
-    ShellLauncher shellLauncher_;
+    StyledShellLauncher shellLauncher_;
 };
 
 } // namespace ap

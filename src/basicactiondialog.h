@@ -15,6 +15,7 @@ class QScrollArea;
 namespace ap {
 class IconEditor;
 class LaunchOptions;
+class WindowStyleOptions;
 class BrowserOptions;
 class WebsiteIcon;
 
@@ -61,6 +62,8 @@ private:
     QLabel *targetLabel_,*contentLabel_,*error_;
     QPushButton *browse_,*getIcon_,*save_;
     LaunchOptions* options_;
+    WindowStyleOptions* style_;
+    QLabel* directoryHint_;
     BrowserOptions* browser_;
     IconEditor* icon_;
     WebsiteIcon* site_=nullptr;

@@ -582,13 +582,12 @@ void ActionRunner::executeNext()
             }
         }
         const bool elevated = step.parameters.value("runAsAdmin") == "true";
+        const int show=launchShowCommand(step.parameters.value("windowStyle"));
         if (elevated || isShellLaunchTarget(step.value)) {
             const auto arguments = platform::splitArguments(step.arguments);
             const bool launched = shellLauncher_
-                ? shellLauncher_(step.value, arguments, directory, elevated, error)
-                : (elevated
-                    ? runProgramAsAdministrator(step.value, arguments, directory, error)
-                    : runProgramWithShellExecute(step.value, arguments, directory, false, error));
+                ? shellLauncher_(step.value, arguments, directory, elevated, show, error)
+                : runProgramWithShellExecute(step.value, arguments, directory, elevated, error, {}, show);
             if (!launched) {
                 fail(error);
                 return;
@@ -597,6 +596,12 @@ void ActionRunner::executeNext()
             QProcess process;
             process.setProgram(step.value.trimmed());
             process.setArguments(platform::splitArguments(step.arguments));
+            if(show!=SW_SHOWNORMAL){
+                process.setCreateProcessArgumentsModifier([show](QProcess::CreateProcessArguments* args){
+                    args->startupInfo->dwFlags|=STARTF_USESHOWWINDOW;
+                    args->startupInfo->wShowWindow=static_cast<WORD>(show);
+                });
+            }
             if (!directory.isEmpty()) process.setWorkingDirectory(directory);
             if (!process.startDetached()) { fail(process.errorString()); return; }
         }
@@ -621,7 +626,7 @@ void ActionRunner::executeNext()
             const auto command=browserCommand(step,path,
                 QOperatingSystemVersion::current()>=QOperatingSystemVersion::Windows11,error);
             if(command.program.isEmpty()){fail(error);return;}
-            const bool launched=shellLauncher_?shellLauncher_(command.program,command.arguments,{},false,error):
+            const bool launched=shellLauncher_?shellLauncher_(command.program,command.arguments,{},false,SW_SHOWNORMAL,error):
                 runProgramWithShellExecute(command.program,command.arguments,{},false,error);
             if(!launched){fail(QStringLiteral("无法启动浏览器 %1。%2").arg(command.program,error));return;}
         }

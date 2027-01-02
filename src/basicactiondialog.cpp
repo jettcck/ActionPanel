@@ -102,6 +102,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
         "QDialog#basicActionDialog QPushButton#draftSave:disabled{color:#929cac;background:#f6f7f8;border-color:#d9dfe6;}"
         "QDialog#basicActionDialog QCheckBox{color:#18222e;font-size:13px;padding:1px;}"
         "QDialog#basicActionDialog QLabel#draftError{color:#a03426;}"
+        "QDialog#basicActionDialog QLabel#launchStyleHint,QDialog#basicActionDialog QLabel#draftDirectoryHint{color:#77818d;}"
         "QFrame#draftSeparator{background:#d2d2d2;border:0;}"));
     draft_.id=newId();draft_.icon.clear();
     auto* outer=new QVBoxLayout(this);outer->setContentsMargins(12,12,12,14);outer->setSpacing(8);
@@ -152,6 +153,12 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     form_->addRow(QStringLiteral("参数(可选)"),arguments_);
     directory_=new QLineEdit;directory_->setObjectName("draftDirectory");
     form_->addRow(QStringLiteral("工作目录"),directory_);
+    directoryHint_=new QLabel(QStringLiteral("选填。具体路径，或 0 表示资源管理器当前路径，1 表示程序所在目录。"));
+    directoryHint_->setObjectName("draftDirectoryHint");directoryHint_->setWordWrap(true);
+    directoryHint_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+    form_->addRow(new QLabel,directoryHint_);
+    style_=new WindowStyleOptions(form_,new DraftCombo);
+    connect(style_,&WindowStyleOptions::changed,this,&BasicActionDialog::edited);
     options_=new LaunchOptions;form_->addRow(QStringLiteral("选项"),options_);
     fallback_=new QLineEdit;fallback_->setObjectName("draftFallback");
     fallback_->setPlaceholderText(QStringLiteral("主路径不存在时尝试此路径"));
@@ -215,7 +222,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     });
     selectType();
     const auto space=screen()->availableGeometry().size();
-    resize(qMin(800,space.width()-46),qMin(type==StepType::OpenProgram?470:360,space.height()-60));
+    resize(qMin(800,space.width()-46),qMin(type==StepType::OpenProgram?555:360,space.height()-60));
     if(!current_)type_->setFocus();
     else if(current_==StepType::LoadPage)page_->setFocus();
     else if(!content_->isHidden())content_->setFocus();
@@ -246,7 +253,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,const Action& acti
     type_->setCurrentIndex(type_->findData(int(step.type)));
     loading_=false;
     selectType();
-    if(step.type==StepType::OpenProgram)resize(width(),qMin(470,screen()->availableGeometry().height()-60));
+    if(step.type==StepType::OpenProgram)resize(width(),qMin(555,screen()->availableGeometry().height()-60));
     if(step.type==StepType::LoadPage)page_->setFocus();
     else if(!content_->isHidden())content_->setFocus();
     else target_->setFocus();
@@ -267,7 +274,7 @@ Step BasicActionDialog::value() const
     if(ui.value!=loadedFields_.value)step.value=ui.value;
     if(ui.arguments!=loadedFields_.arguments)step.arguments=ui.arguments;
     if(ui.workingDirectory!=loadedFields_.workingDirectory)step.workingDirectory=ui.workingDirectory;
-    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath","browser","browserPath"}){
+    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath","windowStyle","browser","browserPath"}){
         if(ui.parameters.value(key)==loadedFields_.parameters.value(key))continue;
         if(ui.parameters.contains(key))step.parameters.insert(key,ui.parameters.value(key));
         else step.parameters.remove(key);
@@ -285,6 +292,7 @@ Step BasicActionDialog::readFields() const
         step.value=content_->toPlainText();
     else step.value=target_->text().trimmed();
     if(type==StepType::OpenProgram)step.arguments=arguments_->text();
+    if(type==StepType::OpenProgram)style_->save(step);
     if(type==StepType::OpenUrl)browser_->save(step);
     if(type==StepType::RunScript)step.arguments=language_->currentData().toString();
     if(type==StepType::OpenProgram || type==StepType::RunScript)step.workingDirectory=directory_->text().trimmed();
@@ -318,6 +326,8 @@ void BasicActionDialog::selectType()
     form_->setRowVisible(targetRow_,single);form_->setRowVisible(page_,page);
     form_->setRowVisible(content_,text);form_->setRowVisible(language_,script);
     form_->setRowVisible(arguments_,program);form_->setRowVisible(directory_,program || script);
+    form_->setRowVisible(directoryHint_,program);
+    style_->load(step,program);
     form_->setRowVisible(options_,program || file);form_->setRowVisible(fallback_,program || file || folder);
     form_->setRowVisible(getIcon_,url);
     browser_->load(step,url);
@@ -335,7 +345,7 @@ void BasicActionDialog::selectType()
     language_->setCurrentIndex(script?language_->findData(step.arguments):0);
     arguments_->setText(program?step.arguments:QString());
     directory_->setText(step.workingDirectory);
-    directory_->setPlaceholderText(program?QStringLiteral("0 为资源管理器当前目录，1 为程序所在目录"):QStringLiteral("可选"));
+    directory_->setPlaceholderText(program?QString():QStringLiteral("可选"));
     options_->load(step);fallback_->setText(step.parameters.value("fallbackPath"));
     // Keep untouched values in their stored form, including CRLF and explicit defaults.
     loadedStep_=step;loadedFields_=readFields();

@@ -131,6 +131,24 @@ bool parseActivationShortcut(const QString& text, HotkeySpec& spec, QString& err
     return false;
 }
 
+const QList<LaunchStyle>& launchStyles()
+{
+    static const QList<LaunchStyle> entries{
+        {"normal",QStringLiteral("普通(Normal)"),SW_SHOWNORMAL},
+        {"hidden",QStringLiteral("隐藏(Hidden)"),SW_HIDE},
+        {"minimized",QStringLiteral("最小化(Minimized)"),SW_SHOWMINIMIZED},
+        {"maximized",QStringLiteral("最大化(Maximized)"),SW_SHOWMAXIMIZED}
+    };
+    return entries;
+}
+
+int launchShowCommand(const QString& style)
+{
+    if(style.isEmpty())return SW_SHOWNORMAL;
+    for(const auto& item:launchStyles())if(item.key==style)return item.showCommand;
+    return -1;
+}
+
 bool isShellLaunchTarget(const QString& program)
 {
     const auto value = program.trimmed();
@@ -144,7 +162,7 @@ bool isShellLaunchTarget(const QString& program)
 
 bool runProgramWithShellExecute(const QString& program, const QStringList& arguments,
                                 const QString& workingDirectory, bool elevated, QString& error,
-                                const ShellExecuteInvoker& invoke)
+                                const ShellExecuteInvoker& invoke, int showCommand)
 {
     const auto nativeProgram = QDir::toNativeSeparators(program.trimmed()).toStdWString();
     const auto nativeDirectory = QDir::toNativeSeparators(workingDirectory).toStdWString();
@@ -153,7 +171,7 @@ bool runProgramWithShellExecute(const QString& program, const QStringList& argum
                                 QString::fromWCharArray(nativeArguments.c_str()),
                                 QString::fromWCharArray(nativeDirectory.c_str()),
                                 elevated ? QStringLiteral("runas") : QStringLiteral("open"),
-                                elevated,SW_SHOWNORMAL};
+                                elevated,showCommand};
     SHELLEXECUTEINFOW execute{};
     execute.cbSize = sizeof(execute);
     execute.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -161,7 +179,7 @@ bool runProgramWithShellExecute(const QString& program, const QStringList& argum
     execute.lpFile = nativeProgram.c_str();
     execute.lpParameters = nativeArguments.empty() ? nullptr : nativeArguments.c_str();
     execute.lpDirectory = nativeDirectory.empty() ? nullptr : nativeDirectory.c_str();
-    execute.nShow = SW_SHOWNORMAL;
+    execute.nShow = request.showCommand;
     DWORD errorCode = ERROR_SUCCESS;
     const auto succeeded = invoke ? invoke(request, errorCode) : ShellExecuteExW(&execute) != FALSE;
     if (!succeeded) {

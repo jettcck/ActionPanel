@@ -27,9 +27,16 @@ struct ShellExecuteRequest {
 };
 using ShellExecuteInvoker = std::function<bool(const ShellExecuteRequest&, DWORD&)>;
 bool isShellLaunchTarget(const QString& program);
+struct LaunchStyle {
+    QString key;
+    QString label;
+    int showCommand;
+};
+const QList<LaunchStyle>& launchStyles();
+int launchShowCommand(const QString& style);
 bool runProgramWithShellExecute(const QString& program, const QStringList& arguments,
                                 const QString& workingDirectory, bool elevated, QString& error,
-                                const ShellExecuteInvoker& invoke = {});
+                                const ShellExecuteInvoker& invoke = {}, int showCommand = SW_SHOWNORMAL);
 bool runProgramAsAdministrator(const QString& program, const QStringList& arguments,
                                const QString& workingDirectory, QString& error,
                                const ShellExecuteInvoker& invoke = {});

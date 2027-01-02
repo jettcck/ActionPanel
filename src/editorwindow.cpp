@@ -231,6 +231,14 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     directory_ = new QLineEdit; directory_->setObjectName("workingDirectory"); directory_->setPlaceholderText(QStringLiteral("可选工作目录"));
     directoryLayout->addWidget(new QLabel(QStringLiteral("工作目录"))); directoryLayout->addWidget(directory_, 1);
     parameters->addRow(directoryRow_);
+    windowStyle_=new WindowStyleOptions(parameters);
+    connect(windowStyle_,&WindowStyleOptions::changed,this,[this]{
+        if(loading_)return;
+        auto* step=currentStep();
+        if(!step || step->type!=StepType::OpenProgram)return;
+        windowStyle_->save(*step);
+        commit();
+    });
     launchOptions_ = new LaunchOptions;
     parameters->addRow(launchOptions_);
     connect(launchOptions_, &LaunchOptions::changed, this, [this] {
@@ -299,6 +307,7 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
             step->parameters.remove("browser");
             step->parameters.remove("browserPath");
         }
+        if(step->type==StepType::OpenProgram)step->parameters.remove("windowStyle");
         step->type = static_cast<StepType>(type_->currentData().toInt());
         if (step->type == StepType::RunScript) step->arguments = QStringLiteral("powershell");
         if (step->type == StepType::Wait && step->value.isEmpty()) step->value = QStringLiteral("500");
@@ -454,6 +463,8 @@ void EditorWindow::selectStep()
     if (step) launchOptions_->load(*step);
     browser_->load(step?*step:Step{});
     browser_->setEnabled(basic);
+    windowStyle_->load(step?*step:Step{},step!=nullptr);
+    windowStyle_->setEnabled(basic);
     fallbackPath_->setText(step ? step->parameters.value("fallbackPath") : QString());
     scriptLanguage_->setCurrentIndex(step ? scriptLanguage_->findData(step->arguments) : -1);
     pageTarget_->clear(); pageTarget_->addItem(QStringLiteral("选择动作页"), QString());

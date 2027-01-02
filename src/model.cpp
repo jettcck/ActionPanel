@@ -1382,6 +1382,8 @@ QString validateStep(const Step& step, bool allowDynamic)
         const auto administrator = step.parameters.value("runAsAdmin", "false");
         if (administrator != "false" && administrator != "true")
             return QStringLiteral("管理员身份运行选项需要 true 或 false。");
+        if(launchShowCommand(step.parameters.value("windowStyle"))<0)
+            return QStringLiteral("请选择有效的程序窗口风格。");
     }
     if(step.type==StepType::OpenUrl){
         const auto path=step.parameters.value("browserPath").trimmed();

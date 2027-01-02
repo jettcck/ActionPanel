@@ -3,10 +3,27 @@
 #include <QWidget>
 
 class QCheckBox;
+class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 
 namespace ap {
+class WindowStyleOptions final : public QObject {
+    Q_OBJECT
+public:
+    explicit WindowStyleOptions(QFormLayout* form,QComboBox* combo=nullptr);
+    void load(const Step& step,bool show=true);
+    void save(Step& step) const;
+    void setEnabled(bool enabled);
+signals:
+    void changed();
+private:
+    QFormLayout* form_;
+    QComboBox* style_;
+    QLabel* hint_;
+};
+
 class LaunchOptions : public QWidget {
     Q_OBJECT
 public:
