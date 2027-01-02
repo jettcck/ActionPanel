@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.195.0 选文件时自动预览系统图标
+
+- 已发布并回下载核验，提交 cc6cce0。https://github.com/jettcck/ActionPanel/releases/tag/v1.195.0 无需重做。
+- 自 v1.140.0 后按标签计 55 轮，距 80 轮检查点还有 25 轮。对照获取网站图标的演示，加上“获取标题和图标”按钮。按用户点击获取网页标题和 Favicon，处理错误提示、站内跳转、过期请求、图片格式和大小限制。用本机 HTTP 测试页验证，保持离屏。
+
 ## v1.194.0 把剪贴板图片粘贴为动作图标
 
 - 已发布并回下载核验，提交 5b35b0c。https://github.com/jettcck/ActionPanel/releases/tag/v1.194.0 无需重做。
