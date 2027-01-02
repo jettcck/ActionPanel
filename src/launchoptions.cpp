@@ -17,7 +17,21 @@ namespace {
 class LaunchCheckBox final : public QCheckBox {
 public:
     explicit LaunchCheckBox(const QString& label):QCheckBox(label){}
+    void wrapActivationLabel()
+    {
+        wrap_=true;
+        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    }
 protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QCheckBox::resizeEvent(event);
+        if(!wrap_)return;
+        const auto full=QStringLiteral("如果程序已在运行，则尝试激活已打开的窗口");
+        const auto label=width()<fontMetrics().horizontalAdvance(full)+28?
+            QStringLiteral("如果程序已在运行，\n则尝试激活已打开的窗口"):full;
+        if(text()!=label)setText(label);
+    }
     void paintEvent(QPaintEvent* event) override
     {
         QCheckBox::paintEvent(event);
@@ -31,6 +45,8 @@ protected:
         painter.setPen(QPen(Qt::white,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         painter.drawPolyline(QPolygonF{{-4.5,0},{-1,3.25},{5,-3.5}});
     }
+private:
+    bool wrap_=false;
 };
 }
 WindowStyleOptions::WindowStyleOptions(QFormLayout* form,QComboBox* combo)
@@ -117,6 +133,7 @@ LaunchOptions::LaunchOptions(QWidget* parent) : QWidget(parent)
 void LaunchOptions::placeShortcut(QFormLayout* form)
 {
     if(externalForm_)return;
+    static_cast<LaunchCheckBox*>(activate_)->wrapActivationLabel();
     auto* previous=static_cast<QFormLayout*>(layout());
     // Keep the shortcut field aligned with the path and working directory in the two-column dialog.
     const auto row=previous->takeRow(shortcut_);

@@ -6,6 +6,9 @@
 #include "paneltools.h"
 #include "websiteicon.h"
 
+#include <QAbstractTextDocumentLayout>
+#include <QKeyEvent>
+#include <QTimer>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QFileDialog>
@@ -27,6 +30,50 @@
 
 namespace ap {
 namespace {
+class DraftPath final : public QPlainTextEdit {
+public:
+    DraftPath()
+    {
+        setObjectName("draftPath");
+        setTabChangesFocus(true);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setWordWrapMode(QTextOption::WrapAnywhere);
+        document()->setDocumentMargin(3);
+        connect(document()->documentLayout(),&QAbstractTextDocumentLayout::documentSizeChanged,
+                this,[this]{adjustRows();},Qt::QueuedConnection);
+        adjustRows();
+    }
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if(event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter){
+            event->ignore();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(event);
+    }
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QPlainTextEdit::resizeEvent(event);
+        QTimer::singleShot(0,this,[this]{adjustRows();});
+    }
+private:
+    void adjustRows()
+    {
+        const int rows=std::clamp(document()->lineCount(),1,4);
+        // Let Qt finish the current layout before changing the viewport height.
+        const int height=qMax(29,rows*fontMetrics().lineSpacing()+18);
+        if(minimumHeight()!=height)setFixedHeight(height);
+    }
+};
+
+bool hasLineBreak(const QString& value)
+{
+    return value.contains('\r') || value.contains('\n') ||
+        value.contains(QChar::LineSeparator) || value.contains(QChar::ParagraphSeparator);
+}
+
 class DraftCombo final : public QComboBox {
 protected:
     void paintEvent(QPaintEvent* event) override
@@ -94,6 +141,9 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
         "QDialog#basicActionDialog QComboBox QAbstractItemView{background:white;color:#16222f;selection-background-color:#ddecfc;selection-color:#16222f;}"
         "QDialog#basicActionDialog QLineEdit:focus,QDialog#basicActionDialog QPlainTextEdit:focus,QDialog#basicActionDialog QComboBox:focus{border-color:#428afa;}"
         "QDialog#basicActionDialog QPushButton{background:white;color:#16222f;border:1px solid #c5cfda;border-radius:4px;padding:6px 10px;}"
+        "QDialog#basicActionDialog QPushButton#draftExpandUrl,QDialog#basicActionDialog QPushButton#draftExpandArgs{padding:0;font-size:18px;}"
+        "QDialog#draftExpanded{background:white;}"
+        "QDialog#basicActionDialog QLabel#draftExpandedHint{color:#59697a;}"
         "QDialog#basicActionDialog QPushButton:hover,QDialog#basicActionDialog QPushButton:focus{background:#edf6ff;border-color:#5696fc;}"
         "QDialog#basicActionDialog QPushButton#draftSave{background:#326af9;color:white;border:1px solid #326af9;}"
         "QDialog#basicActionDialog QPushButton#draftSave:hover{background:#2159e8;}"
@@ -138,9 +188,19 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     targetRow_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
     auto* path=new QHBoxLayout(targetRow_);path->setSpacing(0);path->setContentsMargins(0,0,0,0);
     target_=new QLineEdit;target_->setObjectName("draftTarget");target_->setClearButtonEnabled(true);
+    path_=new DraftPath;
+    const auto expand=[this](const char* name,const QString& tip){
+        auto* item=button(QStringLiteral("…"),name);
+        item->setAccessibleName(tip);item->setToolTip(tip);item->setFixedWidth(36);
+        item->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Expanding);
+        connect(item,&QPushButton::clicked,this,&BasicActionDialog::expandField);
+        return item;
+    };
+    expandUrl_=expand("draftExpandUrl",QStringLiteral("展开编辑网址"));
     targetLabel_=new QLabel;targetLabel_->setBuddy(target_);
     browse_=button(QStringLiteral("选择…"),"draftBrowse");
-    path->addWidget(target_,1);path->addWidget(browse_);
+    browse_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Expanding);
+    path->addWidget(target_,1);path->addWidget(path_,1);path->addWidget(browse_);path->addWidget(expandUrl_);
     form_->addRow(targetLabel_,targetRow_);
     content_=new QPlainTextEdit;content_->setObjectName("draftContent");content_->setTabChangesFocus(true);
     content_->setMinimumHeight(130);contentLabel_=new QLabel;contentLabel_->setBuddy(content_);
@@ -151,7 +211,11 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     browser_=new BrowserOptions(form_,new DraftCombo);
     connect(browser_,&BrowserOptions::changed,this,&BasicActionDialog::edited);
     arguments_=new QLineEdit;arguments_->setObjectName("draftArguments");
-    form_->addRow(QStringLiteral("参数(可选)"),arguments_);
+    argumentRow_=new QWidget;argumentRow_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+    auto* args=new QHBoxLayout(argumentRow_);args->setSpacing(0);args->setContentsMargins(0,0,0,0);
+    auto* argLabel=new QLabel(QStringLiteral("参数(可选)"));argLabel->setBuddy(arguments_);
+    args->addWidget(arguments_,1);args->addWidget(expand("draftExpandArgs",QStringLiteral("展开编辑程序参数")));
+    form_->addRow(argLabel,argumentRow_);
     directory_=new QLineEdit;directory_->setObjectName("draftDirectory");
     form_->addRow(QStringLiteral("工作目录"),directory_);
     directoryHint_=new QLabel(QStringLiteral("选填。具体路径，或 0 表示资源管理器当前路径，1 表示程序所在目录。"));
@@ -204,6 +268,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     connect(title_,&QLineEdit::textChanged,icon_,&IconEditor::setTitle);
     for(auto* field:{title_,description_,target_,arguments_,directory_})
         connect(field,&QLineEdit::textChanged,this,&BasicActionDialog::edited);
+    connect(path_,&QPlainTextEdit::textChanged,this,&BasicActionDialog::edited);
     connect(content_,&QPlainTextEdit::textChanged,this,&BasicActionDialog::edited);
     connect(fallback_,&QPlainTextEdit::textChanged,this,&BasicActionDialog::edited);
     connect(options_,&LaunchOptions::changed,this,&BasicActionDialog::edited);
@@ -233,6 +298,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     if(!current_)type_->setFocus();
     else if(current_==StepType::LoadPage)page_->setFocus();
     else if(!content_->isHidden())content_->setFocus();
+    else if(!path_->isHidden())path_->setFocus();
     else target_->setFocus();
 }
 
@@ -263,6 +329,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,const Action& acti
     if(step.type==StepType::OpenProgram)resize(width(),qMin(555,screen()->availableGeometry().height()-60));
     if(step.type==StepType::LoadPage)page_->setFocus();
     else if(!content_->isHidden())content_->setFocus();
+    else if(!path_->isHidden())path_->setFocus();
     else target_->setFocus();
 }
 
@@ -297,6 +364,8 @@ Step BasicActionDialog::readFields() const
     if(type==StepType::LoadPage)step.value=page_->currentData().toString();
     else if(type==StepType::PasteText || type==StepType::CopyText || type==StepType::RunScript)
         step.value=content_->toPlainText();
+    else if(type==StepType::OpenProgram || type==StepType::OpenFile || type==StepType::OpenFolder)
+        step.value=path_->document()->toRawText().trimmed();
     else step.value=target_->text().trimmed();
     if(type==StepType::OpenProgram)step.arguments=arguments_->text();
     if(type==StepType::OpenProgram)style_->save(step);
@@ -333,7 +402,7 @@ void BasicActionDialog::selectType()
     const bool single=current_ && !text && !page;
     form_->setRowVisible(targetRow_,single);form_->setRowVisible(page_,page);
     form_->setRowVisible(content_,text);form_->setRowVisible(language_,script);
-    form_->setRowVisible(arguments_,program);form_->setRowVisible(directory_,program || script);
+    form_->setRowVisible(argumentRow_,program);form_->setRowVisible(directory_,program || script);
     form_->setRowVisible(directoryHint_,program);
     style_->load(step,program);
     form_->setRowVisible(options_,program || file);form_->setRowVisible(fallback_,program || file || folder);
@@ -341,12 +410,17 @@ void BasicActionDialog::selectType()
     form_->setRowVisible(fallbackHint_,program || file || folder);
     form_->setRowVisible(getIcon_,url);
     browser_->load(step,url);
-    browse_->setVisible(program || file || folder);browse_->setText(folder?QStringLiteral("浏览…"):QStringLiteral("选择…"));
+    const bool local=program || file || folder;
+    path_->setVisible(local);target_->setVisible(single && !local);expandUrl_->setVisible(url);
+    browse_->setVisible(local);browse_->setText(folder?QStringLiteral("浏览…"):QStringLiteral("选择…"));
     const auto label=program?QStringLiteral("路径/命令"):file?QStringLiteral("文件"):folder?QStringLiteral("文件夹"):
         url?QStringLiteral("网址"):current_==StepType::Wait?QStringLiteral("等待(毫秒)"):QStringLiteral("按键");
     targetLabel_->setText(label);target_->setAccessibleName(label);
-    target_->setText(single?step.value:QString());
-    target_->setPlaceholderText(url?"https://":program?"notepad.exe":current_==StepType::SendKeys?"Ctrl+C":QString());
+    targetLabel_->setBuddy(local?static_cast<QWidget*>(path_):target_);path_->setAccessibleName(label);
+    path_->setPlaceholderText(program?QStringLiteral("notepad.exe"):QString());
+    path_->setPlainText(local?step.value:QString());
+    target_->setText(single && !local?step.value:QString());
+    target_->setPlaceholderText(url?"https://":current_==StepType::SendKeys?"Ctrl+C":QString());
     content_->setPlainText(text?step.value:QString());
     contentLabel_->setText(script?QStringLiteral("脚本"):QStringLiteral("文本"));
     content_->setAccessibleName(contentLabel_->text());
@@ -415,6 +489,53 @@ void BasicActionDialog::fetchWebsite()
     });
     job->fetch(target_->text());
 }
+void BasicActionDialog::expandField()
+{
+    if(busy_ || !isVisible() || (current_!=StepType::OpenProgram && current_!=StepType::OpenUrl))return;
+    const bool url=current_==StepType::OpenUrl;
+    auto* field=url?target_:arguments_;
+    const auto initial=field->text();
+    auto* editor=new QDialog(this);
+    editor->setObjectName("draftExpanded");editor->setAttribute(Qt::WA_DeleteOnClose);
+    editor->setWindowTitle(url?QStringLiteral("编辑网址"):QStringLiteral("编辑程序参数"));
+    auto* layout=new QVBoxLayout(editor);
+    auto* text=new QPlainTextEdit; text->setObjectName("draftExpandedText");
+    text->setAccessibleName(editor->windowTitle());text->setTabChangesFocus(true);
+    text->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    text->setPlainText(initial);layout->addWidget(text,1);
+    auto* hint=new QLabel(QStringLiteral("内容会自动折行。按 Ctrl+Enter 确定，按 Esc 取消。"));
+    hint->setObjectName("draftExpandedHint");hint->setWordWrap(true);layout->addWidget(hint);
+    auto* row=new QHBoxLayout;row->addStretch();
+    auto* ok=button(QStringLiteral("确定"),"draftExpandedOk");
+    auto* cancel=button(QStringLiteral("取消"),"draftExpandedCancel");
+    for(auto* item:{ok,cancel}){item->setFixedSize(88,32);row->addWidget(item);}
+    layout->addLayout(row);
+    connect(cancel,&QPushButton::clicked,editor,&QDialog::reject);
+    for(auto key:{Qt::Key_Return,Qt::Key_Enter})
+        connect(new QShortcut(QKeySequence(Qt::CTRL|key),editor),&QShortcut::activated,ok,&QPushButton::click);
+    connect(ok,&QPushButton::clicked,editor,[this,editor,text,hint,field,initial,revision=revision_]{
+        if(!isVisible() || busy_ || revision!=revision_ || field->text()!=initial){
+            editor->reject();
+            if(isVisible() && !busy_)showError(QStringLiteral("动作已更改，未覆盖当前内容。请重新展开编辑。"));
+            return;
+        }
+        const auto result=text->document()->toRawText();
+        if(hasLineBreak(result) || result.contains(QChar::Null)){
+            hint->setText(QStringLiteral("请将内容放在一行中，移除手动换行或无效字符。"));
+            text->setFocus();return;
+        }
+        if(result.size()>field->maxLength()){
+            hint->setText(QStringLiteral("最多可输入 %1 个字符。").arg(field->maxLength()));
+            text->setFocus();return;
+        }
+        if(result!=initial)field->setText(result);
+        editor->accept();field->setFocus();
+    });
+    editor->resize(qMin(600,screen()->availableGeometry().width()-40),
+                   qMin(285,screen()->availableGeometry().height()-60));
+    editor->open();text->setFocus();
+}
+
 void BasicActionDialog::choosePath(bool installed)
 {
     if(!isVisible() || busy_ || (current_!=StepType::OpenProgram && current_!=StepType::OpenFolder && current_!=StepType::OpenFile))return;
@@ -433,8 +554,8 @@ void BasicActionDialog::choosePath(bool installed)
         picker->open();return;
     }
     const bool folder=current_==StepType::OpenFolder;
-    const auto file=folder?QFileDialog::getExistingDirectory(this,QStringLiteral("选择文件夹"),target_->text()):
-        QFileDialog::getOpenFileName(this,QStringLiteral("选择文件"),target_->text(),
+    const auto file=folder?QFileDialog::getExistingDirectory(this,QStringLiteral("选择文件夹"),path_->document()->toRawText()):
+        QFileDialog::getOpenFileName(this,QStringLiteral("选择文件"),path_->document()->toRawText(),
             current_==StepType::OpenProgram?QStringLiteral("程序与快捷方式 (*.exe *.com *.lnk *.appref-ms *.url);;全部文件 (*)"):
             QStringLiteral("全部文件 (*)"),nullptr,QFileDialog::DontResolveSymlinks);
     if(file.isEmpty() || revision!=revision_ || !isVisible() || busy_)return;
@@ -446,7 +567,7 @@ void BasicActionDialog::applyPath(const QString& path,StepType type,bool fromPic
     const QFileInfo file(path);const bool folder=type==StepType::OpenFolder;
     if((folder?!file.isDir():!file.isFile()) || !file.isReadable()){showError(QStringLiteral("文件或文件夹不可用。"));return;}
     type_->setCurrentIndex(type_->findData(int(type)));
-    target_->setText(file.absoluteFilePath());
+    path_->setPlainText(file.absoluteFilePath());
     const auto name=folder?file.fileName():file.completeBaseName();
     title_->setText(name.isEmpty()?file.fileName():name);
     QString warning;
@@ -465,12 +586,17 @@ void BasicActionDialog::accept()
         action.icon=icon_->symbol();action.iconFile=icon_->file();
     }
     action.steps={value()};
+    if(!path_->isHidden() && hasLineBreak(action.steps.first().value)){
+        showError(QStringLiteral("路径中不能包含换行。多个路径请填写在备用路径中。"));
+        path_->setFocus();return;
+    }
     auto error=validateAction(action);
     if(!error.isEmpty()){
         showError(error);
         if(action.title.trimmed().isEmpty())title_->setFocus();
         else if(current_==StepType::LoadPage)page_->setFocus();
         else if(current_==StepType::OpenUrl && error.contains(QStringLiteral("浏览器")))browser_->focusError();
+        else if(!path_->isHidden())path_->setFocus();
         else if(!targetRow_->isHidden())target_->setFocus();
         else content_->setFocus();
         return;

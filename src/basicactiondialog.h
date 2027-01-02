@@ -42,6 +42,7 @@ private:
     void refreshIcon();
     void fetchWebsite();
     void cancelWebsite();
+    void expandField();
     void choosePath(bool installed);
     void applyPath(const QString& path,StepType type,bool fromPicker);
     Document snapshot_;
@@ -57,12 +58,12 @@ private:
     QFormLayout* form_;
     QComboBox *type_,*language_,*page_;
     QLineEdit *target_,*arguments_,*directory_,*title_,*description_;
-    QPlainTextEdit* fallback_;
+    QPlainTextEdit *fallback_,*path_;
     QLabel* fallbackHint_;
     QPlainTextEdit* content_;
-    QWidget* targetRow_;
+    QWidget *targetRow_,*argumentRow_;
     QLabel *targetLabel_,*contentLabel_,*error_;
-    QPushButton *browse_,*getIcon_,*save_;
+    QPushButton *browse_,*getIcon_,*save_,*expandUrl_;
     LaunchOptions* options_;
     WindowStyleOptions* style_;
     QLabel* directoryHint_;

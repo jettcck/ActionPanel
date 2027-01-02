@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.207.0 根据[运行程序表单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649401484173-5ced55e5-5631-416a-b9ef-2d562f291e44.png)和[打开网址表单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649300693697-4166c21b-d6ef-4ede-b135-f0249cf5be37.png)，路径自动折行，“选择…”与路径框等高，参数和网址增加展开按钮。展开窗口、四行高度上限、快捷键与过期修改提示由本项目实现，原版弹窗行为未实测。
+
 v1.206.0 按[运行程序手册](https://getquicker.net/KC/Manual/Doc/run-or-open)区分直接运行的程序与 Windows 文件关联。用本机临时文档、目录和快捷方式核验路径识别和图标，并拦截系统打开请求。实际关联应用的前台效果未验证。动作管理窗口从已安装列表选择快捷方式且未配置程序专用参数时，沿用“打开文件”类型。
 
 v1.205.0 根据[运行程序手册](https://getquicker.net/KC/Manual/Doc/run-or-open)及[表单截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649401484173-5ced55e5-5631-416a-b9ef-2d562f291e44.png)，备用路径改用多行编辑，激活窗口快捷键与其他输入框左侧对齐，增加按键语法链接。三个编辑入口都使用原有的 `fallbackPath` 字段。变量求值失败时继续查找、按类型匹配文件或目录、启动失败后停止的规则由本项目定义，原版对这些边界的处理未实测。

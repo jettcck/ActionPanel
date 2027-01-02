@@ -14384,8 +14384,9 @@ private slots:
         QVERIFY(type && title && target && args && content && script && page && icon && save && error && scroll);
         QCOMPARE(type->count(),10);QCOMPARE(type->currentIndex(),-1);QVERIFY(!save->isEnabled());
         const auto select=[&](T kind){type->setCurrentIndex(type->findData(int(kind)));QCoreApplication::processEvents();};
-        select(T::OpenProgram);QVERIFY(args->isVisible() && target->isVisible());QVERIFY(!page->isVisible());
-        target->setText("notepad.exe");args->setText("notes.txt");title->setText(QStringLiteral("记事本"));
+        auto* programPath=d.findChild<QPlainTextEdit*>("draftPath");QVERIFY(programPath);
+        select(T::OpenProgram);QVERIFY(args->isVisible() && programPath->isVisible() && !target->isVisible());QVERIFY(!page->isVisible());
+        programPath->setPlainText("notepad.exe");args->setText("notes.txt");title->setText(QStringLiteral("记事本"));
         d.findChild<QLineEdit*>("draftDescription")->setText(QStringLiteral("示例"));
         auto* activate=d.findChild<QCheckBox*>("activateExisting");QVERIFY(activate);activate->setChecked(true);
         d.findChild<QLineEdit*>("activationShortcut")->setText("^%w");
@@ -14395,19 +14396,19 @@ private slots:
         d.resize(800,470);QCoreApplication::processEvents();
         QVERIFY(scroll->horizontalScrollBar()->maximum()==0);QVERIFY(scroll->geometry().right()<icon->mapTo(&d,QPoint()).x());
         if(!preview.isEmpty())QVERIFY(d.grab().save(preview+".program.png"));
-        select(T::PasteText);QVERIFY(!target->isVisible() && content->isVisible());
+        select(T::PasteText);QVERIFY(!target->isVisible() && !programPath->isVisible() && content->isVisible());
         content->setPlainText("first\nsecond");
         select(T::RunScript);QVERIFY(script->isVisible());QCOMPARE(script->currentData().toString(),QString("powershell"));
         QVERIFY(content->toPlainText().isEmpty());script->setCurrentIndex(script->findData("python"));content->setPlainText("print(1)");
         select(T::LoadPage);QVERIFY(page->isVisible() && !content->isVisible());save->click();QCOMPARE(writes,0);
         QVERIFY(error->isVisible());page->setCurrentIndex(1);
-        select(T::OpenUrl);QVERIFY(target->text().isEmpty() && !args->isVisible());QVERIFY(!activate->isVisible());
+        select(T::OpenUrl);QVERIFY(target->isVisible() && target->text().isEmpty() && !args->isVisible());QVERIFY(!activate->isVisible());
         target->setText("bad");save->click();QVERIFY(d.isVisible());QCOMPARE(writes,0);QVERIFY(error->isVisible());
         select(T::RunScript);QCOMPARE(script->currentData().toString(),QString("python"));QCOMPARE(content->toPlainText(),QString("print(1)"));
         select(T::PasteText);QCOMPARE(content->toPlainText(),QString("first\nsecond"));
         select(T::LoadPage);QCOMPARE(page->currentData().toString(),doc.pages.first().id);
         select(T::Wait);QCOMPARE(target->text(),QString("500"));
-        select(T::OpenProgram);QCOMPARE(target->text(),QString("notepad.exe"));QCOMPARE(args->text(),QString("notes.txt"));
+        select(T::OpenProgram);QCOMPARE(programPath->toPlainText(),QString("notepad.exe"));QCOMPARE(args->text(),QString("notes.txt"));
         QVERIFY(activate->isChecked());title->clear();save->click();QVERIFY(d.isVisible());QCOMPARE(writes,0);
         title->setText("Draft");d.setBusy(true);QVERIFY(!save->isEnabled());d.accept();QCOMPARE(writes,0);d.setBusy(false);
         save->click();QCOMPARE(writes,1);QVERIFY(d.isVisible());QCOMPARE(error->text(),QStringLiteral("写入失败"));
@@ -20811,7 +20812,7 @@ private slots:
         ap::Action saved;d.saveAction=[&](const ap::Action& next,QString&){saved=next;return true;};
         d.resize(800,555);d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
         auto* path=d.findChild<QPlainTextEdit*>("draftFallback");
-        auto* target=d.findChild<QLineEdit*>("draftTarget");
+        auto* target=d.findChild<QPlainTextEdit*>("draftPath");
         auto* activate=d.findChild<QCheckBox*>("activateExisting");
         auto* shortcut=d.findChild<QLineEdit*>("activationShortcut");
         auto* help=d.findChild<QLabel*>("draftShortcutHint");
@@ -20945,7 +20946,7 @@ private slots:
         const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
         d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
         auto* browse=d.findChild<QAction*>("draftBrowseFile");
-        auto* target=d.findChild<QLineEdit*>("draftTarget");
+        auto* target=d.findChild<QPlainTextEdit*>("draftPath");
         auto* type=d.findChild<QComboBox*>("draftType");
         auto* title=d.findChild<QLineEdit*>("draftTitle");QVERIFY(browse && target && type && title);
         auto choose=[&](const QString& path,bool stale=false){
@@ -20962,14 +20963,14 @@ private slots:
             });
             browse->trigger();return visited;
         };
-        QVERIFY(choose({}));QCOMPARE(target->text(),QString("notepad.exe"));
-        QVERIFY(choose(file,true));QCOMPARE(target->text(),QString("notepad.exe"));QCOMPARE(title->text(),QString("changed"));
-        QVERIFY(choose(file));QCOMPARE(title->text(),QStringLiteral("季度.汇总"));QCOMPARE(target->text(),file);
+        QVERIFY(choose({}));QCOMPARE(target->toPlainText(),QString("notepad.exe"));
+        QVERIFY(choose(file,true));QCOMPARE(target->toPlainText(),QString("notepad.exe"));QCOMPARE(title->text(),QString("changed"));
+        QVERIFY(choose(file));QCOMPARE(title->text(),QStringLiteral("季度.汇总"));QCOMPARE(target->toPlainText(),file);
         QVERIFY(ap::embeddedActionIcon(d.findChild<ap::IconEditor*>("draftIconEditor")->file()));
         const auto preview=qEnvironmentVariable("ACTIONPANEL_ASSOCIATION_PREVIEW");
         QCoreApplication::processEvents();if(!preview.isEmpty())QVERIFY(d.grab().save(preview));
         QVERIFY(choose(shortcut));QCOMPARE(type->currentData().toInt(),int(T::OpenProgram));
-        QCOMPARE(target->text(),shortcut);QCOMPARE(title->text(),QString("test"));
+        QCOMPARE(target->toPlainText(),shortcut);QCOMPARE(title->text(),QString("test"));
         d.accept();QVERIFY(!d.isVisible());auto expected=action.steps[0];expected.value=shortcut;
         QVERIFY(saved.steps.first()==expected);QCOMPARE(saved.iconFile,shortcut);
     }
@@ -21025,7 +21026,7 @@ private slots:
         auto* text=d.findChild<QPlainTextEdit*>("draftContent");QVERIFY(title && type && text);
         QCOMPARE(title->text(),action.title);QCOMPARE(d.findChild<QLineEdit*>("draftDescription")->text(),action.description);
         QCOMPARE(text->toPlainText(),QString("first\nsecond\n"));
-        type->setCurrentIndex(type->findData(int(T::OpenProgram)));d.findChild<QLineEdit*>("draftTarget")->setText("calc");
+        type->setCurrentIndex(type->findData(int(T::OpenProgram)));d.findChild<QPlainTextEdit*>("draftPath")->setPlainText("calc");
         type->setCurrentIndex(type->findData(int(T::PasteText)));title->setText("Other");
         d.accept();QVERIFY(!d.isVisible());auto expected=action;expected.title="Other";QVERIFY(saved==expected);
         action.steps[0]={T::OpenProgram," notepad.exe ","a b","1"};
@@ -21067,9 +21068,9 @@ private slots:
         QTest::keyClick(dialog,Qt::Key_Escape);QVERIFY(!current());ap::Document loaded;
         QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc && editor.document()==doc);
         panel.editActionRequested(id);dialog=current();QVERIFY(dialog && QTest::qWaitForWindowExposed(dialog));
-        auto* title=dialog->findChild<QLineEdit*>("draftTitle");auto* path=dialog->findChild<QLineEdit*>("draftTarget");
+        auto* title=dialog->findChild<QLineEdit*>("draftTitle");auto* path=dialog->findChild<QPlainTextEdit*>("draftPath");
         auto* args=dialog->findChild<QLineEdit*>("draftArguments");auto* save=dialog->findChild<QPushButton*>("draftSave");
-        QVERIFY(title && path && args && save);QCOMPARE(path->text(),item.steps.first().value);
+        QVERIFY(title && path && args && save);QCOMPARE(path->toPlainText(),item.steps.first().value);
         title->setText(QStringLiteral("共享记事本"));args->setText("notes.txt");
         const auto preview=qEnvironmentVariable("ACTIONPANEL_BASIC_EDIT_PREVIEW");
         if(!preview.isEmpty())QVERIFY(dialog->grab().save(preview));
@@ -21081,6 +21082,116 @@ private slots:
         auto* first=slotWidget(panel,global,1,"tile");auto* second=slotWidget(panel,context,10,"tile");
         QVERIFY(first && second);QCOMPARE(first->accessibleName(),newer.actions[1].title);QCOMPARE(second->accessibleName(),first->accessibleName());
         ctrl.shutdown();
+    }
+
+    void basicWrappedTargets()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        const auto original=QStringLiteral("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\示例应用\\示例应用.lnk");
+        action.steps={{T::OpenProgram,original,"--source \"A B\"","1"}};
+        action.steps[0].parameters={{"activateExisting","true"},{"activationShortcut","^%w"},{"custom","keep"}};
+        ap::BasicActionDialog d(doc,action);ap::Action saved;
+        d.saveAction=[&](const auto& result,QString&){saved=result;return true;};
+        d.resize(800,560);d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* path=d.findChild<QPlainTextEdit*>("draftPath");auto* type=d.findChild<QComboBox*>("draftType");
+        auto* browse=d.findChild<QPushButton*>("draftBrowse");auto* scroll=d.findChild<QScrollArea*>("draftScroll");
+        auto* expand=d.findChild<QPushButton*>("draftExpandArgs");auto* url=d.findChild<QPushButton*>("draftExpandUrl");
+        auto* args=d.findChild<QLineEdit*>("draftArguments");QVERIFY(path && type && browse && scroll && expand && url && args);
+        QVERIFY(path->isVisible() && browse->isVisible() && expand->isVisible() && !url->isVisible());
+        QVERIFY(path->tabChangesFocus());QCOMPARE(path->toPlainText(),original);
+        QTRY_VERIFY(path->document()->lineCount()>=2);
+        QTRY_COMPARE(browse->height(),path->height());
+        QCOMPARE(path->horizontalScrollBar()->maximum(),0);QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
+        const auto expandedHeight=path->height();
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_EXPAND_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(d.grab().save(preview));
+        path->setPlainText("app.exe");QTRY_VERIFY(path->height()<expandedHeight);
+        QTest::keyClick(path,Qt::Key_Return);QCOMPARE(path->toPlainText(),QString("app.exe"));QVERIFY(d.isVisible());
+        const auto longName=QString(900,'x')+".exe";
+        path->setPlainText(longName);QTRY_VERIFY(path->verticalScrollBar()->maximum()>0);
+        QVERIFY(path->height()<expandedHeight*3);QCOMPARE(path->toPlainText(),longName);
+        d.resize(620,360);QCoreApplication::processEvents();
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);QCOMPARE(path->horizontalScrollBar()->maximum(),0);
+        const auto select=[&](T kind){type->setCurrentIndex(type->findData(int(kind)));QCoreApplication::processEvents();};
+        select(T::OpenFolder);QVERIFY(path->isVisible() && path->toPlainText().isEmpty() && !expand->isVisible());
+        path->setPlainText("folder");select(T::OpenFile);QVERIFY(path->isVisible() && path->toPlainText().isEmpty());
+        path->setPlainText("file");select(T::OpenUrl);QVERIFY(!path->isVisible() && url->isVisible() && !browse->isVisible());
+        select(T::OpenFolder);QCOMPARE(path->toPlainText(),QString("folder"));
+        select(T::OpenFile);QCOMPARE(path->toPlainText(),QString("file"));
+        select(T::OpenProgram);QCOMPARE(path->toPlainText(),longName);
+        path->setPlainText("a.exe\nb.exe");d.accept();QVERIFY(d.isVisible() && saved.steps.isEmpty());
+        QVERIFY(d.findChild<QLabel*>("draftError")->text().contains(QStringLiteral("换行")));
+        path->setPlainText(original);d.accept();QVERIFY(saved==action);
+    }
+
+    void superSearchExpandedArguments()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& original=doc.actions.first();
+        original.steps={{T::OpenProgram,"notepad.exe","  \"a b\" --flag  ","1"}};
+        original.steps[0].parameters={{"custom","unchanged"}};
+        ap::BasicActionDialog d(doc,original);ap::Action saved;
+        d.saveAction=[&](const auto& action,QString&){saved=action;return true;};
+        d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* args=d.findChild<QLineEdit*>("draftArguments");auto* button=d.findChild<QPushButton*>("draftExpandArgs");
+        auto* type=d.findChild<QComboBox*>("draftType");QVERIFY(args && button && type);
+        const auto open=[&]()->QDialog*{
+            button->click();
+            for(auto* child:d.findChildren<QDialog*>("draftExpanded"))if(child->isVisible())return child;
+            return nullptr;
+        };
+        auto* child=open();QVERIFY(child && QTest::qWaitForWindowExposed(child));
+        auto* text=child->findChild<QPlainTextEdit*>("draftExpandedText");QVERIFY(text && text->tabChangesFocus());
+        QCOMPARE(text->toPlainText(),original.steps.first().arguments);text->setPlainText("unsaved");
+        QTest::keyClick(text,Qt::Key_Escape);QCOMPARE(args->text(),original.steps.first().arguments);
+        child=open();QVERIFY(child && QTest::qWaitForWindowExposed(child));
+        text=child->findChild<QPlainTextEdit*>("draftExpandedText");
+        auto* ok=child->findChild<QPushButton*>("draftExpandedOk");QVERIFY(ok);
+        text->setPlainText("one\ntwo");ok->click();QVERIFY(child->isVisible());
+        QCOMPARE(args->text(),original.steps.first().arguments);
+        text->setPlainText(QString(args->maxLength()+1,'p'));ok->click();QVERIFY(child->isVisible());
+        const auto updated=QStringLiteral("  --file \"C:\\文档\\一 份.txt\"   --name=")+QString(250,'a')+"  ";
+        text->setPlainText(updated);
+        child->activateWindow();QVERIFY(QTest::qWaitForWindowActive(child));
+        QTest::keyClick(text,Qt::Key_Return,Qt::ControlModifier);
+        QTRY_COMPARE(args->text(),updated);QVERIFY(saved.steps.isEmpty() && d.isVisible());
+        type->setCurrentIndex(type->findData(int(T::Wait)));QVERIFY(!button->isVisible());
+        type->setCurrentIndex(type->findData(int(T::OpenProgram)));QCOMPARE(args->text(),updated);
+        d.accept();auto expected=original;expected.steps[0].arguments=updated;QVERIFY(saved==expected);
+    }
+
+    void superSearchExpandedUrl()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& a=doc.actions.first();a.steps={{T::OpenUrl,"https://example.org/"}};
+        ap::BasicActionDialog d(doc,a);ap::Action saved;
+        d.saveAction=[&](const auto& action,QString&){saved=action;return true;};
+        d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* target=d.findChild<QLineEdit*>("draftTarget");auto* type=d.findChild<QComboBox*>("draftType");
+        auto* expand=d.findChild<QPushButton*>("draftExpandUrl");auto* args=d.findChild<QPushButton*>("draftExpandArgs");
+        QVERIFY(target && type && expand && args && expand->isVisible() && !args->isVisible());
+        const auto change=[&](const QString& value,const std::function<void()>& pending,bool confirm=true){
+            expand->click();
+            QDialog* child=nullptr;
+            for(auto* item:d.findChildren<QDialog*>("draftExpanded"))if(item->isVisible())child=item;
+            QVERIFY(child);auto* text=child->findChild<QPlainTextEdit*>("draftExpandedText");QVERIFY(text);
+            QCOMPARE(text->toPlainText(),target->text());text->setPlainText(value);
+            if(pending)pending();
+            child->findChild<QPushButton*>(confirm?"draftExpandedOk":"draftExpandedCancel")->click();
+            QVERIFY(!child->isVisible());
+        };
+        const auto old=target->text();
+        change("cancelled",{},false);QCOMPARE(target->text(),old);
+        change("late",[&]{d.setBusy(true);d.setBusy(false);});QCOMPARE(target->text(),old);
+        change("late",[&]{target->setText("https://example.net/");});QCOMPARE(target->text(),QString("https://example.net/"));
+        change("late",[&]{type->setCurrentIndex(type->findData(int(T::Wait)));});
+        QVERIFY(!expand->isVisible());QCOMPARE(target->text(),QString("500"));
+        type->setCurrentIndex(type->findData(int(T::OpenUrl)));QCOMPARE(target->text(),QString("https://example.net/"));
+        change("invalid",{});d.accept();QVERIFY(d.isVisible() && saved.steps.isEmpty());
+        const auto next=QString("https://example.com/?q=")+QString(190,'z')+"&key=%20";
+        change(next,{});QCOMPARE(target->text(),next);QVERIFY(d.findChild<QPushButton*>("draftWebsiteIcon")->isEnabled());
+        d.accept();auto expected=a;expected.steps[0].value=next;QVERIFY(saved==expected);
     }
 
     void superSearchBasicEditFailureAndConflict()
