@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.197.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.198.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -41,6 +41,7 @@ add_library(actionpanel_core STATIC
     src/actionclipboard.cpp src/actionclipboard.h
     src/pageoperations.cpp src/pageoperations.h
     src/iconeditor.cpp src/iconeditor.h
+    src/iconpicker.cpp src/iconpicker.h
     src/executioncontext.cpp src/executioncontext.h
     src/datetimevalue.cpp src/datetimevalue.h
     src/variablestate.cpp src/variablestate.h

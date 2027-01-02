@@ -276,6 +276,7 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
             commit();
         }
     });
+    icon_->setDocumentReader([this]() -> const Document& {return document_;});
     icon_->setPasteCheck([this](const QString& path,QString& error){
         const auto* target=currentAction();
         return target && fitsActionIcon(document_,target->id,path,error);
@@ -520,7 +521,7 @@ void EditorWindow::fetchWebsiteIcon()
         if(image.isEmpty()){setStatus(error);return;}
         const bool fill=initial.steps.size()==1 && !title.isEmpty() &&
             (initial.title.trimmed().isEmpty() || initial.title==QStringLiteral("新动作") ||
-             initial.title==initial.steps[row].value);
+             initial.title==stepTypeLabel(StepType::OpenUrl) || initial.title==initial.steps[row].value);
         auto candidate=document_;
         auto itemIt=std::find_if(candidate.actions.begin(),candidate.actions.end(),[&](const Action& a){return a.id==initial.id;});
         if(itemIt==candidate.actions.end())return;

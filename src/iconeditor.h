@@ -7,6 +7,7 @@ class QPushButton;
 namespace ap {
 struct Action;
 struct Step;
+struct Document;
 class IconEditor : public QWidget {
     Q_OBJECT
 public:
@@ -17,6 +18,8 @@ public:
     QString symbol() const;
     QString file() const;
     void setIconSource(const Action* action,const Step* selected=nullptr);
+    using DocumentReader=std::function<const Document&()>;
+    void setDocumentReader(DocumentReader read){readDocument_=std::move(read);}
     using PasteCheck=std::function<bool(const QString&,QString&)>;
     void setPasteCheck(PasteCheck check){validatePaste_=std::move(check);}
 signals:
@@ -29,6 +32,7 @@ private:
     QLineEdit *symbol_,*file_;
     QLabel *preview_,*caption_;
     QPushButton *program_,*color_,*follow_,*clear_;
+    DocumentReader readDocument_;
     PasteCheck validatePaste_;
     QString title_;
     QString embedded_;

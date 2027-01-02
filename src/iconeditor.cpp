@@ -8,7 +8,7 @@
 #include <QMenu>
 #include <QShortcut>
 #include <QColorDialog>
-#include <QFileDialog>
+#include "iconpicker.h"
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
@@ -88,7 +88,7 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
         item->setIcon(actionIcon({},"fa:Light_"+glyph+":"+color));
         tools->addWidget(item);return item;
     };
-    auto* choose=button("ChooseIcon",QStringLiteral("选择本地图片或程序图标"),"Image");
+    auto* choose=button("ChooseIcon",QStringLiteral("选择图标"),"Image");
     auto* library=button("VectorIcon",QStringLiteral("从内置图标库选择"),"Flag");
     color_=button("IconColor",QStringLiteral("自定义矢量图标颜色"),"Pipette");
     follow_=button("FollowIconColor",QStringLiteral("使用外观设定颜色"),"Shirt","#0096ad");
@@ -117,9 +117,13 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
     });
     connect(choose,&QPushButton::clicked,this,[this]{
         const auto revision=revision_;
-        const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("选择动作图标"),file_->text(),
-            QStringLiteral("图片与图标 (*.png *.jpg *.jpeg *.bmp *.gif *.ico *.svg *.exe *.dll *.icl);;全部文件 (*)"));
-        if(!path.isEmpty() && revision==revision_ && isEnabled())apply(symbol(),path);
+        const auto snapshot=readDocument_?readDocument_():Document{};
+        PickedIcon selected{symbol(),file()};
+        if(!chooseActionIcon(this,snapshot,selected))return;
+        if(!isEnabled() || revision!=revision_ || (readDocument_ && snapshot!=readDocument_()))return;
+        QString error;
+        if(validatePaste_ && !validatePaste_(selected.path,error)){emit iconError(error);return;}
+        apply(selected.symbol,selected.path);
     });
     connect(library,&QPushButton::clicked,this,[this]{
         const auto revision=revision_;

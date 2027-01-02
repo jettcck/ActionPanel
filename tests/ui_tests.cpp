@@ -2394,6 +2394,9 @@ private slots:
         item.steps[0].value=site.address("/missing");editor.setDocument(doc);fetch->click();
         QTRY_VERIFY_WITH_TIMEOUT(editor.statusBar()->currentMessage().contains(QStringLiteral("未获取到")),4000);
         QCOMPARE(edits.size(),2);QVERIFY(editor.document()==doc);
+        item.steps[0].value=site.address("/static");item.title=ap::stepTypeLabel(ap::StepType::OpenUrl);
+        editor.setDocument(doc);fetch->click();QTRY_COMPARE_WITH_TIMEOUT(edits.size(),3,4000);
+        item.title="Static";QVERIFY(editor.document()==doc);
     }
 
     void superSearchWebsiteIconCancellation()
@@ -2521,6 +2524,134 @@ private slots:
         ap::FloatingWindow grid(cfg);grid.setActionTitles({{id,"AAA\\nBBB"}});
         const auto gridImage=grid.grab().toImage();grid.setActionTitles({{id,"AAA\nBBB"}});
         QCOMPARE(grid.grab().toImage(),gridImage);
+    }
+
+    void iconGallerySearchAndPaging()
+    {
+        auto doc=ap::starterDocument();doc.actions.clear();
+        for(int i=0;i<58;++i){
+            ap::Action a;a.id=ap::newId();a.title=QStringLiteral("文件图标 %1").arg(i);
+            a.icon=QStringLiteral("fa:Solid_Circle:#%1").arg(0x003670+i*80253,6,16,QChar('0'));
+            doc.actions.append(a);
+        }
+        auto dup=doc.actions[3];dup.id=ap::newId();dup.title="DuplicateTitle";doc.actions.append(dup);
+        const auto original=doc;
+        ap::EditorWindow editor;editor.setDocument(doc);editor.editAction(doc.actions[0].id);editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* choose=editor.findChild<QPushButton*>("actionChooseIcon");QVERIFY(choose);
+        QSignalSpy edit(&editor,&ap::EditorWindow::documentEdited);
+        inspectModal(choose,[&](QDialog* d){
+            QCOMPARE(d->objectName(),QString("actionIconDialog"));QCOMPARE(d->windowTitle(),QStringLiteral("选择图标"));
+            auto* grid=d->findChild<QListWidget*>("imageGrid");
+            auto* input=d->findChild<QLineEdit*>("imageSearch");
+            auto* more=d->findChild<QPushButton*>("imageMore");
+            auto* confirm=d->findChild<QPushButton*>("imageSelect");
+            auto* search=d->findChild<QPushButton*>("imageSearchButton");
+            auto* local=d->findChild<QPushButton*>("imageBrowse");
+            QVERIFY(grid && input && more && confirm && search && local);
+            QCOMPARE(grid->count(),42);QVERIFY(more->isEnabled());QVERIFY(confirm->isEnabled());
+            QCoreApplication::processEvents();
+            QCOMPARE(grid->visualItemRect(grid->item(0)).top(),grid->visualItemRect(grid->item(6)).top());
+            QVERIFY(grid->visualItemRect(grid->item(7)).top()>grid->visualItemRect(grid->item(0)).top());
+            QVERIFY(!local->geometry().intersects(search->geometry()));QVERIFY(!more->geometry().intersects(confirm->geometry()));
+            const auto preview=qEnvironmentVariable("ACTIONPANEL_GALLERY_PREVIEW");
+            if(!preview.isEmpty())QVERIFY(d->grab().save(preview));
+            more->click();QCOMPARE(grid->count(),58);QVERIFY(!more->isEnabled());
+            input->setText("xyz-Nothing");QCOMPARE(grid->count(),0);QVERIFY(!confirm->isEnabled() && !more->isEnabled());
+            input->setText("duplicatetitle");search->click();QCOMPARE(grid->count(),1);
+            QCOMPARE(grid->item(0)->data(Qt::AccessibleTextRole).toString(),doc.actions[3].title);
+            input->setText("Solid_Circle");QCOMPARE(grid->count(),42);
+            input->setFocus();QTRY_VERIFY(input->hasFocus());
+            input->setText(QStringLiteral("文件图标 57"));QTest::keyClick(input,Qt::Key_Return);
+            QCOMPARE(grid->count(),1);QVERIFY(d->isVisible());QCOMPARE(grid->currentRow(),0);QVERIFY(grid->hasFocus());
+            QTest::keyClick(grid,Qt::Key_Return);
+        });
+        doc.actions[0].icon=doc.actions[57].icon;QCOMPARE(edit.size(),1);QVERIFY(editor.document()==doc);
+        inspectModal(choose,[&](QDialog* d){
+            d->findChild<QPushButton*>("imageCancel")->click();
+        });
+        QVERIFY(editor.document()==doc && edit.size()==1 && original!=doc);
+    }
+
+    void superSearchIconGalleryReuse()
+    {
+        auto doc=ap::starterDocument();const auto id=doc.actions[0].id;
+        doc.actions[0].icon="fa:Light_Flag";
+        QImage stamp(26,25,QImage::Format_ARGB32);stamp.fill(QColor("#4983bc"));QMimeData data;data.setImageData(stamp);
+        QString error;const auto packed=ap::pastedActionIcon(&data,error);QVERIFY(!packed.isEmpty());
+        doc.actions[1].title="ClipExample";doc.actions[1].iconFile=packed;
+        doc.actions[2].title="VectorExample";doc.actions[2].icon="fa:Solid_Flag:#5ea1b2";doc.actions[2].iconFile.clear();
+        ap::WorkflowWindow editor;editor.setDocument(doc,id);editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* choose=editor.findChild<QPushButton*>("workflowChooseIcon");QVERIFY(choose);
+        auto* undo=editor.findChild<QPushButton*>("workflowUndo");QVERIFY(undo);
+        QSignalSpy edits(&editor,&ap::WorkflowWindow::documentEdited);
+        inspectModal(choose,[&](QDialog* d){
+            auto* input=d->findChild<QLineEdit*>("imageSearch");input->setText("ClipExample");
+            auto* grid=d->findChild<QListWidget*>("imageGrid");QCOMPARE(grid->count(),1);
+            QVERIFY(!grid->item(0)->toolTip().contains("base64"));
+            d->findChild<QPushButton*>("imageSelect")->click();
+        });
+        auto expected=doc;expected.actions[0].iconFile=packed;QVERIFY(editor.document()==expected);QCOMPARE(edits.size(),1);
+        inspectModal(choose,[&](QDialog* d){
+            d->findChild<QLineEdit*>("imageSearch")->setText("VectorExample");
+            auto* grid=d->findChild<QListWidget*>("imageGrid");QCOMPARE(grid->count(),1);QCoreApplication::processEvents();
+            const auto pos=grid->visualItemRect(grid->item(0)).center();
+            QTest::mouseClick(grid->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
+            QTest::mouseDClick(grid->viewport(),Qt::LeftButton,Qt::NoModifier,pos);
+        });
+        expected.actions[0].iconFile.clear();expected.actions[0].icon=doc.actions[2].icon;
+        QVERIFY(editor.document()==expected);QCOMPARE(edits.size(),2);
+        undo->click();QCOMPARE(editor.document().actions[0].iconFile,packed);
+        undo->click();QVERIFY(editor.document()==doc);
+        inspectModal(choose,[&](QDialog* d){
+            d->findChild<QLineEdit*>("imageSearch")->setText("ClipExample");
+            auto changed=doc;changed.actions[0].title="New title";editor.setDocument(changed,id);
+            d->findChild<QPushButton*>("imageSelect")->click();
+        });
+        doc.actions[0].title="New title";QVERIFY(editor.document()==doc);
+        inspectModal(choose,[&](QDialog* d){
+            d->findChild<QLineEdit*>("imageSearch")->setText("ClipExample");
+            editor.setBusy(true);d->findChild<QPushButton*>("imageSelect")->click();
+        });
+        editor.setBusy(false);QVERIFY(editor.document()==doc);
+    }
+
+    void superSearchIconGalleryLocal()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());const auto path=temp.filePath(QStringLiteral("本地预览图标.png"));
+        QImage image(44,44,QImage::Format_ARGB32);image.fill(QColor("#396699"));QVERIFY(image.save(path));
+        const auto broken=temp.filePath("bad.png");QFile bad(broken);QVERIFY(bad.open(QIODevice::WriteOnly));bad.write("bad");bad.close();
+        auto doc=ap::starterDocument();doc.actions[1].iconFile=path;doc.actions[2].iconFile=broken;
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* choose=editor.findChild<QPushButton*>("actionChooseIcon");QVERIFY(choose);
+        const auto old=QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,true);
+        const auto restore=qScopeGuard([old]{QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,old);});
+        inspectModal(choose,[&](QDialog* d){
+            auto* input=d->findChild<QLineEdit*>("imageSearch");
+            auto* grid=d->findChild<QListWidget*>("imageGrid");
+            input->setText("bad.png");QCOMPARE(grid->count(),0);
+            input->setText(QStringLiteral("本地预览图标"));QCOMPARE(grid->count(),1);
+            QVERIFY(QFile::remove(path));d->findChild<QPushButton*>("imageSelect")->click();
+            QVERIFY(d->isVisible() && d->findChild<QLabel*>("imageNotice")->isVisible());
+            d->reject();
+        });
+        QVERIFY(editor.document()==doc);QVERIFY(image.save(path));
+        inspectModal(choose,[&](QDialog* d){
+            auto* browse=d->findChild<QPushButton*>("imageBrowse");QVERIFY(browse);
+            const auto pick=[&](const QString& file){
+                inspectModal(browse,[&](QDialog* sub){
+                    auto* picker=qobject_cast<QFileDialog*>(sub);QVERIFY(picker);
+                    if(file.isEmpty()){sub->reject();return;}
+                    picker->setDirectory(temp.path());picker->selectFile(QFileInfo(file).fileName());
+                    QVERIFY(QMetaObject::invokeMethod(picker,"accept",Qt::DirectConnection));
+                });
+            };
+            pick({});QVERIFY(d->isVisible());pick(broken);QVERIFY(d->isVisible());
+            QVERIFY(!d->findChild<QLabel*>("imageNotice")->text().isEmpty());pick(path);
+        });
+        doc.actions[0].iconFile=path;QVERIFY(editor.document()==doc);
+        QCOMPARE(editor.findChild<QLineEdit*>("actionIconFile")->text(),path);
     }
 
     void clipboardIconConversion()

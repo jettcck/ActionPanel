@@ -4113,6 +4113,7 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     form->addRow(QStringLiteral("标题"),title_);
     form->addRow(QStringLiteral("功能/用途说明"),description_);
     connect(title_,&QLineEdit::textChanged,icon_,&IconEditor::setTitle);
+    icon_->setDocumentReader([this]() -> const Document& {return document_;});
     icon_->setPasteCheck([this](const QString& path,QString& error){
         return !busy_ && action() && fitsActionIcon(document_,action()->id,path,error);
     });
