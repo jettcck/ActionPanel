@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.203.0 对照[打开网址手册](https://getquicker.net/KC/Manual/Doc/open-url)、[浏览器列表](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649301916929-698fd05d-d81f-4b8b-a73d-b5ca77a0cb59.png)和[自定义路径](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649302575951-3d1623ce-6cf3-42bd-a00e-4b51e3d974be.png)，三个编辑入口提供相同的九个选项。使用 Windows 网页控件承载本地浏览器，在隐藏窗口访问本机测试站点。外部启动参数、App 模式、前台程序匹配和 Windows 11 的 IE 处理已用拦截测试核对。真实浏览器前台联测、原版未识别前台浏览器时的行为和同屏像素核验未执行。
+
 v1.202.0 按[创建和编辑动作](https://getquicker.net/KC/Manual/Doc/create-edit-actions)和[基础动作表单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649401484173-5ced55e5-5631-416a-b9ef-2d562f291e44.png)将已存基础动作接入双栏窗口。管理窗口、组合动作编辑器继续提供各自的高级功能。冲突处理和保留原字段的规则由本项目定义，原版保存冲突行为尚未实测。
 
 v1.201.0 依据[空槽位菜单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1563077726628-fd6eee9a-86da-4409-90ec-6625e0222ba3.png)和[网址动作窗口](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649300693697-4166c21b-d6ef-4ede-b135-f0249cf5be37.png)增加新建入口和双栏草稿窗口。运行命令复用程序启动，发送文本复用粘贴文本。复制文本和等待仍可从下拉框选择。新建组合动作、已有动作管理、粘贴和添加已有动作入口保留。浏览器选择和窗口风格待补，尺寸、草稿切换与冲突处理未与原版实机核对。

@@ -10,6 +10,7 @@
 #include <QRegularExpression>
 #include <QShowEvent>
 #include "launchoptions.h"
+#include "browseroptions.h"
 #include "hotkey.h"
 #include "iconeditor.h"
 #include "actionicon.h"
@@ -3700,6 +3701,11 @@ public:
         auto* directory=new QLineEdit(source.workingDirectory);directory->setObjectName("workflowDirectory");form->addRow(QStringLiteral("工作目录"),directory);
         if (type == StepType::OpenProgram)
             directory->setPlaceholderText(QStringLiteral("留空或填写目录，0 为当前资源管理器目录，1 为程序所在目录"));
+        BrowserOptions* browser=nullptr;
+        if(type==StepType::OpenUrl){
+            browser=new BrowserOptions(form);
+            browser->load(source);
+        }
         LaunchOptions* activation = nullptr;
         if (type == StepType::OpenProgram || type == StepType::OpenFile) {
             activation = new LaunchOptions;
@@ -3742,6 +3748,7 @@ public:
             result.value=type==StepType::LoadPage?choice->currentData().toString():value->toPlainText();
             result.arguments=type==StepType::RunScript?choice->currentData().toString():args->text();result.workingDirectory=directory->text();
             if (activation) activation->save(result);
+            if (browser) browser->save(result);
             if (fallbackPath) {
                 if (fallbackPath->text().isEmpty()) result.parameters.remove("fallbackPath");
                 else result.parameters.insert("fallbackPath", fallbackPath->text());

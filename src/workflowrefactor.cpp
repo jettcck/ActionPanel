@@ -78,6 +78,10 @@ void renameSteps(QVector<Step>& steps,bool local,const QString& targetScope,cons
                 for(auto& value:step.outputs)renameExact(value,oldName,newName);
             }else if(step.type!=StepType::Comment&&step.type!=StepType::Group){
                 reference(step.value);reference(step.arguments);reference(step.workingDirectory);
+                if(step.type==StepType::OpenUrl && step.parameters.value("browser")=="custom"){
+                    auto path=step.parameters.find("browserPath");
+                    if(path!=step.parameters.end())reference(path.value());
+                }
             }
         }
         // Keys name the callee's variables; values belong to the caller's scope.

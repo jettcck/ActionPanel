@@ -21,6 +21,8 @@
 #include "actionrunner.h"
 #include "datamodules.h"
 #include "launchactivation.h"
+#include "localbrowser.h"
+#include "urlbrowser.h"
 #include "theme.h"
 #include "settingswindow.h"
 #include "controller.h"
@@ -2892,6 +2894,200 @@ private slots:
         QCOMPARE(urls.urls.first(),QUrl("https://fontawesome.com/icons?d=gallery"));
         QVERIFY(library->isVisible());QVERIFY(doc==initial);QVERIFY(gray->isChecked());
         QCOMPARE(input->text(),QString("[fa:Light_CircleArrowRight:#ffffff]"));
+    }
+
+    void browserLaunchRouting()
+    {
+        using T=ap::StepType;
+        const auto address=QStringLiteral("https://example.invalid/测试%20a?q=x%26y&b=%22#页");
+        const auto argument=QUrl(address).toString(QUrl::FullyEncoded);
+        ap::Step step{T::OpenUrl,address};
+        step.parameters={{"browser","unknown"}};QVERIFY(!ap::validateStep(step).isEmpty());
+        step.value="{link}";QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters["browser"]="custom";
+        for(const auto& bad:QStringList{"","browser.exe","a.bat","C:/missing/example.invalid.exe",
+                                       QCoreApplication::applicationFilePath()+" --test","file:///C:/test.exe"}){
+            step.parameters["browserPath"]=bad;
+            QVERIFY2(!ap::validateStep(step).isEmpty(),qPrintable(bad));
+        }
+        step.parameters["browserPath"]="{program}";
+        QVERIFY(ap::validateStep(step).isEmpty());QVERIFY(ap::stepUsesVariable(step,"program"));
+        QVERIFY(!ap::validateStep(step,false).isEmpty());
+        const auto program=QCoreApplication::applicationFilePath();
+        ap::Action action{ap::newId(),"Open",{},{},{step}};
+        action.variables={{"program",ap::VariableType::Text,program},{"link",ap::VariableType::Text,address}};
+        QString error;
+        QVERIFY2(ap::renameWorkflowVariable(action,{},"program","exe",error),qPrintable(error));
+        QCOMPARE(action.steps.first().parameters.value("browserPath"),QString("{exe}"));
+        LibraryUrlCapture urls;
+        ap::ActionRunner runner;QSignalSpy finished(&runner,&ap::ActionRunner::finished);
+        QList<QPair<QString,QStringList>> launched;
+        bool reject=false;
+        runner.setShellLauncher([&](const QString& exe,const QStringList& args,const QString& dir,bool elevated,QString& message){
+            launched.append(qMakePair(exe,args));
+            if(reject){message="launch declined";return false;}
+            return dir.isEmpty() && !elevated;
+        });
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(finished.size(),1);
+        QVERIFY2(finished[0][0].toBool(),qPrintable(finished[0][1].toString()));finished.clear();
+        QCOMPARE(launched.size(),1);QCOMPARE(launched.first().first,program);
+        QCOMPARE(launched.first().second,QStringList{argument});launched.clear();
+        action.variables[0].initial="missing.exe";
+        QVERIFY(runner.start(action,0));QTRY_COMPARE(finished.size(),1);QVERIFY(!finished.takeFirst()[0].toBool());
+        QVERIFY(launched.isEmpty());
+        action.variables.clear();step.value=address;step.parameters.clear();
+        action.steps={step};QVERIFY(runner.start(action,0));QTRY_COMPARE(finished.size(),1);
+        QVERIFY(finished.takeFirst()[0].toBool());QCOMPARE(urls.urls,QList<QUrl>{QUrl(address)});
+        for(const auto& mode:QStringList{"edge","chrome","chromeApp","edgeApp","ie"}){
+            step.parameters={{"browser",mode},{"browserPath","{unused}"}};
+            action.steps={step};QVERIFY(runner.start(action,0));QTRY_COMPARE(finished.size(),1);
+            QVERIFY(finished.takeFirst()[0].toBool());QCOMPARE(launched.size(),1);
+            const auto call=launched.takeFirst();
+            if(mode=="ie"){
+                QCOMPARE(ap::browserCommand(step,{},true,error).program,QString("msedge.exe"));
+                QCOMPARE(ap::browserCommand(step,{},false,error).program,QString("iexplore.exe"));
+                QVERIFY(call.first=="msedge.exe" || call.first=="iexplore.exe");
+            }else QCOMPARE(call.first,mode.startsWith("edge")?QString("msedge.exe"):QString("chrome.exe"));
+            QCOMPARE(call.second,QStringList{mode.endsWith("App")?"--app="+argument:argument});
+        }
+        reject=true;QVERIFY(runner.start(action,0));QTRY_COMPARE(finished.size(),1);
+        QVERIFY(!finished[0][0].toBool());QVERIFY(finished[0][1].toString().contains("launch declined"));finished.clear();
+        QCOMPARE(launched.size(),1);launched.clear();
+        step.parameters={{"browser","foreground"}};
+        for(const auto& base:QStringList{"Firefox","chrome","msedge","vivaldi","iexplore","SogouExplorer",
+                                         "360se","360chrome","QQBrowser","360ChromeX"}){
+            const auto file="C:/Program Files/Browsers/"+base+".EXE";
+            const auto call=ap::browserCommand(step,file,true,error);
+            QCOMPARE(call.program,file);QCOMPARE(call.arguments,QStringList{argument});
+        }
+        for(const auto& bad:QStringList{"","C:/x/notchrome.exe","C:/msedge.exe.url","firefox.exe","C:/QQBrowser.bat"})
+            QVERIFY(!ap::supportedBrowserPath(bad));
+        action.steps={step};QVERIFY(runner.start(action,0));QTRY_COMPARE(finished.size(),1);
+        QVERIFY(!finished.takeFirst()[0].toBool());QVERIFY(launched.isEmpty());QCOMPARE(urls.urls.size(),1);
+        // Use a native hidden parent under the offscreen platform too.
+        IconSite site;QVERIFY(site.open());
+        auto parent=CreateWindowExW(0,L"STATIC",L"ActionPanel browser test",WS_POPUP,
+                                   0,0,620,360,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        QVERIFY(parent);
+        const auto cleanup=qScopeGuard([&]{DestroyWindow(parent);});
+        {
+            ap::LocalBrowserHost host;
+            QVERIFY(!host.navigate(quintptr(parent),QUrl("file:///test"),error));
+            QVERIFY2(host.navigate(quintptr(parent),QUrl(site.address("/static")),error),qPrintable(error));
+            QTRY_VERIFY_WITH_TIMEOUT(site.paths.contains("/static"),7000);
+            const auto child=GetWindow(parent,GW_CHILD);QVERIFY(child);
+            QVERIFY(!IsWindowVisible(parent));QVERIFY(!IsWindowVisible(child));
+            SetWindowPos(parent,nullptr,0,0,480,320,SWP_NOACTIVATE|SWP_NOZORDER);host.resize();
+            RECT rect{};QVERIFY(GetClientRect(child,&rect));QCOMPARE(rect.right,480L);QCOMPARE(rect.bottom,320L);
+        }
+        QVERIFY(!GetWindow(parent,GW_CHILD));
+    }
+
+    void superSearchBrowserDialog()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& a=doc.actions.first();
+        a.steps={{T::OpenUrl,"https://example.invalid/path?key=value"}};
+        a.steps[0].parameters["extra"]="retained";
+        ap::BasicActionDialog dialog(doc,a);ap::Action saved;
+        dialog.saveAction=[&](const ap::Action& next,QString&){saved=next;return true;};
+        dialog.show();QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto* browser=dialog.findChild<QComboBox*>("urlBrowser");
+        auto* path=dialog.findChild<QPlainTextEdit*>("urlBrowserPath");
+        auto* type=dialog.findChild<QComboBox*>("draftType");QVERIFY(browser && path && type);
+        const QStringList labels{QStringLiteral("(系统默认浏览器)"),QStringLiteral("IE浏览器"),"Edge",
+            QStringLiteral("Edge App模式"),"Chrome",QStringLiteral("Chrome App模式"),QStringLiteral("本地浏览器窗口"),
+            QStringLiteral("*自定义浏览器程序*"),QStringLiteral("*前台浏览器程序*")};
+        QCOMPARE(browser->count(),labels.size());QCOMPARE(browser->currentIndex(),0);
+        QVERIFY(browser->isVisible() && !path->isVisible());
+        for(int i=0;i<labels.size();++i){
+            QCOMPARE(browser->itemText(i),labels[i]);browser->setCurrentIndex(i);
+            QCOMPARE(path->isVisible(),i==7);
+        }
+        browser->setCurrentIndex(7);path->setPlainText("bad path");dialog.accept();
+        QVERIFY(dialog.isVisible() && saved.id.isEmpty());
+        QVERIFY(dialog.findChild<QLabel*>("draftError")->text().contains(QStringLiteral("浏览器")));
+        const auto file=QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        path->setPlainText(file);
+        browser->setCurrentIndex(3);QVERIFY(!path->isVisible());browser->setCurrentIndex(7);
+        QCOMPARE(path->toPlainText(),file);
+        type->setCurrentIndex(type->findData(int(T::OpenProgram)));
+        QVERIFY(!browser->isVisible() && !path->isVisible());
+        type->setCurrentIndex(type->findData(int(T::OpenUrl)));
+        QCOMPARE(browser->currentData().toString(),QString("custom"));QCOMPARE(path->toPlainText(),file);
+        QVERIFY(dialog.findChild<QPushButton*>("draftWebsiteIcon")->isEnabled());
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_URL_PREVIEW");
+        QCoreApplication::processEvents();
+        if(!preview.isEmpty())QVERIFY(dialog.grab().save(preview));
+        const auto* scroll=dialog.findChild<QScrollArea*>("draftScroll");QVERIFY(scroll);
+        QVERIFY(scroll->viewport()->rect().contains(path->mapTo(scroll->viewport(),path->rect().center())));
+        dialog.accept();QVERIFY(!dialog.isVisible());
+        QCOMPARE(saved.steps.first().parameters.value("browser"),QString("custom"));
+        QCOMPARE(saved.steps.first().parameters.value("browserPath"),file);
+        QCOMPARE(saved.steps.first().parameters.value("extra"),QString("retained"));
+        auto custom=saved;
+        ap::BasicActionDialog again(doc,custom);again.saveAction=dialog.saveAction;again.show();
+        QCOMPARE(again.findChild<QPlainTextEdit*>("urlBrowserPath")->toPlainText(),file);
+        auto* selected=again.findChild<QComboBox*>("urlBrowser");
+        selected->setCurrentIndex(0);QCoreApplication::processEvents();
+        if(!preview.isEmpty())QVERIFY(again.grab().save(preview+".default.png"));
+        again.accept();QVERIFY(saved==a);
+        ap::BasicActionDialog cancel(doc,custom);cancel.saveAction=dialog.saveAction;cancel.show();
+        cancel.findChild<QComboBox*>("urlBrowser")->setCurrentIndex(4);cancel.reject();QVERIFY(saved==a);
+    }
+
+    void superSearchBrowserEditors()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& a=doc.actions.first();
+        a.steps={{T::OpenUrl,"https://example.invalid"},{T::Wait,"50"},{T::OpenUrl,"{link}"}};
+        a.variables={{"link",ap::VariableType::Text,"https://example.invalid"}};
+        a.steps.first().parameters={{"other","original"}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        auto* browser=editor.findChild<QComboBox*>("urlBrowser");
+        auto* path=editor.findChild<QPlainTextEdit*>("urlBrowserPath");
+        auto* list=editor.findChild<QListWidget*>("stepsList");QVERIFY(browser && path && list);
+        QCOMPARE(browser->currentIndex(),0);QVERIFY(browser->isVisible() && !path->isVisible());
+        browser->setCurrentIndex(browser->findData("custom"));path->setPlainText(QCoreApplication::applicationFilePath());
+        const auto custom=editor.document().actions.first().steps.first();
+        QCOMPARE(custom.parameters.value("browserPath"),QCoreApplication::applicationFilePath());
+        list->setCurrentRow(1);QVERIFY(!browser->isVisible() && !path->isVisible());
+        list->setCurrentRow(2);QCOMPARE(browser->currentIndex(),0);QVERIFY(!path->isVisible());
+        browser->setCurrentIndex(6);list->setCurrentRow(0);QCOMPARE(browser->currentIndex(),7);
+        QCOMPARE(path->toPlainText(),QCoreApplication::applicationFilePath());
+        browser->setCurrentIndex(5);QVERIFY(!path->isVisible());
+        const auto input=editor.document();
+        const auto& first=input.actions.first().steps.first();
+        QCOMPARE(first.parameters.value("browser"),QString("chromeApp"));QVERIFY(!first.parameters.contains("browserPath"));
+        QCOMPARE(first.parameters.value("other"),QString("original"));
+        QCOMPARE(input.actions.first().steps[2].parameters.value("browser"),QString("local"));
+        ap::Document roundTrip;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(input),roundTrip,error),qPrintable(error));QVERIFY(input==roundTrip);
+        editor.findChild<QComboBox*>("stepType")->setCurrentIndex(int(T::OpenFile));
+        QVERIFY(!browser->isVisible());QVERIFY(!editor.document().actions.first().steps.first().parameters.contains("browser"));
+        ap::WorkflowWindow designer;designer.setDocument(input,a.id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");QVERIFY(tree);
+        auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");QVERIFY(edit);
+        const auto change=[&](bool save){
+            tree->setCurrentItem(tree->topLevelItem(0));
+            bool checked=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!d)return;
+                auto* choice=d->findChild<QComboBox*>("urlBrowser");
+                auto* field=d->findChild<QPlainTextEdit*>("urlBrowserPath");
+                auto* buttons=d->findChild<QDialogButtonBox*>();
+                if(!choice || !field || !buttons || choice->currentIndex()!=5 || field->isVisible()){d->reject();return;}
+                choice->setCurrentIndex(7);field->setPlainText(QCoreApplication::applicationFilePath());
+                checked=field->isVisible();
+                buttons->button(save?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+                if(d->isVisible())d->reject();
+            });
+            edit->click();return checked;
+        };
+        QVERIFY(change(false));QVERIFY(designer.document()==input);
+        QVERIFY(change(true));QVERIFY(designer.document().actions.first().steps.first()==custom);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==input);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document().actions.first().steps.first()==custom);
     }
 
     void clipboardIconConversion()

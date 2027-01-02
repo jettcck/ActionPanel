@@ -40,7 +40,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::OpenProgram: return {"run",QStringLiteral("启动指定程序，可传入命令行参数和工作目录。")};
     case StepType::OpenFile: return {"run",QStringLiteral("用默认应用打开本地文件。")};
     case StepType::OpenFolder: return {"run",QStringLiteral("在文件管理器中打开目录。")};
-    case StepType::OpenUrl: return {"openurl",QStringLiteral("用默认浏览器打开网址。")};
+    case StepType::OpenUrl: return {"openurl",QStringLiteral("用系统默认或指定的浏览器打开网址。")};
     case StepType::CopyText: return {"writeclipboard",QStringLiteral("将文本放到剪贴板。")};
     case StepType::PasteText: return {"outputtext",QStringLiteral("将文本粘贴到当前输入位置。")};
     case StepType::Wait: return {"delay",QStringLiteral("等待指定的毫秒数后继续执行。")};

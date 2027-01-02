@@ -4,6 +4,7 @@
 #include "gesturemodel.h"
 #include "hotkey.h"
 #include "launchactivation.h"
+#include "urlbrowser.h"
 #include <QColor>
 #include <QKeySequence>
 #include "platform.h"
@@ -1381,6 +1382,11 @@ QString validateStep(const Step& step, bool allowDynamic)
         const auto administrator = step.parameters.value("runAsAdmin", "false");
         if (administrator != "false" && administrator != "true")
             return QStringLiteral("管理员身份运行选项需要 true 或 false。");
+    }
+    if(step.type==StepType::OpenUrl){
+        const auto path=step.parameters.value("browserPath").trimmed();
+        const auto error=browserError(step,allowDynamic && dynamic(path));
+        if(!error.isEmpty())return error;
     }
     if(allowDynamic && dynamic(step.value) && (step.type==StepType::OpenProgram||step.type==StepType::OpenFolder||step.type==StepType::OpenFile||step.type==StepType::OpenUrl||step.type==StepType::Wait||step.type==StepType::SendKeys))return {};
     switch (step.type) {

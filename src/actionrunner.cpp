@@ -4,6 +4,7 @@
 #include "websocketpool.h"
 #include "explorerselection.h"
 #include "launchactivation.h"
+#include "urlbrowser.h"
 #include "variablestate.h"
 #include "actiondata.h"
 
@@ -15,6 +16,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QOperatingSystemVersion>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QSet>
@@ -607,9 +609,24 @@ void ActionRunner::executeNext()
             return;
         }
         break;
-    case StepType::OpenUrl:
-        if (!QDesktopServices::openUrl(QUrl(step.value))) { fail(QStringLiteral("系统未能打开网页。")); return; }
+    case StepType::OpenUrl: {
+        const auto mode=step.parameters.value("browser");
+        const QUrl url(step.value,QUrl::StrictMode);
+        if(mode.isEmpty()){
+            if(!QDesktopServices::openUrl(url)){fail(QStringLiteral("系统未能打开网页。"));return;}
+        }else if(mode=="local"){
+            if(!openLocalBrowser(url,error)){fail(error);return;}
+        }else{
+            const auto path=mode=="foreground"?platform::processImagePath(target_):QString();
+            const auto command=browserCommand(step,path,
+                QOperatingSystemVersion::current()>=QOperatingSystemVersion::Windows11,error);
+            if(command.program.isEmpty()){fail(error);return;}
+            const bool launched=shellLauncher_?shellLauncher_(command.program,command.arguments,{},false,error):
+                runProgramWithShellExecute(command.program,command.arguments,{},false,error);
+            if(!launched){fail(QStringLiteral("无法启动浏览器 %1。%2").arg(command.program,error));return;}
+        }
         break;
+    }
     case StepType::CopyText:
         QApplication::clipboard()->setText(step.value);
         if (QApplication::clipboard()->text() != step.value) { fail(QStringLiteral("剪贴板写入失败，请重试。")); return; }
@@ -846,6 +863,10 @@ bool ActionRunner::resolveStep(const Step& source,Step& result,QString& error)
     QVariant value;
     for(auto pair:{qMakePair(&source.value,&result.value),qMakePair(&source.arguments,&result.arguments),qMakePair(&source.workingDirectory,&result.workingDirectory)}){
         if(!context_.resolve(*pair.first,value,error))return false;*pair.second=ExecutionContext::text(value);
+    }
+    if(source.type==StepType::OpenUrl && source.parameters.value("browser")=="custom"){
+        if(!context_.resolve(source.parameters.value("browserPath").trimmed(),value,error))return false;
+        result.parameters["browserPath"]=ExecutionContext::text(value).trimmed();
     }
     const bool program = result.type == StepType::OpenProgram;
     if (!program && result.type != StepType::OpenFile && result.type != StepType::OpenFolder) return true;

@@ -2,6 +2,7 @@
 #include "actionmenu.h"
 #include "workflowrefactor.h"
 #include "launchoptions.h"
+#include "browseroptions.h"
 #include "iconeditor.h"
 #include "actionicon.h"
 #include "websiteicon.h"
@@ -211,6 +212,14 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     valueLayout->setSpacing(2);valueLayout->addLayout(pathRow);
     valueLayout->addWidget(websiteButton_,0,Qt::AlignLeft);
     parameters->addRow(valueLabel_,valueLayout);
+    browser_=new BrowserOptions(parameters);
+    connect(browser_,&BrowserOptions::changed,this,[this]{
+        if(loading_)return;
+        auto* step=currentStep();
+        if(!step || step->type!=StepType::OpenUrl)return;
+        browser_->save(*step);
+        commit();
+    });
     argumentsRow_ = new QWidget;
     auto* argumentLayout = new QHBoxLayout(argumentsRow_); argumentLayout->setContentsMargins(0, 0, 0, 0);
     arguments_ = new QLineEdit; arguments_->setObjectName("stepArguments");
@@ -286,6 +295,10 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     connect(type_, &QComboBox::currentIndexChanged, this, [this] {
         if (loading_) return;
         auto* step = currentStep(); if (!step) return;
+        if(step->type==StepType::OpenUrl){
+            step->parameters.remove("browser");
+            step->parameters.remove("browserPath");
+        }
         step->type = static_cast<StepType>(type_->currentData().toInt());
         if (step->type == StepType::RunScript) step->arguments = QStringLiteral("powershell");
         if (step->type == StepType::Wait && step->value.isEmpty()) step->value = QStringLiteral("500");
@@ -439,6 +452,8 @@ void EditorWindow::selectStep()
     value_->setPlainText(step ? step->value : QString());
     arguments_->setText(step ? step->arguments : QString()); directory_->setText(step ? step->workingDirectory : QString());
     if (step) launchOptions_->load(*step);
+    browser_->load(step?*step:Step{});
+    browser_->setEnabled(basic);
     fallbackPath_->setText(step ? step->parameters.value("fallbackPath") : QString());
     scriptLanguage_->setCurrentIndex(step ? scriptLanguage_->findData(step->arguments) : -1);
     pageTarget_->clear(); pageTarget_->addItem(QStringLiteral("选择动作页"), QString());
@@ -472,7 +487,7 @@ void EditorWindow::updateStepFields()
     switch (type) {
     case StepType::OpenProgram: label = QStringLiteral("程序"); placeholder = "notepad.exe"; hint = QStringLiteral("程序路径和参数分开填写，含空格的参数用双引号括起。"); break;
     case StepType::OpenFolder: label = QStringLiteral("文件夹"); placeholder = "C:\\Users"; hint = QStringLiteral("填写已有文件夹的完整路径。"); break;
-    case StepType::OpenUrl: label = QStringLiteral("网址"); placeholder = "https://doc.qt.io/qt-6/"; hint = QStringLiteral("使用默认浏览器打开 HTTP(S) 网页。"); break;
+    case StepType::OpenUrl: label = QStringLiteral("网址"); placeholder = "https://doc.qt.io/qt-6/"; hint = QStringLiteral("使用所选浏览器打开 HTTP(S) 网页。"); break;
     case StepType::CopyText: label = QStringLiteral("文本"); hint = QStringLiteral("将内容写入剪贴板，可配合后续粘贴步骤。"); break;
     case StepType::PasteText: label = QStringLiteral("文本（可选）"); hint = QStringLiteral("留空粘贴剪贴板；目标窗口须通过全局热键捕获。"); break;
     case StepType::Wait: label = QStringLiteral("毫秒"); placeholder = "500"; hint = QStringLiteral("0–60000 毫秒，等待期间可取消。"); break;

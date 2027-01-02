@@ -2,6 +2,7 @@
 #include "actionicon.h"
 #include "iconeditor.h"
 #include "launchoptions.h"
+#include "browseroptions.h"
 #include "paneltools.h"
 #include "websiteicon.h"
 
@@ -132,6 +133,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     page_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     form_->addRow(QStringLiteral("动作页"),page_);
     targetRow_=new QWidget;
+    targetRow_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
     auto* path=new QHBoxLayout(targetRow_);path->setSpacing(0);path->setContentsMargins(0,0,0,0);
     target_=new QLineEdit;target_->setObjectName("draftTarget");target_->setClearButtonEnabled(true);
     targetLabel_=new QLabel;targetLabel_->setBuddy(target_);
@@ -144,6 +146,8 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     getIcon_=button(QStringLiteral("获取网站图标"),"draftWebsiteIcon");
     getIcon_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
     form_->addRow(new QLabel,getIcon_);
+    browser_=new BrowserOptions(form_,new DraftCombo);
+    connect(browser_,&BrowserOptions::changed,this,&BasicActionDialog::edited);
     arguments_=new QLineEdit;arguments_->setObjectName("draftArguments");
     form_->addRow(QStringLiteral("参数(可选)"),arguments_);
     directory_=new QLineEdit;directory_->setObjectName("draftDirectory");
@@ -263,7 +267,7 @@ Step BasicActionDialog::value() const
     if(ui.value!=loadedFields_.value)step.value=ui.value;
     if(ui.arguments!=loadedFields_.arguments)step.arguments=ui.arguments;
     if(ui.workingDirectory!=loadedFields_.workingDirectory)step.workingDirectory=ui.workingDirectory;
-    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath"}){
+    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath","browser","browserPath"}){
         if(ui.parameters.value(key)==loadedFields_.parameters.value(key))continue;
         if(ui.parameters.contains(key))step.parameters.insert(key,ui.parameters.value(key));
         else step.parameters.remove(key);
@@ -281,6 +285,7 @@ Step BasicActionDialog::readFields() const
         step.value=content_->toPlainText();
     else step.value=target_->text().trimmed();
     if(type==StepType::OpenProgram)step.arguments=arguments_->text();
+    if(type==StepType::OpenUrl)browser_->save(step);
     if(type==StepType::RunScript)step.arguments=language_->currentData().toString();
     if(type==StepType::OpenProgram || type==StepType::RunScript)step.workingDirectory=directory_->text().trimmed();
     if(type==StepType::OpenProgram || type==StepType::OpenFile)options_->save(step);
@@ -315,6 +320,7 @@ void BasicActionDialog::selectType()
     form_->setRowVisible(arguments_,program);form_->setRowVisible(directory_,program || script);
     form_->setRowVisible(options_,program || file);form_->setRowVisible(fallback_,program || file || folder);
     form_->setRowVisible(getIcon_,url);
+    browser_->load(step,url);
     browse_->setVisible(program || file || folder);browse_->setText(folder?QStringLiteral("浏览…"):QStringLiteral("选择…"));
     const auto label=program?QStringLiteral("路径/命令"):file?QStringLiteral("文件"):folder?QStringLiteral("文件夹"):
         url?QStringLiteral("网址"):current_==StepType::Wait?QStringLiteral("等待(毫秒)"):QStringLiteral("按键");
@@ -442,6 +448,7 @@ void BasicActionDialog::accept()
         showError(error);
         if(action.title.trimmed().isEmpty())title_->setFocus();
         else if(current_==StepType::LoadPage)page_->setFocus();
+        else if(current_==StepType::OpenUrl && error.contains(QStringLiteral("浏览器")))browser_->focusError();
         else if(!targetRow_->isHidden())target_->setFocus();
         else content_->setFocus();
         return;
