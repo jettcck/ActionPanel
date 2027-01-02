@@ -1,5 +1,10 @@
 # 续接记录
 
+## v1.198.0 在选择图标窗口复用已有图标
+
+- 已发布并回下载核验，提交 caf8168。https://github.com/jettcck/ActionPanel/releases/tag/v1.198.0 无需重做。
+- 自 v1.140.0 后按标签计 58 轮，距 80 轮检查点还有 22 轮。对照粘贴位图的操作演示，核实裁剪的触发条件并补齐裁剪或预览编辑。已有的本地图标路径和小型静态 SVG 继续正常使用。
+
 ## v1.197.0 在动作标题中使用换行符
 
 - 已发布并回下载核验，提交 a0c84f9。https://github.com/jettcck/ActionPanel/releases/tag/v1.197.0 无需重做。
