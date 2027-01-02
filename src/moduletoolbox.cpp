@@ -42,7 +42,7 @@ ModuleHelp moduleHelp(StepType type)
     case StepType::OpenFolder: return {"run",QStringLiteral("在文件管理器中打开目录。")};
     case StepType::OpenUrl: return {"openurl",QStringLiteral("用系统默认或指定的浏览器打开网址。")};
     case StepType::CopyText: return {"writeclipboard",QStringLiteral("将文本放到剪贴板。")};
-    case StepType::PasteText: return {"outputtext",QStringLiteral("将文本粘贴到当前输入位置。")};
+    case StepType::PasteText: return {"outputtext",QStringLiteral("模拟键入或粘贴文本，可在末尾按回车。")};
     case StepType::Wait: return {"delay",QStringLiteral("等待指定的毫秒数后继续执行。")};
     case StepType::SendKeys: return {"sendkeys",QStringLiteral("向当前窗口发送按键或组合键。")};
     case StepType::RunScript: return {"runscript",QStringLiteral("选择脚本类型并运行脚本。")};

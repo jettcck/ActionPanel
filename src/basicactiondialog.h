@@ -17,6 +17,7 @@ class IconEditor;
 class LaunchOptions;
 class WindowStyleOptions;
 class BrowserOptions;
+class SendTextOptions;
 class WebsiteIcon;
 
 class BasicActionDialog final : public QDialog {
@@ -68,6 +69,7 @@ private:
     WindowStyleOptions* style_;
     QLabel* directoryHint_;
     BrowserOptions* browser_;
+    SendTextOptions* sendText_;
     IconEditor* icon_;
     WebsiteIcon* site_=nullptr;
 };

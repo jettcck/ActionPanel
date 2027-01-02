@@ -2,6 +2,7 @@
 
 #include "model.h"
 #include "platform.h"
+#include "inputsequence.h"
 #include "executioncontext.h"
 #include "debuglog.h"
 #include "actionadornment.h"
@@ -249,6 +250,7 @@ private:
     quint64 runId_ = 0;
     QTimer timer_;
     QElapsedTimer pasteWait_;
+    InputSequence textInput_;
     QProcess script_;
     std::unique_ptr<QTemporaryDir> scriptDirectory_;
     QByteArray scriptError_;

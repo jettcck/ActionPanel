@@ -378,7 +378,7 @@ QString stepTypeLabel(StepType type)
     case StepType::OpenFolder: return QStringLiteral("打开文件夹");
     case StepType::OpenUrl: return QStringLiteral("打开网页");
     case StepType::CopyText: return QStringLiteral("复制文本");
-    case StepType::PasteText: return QStringLiteral("粘贴文本");
+    case StepType::PasteText: return QStringLiteral("发送文本");
     case StepType::Wait: return QStringLiteral("等待");
     case StepType::OpenFile: return QStringLiteral("打开文件");
     case StepType::SendKeys: return QStringLiteral("模拟按键");
@@ -1515,8 +1515,17 @@ QString validateStep(const Step& step, bool allowDynamic)
         break;
     }
     case StepType::CopyText:
-    case StepType::PasteText:
         break;
+    case StepType::PasteText: {
+        const auto mode=step.parameters.value("textMode","paste");
+        const auto enter=step.parameters.value("appendEnter","false");
+        if(mode!="paste" && mode!="type")return QStringLiteral("请选择有效的文本发送方式。");
+        if(enter!="false" && enter!="true")return QStringLiteral("末尾添加回车选项需要 true 或 false。");
+        if(mode=="type" && step.value.isEmpty())return QStringLiteral("请填写要发送的文本，或勾选复制粘贴方式使用当前剪贴板。");
+        if((mode=="type" || enter=="true") && step.value.contains(QChar::Null))
+            return QStringLiteral("要发送的文本包含无效字符。");
+        break;
+    }
     default: return QStringLiteral("未知步骤类型。");
     }
     return {};

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ActionPanel VERSION 1.207.0 LANGUAGES CXX)
+project(ActionPanel VERSION 1.208.0 LANGUAGES CXX)
 configure_file(src/appversion.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/appversion.h" @ONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -96,6 +96,7 @@ add_library(actionpanel_core STATIC
     src/launchoptions.cpp src/launchoptions.h
     src/urlbrowser.cpp src/urlbrowser.h
     src/browseroptions.cpp src/browseroptions.h
+    src/sendtextoptions.cpp src/sendtextoptions.h src/optioncheckbox.h
     src/localbrowser.cpp src/localbrowser.h
     src/actionrunner.cpp src/actionrunner.h src/actioninvocation.cpp src/threadedeach.cpp src/threadedgroup.cpp
     src/debuglog.cpp src/debuglog.h src/stepdescription.cpp src/stepdescription.h

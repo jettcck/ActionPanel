@@ -3,6 +3,7 @@
 #include "iconeditor.h"
 #include "launchoptions.h"
 #include "browseroptions.h"
+#include "sendtextoptions.h"
 #include "paneltools.h"
 #include "websiteicon.h"
 
@@ -205,6 +206,13 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     content_=new QPlainTextEdit;content_->setObjectName("draftContent");content_->setTabChangesFocus(true);
     content_->setMinimumHeight(130);contentLabel_=new QLabel;contentLabel_->setBuddy(content_);
     form_->addRow(contentLabel_,content_);
+    sendText_=new SendTextOptions;
+    form_->addRow(new QLabel,sendText_);
+    connect(sendText_,&SendTextOptions::changed,this,[this]{
+        content_->setPlaceholderText(sendText_->usesClipboard()?QStringLiteral("留空时粘贴剪贴板内容"):
+                                                              QStringLiteral("在这里输入要发送的内容"));
+        edited();
+    });
     getIcon_=button(QStringLiteral("获取网站图标"),"draftWebsiteIcon");
     getIcon_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
     form_->addRow(new QLabel,getIcon_);
@@ -280,6 +288,7 @@ BasicActionDialog::BasicActionDialog(const Document& document,std::optional<Step
     connect(getIcon_,&QPushButton::clicked,this,&BasicActionDialog::fetchWebsite);
     connect(help,&QPushButton::clicked,this,[this]{
         const auto slug=current_==StepType::OpenUrl?"open-url":
+            current_==StepType::PasteText?"send-text":
             current_==StepType::OpenProgram || current_==StepType::OpenFile || current_==StepType::OpenFolder?
                 "run-or-open":"simple-actions";
         if(!QDesktopServices::openUrl(QUrl(QStringLiteral("https://getquicker.net/KC/Manual/Doc/")+slug)))
@@ -348,7 +357,7 @@ Step BasicActionDialog::value() const
     if(ui.value!=loadedFields_.value)step.value=ui.value;
     if(ui.arguments!=loadedFields_.arguments)step.arguments=ui.arguments;
     if(ui.workingDirectory!=loadedFields_.workingDirectory)step.workingDirectory=ui.workingDirectory;
-    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath","windowStyle","browser","browserPath"}){
+    for(const auto& key:{"activateExisting","activationShortcut","runAsAdmin","fallbackPath","windowStyle","browser","browserPath","textMode","appendEnter"}){
         if(ui.parameters.value(key)==loadedFields_.parameters.value(key))continue;
         if(ui.parameters.contains(key))step.parameters.insert(key,ui.parameters.value(key));
         else step.parameters.remove(key);
@@ -370,6 +379,7 @@ Step BasicActionDialog::readFields() const
     if(type==StepType::OpenProgram)step.arguments=arguments_->text();
     if(type==StepType::OpenProgram)style_->save(step);
     if(type==StepType::OpenUrl)browser_->save(step);
+    if(type==StepType::PasteText)sendText_->save(step);
     if(type==StepType::RunScript)step.arguments=language_->currentData().toString();
     if(type==StepType::OpenProgram || type==StepType::RunScript)step.workingDirectory=directory_->text().trimmed();
     if(type==StepType::OpenProgram || type==StepType::OpenFile)options_->save(step);
@@ -391,6 +401,7 @@ void BasicActionDialog::selectType()
     const auto type=current_.value_or(StepType::OpenProgram);
     auto step=steps_.value(type);step.type=type;
     if(type==StepType::Wait && !steps_.contains(type))step.value="500";
+    if(type==StepType::PasteText && !steps_.contains(type))step.parameters.insert("textMode","type");
     if(type==StepType::RunScript && !steps_.contains(type))step.arguments="powershell";
     if(!steps_.contains(type) && !draft_.steps.isEmpty()){
         step.enabled=draft_.steps.first().enabled;
@@ -402,6 +413,9 @@ void BasicActionDialog::selectType()
     const bool single=current_ && !text && !page;
     form_->setRowVisible(targetRow_,single);form_->setRowVisible(page_,page);
     form_->setRowVisible(content_,text);form_->setRowVisible(language_,script);
+    const bool send=current_==StepType::PasteText;
+    form_->setRowVisible(sendText_,send);
+    if(send)sendText_->load(step);
     form_->setRowVisible(argumentRow_,program);form_->setRowVisible(directory_,program || script);
     form_->setRowVisible(directoryHint_,program);
     style_->load(step,program);
@@ -422,9 +436,10 @@ void BasicActionDialog::selectType()
     target_->setText(single && !local?step.value:QString());
     target_->setPlaceholderText(url?"https://":current_==StepType::SendKeys?"Ctrl+C":QString());
     content_->setPlainText(text?step.value:QString());
-    contentLabel_->setText(script?QStringLiteral("脚本"):QStringLiteral("文本"));
+    contentLabel_->setText(script?QStringLiteral("脚本"):send?QStringLiteral("要发送的文本"):QStringLiteral("文本"));
     content_->setAccessibleName(contentLabel_->text());
-    content_->setPlaceholderText(current_==StepType::PasteText?QStringLiteral("留空时粘贴剪贴板内容"):QString());
+    content_->setPlaceholderText(!send?QString():sendText_->usesClipboard()?
+        QStringLiteral("留空时粘贴剪贴板内容"):QStringLiteral("在这里输入要发送的内容"));
     page_->setCurrentIndex(page?qMax(0,page_->findData(step.value)):0);
     language_->setCurrentIndex(script?language_->findData(step.arguments):0);
     arguments_->setText(program?step.arguments:QString());

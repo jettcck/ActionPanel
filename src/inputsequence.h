@@ -9,7 +9,7 @@
 namespace ap {
 enum class InputCommandType {
     Text, KeyDown, KeyUp, Delay, PasteText, PasteHtml, MouseMoveTo, MouseMove,
-    MouseDown, MouseUp, Wheel, HorizontalWheel, PasteFiles, PasteImage
+    MouseDown, MouseUp, Wheel, HorizontalWheel, PasteFiles, PasteImage, PasteClipboard
 };
 struct InputCommand {
     InputCommandType type = InputCommandType::Text;
@@ -20,6 +20,7 @@ struct InputCommand {
     bool percentX = false;
     bool percentY = false;
 };
+QVector<InputCommand> textInputCommands(const QString& text,bool paste,bool appendEnter);
 bool compileSendKeys(const QString& source, QVector<InputCommand>& commands, QString& error);
 bool compileInputRecord(const QString& source, QVector<InputCommand>& commands, QString& error);
 bool compileInputScript(const QString& source, QVector<InputCommand>& commands, QString& error);

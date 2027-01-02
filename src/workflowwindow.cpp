@@ -11,6 +11,7 @@
 #include <QShowEvent>
 #include "launchoptions.h"
 #include "browseroptions.h"
+#include "sendtextoptions.h"
 #include "hotkey.h"
 #include "iconeditor.h"
 #include "actionicon.h"
@@ -640,6 +641,7 @@ protected:
             Step step;
             bool found=false;for(auto type:stepTypes())if(stepTypeKey(type).toUtf8()==event->mimeData()->data(ModuleMime)){step.type=type;found=true;break;}if(!found)return;
             if(step.type==StepType::Repeat)step.value="3";if(isConditional(step.type))step.value="true";if(step.type==StepType::RunScript)step.arguments="powershell";
+            if(step.type==StepType::PasteText)step.parameters.insert("textMode","type");
             steps.append(step);
         }else{
             QString error;if(!deserializeSteps(QJsonDocument::fromJson(event->mimeData()->data(WorkflowMime)).array(),steps,error)||steps.isEmpty())return;
@@ -3706,6 +3708,20 @@ public:
             style=new WindowStyleOptions(form);
             style->load(source);
         }
+        const auto initialInput=value->toPlainText();
+        SendTextOptions* sendText=nullptr;
+        if(type==StepType::PasteText){
+            sendText=new SendTextOptions;
+            sendText->load(source);
+            form->addRow(new QLabel,sendText);
+            if(auto* label=qobject_cast<QLabel*>(form->labelForField(value)))label->setText(QStringLiteral("要发送的文本"));
+            const auto updateHint=[sendText,value]{
+                value->setPlaceholderText(sendText->usesClipboard()?QStringLiteral("留空时粘贴剪贴板内容"):
+                                                                   QStringLiteral("在这里输入要发送的内容"));
+            };
+            connect(sendText,&SendTextOptions::changed,this,updateHint);
+            updateHint();
+        }
         BrowserOptions* browser=nullptr;
         if(type==StepType::OpenUrl){
             browser=new BrowserOptions(form);
@@ -3750,6 +3766,10 @@ public:
         connect(buttons,&QDialogButtonBox::accepted,this,[=,this]{
             result.postDelayMs=postDelay->value();
             result.value=type==StepType::LoadPage?choice->currentData().toString():value->toPlainText();
+            if(sendText){
+                if(value->toPlainText()==initialInput)result.value=source.value;
+                sendText->save(result);
+            }
             result.arguments=type==StepType::RunScript?choice->currentData().toString():args->text();result.workingDirectory=directory->text();
             if (activation) activation->save(result);
             if (browser) browser->save(result);
@@ -4865,6 +4885,7 @@ void WorkflowWindow::insertSteps(const QVector<Step>& steps,QTreeWidgetItem* tar
 void WorkflowWindow::addModule(StepType type,bool edit)
 {
     Step step;step.type=type;if(isConditional(type))step.value="true";if(type==StepType::Repeat)step.value="3";if(type==StepType::RunScript)step.arguments="powershell";
+    if(type==StepType::PasteText)step.parameters.insert("textMode","type");
     insertStep(step,nullptr);if(edit)editStep();
 }
 void WorkflowWindow::editStep()

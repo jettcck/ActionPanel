@@ -17,6 +17,7 @@ class WebsiteIcon;
 class LaunchOptions;
 class WindowStyleOptions;
 class BrowserOptions;
+class SendTextOptions;
 class EditorWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -82,6 +83,7 @@ private:
     LaunchOptions* launchOptions_;
     WindowStyleOptions* windowStyle_;
     BrowserOptions* browser_;
+    SendTextOptions* sendText_;
     QLabel* parameterHint_;
     QLabel* count_;
     QLabel* valueLabel_;

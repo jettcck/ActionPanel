@@ -21084,6 +21084,134 @@ private slots:
         ctrl.shutdown();
     }
 
+    void sendTextCommandRouting()
+    {
+        using T=ap::StepType;using C=ap::InputCommandType;
+        const auto phrase=QStringLiteral("你好 👋\r\n制表\t") + QString(176,'z');
+        ap::Step step{T::PasteText,phrase};QVERIFY(ap::validateStep(step).isEmpty());
+        for(bool clipboard:{false,true})for(bool enter:{false,true}){
+            const auto sequence=ap::textInputCommands(phrase,clipboard,enter);
+            QCOMPARE(sequence.size(),enter?3:1);
+            QCOMPARE(sequence[0].type,clipboard?C::PasteText:C::Text);
+            QCOMPARE(sequence[0].text,phrase);
+            if(enter){
+                QCOMPARE(sequence[1].type,C::KeyDown);QCOMPARE(sequence[1].value,int(VK_RETURN));
+                QCOMPARE(sequence[2].type,C::KeyUp);QCOMPARE(sequence[2].value,int(VK_RETURN));
+            }
+        }
+        const auto empty=ap::textInputCommands({},true,true);
+        QCOMPARE(empty.size(),3);QCOMPARE(empty.first().type,C::PasteClipboard);
+        step.parameters={{"textMode","invalid"}};QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters={{"appendEnter","1"}};QVERIFY(!ap::validateStep(step).isEmpty());
+        step.parameters={{"textMode","type"}};step.value.clear();QVERIFY(!ap::validateStep(step).isEmpty());
+        step.value=QString(1,QChar::Null);QVERIFY(!ap::validateStep(step).isEmpty());
+        step.value="  ";QVERIFY(ap::validateStep(step).isEmpty());
+        step.value.clear();step.parameters.clear();QVERIFY(ap::validateStep(step).isEmpty());
+        const auto marker=QString("unchanged");QApplication::clipboard()->setText(marker);
+        ap::ActionRunner runner;QSignalSpy finished(&runner,&ap::ActionRunner::finished);
+        ap::Action a{ap::newId(),"Text",{},{},{{T::PasteText,"{body}"},{T::CopyText,"should not run"}}};
+        a.variables={{"body",ap::VariableType::Text,phrase}};
+        for(const auto& mode:{QString("type"),QString("paste")}){
+            a.steps[0].parameters={{"textMode",mode},{"appendEnter","true"}};
+            QVERIFY(runner.start(a,0));QTRY_COMPARE(finished.size(),1);QVERIFY(!finished.first().first().toBool());
+            QVERIFY(finished.takeFirst()[1].toString().contains(QStringLiteral("目标窗口")));
+            QCOMPARE(QApplication::clipboard()->text(),marker);QVERIFY(!runner.busy());
+        }
+        a.steps[0].parameters.clear();QVERIFY(runner.start(a,0));QTRY_COMPARE(finished.size(),1);
+        QVERIFY(!finished.takeFirst()[0].toBool());QCOMPARE(QApplication::clipboard()->text(),phrase);
+        a.steps[0].parameters={{"textMode","type"}};a.steps.prepend({T::Wait,"30000"});
+        QVERIFY(runner.start(a,0));runner.cancel();QTRY_COMPARE(finished.size(),1);QVERIFY(!finished.takeFirst()[0].toBool());
+        QVERIFY(!runner.busy());QCOMPARE(QApplication::clipboard()->text(),phrase);
+    }
+
+    void superSearchSendTextDraft()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();ap::Action saved;
+        ap::BasicActionDialog d(doc,T::PasteText);
+        d.saveAction=[&](const auto& next,QString&){saved=next;return true;};
+        d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));
+        auto* clip=d.findChild<QCheckBox*>("sendTextClipboard");auto* enter=d.findChild<QCheckBox*>("sendTextEnter");
+        auto* value=d.findChild<QPlainTextEdit*>("draftContent");auto* type=d.findChild<QComboBox*>("draftType");
+        auto* title=d.findChild<QLineEdit*>("draftTitle");QVERIFY(clip && enter && value && type && title);
+        QVERIFY(clip->isVisible() && enter->isVisible() && !clip->isChecked() && !enter->isChecked());
+        QCOMPARE(value->accessibleName(),QStringLiteral("要发送的文本"));
+        title->setText(QStringLiteral("日常回复"));d.accept();QVERIFY(saved.steps.isEmpty());
+        QVERIFY(d.isVisible() && d.findChild<QLabel*>("draftError")->isVisible());
+        const auto phrase=QStringLiteral("您好，已收到您的消息。\n谢谢！");
+        value->setPlainText(phrase);enter->click();
+        const auto select=[&](T t){type->setCurrentIndex(type->findData(int(t)));};
+        select(T::CopyText);QVERIFY(!clip->isVisible() && !enter->isVisible());
+        value->setPlainText("copy");select(T::PasteText);
+        QCOMPARE(value->toPlainText(),phrase);QVERIFY(enter->isChecked() && !clip->isChecked());
+        clip->click();QVERIFY(value->placeholderText().contains(QStringLiteral("剪贴板")));clip->click();
+        d.setBusy(true);QVERIFY(!enter->isEnabled() && !clip->isEnabled());d.setBusy(false);
+        LibraryUrlCapture help;d.findChild<QPushButton*>("draftHelp")->click();
+        QCOMPARE(help.urls,QList<QUrl>{QUrl("https://getquicker.net/KC/Manual/Doc/send-text")});
+        QCoreApplication::processEvents();
+        auto* scroll=d.findChild<QScrollArea*>("draftScroll");QVERIFY(scroll);QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_SENDTEXT_PREVIEW");
+        if(!preview.isEmpty())QVERIFY(d.grab().save(preview));
+        d.accept();QVERIFY(!d.isVisible());QCOMPARE(saved.steps.size(),1);
+        const auto step=saved.steps.first();QCOMPARE(step.type,T::PasteText);QCOMPARE(step.value,phrase);
+        QCOMPARE(step.parameters.value("textMode"),QString("type"));QCOMPARE(step.parameters.value("appendEnter"),QString("true"));
+        auto& old=doc.actions.first();old.steps={{T::PasteText,"line1\r\nline2"}};
+        old.steps[0].parameters={{"custom","preserve"},{"appendEnter","false"}};
+        ap::BasicActionDialog legacy(doc,old);legacy.saveAction=d.saveAction;legacy.show();
+        QVERIFY(legacy.findChild<QCheckBox*>("sendTextClipboard")->isChecked());
+        QVERIFY(!legacy.findChild<QCheckBox*>("sendTextEnter")->isChecked());legacy.accept();QVERIFY(saved==old);
+        ap::BasicActionDialog existing(doc,old);existing.saveAction=d.saveAction;existing.show();
+        existing.findChild<QPlainTextEdit*>("draftContent")->clear();existing.findChild<QCheckBox*>("sendTextEnter")->click();
+        existing.accept();QVERIFY(!existing.isVisible());auto copy=old;
+        copy.steps[0].value.clear();copy.steps[0].parameters["appendEnter"]="true";QVERIFY(saved==copy);
+    }
+
+    void superSearchSendTextEditors()
+    {
+        using T=ap::StepType;
+        auto doc=ap::starterDocument();auto& action=doc.actions.first();
+        action.steps={{T::PasteText,"line1\r\nline2"},{T::CopyText,"other"}};
+        action.steps[0].parameters={{"custom","keep"}};
+        ap::EditorWindow editor;editor.setDocument(doc);editor.show();
+        auto* clip=editor.findChild<QCheckBox*>("sendTextClipboard");auto* enter=editor.findChild<QCheckBox*>("sendTextEnter");
+        auto* list=editor.findChild<QListWidget*>("stepsList");auto* type=editor.findChild<QComboBox*>("stepType");
+        QVERIFY(clip && enter && list && type && clip->isVisible() && clip->isChecked() && !enter->isChecked());
+        clip->click();enter->click();auto expected=doc;
+        expected.actions[0].steps[0].parameters["textMode"]="type";
+        expected.actions[0].steps[0].parameters["appendEnter"]="true";
+        QVERIFY(editor.document()==expected);
+        list->setCurrentRow(1);QVERIFY(!clip->isVisible() && !enter->isVisible());
+        type->setCurrentIndex(type->findData(int(T::PasteText)));QVERIFY(clip->isVisible() && !clip->isChecked() && !enter->isChecked());
+        QCOMPARE(editor.document().actions.first().steps[1].parameters.value("textMode"),QString("type"));
+        type->setCurrentIndex(type->findData(int(T::CopyText)));QVERIFY(editor.document()==expected);
+        list->setCurrentRow(0);QVERIFY(!clip->isChecked() && enter->isChecked());
+        editor.setBusy(true);QVERIFY(!clip->isEnabled() && !enter->isEnabled());editor.setBusy(false);
+        type->setCurrentIndex(type->findData(int(T::CopyText)));
+        const auto options=editor.document().actions.first().steps.first().parameters;
+        QVERIFY(!options.contains("textMode") && !options.contains("appendEnter"));QCOMPARE(options.value("custom"),QString("keep"));
+        QString error;ap::Document loaded;
+        QVERIFY2(ap::deserialize(ap::serialize(expected),loaded,error),qPrintable(error));QVERIFY(expected==loaded);
+        ap::WorkflowWindow designer;designer.setDocument(expected,action.id);designer.show();
+        auto* tree=designer.findChild<QTreeWidget*>("workflowTree");auto* edit=designer.findChild<QPushButton*>("editWorkflowStep");
+        QVERIFY(tree && edit);
+        const auto change=[&](bool save){
+            tree->setCurrentItem(tree->topLevelItem(0));bool visited=false;
+            QTimer::singleShot(0,&designer,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+                const auto close=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+                auto* paste=dialog->findChild<QCheckBox*>("sendTextClipboard");auto* key=dialog->findChild<QCheckBox*>("sendTextEnter");
+                auto* value=dialog->findChild<QPlainTextEdit*>("workflowValue");auto* box=dialog->findChild<QDialogButtonBox*>();
+                if(!paste || !key || !box || !value || paste->isChecked() || !key->isChecked())return;
+                paste->click();key->click();visited=value->placeholderText().contains(QStringLiteral("剪贴板"));
+                box->button(save?QDialogButtonBox::Ok:QDialogButtonBox::Cancel)->click();
+            });edit->click();return visited;
+        };
+        QVERIFY(change(false));QVERIFY(designer.document()==expected);
+        QVERIFY(change(true));QVERIFY(designer.document()==doc);
+        designer.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(designer.document()==expected);
+        designer.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(designer.document()==doc);
+    }
+
     void basicWrappedTargets()
     {
         using T=ap::StepType;

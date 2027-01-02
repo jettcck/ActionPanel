@@ -57,6 +57,8 @@ ActionRunner::ActionRunner(QObject* parent) : QObject(parent)
 ActionRunner::~ActionRunner()
 {
     busy_=false;
+    textInput_.disconnect(this);
+    textInput_.cancel();
     closeActionMenu();
     stopGroups();
     stopEach();
@@ -310,6 +312,8 @@ void ActionRunner::finish(bool success, const QString& message)
     const auto generation=runId_;
     closeActionMenu();
     if(!busy_ || generation!=runId_)return;
+    textInput_.disconnect(this);
+    textInput_.cancel();
     if(waitingFor_){
         auto child=waitingFor_;
         waitingFor_.clear();
@@ -640,6 +644,19 @@ void ActionRunner::executeNext()
         if (QApplication::clipboard()->text() != step.value) { fail(QStringLiteral("剪贴板写入失败，请重试。")); return; }
         break;
     case StepType::PasteText:
+        if(step.parameters.value("textMode")=="type" || step.parameters.value("appendEnter")=="true"){
+            textInput_.disconnect(this);
+            connect(&textInput_,&InputSequence::finished,this,[this,executingRun](bool ok,const QString& message){
+                if(!busy_ || executingRun!=runId_)return;
+                if(ok)advance();
+                else this->fail(location_+": "+message);
+            });
+            auto commands=textInputCommands(step.value,step.parameters.value("textMode","paste")=="paste",
+                                            step.parameters.value("appendEnter")=="true");
+            if(!textInput_.start(std::move(commands),target_,error))fail(error);
+            return;
+        }
+        // Preserve legacy clipboard writes even when the target is no longer available.
         if (!step.value.isEmpty()) {
             QApplication::clipboard()->setText(step.value);
             if (QApplication::clipboard()->text() != step.value) { fail(QStringLiteral("剪贴板写入失败，请重试。")); return; }

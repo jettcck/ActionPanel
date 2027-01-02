@@ -339,6 +339,18 @@ bool compileInputScript(const QString& source,QVector<InputCommand>& commands,QS
     commands=result;error.clear();return true;
 }
 
+QVector<InputCommand> textInputCommands(const QString& text,bool paste,bool appendEnter)
+{
+    QVector<InputCommand> result;
+    if(!paste)result.append({InputCommandType::Text,text});
+    else result.append({text.isEmpty()?InputCommandType::PasteClipboard:InputCommandType::PasteText,text});
+    if(appendEnter){
+        result.append({InputCommandType::KeyDown,{},VK_RETURN});
+        result.append({InputCommandType::KeyUp,{},VK_RETURN});
+    }
+    return result;
+}
+
 InputSequence::InputSequence(QObject* parent):QObject(parent)
 {
     timer_.setSingleShot(true);timer_.setTimerType(Qt::PreciseTimer);
@@ -401,7 +413,8 @@ void InputSequence::next()
     }
     QString error;if(!execute(command,error)){finish(false,error);return;}
     ++index_;timer_.start(command.type==InputCommandType::PasteText||command.type==InputCommandType::PasteHtml
-        ||command.type==InputCommandType::PasteFiles||command.type==InputCommandType::PasteImage?80:0);
+        ||command.type==InputCommandType::PasteFiles||command.type==InputCommandType::PasteImage
+        ||command.type==InputCommandType::PasteClipboard?80:0);
 }
 
 bool InputSequence::execute(const InputCommand& command,QString& error)
@@ -435,6 +448,9 @@ bool InputSequence::execute(const InputCommand& command,QString& error)
         INPUT input{};input.type=INPUT_MOUSE;input.mi.dwFlags=command.type==InputCommandType::Wheel?MOUSEEVENTF_WHEEL:MOUSEEVENTF_HWHEEL;
         input.mi.mouseData=static_cast<DWORD>(command.value);inputs.append(input);break;
     }
+    case InputCommandType::PasteClipboard:
+        if(!heldKeys_.isEmpty()){error=QStringLiteral("粘贴前需要抬起已按住的按键。");return false;}
+        return platform::paste(target_,error);
     case InputCommandType::PasteText:
     case InputCommandType::PasteHtml:
     case InputCommandType::PasteFiles:

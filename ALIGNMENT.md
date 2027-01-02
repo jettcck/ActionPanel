@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.208.0 根据[发送文本手册](https://getquicker.net/KC/Manual/Doc/send-text)和[表单截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/154440/1552739865139-7daf8a61-5747-4a58-9d9b-ddf1816ec43a.png)增加两项复选框。新建时默认模拟键入，已有动作按原配置粘贴。复用本地输入序列，验证了命令内容、无目标窗口、编辑及保存。未向真实应用输入文本或回车，未比较输入法差异。
+
 v1.207.0 根据[运行程序表单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649401484173-5ced55e5-5631-416a-b9ef-2d562f291e44.png)和[打开网址表单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649300693697-4166c21b-d6ef-4ede-b135-f0249cf5be37.png)，路径自动折行，“选择…”与路径框等高，参数和网址增加展开按钮。展开窗口、四行高度上限、快捷键与过期修改提示由本项目实现，原版弹窗行为未实测。
 
 v1.206.0 按[运行程序手册](https://getquicker.net/KC/Manual/Doc/run-or-open)区分直接运行的程序与 Windows 文件关联。用本机临时文档、目录和快捷方式核验路径识别和图标，并拦截系统打开请求。实际关联应用的前台效果未验证。动作管理窗口从已安装列表选择快捷方式且未配置程序专用参数时，沿用“打开文件”类型。

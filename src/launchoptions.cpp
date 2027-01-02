@@ -1,6 +1,6 @@
 #include "launchoptions.h"
 #include "launchactivation.h"
-#include <QCheckBox>
+#include "optioncheckbox.h"
 #include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
@@ -9,14 +9,12 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QSignalBlocker>
-#include <QPainter>
-#include <QStyleOptionButton>
 
 namespace ap {
 namespace {
-class LaunchCheckBox final : public QCheckBox {
+class LaunchCheckBox final : public OptionCheckBox {
 public:
-    explicit LaunchCheckBox(const QString& label):QCheckBox(label){}
+    using OptionCheckBox::OptionCheckBox;
     void wrapActivationLabel()
     {
         wrap_=true;
@@ -31,19 +29,6 @@ protected:
         const auto label=width()<fontMetrics().horizontalAdvance(full)+28?
             QStringLiteral("如果程序已在运行，\n则尝试激活已打开的窗口"):full;
         if(text()!=label)setText(label);
-    }
-    void paintEvent(QPaintEvent* event) override
-    {
-        QCheckBox::paintEvent(event);
-        if(!isChecked())return;
-        QStyleOptionButton option;
-        initStyleOption(&option);
-        const auto box=style()->subElementRect(QStyle::SE_CheckBoxIndicator,&option,this);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.translate(box.center());
-        painter.setPen(QPen(Qt::white,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        painter.drawPolyline(QPolygonF{{-4.5,0},{-1,3.25},{5,-3.5}});
     }
 private:
     bool wrap_=false;

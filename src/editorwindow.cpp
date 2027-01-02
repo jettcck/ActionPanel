@@ -3,6 +3,7 @@
 #include "workflowrefactor.h"
 #include "launchoptions.h"
 #include "browseroptions.h"
+#include "sendtextoptions.h"
 #include "iconeditor.h"
 #include "actionicon.h"
 #include "websiteicon.h"
@@ -44,7 +45,8 @@ QString stepCaption(const Step& step, qsizetype index)
 {
     auto detail = step.value.simplified();
     if (step.type == StepType::Wait) detail += QStringLiteral(" 毫秒");
-    if (step.type == StepType::PasteText && detail.isEmpty()) detail = QStringLiteral("粘贴当前剪贴板");
+    if(step.type==StepType::PasteText && detail.isEmpty() && step.parameters.value("textMode","paste")=="paste")
+        detail=QStringLiteral("粘贴当前剪贴板");
     return QStringLiteral("%1   %2\n      %3").arg(index + 1, 2, 10, QChar('0')).arg(stepTypeLabel(step.type), detail.left(45));
 }
 }
@@ -212,6 +214,17 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
     valueLayout->setSpacing(2);valueLayout->addLayout(pathRow);
     valueLayout->addWidget(websiteButton_,0,Qt::AlignLeft);
     parameters->addRow(valueLabel_,valueLayout);
+    sendText_=new SendTextOptions;
+    parameters->addRow(new QLabel,sendText_);
+    connect(sendText_,&SendTextOptions::changed,this,[this]{
+        if(loading_)return;
+        auto* step=currentStep();
+        if(!step || step->type!=StepType::PasteText)return;
+        sendText_->save(*step);
+        updateStepFields();
+        if(auto* item=steps_->currentItem())item->setText(stepCaption(*step,steps_->currentRow()));
+        commit();
+    });
     browser_=new BrowserOptions(parameters);
     connect(browser_,&BrowserOptions::changed,this,[this]{
         if(loading_)return;
@@ -306,6 +319,11 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
             step->parameters.remove("browserPath");
         }
         if(step->type==StepType::OpenProgram)step->parameters.remove("windowStyle");
+        if(step->type==StepType::PasteText){
+            step->parameters.remove("textMode");
+            step->parameters.remove("appendEnter");
+        }
+        if(type_->currentData().toInt()==int(StepType::PasteText))step->parameters.insert("textMode","type");
         step->type = static_cast<StepType>(type_->currentData().toInt());
         if (step->type == StepType::RunScript) step->arguments = QStringLiteral("powershell");
         if (step->type == StepType::Wait && step->value.isEmpty()) step->value = QStringLiteral("500");
@@ -462,6 +480,9 @@ void EditorWindow::selectStep()
     if (step) launchOptions_->load(*step);
     browser_->load(step?*step:Step{});
     browser_->setEnabled(basic);
+    sendText_->setVisible(step && step->type==StepType::PasteText);
+    sendText_->setEnabled(basic);
+    if(step && step->type==StepType::PasteText)sendText_->load(*step);
     windowStyle_->load(step?*step:Step{},step!=nullptr);
     windowStyle_->setEnabled(basic);
     fallbackPath_->setPlainText(step ? step->parameters.value("fallbackPath") : QString());
@@ -499,7 +520,11 @@ void EditorWindow::updateStepFields()
     case StepType::OpenFolder: label = QStringLiteral("文件夹"); placeholder = "C:\\Users"; hint = QStringLiteral("填写已有文件夹的完整路径。"); break;
     case StepType::OpenUrl: label = QStringLiteral("网址"); placeholder = "https://doc.qt.io/qt-6/"; hint = QStringLiteral("使用所选浏览器打开 HTTP(S) 网页。"); break;
     case StepType::CopyText: label = QStringLiteral("文本"); hint = QStringLiteral("将内容写入剪贴板，可配合后续粘贴步骤。"); break;
-    case StepType::PasteText: label = QStringLiteral("文本（可选）"); hint = QStringLiteral("留空粘贴剪贴板；目标窗口须通过全局热键捕获。"); break;
+    case StepType::PasteText:
+        label=QStringLiteral("要发送的文本");
+        hint=sendText_->usesClipboard()?QStringLiteral("将内容复制后粘贴。留空时使用当前剪贴板。"):
+                                        QStringLiteral("直接模拟键入文本，不改动剪贴板。");
+        break;
     case StepType::Wait: label = QStringLiteral("毫秒"); placeholder = "500"; hint = QStringLiteral("0–60000 毫秒，等待期间可取消。"); break;
     case StepType::OpenFile: label = QStringLiteral("文件"); hint = QStringLiteral("用系统默认关联程序打开文件。"); break;
     case StepType::SendKeys: label = QStringLiteral("按键"); placeholder = "Ctrl+C"; hint = QStringLiteral("支持组合键、单键，逗号分隔最多四组，例如 Ctrl+K, Ctrl+D。"); break;
