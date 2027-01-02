@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.194.0 对照[为动作设置图标](https://getquicker.net/KC/Manual/Doc/set-action-icon)和[矢量图标手册](https://getquicker.net/KC/Manual/Doc/svg-icon)，支持动作右键和编辑器预览卡片粘贴本地图片、截图与小型静态 SVG。用配置内嵌方式保存，保留路径选择方式。裁剪、云图标及真实系统剪贴板的同机对照待补。
+
 v1.193.0 对照[批量设置图标](https://getquicker.net/KC/Manual/Doc/svg-icon)和[复制图标名截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1617598309993-77bd073d-a208-44da-974c-5b2f0251e0fa.png)，补齐腰栏四个菜单项、图标库网格右键复制名称和跨窗口连续拖放。支持自定义颜色，保留离线字库和底部颜色栏。原版灰度按钮、网页入口、真实鼠标和同屏像素仍待核对。
 
 v1.192.0 对照[动作外观](https://files.getquicker.net/_sitefiles/kc/yuque/0/2020/png/272392/1587007316332-20d26f70-8187-475f-a3b1-ef14b3a1d93b.png)和[矢量图标手册](https://getquicker.net/KC/Manual/Doc/svg-icon)，接入图标卡片、文件与图标库、滴管、外观色和清除，保留程序图标和路径编辑入口。见 `reference/vector-icons.md`。批量拖放、云图标和原版逐像素对照待补。

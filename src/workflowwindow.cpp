@@ -12,6 +12,7 @@
 #include "launchoptions.h"
 #include "hotkey.h"
 #include "iconeditor.h"
+#include "actionicon.h"
 #include "executioncontext.h"
 #include "datamodules.h"
 #include "uipicker.h"
@@ -4112,6 +4113,10 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     form->addRow(QStringLiteral("标题"),title_);
     form->addRow(QStringLiteral("功能/用途说明"),description_);
     connect(title_,&QLineEdit::textChanged,icon_,&IconEditor::setTitle);
+    icon_->setPasteCheck([this](const QString& path,QString& error){
+        return !busy_ && action() && fitsActionIcon(document_,action()->id,path,error);
+    });
+    connect(icon_,&IconEditor::iconError,this,[this](const QString& message){statusBar()->showMessage(message);});
     realtimeSearch_=new QCheckBox(QStringLiteral("支持实时搜索（输入时传入 search: 查询词）"));
     realtimeSearch_->setObjectName("workflowRealtimeSearch");
     realtimeSearch_->setToolTip(QStringLiteral("动作需要返回多行结果或 CustomSearchResult JSON。"));

@@ -266,6 +266,11 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
             commit();
         }
     });
+    icon_->setPasteCheck([this](const QString& path,QString& error){
+        const auto* target=currentAction();
+        return target && fitsActionIcon(document_,target->id,path,error);
+    });
+    connect(icon_,&IconEditor::iconError,this,&EditorWindow::setStatus);
     connect(icon_, &IconEditor::changed, this, metadataChanged);
     connect(type_, &QComboBox::currentIndexChanged, this, [this] {
         if (loading_) return;

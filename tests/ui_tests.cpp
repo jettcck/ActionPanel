@@ -2145,6 +2145,173 @@ private slots:
         doc.panel.glass=true;palette.setDocument(doc);native=reinterpret_cast<HWND>(palette.property("glassWindowId").toULongLong());palette.hide();QVERIFY(!palette.property("glassActive").toBool());if(native)QVERIFY(!IsWindow(native));
         settings.findChild<QPushButton*>("settingsResetAppearance")->click();QVERIFY(settings.apply());QVERIFY(!doc.panel.glass);QVERIFY(doc.panel.hoverZoom);
     }
+    void clipboardIconConversion()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        QString error;
+        QMimeData mime;mime.setText("file:///example.png");
+        QVERIFY(!ap::canPasteActionIcon(&mime));QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty() && !error.isEmpty());
+        mime.clear();mime.setUrls({QUrl("https://example.com/image.png")});QVERIFY(!ap::canPasteActionIcon(&mime));
+        mime.setUrls({QUrl::fromLocalFile(dir.filePath("missing.png"))});QVERIFY(ap::canPasteActionIcon(&mime));
+        QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());QVERIFY(!error.isEmpty());
+        mime.setUrls({QUrl::fromLocalFile(dir.filePath("a.png")),QUrl::fromLocalFile(dir.filePath("b.png"))});
+        QVERIFY(!ap::canPasteActionIcon(&mime));
+        QImage stripe(16384,1,QImage::Format_ARGB32);stripe.fill(Qt::cyan);
+        mime.setImageData(stripe);QVERIFY(!ap::canPasteActionIcon(&mime));
+        mime.clear();mime.setImageData(stripe);
+        QCOMPARE(ap::loadActionIcon(ap::pastedActionIcon(&mime,error)).size(),QSize(256,1));
+        QImage transparent(12,8,QImage::Format_ARGB32);transparent.fill(Qt::transparent);
+        mime.clear();mime.setImageData(transparent);QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());
+        QImage image(660,330,QImage::Format_ARGB32);
+        quint32 seed=425;
+        for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+            seed=1664525U*seed+1013904223U;image.setPixel(x,y,seed|0xff000000U);
+        }
+        mime.setImageData(image);
+        const auto packed=ap::pastedActionIcon(&mime,error);
+        QVERIFY2(error.isEmpty(),qPrintable(error));QVERIFY(packed.startsWith("data:image/png;base64,") && packed.size()<=32767);
+        const auto thumb=ap::loadActionIcon(packed,&error);QVERIFY2(!thumb.isNull(),qPrintable(error));
+        QVERIFY(thumb.width()<=256 && thumb.width()==2*thumb.height());
+        mime.clear();mime.setData("image/png","not a png");QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());
+        mime.setData("image/png",QByteArray(8*1024*1024+1,'x'));QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());QVERIFY(error.contains("8 MB"));
+        mime.clear();
+        const QByteArray svg=R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><path fill="#1263aa" d="M0 0H48V24H0Z"/></svg>)";
+        mime.setData("image/svg+xml",svg.leftJustified(3072,' '));
+        const auto vector=ap::pastedActionIcon(&mime,error);
+        QVERIFY2(error.isEmpty(),qPrintable(error));QVERIFY(vector.startsWith("data:image/svg+xml;base64,"));
+        const auto rendered=ap::loadActionIcon(vector,&error);
+        QCOMPARE(rendered.size(),QSize(256,128));QCOMPARE(rendered.pixelColor(10,10),QColor("#1263aa"));
+        mime.setData("image/svg+xml",svg.leftJustified(3073,' '));
+        QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());QVERIFY(error.contains("3 KB"));
+        for(const auto& bad:QList<QByteArray>{"<svg>","<svg/>","<svg><image href='x.png'/></svg>","<svg><use href='#a'/></svg>","<svg><script/></svg>","<!DOCTYPE svg><svg/>"}){
+            mime.setData("image/svg+xml",bad);QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());
+        }
+        for(const auto& extra:QList<QByteArray>{"onload='x'","style='fill:url(https://example.com/file.svg)'"}){
+            auto malformed=svg;malformed.replace("<svg ","<svg "+extra+" ");
+            mime.setData("image/svg+xml",malformed);QVERIFY(ap::pastedActionIcon(&mime,error).isEmpty());
+        }
+        QVERIFY(ap::loadActionIcon("data:image/png;base64,==!bad",&error).isNull());QVERIFY(!error.isEmpty());
+        auto doc=ap::starterDocument();const auto id=doc.actions.first().id;
+        QVERIFY(ap::fitsActionIcon(doc,id,packed,error));QVERIFY(!ap::fitsActionIcon(doc,"missing",packed,error));
+        doc.actions[0].description=QString(ap::ActionStore::MaxBytes,'a');
+        QVERIFY(!ap::fitsActionIcon(doc,id,packed,error));QVERIFY(error.contains("8 MB"));
+    }
+
+    void superSearchPasteIconEditor()
+    {
+        auto doc=ap::starterDocument();const auto id=doc.actions.first().id;
+        doc.actions[0].icon="fa:Light_Flag";doc.actions[0].iconFile="missing.png";
+        const auto before=doc;
+        ap::WorkflowWindow window;window.setDocument(doc,id);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* tile=window.findChild<QWidget*>("workflowIconTile");QVERIFY(tile);
+        auto* library=window.findChild<QPushButton*>("workflowVectorIcon");
+        auto* preview=window.findChild<QLabel*>("workflowIconPreview");
+        auto* details=window.findChild<QPushButton*>("workflowIconDetails");
+        auto* file=window.findChild<QLineEdit*>("workflowIconFile");
+        auto* undo=window.findChild<QPushButton*>("workflowUndo");
+        auto* redo=window.findChild<QPushButton*>("workflowRedo");
+        QVERIFY(library && preview && file && undo && redo && details);
+        auto* clipboard=QApplication::clipboard();
+        const auto previous=clipboard->text();
+        const auto cleanup=qScopeGuard([&]{clipboard->setText(previous);});
+        clipboard->setText("unrelated");
+        const auto paste=[&](QWidget* card,bool enabled,bool stale=false){
+            bool visited=false;
+            QTimer::singleShot(0,card,[&]{
+                auto* menu=card->findChild<QMenu*>("iconPreviewMenu");if(!menu)return;
+                menu->close();auto* command=menu->findChild<QAction*>("pasteActionIcon");
+                QVERIFY(command);QCOMPARE(command->isEnabled(),enabled);
+                if(stale){
+                    QImage replacement(24,16,QImage::Format_ARGB32);replacement.fill(Qt::cyan);
+                    clipboard->setImage(replacement);QVERIFY(!command->isEnabled());
+                }
+                command->trigger();visited=true;
+            });
+            card->customContextMenuRequested(card->rect().center());QVERIFY(visited);
+        };
+        paste(tile,false);QVERIFY(window.document()==doc);
+        QImage stamp(48,48,QImage::Format_ARGB32);stamp.fill(QColor("#6531ae"));
+        clipboard->setImage(stamp);paste(tile,true,true);QVERIFY(window.document()==doc);
+        clipboard->setImage(stamp);paste(tile,true);
+        const auto pasted=window.document().actions.first().iconFile;
+        QVERIFY(ap::embeddedActionIcon(pasted));QCOMPARE(ap::loadActionIcon(pasted).pixelColor(2,2),QColor("#6531ae"));
+        doc.actions[0].iconFile=pasted;QVERIFY(window.document()==doc);
+        QVERIFY(!preview->pixmap().isNull());QVERIFY(file->text().isEmpty());
+        details->click();QVERIFY(file->isVisible() && file->placeholderText().contains(QStringLiteral("已嵌入")));
+        const auto path=qEnvironmentVariable("ACTIONPANEL_PASTE_ICON_PREVIEW");
+        if(!path.isEmpty())QVERIFY(window.findChild<QTabWidget*>("workflowActionProperties")->grab().save(path));
+        undo->click();QVERIFY(window.document()==before);redo->click();QVERIFY(window.document()==doc);
+        window.findChild<QPushButton*>("workflowClearIcon")->click();
+        QVERIFY(window.document().actions[0].iconFile.isEmpty());QCOMPARE(window.document().actions[0].icon,QString("fa:Light_Flag"));
+        undo->click();QVERIFY(window.document()==doc);
+        stamp.fill(Qt::cyan);clipboard->setImage(stamp);
+        window.activateWindow();tile->setFocus();QTRY_VERIFY(tile->hasFocus());
+        QTest::keyClick(tile,Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(ap::loadActionIcon(window.document().actions[0].iconFile).pixelColor(1,1),QColor(Qt::cyan));
+        undo->click();QVERIFY(window.document()==doc);
+        stamp.fill(QColor("#6531ae"));
+        auto* broken=new QMimeData;broken->setData("image/svg+xml","invalid");clipboard->setMimeData(broken);
+        paste(tile,true);QVERIFY(window.document()==doc);QVERIFY(window.statusBar()->currentMessage().contains("SVG"));
+        window.close();
+        ap::EditorWindow basic;basic.setDocument(before);basic.editAction(id);basic.show();QVERIFY(QTest::qWaitForWindowExposed(&basic));
+        auto* card=basic.findChild<QWidget*>("actionIconTile");QVERIFY(card);
+        clipboard->setImage(stamp);paste(card,true);QVERIFY(basic.document()==doc);
+        basic.findChild<QLineEdit*>("actionTitle")->setText("Updated");
+        QCOMPARE(basic.document().actions[0].iconFile,pasted);
+        basic.setBusy(true);QVERIFY(!card->isEnabled());basic.setBusy(false);
+        auto* field=basic.findChild<QLineEdit*>("actionIconFile");QVERIFY(field);
+        field->setText("new-file.png");QCOMPARE(basic.document().actions[0].iconFile,QString("new-file.png"));
+        field->clear();QVERIFY(basic.document().actions[0].iconFile.isEmpty());
+    }
+
+    void superSearchPasteIconPanel()
+    {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto doc=ap::starterDocument();const auto id=doc.actions.first().id;
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();panel.findChild<QPushButton*>("pinPanel")->click();
+        auto* clipboard=QApplication::clipboard();const auto previous=clipboard->text();
+        const auto cleanup=qScopeGuard([&]{clipboard->setText(previous);});
+        const auto file=dir.filePath(QStringLiteral("复制图标.png"));
+        QImage image(32,16,QImage::Format_ARGB32);image.fill(QColor("#d86813"));QVERIFY(image.save(file));
+        const auto files=[&](const QString& path){
+            auto* data=new QMimeData;data->setUrls({QUrl::fromLocalFile(path)});clipboard->setMimeData(data);
+        };
+        QSignalSpy edits(&panel,&ap::PaletteWindow::documentEdited),run(&panel,&ap::PaletteWindow::runRequested);
+        auto current=doc;
+        connect(&panel,&ap::PaletteWindow::documentEdited,&panel,[&](const ap::Document& next){current=next;});
+        const auto menu=[&](bool available,const std::function<void()>& before={}){
+            bool visited=false;
+            QTimer::singleShot(0,&panel,[&]{
+                auto* popup=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!popup)return;
+                popup->close();
+                auto* command=popup->findChild<QAction*>("pasteActionIcon");
+                QCOMPARE(bool(command),available);
+                if(before)before();
+                if(command)command->trigger();
+                visited=true;
+            });
+            panel.showActionMenu(id,QPoint(15,15));QVERIFY(visited);
+        };
+        clipboard->setText("not an image");menu(false);
+        files(file);panel.setBusy(true);menu(false);panel.setBusy(false);
+        menu(true,[&]{clipboard->setImage(image);});QVERIFY(edits.isEmpty());
+        files(file);menu(true,[&]{auto changed=doc;changed.actions[0].title="New";panel.setDocument(changed);});
+        QVERIFY(edits.isEmpty());panel.setDocument(doc);
+        files(file);menu(true);QCOMPARE(edits.size(),1);QVERIFY(run.isEmpty());
+        QVERIFY(QFile::remove(file));const auto key=current.actions[0].iconFile;
+        QVERIFY(ap::embeddedActionIcon(key));doc.actions[0].iconFile=key;QVERIFY(current==doc);
+        ap::ActionStore store(dir.filePath("icons.json"));QString error;QVERIFY2(store.save(doc,error),qPrintable(error));
+        ap::Document loaded;QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc);
+        QCOMPARE(ap::loadActionIcon(loaded.actions[0].iconFile).pixelColor(6,5),QColor("#d86813"));
+        const auto svg=dir.filePath("test.svg");QFile target(svg);QVERIFY(target.open(QIODevice::WriteOnly));
+        target.write("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='#d63063'/></svg>");target.close();
+        files(svg);menu(true);QCOMPARE(edits.size(),2);QVERIFY(QFile::remove(svg));
+        const auto vector=current.actions[0].iconFile;QVERIFY(vector.startsWith("data:image/svg+xml;base64,"));
+        QCOMPARE(ap::loadActionIcon(vector).pixelColor(8,8),QColor("#d63063"));
+        files(svg);menu(true);QCOMPARE(edits.size(),2);QCOMPARE(current.actions[0].iconFile,vector);
+        QVERIFY(run.isEmpty());
+    }
+
     void superSearchActionVectorEditor()
     {
         auto doc=ap::starterDocument();

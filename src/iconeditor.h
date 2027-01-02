@@ -1,5 +1,6 @@
 #pragma once
 #include <QWidget>
+#include <functional>
 class QLineEdit;
 class QLabel;
 class QPushButton;
@@ -14,14 +15,19 @@ public:
     QString symbol() const;
     QString file() const;
     void setProgramFile(const QString& file);
+    using PasteCheck=std::function<bool(const QString&,QString&)>;
+    void setPasteCheck(PasteCheck check){validatePaste_=std::move(check);}
 signals:
     void changed();
+    void iconError(const QString& message);
 private:
     void updatePreview();
     void apply(const QString& symbol,const QString& file);
     QLineEdit *symbol_,*file_;
     QLabel *preview_,*caption_;
     QPushButton *program_,*color_,*follow_,*clear_;
+    PasteCheck validatePaste_;
+    QString embedded_;
     QString programFile_;
     QString defaultColor_=QStringLiteral("#696969");
     quint64 revision_=0;

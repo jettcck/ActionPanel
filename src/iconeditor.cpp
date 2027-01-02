@@ -1,6 +1,10 @@
 #include "iconeditor.h"
 #include "actionicon.h"
 #include "vectoricon.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QMenu>
+#include <QShortcut>
 #include <QColorDialog>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -31,6 +35,36 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
     caption_->setStyleSheet("color:#8a919a;font-size:13px;");
     caption_->setTextFormat(Qt::PlainText);
     card->addWidget(caption_);
+    tile->setContextMenuPolicy(Qt::CustomContextMenu);
+    tile->setFocusPolicy(Qt::StrongFocus);
+    tile->setAccessibleName(QStringLiteral("动作图标预览"));
+    const auto paste=[this]{
+        if(!isEnabled())return;
+        const auto revision=revision_;
+        QString error;
+        const auto data=pastedActionIcon(QApplication::clipboard()->mimeData(),error);
+        if(revision_!=revision || !isEnabled())return;
+        if(data.isEmpty() || (validatePaste_ && !validatePaste_(data,error))){
+            emit iconError(error);
+            return;
+        }
+        apply(symbol(),data);
+    };
+    connect(tile,&QWidget::customContextMenuRequested,this,[this,tile,paste](const QPoint& point){
+        QMenu menu(tile);
+        menu.setObjectName("iconPreviewMenu");
+        auto* insert=menu.addAction(QStringLiteral("粘贴图标"));
+        connect(insert,&QAction::triggered,this,[this,insert,paste,revision=revision_]{
+            if(insert->isEnabled() && revision_==revision)paste();
+        });
+        insert->setObjectName("pasteActionIcon");
+        insert->setEnabled(isEnabled() && canPasteActionIcon(QApplication::clipboard()->mimeData()));
+        connect(QApplication::clipboard(),&QClipboard::dataChanged,insert,[insert]{insert->setEnabled(false);});
+        menu.exec(tile->mapToGlobal(point));
+    });
+    auto* shortcut=new QShortcut(QKeySequence::Paste,tile);
+    shortcut->setContext(Qt::WidgetShortcut);
+    connect(shortcut,&QShortcut::activated,this,paste);
     auto* visual=new QHBoxLayout;
     visual->setContentsMargins(0,0,0,0);visual->setSpacing(7);
     visual->addWidget(tile,0,Qt::AlignCenter);
@@ -70,10 +104,16 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
     setMinimumHeight(117);
     connect(more,&QPushButton::toggled,fields,&QWidget::setVisible);
     const auto edit=[this]{if(loading_)return;++revision_;updatePreview();emit changed();};
-    connect(symbol_,&QLineEdit::textChanged,this,edit);connect(file_,&QLineEdit::textChanged,this,edit);
+    connect(symbol_,&QLineEdit::textChanged,this,edit);
+    connect(file_,&QLineEdit::textChanged,this,[this,edit](const QString& path){
+        if(!loading_ && !path.trimmed().isEmpty() && !embedded_.isEmpty()){
+            embedded_.clear();file_->setPlaceholderText(QStringLiteral("本地图片或程序图标路径"));
+        }
+        edit();
+    });
     connect(choose,&QPushButton::clicked,this,[this]{
         const auto revision=revision_;
-        const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("选择动作图标"),file(),
+        const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("选择动作图标"),file_->text(),
             QStringLiteral("图片与图标 (*.png *.jpg *.jpeg *.bmp *.gif *.ico *.svg *.exe *.dll *.icl);;全部文件 (*)"));
         if(!path.isEmpty() && revision==revision_ && isEnabled())apply(symbol(),path);
     });
@@ -103,7 +143,12 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
 void IconEditor::setIcon(const QString& symbol,const QString& file)
 {
     ++revision_;
-    loading_=true;symbol_->setText(symbol);file_->setText(file);loading_=false;updatePreview();
+    loading_=true;
+    embedded_=embeddedActionIcon(file)?file:QString();
+    symbol_->setText(symbol);
+    file_->setText(embedded_.isEmpty()?file:QString());
+    file_->setPlaceholderText(embedded_.isEmpty()?QStringLiteral("本地图片或程序图标路径"):QStringLiteral("已嵌入图标，输入路径可替换"));
+    loading_=false;updatePreview();
 }
 void IconEditor::apply(const QString& value,const QString& path)
 {
@@ -122,7 +167,11 @@ void IconEditor::setAppearance(const QString& color,const QString& title)
     setTitle(title);updatePreview();
 }
 QString IconEditor::symbol() const{return symbol_->text();}
-QString IconEditor::file() const{return file_->text().trimmed();}
+QString IconEditor::file() const
+{
+    const auto path=file_->text().trimmed();
+    return path.isEmpty()?embedded_:path;
+}
 void IconEditor::setProgramFile(const QString& file){programFile_=file;program_->setEnabled(!file.isEmpty());}
 void IconEditor::updatePreview()
 {
@@ -140,6 +189,7 @@ void IconEditor::updatePreview()
     const bool vector=file().isEmpty() && isVectorIcon(symbol());
     color_->setEnabled(vector);follow_->setEnabled(vector);follow_->setChecked(vector && symbol().count(':')==1);
     clear_->setEnabled(!file().isEmpty() || !symbol().isEmpty());
-    file_->setToolTip(error);preview_->setToolTip(error.isEmpty()?symbol().toHtmlEscaped():error);
+    file_->setToolTip(error);
+    preview_->setToolTip(error.isEmpty()?QStringLiteral("右键可粘贴图标"):error);
 }
 } // namespace ap

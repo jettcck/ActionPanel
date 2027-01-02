@@ -3468,3 +3468,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 7d5609a，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.193.0。
 - ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.193.0-remote-verification.json。
+
+## v1.194.0 把剪贴板图片粘贴为动作图标
+
+- 完整 CTest 7/7 通过，耗时 192.55 秒。离屏搜索专项 221 项通过，含初始化与清理。外置日志为 v1.194.0-package.log 和 v1.194.0-search-offscreen.txt。
+- 完整 UI 测试 483 项通过、3 项跳过。粘贴图标专项 10 项，三档缩放各 59 项通过。覆盖动作右键、卡片菜单和快捷键、图片内嵌、透明及超限图像、撤销重做、剪贴板替换、目标变化、删除源文件后保存和重新加载。详见 v1.194.0-paste-icon-focus.txt 和 v1.194.0-paste-icon-ui-*.txt。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
+- 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
+- ActionPanel-1.194.0-win-x64.zip 共 33,918,944 字节，SHA-256 为 316ea10292b2c83ee46aaefeeaed58f874292dbb7025d084c121b0e118c7e52f。EXE SHA-256 为 8d0eaba8fdbe0b8f5476d88514a4fe4caabb8798eb6236a0284f2b9e2e0111e8。

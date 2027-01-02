@@ -1426,6 +1426,25 @@ void PaletteWindow::appendCopyAction(QMenu& menu,const QString& id,const std::fu
     copy->setObjectName("copyMenuAction");
     copy->setEnabled(!busy_);
     copy->setToolTip(QStringLiteral("复制动作到剪贴板"));
+    if(!busy_ && canPasteActionIcon(QApplication::clipboard()->mimeData())){
+        const auto snapshot=document_;
+        auto* paste=menu.addAction(searchSymbol("fa:Light_Image:#168ee1",document_),QStringLiteral("粘贴图标"));
+        connect(paste,&QAction::triggered,this,[this,id,active,snapshot,paste]{
+                if(!paste->isEnabled() || busy_ || !active() || snapshot!=document_)return;
+                QString error;
+                const auto path=pastedActionIcon(QApplication::clipboard()->mimeData(),error);
+                if(!paste->isEnabled() || busy_ || !active() || snapshot!=document_)return;
+                if(path.isEmpty() || !fitsActionIcon(document_,id,path,error)){setStatus(error);return;}
+                for(auto& action:document_.actions)if(action.id==id){
+                    if(action.iconFile==path)return;
+                    action.iconFile=path;
+                    break;
+                }
+                commit();
+            });
+        paste->setObjectName("pasteActionIcon");
+        connect(QApplication::clipboard(),&QClipboard::dataChanged,paste,[paste]{paste->setEnabled(false);});
+    }
 }
 
 void PaletteWindow::appendActionInfo(QMenu& menu,const QString& id,const std::function<bool()>& active)
