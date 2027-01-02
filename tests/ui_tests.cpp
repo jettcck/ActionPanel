@@ -36,6 +36,8 @@
 #include "panelappearance.h"
 #include "actionicon.h"
 #include "actioncaption.h"
+#include "iconcrop.h"
+#include <QSlider>
 #include "websiteicon.h"
 #include <QBuffer>
 #include "iconeditor.h"
@@ -2652,6 +2654,136 @@ private slots:
         });
         doc.actions[0].iconFile=path;QVERIFY(editor.document()==doc);
         QCOMPARE(editor.findChild<QLineEdit*>("actionIconFile")->text(),path);
+    }
+
+private:
+    static void inspectIconCrop(QWidget* tile,bool enabled,const std::function<void(QDialog*)>& inspect={})
+    {
+        QVERIFY(tile);QObject watchdog;bool visited=false,opened=false;
+        QTimer::singleShot(0,&watchdog,[&]{
+            auto* menu=tile->findChild<QMenu*>("iconPreviewMenu");if(!menu)return;
+            menu->close();auto* action=menu->findChild<QAction*>("cropActionIcon");QVERIFY(action);
+            QCOMPARE(action->isEnabled(),enabled);visited=true;
+            QTimer::singleShot(0,&watchdog,[&]{
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!dialog || dialog->objectName()!="iconCropDialog")return;
+                opened=true;
+                const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+                if(inspect)inspect(dialog);
+            });
+            action->trigger();
+        });
+        tile->customContextMenuRequested(tile->rect().center());
+        QVERIFY(visited);QCOMPARE(opened,enabled);
+    }
+private slots:
+    void cropIconSourceAndSelection()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());const auto path=temp.filePath(QStringLiteral("裁剪测试.PNG"));
+        QImage stripe(3200,1600,QImage::Format_ARGB32);stripe.fill(QColor("#18a569"));QVERIFY(stripe.save(path));
+        QVERIFY(ap::croppableIcon(path));QVERIFY(!ap::croppableIcon("abc.svg"));QVERIFY(!ap::croppableIcon("app.exe"));
+        QCOMPARE(ap::cropIconSource(path).size(),QSize(2048,1024));
+        QCOMPARE(ap::loadActionIcon(path).size(),QSize(256,128));
+        const auto embed=ap::packIconBitmap(stripe);QVERIFY(ap::croppableIcon(embed));
+        QCOMPARE(ap::cropIconSource(embed),ap::loadActionIcon(embed));
+        QVERIFY(QFile::remove(path));QVERIFY(ap::cropIconSource(path).isNull());
+        QString result="previous";QVERIFY(!ap::cropActionIcon(nullptr,{},result));QCOMPARE(result,QString("previous"));
+        QImage image(160,80,QImage::Format_ARGB32);image.fill(Qt::transparent);
+        for(int x=0;x<40;++x)for(int y=0;y<80;++y)image.setPixelColor(x,y,QColor("#14a361"));
+        bool checked=false;QObject pending;
+        QTimer::singleShot(0,&pending,[&]{
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());QVERIFY(dialog);
+            const auto cleanup=qScopeGuard([dialog]{if(dialog->isVisible())dialog->reject();});
+            auto* ok=dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            ok->click();QVERIFY(dialog->isVisible());
+            QVERIFY(dialog->findChild<QLabel*>("iconCropStatus")->text().contains(QStringLiteral("可见内容")));
+            auto* view=dialog->findChild<QWidget*>("iconCropView");
+            QTest::keyClick(view,Qt::Key_Left,Qt::ShiftModifier);
+            ok->click();checked=true;
+        });
+        QVERIFY(ap::cropActionIcon(nullptr,image,result));QVERIFY(checked);
+        const auto crop=ap::loadActionIcon(result);
+        QCOMPARE(crop.size(),QSize(80,80));QCOMPARE(crop.pixelColor(8,3),QColor("#14a361"));QCOMPARE(crop.pixelColor(12,3).alpha(),0);
+    }
+
+    void superSearchCropIconEditor()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());const auto path=temp.filePath("photo.png");
+        QImage source(160,80,QImage::Format_ARGB32);source.fill(QColor("#d3446b"));
+        for(int x=80;x<160;++x)for(int y=0;y<80;++y)source.setPixelColor(x,y,QColor("#1864c2"));
+        QVERIFY(source.save(path));
+        auto doc=ap::starterDocument();const auto id=doc.actions.first().id;
+        doc.actions[0].icon="fa:Light_Flag";doc.actions[0].iconFile=path;
+        ap::WorkflowWindow editor;editor.setDocument(doc,id);editor.show();QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* tile=editor.findChild<QWidget*>("workflowIconTile");QVERIFY(tile);
+        QSignalSpy changes(&editor,&ap::WorkflowWindow::documentEdited);
+        inspectIconCrop(tile,true,[](QDialog* d){
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();
+        });
+        QVERIFY(changes.isEmpty());QVERIFY(editor.document()==doc);
+        inspectIconCrop(tile,true,[&](QDialog* d){
+            auto* view=d->findChild<QWidget*>("iconCropView");
+            auto* zoom=d->findChild<QSlider*>("iconCropZoom");
+            auto* preview=d->findChild<QLabel*>("iconCropPreview");
+            QVERIFY(view && zoom && preview && !preview->pixmap().isNull());
+            QCOMPARE(zoom->minimum(),100);QCOMPARE(zoom->maximum(),800);
+            const auto pos=view->rect().center();
+            QWheelEvent wheel(pos,view->mapToGlobal(pos),{},QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QApplication::sendEvent(view,&wheel);QCOMPARE(zoom->value(),110);
+            zoom->setValue(800);QCOMPARE(d->findChild<QLabel*>("iconCropSize")->text(),QString("800%"));
+            d->findChild<QPushButton*>("iconCropReset")->click();QCOMPARE(zoom->value(),100);
+            const auto file=qEnvironmentVariable("ACTIONPANEL_CROP_PREVIEW");
+            if(!file.isEmpty())QVERIFY(d->grab().save(file));
+            zoom->setValue(200);
+            QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,pos+QPoint(100,0));
+            QTest::mouseMove(view,pos-QPoint(100,0));
+            QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,pos-QPoint(100,0));
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QCOMPARE(changes.size(),1);
+        const auto packed=editor.document().actions.first().iconFile;
+        QVERIFY(ap::embeddedActionIcon(packed));
+        const auto image=ap::loadActionIcon(packed);QCOMPARE(image.size(),QSize(40,40));
+        QCOMPARE(image.pixelColor(0,0),QColor("#1864c2"));QCOMPARE(image.pixelColor(39,39),QColor("#1864c2"));
+        QCOMPARE(QImage(path).size(),source.size());QCOMPARE(QImage(path).pixelColor(2,5),QColor("#d3446b"));
+        auto expected=doc;expected.actions[0].iconFile=packed;QVERIFY(editor.document()==expected);
+        editor.findChild<QPushButton*>("workflowUndo")->click();QVERIFY(editor.document()==doc);
+        editor.findChild<QPushButton*>("workflowRedo")->click();QVERIFY(editor.document()==expected);
+        QVERIFY(QFile::remove(path));inspectIconCrop(tile,true,[](QDialog* d){d->reject();});
+        ap::Document loaded;QString error;ap::ActionStore store(temp.filePath("cropped.json"));QVERIFY(store.save(expected,error));
+        QVERIFY(store.load(loaded,error));QVERIFY(loaded==expected);QCOMPARE(ap::loadActionIcon(loaded.actions.first().iconFile),image);
+    }
+
+    void superSearchCropIconStale()
+    {
+        auto doc=ap::starterDocument();const auto id=doc.actions.first().id;
+        doc.actions[0].icon="fa:Light_Flag";doc.actions[0].iconFile.clear();
+        ap::EditorWindow editor;editor.setDocument(doc);editor.editAction(id);editor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&editor));
+        auto* tile=editor.findChild<QWidget*>("actionIconTile");QVERIFY(tile);
+        inspectIconCrop(tile,false);
+        QTemporaryDir temp;QVERIFY(temp.isValid());const auto path=temp.filePath("square.png");
+        QImage icon(80,80,QImage::Format_ARGB32);icon.fill(QColor("#39a771"));QVERIFY(icon.save(path));
+        doc.actions[0].iconFile=path;editor.setDocument(doc);
+        QSignalSpy edits(&editor,&ap::EditorWindow::documentEdited);
+        inspectIconCrop(tile,true,[&](QDialog* d){
+            icon.fill(QColor("#ee5533"));QVERIFY(icon.save(path));
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QVERIFY(editor.document()==doc && edits.isEmpty());QVERIFY(editor.statusBar()->currentMessage().contains(QStringLiteral("原图已变化")));
+        auto next=doc;next.actions[0].title="changed";
+        inspectIconCrop(tile,true,[&](QDialog* d){
+            editor.setDocument(next);d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QVERIFY(editor.document()==next && edits.isEmpty());
+        inspectIconCrop(tile,true,[&](QDialog* d){
+            editor.setBusy(true);d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        editor.setBusy(false);QVERIFY(editor.document()==next && edits.isEmpty());
+        inspectIconCrop(tile,true,[&](QDialog* d){
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QCOMPARE(edits.size(),1);QVERIFY(ap::embeddedActionIcon(editor.document().actions.first().iconFile));
     }
 
     void clipboardIconConversion()

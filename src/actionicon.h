@@ -6,6 +6,9 @@ class QMimeData;
 namespace ap {
 struct Document;
 bool embeddedActionIcon(const QString& path);
+QString packIconBitmap(const QImage& image);
+bool croppableIcon(const QString& path);
+QImage cropIconSource(const QString& path);
 QString fileActionIcon(const QString& value,bool folder,QString& error);
 bool canPasteActionIcon(const QMimeData* mime);
 QString pastedActionIcon(const QMimeData* mime,QString& error);

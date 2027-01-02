@@ -74,7 +74,7 @@ bool supportedSize(const QSize& size)
            qint64(size.width())*size.height()<=64000000;
 }
 
-QImage rasterIcon(QByteArray bytes,bool embedded=false)
+QImage rasterIcon(QByteArray bytes,bool embedded=false,int maxEdge=256)
 {
     if(bytes.isEmpty() || bytes.size()>RasterLimit)return {};
     QBuffer buffer(&bytes);if(!buffer.open(QIODevice::ReadOnly))return {};
@@ -84,8 +84,8 @@ QImage rasterIcon(QByteArray bytes,bool embedded=false)
     reader.setAutoTransform(true);
     const auto size=reader.size();
     if(!supportedSize(size) || (embedded && (size.width()>256 || size.height()>256)))return {};
-    if(size.width()>256 || size.height()>256)
-        reader.setScaledSize(size.scaled(256,256,Qt::KeepAspectRatio).expandedTo(QSize(1,1)));
+    if(size.width()>maxEdge || size.height()>maxEdge)
+        reader.setScaledSize(size.scaled(maxEdge,maxEdge,Qt::KeepAspectRatio).expandedTo(QSize(1,1)));
     return reader.read();
 }
 
@@ -149,6 +149,31 @@ QString fileIconPath(const QMimeData* mime)
 bool embeddedActionIcon(const QString& path)
 {
     return path.startsWith(PngPrefix) || path.startsWith(SvgPrefix);
+}
+
+QString packIconBitmap(const QImage& image)
+{
+    return packBitmap(image);
+}
+
+bool croppableIcon(const QString& path)
+{
+    if(path.startsWith(PngPrefix))return true;
+    if(path.isEmpty() || embeddedActionIcon(path))return false;
+    static const QStringList images{"png","jpg","jpeg","bmp","gif","ico"};
+    return images.contains(QFileInfo(path).suffix().toLower());
+}
+
+QImage cropIconSource(const QString& path)
+{
+    if(!croppableIcon(path))return {};
+    if(path.startsWith(PngPrefix))return loadActionIcon(path);
+    const QFileInfo info(path);
+    if(!info.isFile() || info.size()>RasterLimit)return {};
+    QFile input(path);
+    if(!input.open(QIODevice::ReadOnly))return {};
+    const auto bytes=input.read(RasterLimit+1);
+    return input.error()==QFileDevice::NoError?rasterIcon(bytes,false,2048):QImage();
 }
 
 bool canPasteActionIcon(const QMimeData* mime)

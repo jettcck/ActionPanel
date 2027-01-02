@@ -9,6 +9,7 @@
 #include <QShortcut>
 #include <QColorDialog>
 #include "iconpicker.h"
+#include "iconcrop.h"
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
@@ -64,6 +65,22 @@ IconEditor::IconEditor(const QString& prefix,QWidget* parent):QWidget(parent)
         insert->setObjectName("pasteActionIcon");
         insert->setEnabled(isEnabled() && canPasteActionIcon(QApplication::clipboard()->mimeData()));
         connect(QApplication::clipboard(),&QClipboard::dataChanged,insert,[insert]{insert->setEnabled(false);});
+        auto* crop=menu.addAction(QStringLiteral("裁剪图标…"));
+        crop->setObjectName("cropActionIcon");
+        crop->setEnabled(isEnabled() && croppableIcon(file()) && !loadActionIcon(file()).isNull());
+        connect(crop,&QAction::triggered,this,[this,crop,revision=revision_]{
+            if(!crop->isEnabled() || !isEnabled() || revision_!=revision)return;
+            const auto path=file();
+            const auto source=cropIconSource(path);
+            if(source.isNull()){emit iconError(QStringLiteral("请选择可读取的位图文件或粘贴图片。"));return;}
+            QString result,error;
+            if(!cropActionIcon(this,source,result) || revision_!=revision || !isEnabled())return;
+            if(!embeddedActionIcon(path) && cropIconSource(path)!=source){
+                emit iconError(QStringLiteral("原图已变化，请重新裁剪。"));return;
+            }
+            if(validatePaste_ && !validatePaste_(result,error)){emit iconError(error);return;}
+            apply(symbol(),result);
+        });
         menu.exec(tile->mapToGlobal(point));
     });
     auto* shortcut=new QShortcut(QKeySequence::Paste,tile);
