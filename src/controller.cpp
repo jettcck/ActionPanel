@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "basicactiondialog.h"
 #include "actionicon.h"
 #include "debuglocation.h"
 #include "definitionhistory.h"
@@ -691,18 +692,16 @@ Controller::Controller(QString configPath, QObject* parent)
     connect(&manager_, &ProfileManager::editActionRequested, this, &Controller::editAction);
     connect(&circleManager_, &CircleManager::editActionRequested, this, &Controller::editAction);
     connect(&palette_, &PaletteWindow::newActionRequested, this, [this](const QString& pageId, int slot) {
-        if (document_.actions.size() >= 1000 || slot < 0 || slot >= PageSlots || !findPage(document_, pageId)) return;
+        if (busy() || quitting_ || document_.actions.size() >= 1000 || slot < 0 || slot >= PageSlots || !findPage(document_, pageId)) return;
         const auto action=newWorkflowAction(document_,pageId);
         auto next = document_; next.actions.append(action); findPage(next, pageId)->actionIds[slot] = action.id;
         updateDocument(next, nullptr); showWorkflow(action.id);
     });
-    connect(&palette_, &PaletteWindow::newBasicActionRequested, this, [this](const QString& pageId, int slot, StepType type) {
-        if(document_.actions.size()>=1000 || slot<0 || slot>=PageSlots || !findPage(document_,pageId))return;
-        Step step{type,{}, {}, {}};
-        if(type==StepType::RunScript)step.arguments="powershell";
-        Action action{newId(),stepTypeLabel(type),{},QStringLiteral("✦"),{step}};
-        auto next=document_;next.actions.append(action);findPage(next,pageId)->actionIds[slot]=action.id;
-        updateDocument(next,nullptr);showEditor();editor_.editAction(action.id);
+    connect(&palette_,&PaletteWindow::newBasicActionRequested,this,[this](const QString& pageId,int slot,StepType type){
+        createBasicAction(pageId,slot,type);
+    });
+    connect(&palette_,&PaletteWindow::newBasicChoiceRequested,this,[this](const QString& pageId,int slot){
+        createBasicAction(pageId,slot,std::nullopt);
     });
     connect(&palette_, &PaletteWindow::cancelRequested, this, &Controller::cancelExecution);
     connect(&editor_, &EditorWindow::cancelRequested, this, &Controller::cancelExecution);
@@ -1798,6 +1797,46 @@ void Controller::activate(bool editorFirst, bool settingsFirst)
     if (settingsFirst) showSettings(); else if (editorFirst) showEditor(); else showPalette();
 }
 
+void Controller::createBasicAction(const QString& pageId,int slot,std::optional<StepType> type)
+{
+    const auto* page=findPage(document_,pageId);
+    if(quitting_ || busy() || !page || slot<0 || slot>=page->actionIds.size() ||
+       document_.actions.size()>=1000 || (type && !BasicActionDialog::supports(*type)))return;
+    if(basicDraft_ && basicDraft_->isVisible()){
+        basicDraft_->raise();basicDraft_->activateWindow();return;
+    }
+    const auto previous=page->actionIds[slot];
+    const auto title=QStringLiteral("%1 · %2 行 %3 列").arg(page->title).arg(slot/4+1).arg(slot%4+1);
+    auto* draft=new BasicActionDialog(document_,type,&editor_);
+    basicDraft_=draft;
+    draft->setWindowTitle(title);
+    draft->setAttribute(Qt::WA_DeleteOnClose);
+    draft->saveAction=[this,draft,pageId,slot,previous](const Action& action,QString& error){
+        if(quitting_ || busy() || basicDraft_!=draft || !draft->isVisible()){
+            error=QStringLiteral("当前无法保存，请等待动作运行结束。");return false;
+        }
+        const auto* target=findPage(document_,pageId);
+        if(!target || slot>=target->actionIds.size() || target->actionIds[slot]!=previous){
+            error=QStringLiteral("目标动作页或槽位已变化，请重新打开编辑器。");return false;
+        }
+        if(document_.actions.size()>=1000 || findAction(document_,action.id)){
+            error=QStringLiteral("动作数量已达上限或标识已被使用。");return false;
+        }
+        if(action.steps.first().type==StepType::LoadPage && !findPage(document_,action.steps.first().value)){
+            error=QStringLiteral("目标动作页已移除。");return false;
+        }
+        auto next=document_;
+        next.actions.append(action);
+        findPage(next,pageId)->actionIds[slot]=action.id;
+        if(!store_.save(next,error))return false;
+        updateDocument(next,nullptr,true);
+        status(QStringLiteral("已保存动作 %1").arg(action.title));
+        return true;
+    };
+    if(!palette_.pinned())palette_.hide();
+    draft->show();draft->raise();draft->activateWindow();
+}
+
 bool Controller::editAction(const QString& id)
 {
     const auto* action=findAction(document_,id);
@@ -2030,6 +2069,7 @@ void Controller::setBusy(bool value)
 {
     if(value)textFloat_.hide();
     palette_.setBusy(value);editor_.setBusy(value);workflow_.setBusy(value);
+    if(basicDraft_)basicDraft_->setBusy(value);
     for(const auto& window:std::as_const(floatingWindows_))if(window)window->setActionsEnabled(!value);
 }
 

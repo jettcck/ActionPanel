@@ -24,6 +24,7 @@
 #include "theme.h"
 #include "settingswindow.h"
 #include "controller.h"
+#include "basicactiondialog.h"
 #include "debuglocation.h"
 #include <QProcess>
 #include "phoneconnection.h"
@@ -14097,11 +14098,173 @@ private slots:
         QVERIFY(loaded.actions.last().steps.isEmpty());
         QVERIFY(loaded.actions[0]==doc.actions[0]);
         ctrl.palette().newBasicActionRequested(page,1,ap::StepType::OpenUrl);
+        auto* draft=ctrl.editor().findChild<ap::BasicActionDialog*>("basicActionDialog");
+        QVERIFY(draft && draft->isVisible());QVERIFY(ctrl.editor().document()==loaded);
+        draft->findChild<QLineEdit*>("draftTitle")->setText("Example");
+        draft->findChild<QLineEdit*>("draftTarget")->setText("https://example.org/");
+        draft->findChild<QPushButton*>("draftSave")->click();QVERIFY(!draft->isVisible());
         const auto basic=ctrl.editor().document().actions.last();
         QCOMPARE(basic.steps.size(),1);
         QCOMPARE(basic.steps[0].type,ap::StepType::OpenUrl);
         QVERIFY(basic.variables.isEmpty());
         ctrl.shutdown();
+    }
+
+    void basicCreationMenuAndStaleTarget()
+    {
+        auto doc=ap::starterDocument();const auto page=ap::findProfile(doc,"global")->pageIds[0];
+        doc.panel.emptySlotMenu=true;
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();
+        panel.findChild<QPushButton*>("pinPanel")->click();
+        auto* empty=slotWidget(panel,page,11,"emptySlot");QVERIFY(empty);
+        QSignalSpy generic(&panel,&ap::PaletteWindow::newBasicChoiceRequested);
+        QSignalSpy workflow(&panel,&ap::PaletteWindow::newActionRequested);
+        QSignalSpy edits(&panel,&ap::PaletteWindow::documentEdited);
+        QList<ap::StepType> requested;
+        connect(&panel,&ap::PaletteWindow::newBasicActionRequested,&panel,[&](const QString& target,int index,ap::StepType type){
+            QCOMPARE(target,page);QCOMPARE(index,11);requested.append(type);
+        });
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_BASIC_PREVIEW");
+        bool checked=false;QObject pending;
+        QTimer::singleShot(0,&pending,[&]{
+            auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());QVERIFY(menu);
+            const auto close=qScopeGuard([menu]{menu->close();});
+            QCOMPARE(menu->objectName(),QString("panelCreateMenu"));
+            const QStringList labels={QStringLiteral("新建基础动作"),QStringLiteral("新建组合动作"),QString(),
+                QStringLiteral("启动软件"),QStringLiteral("打开文件"),QStringLiteral("打开文件夹"),QStringLiteral("运行命令"),
+                QString(),QStringLiteral("打开网址"),QStringLiteral("模拟按键"),QStringLiteral("发送文本"),
+                QStringLiteral("执行脚本"),QStringLiteral("加载动作页")};
+            const auto entries=menu->actions();QVERIFY(entries.size()>labels.size());
+            for(int i=0;i<labels.size();++i){
+                auto* entry=entries.at(i);
+                QCOMPARE(entry->text(),labels[i]);QCOMPARE(entry->isSeparator(),labels[i].isEmpty());
+                if(entry->isSeparator())continue;
+                QVERIFY(entry->isEnabled());QVERIFY(!entry->icon().isNull());QVERIFY(!entry->menu());
+                QVERIFY(menu->rect().contains(menu->actionGeometry(entry).center()));
+            }
+            if(!preview.isEmpty())QVERIFY(menu->grab().save(preview+".menu.png"));
+            menu->close();entries[0]->trigger();checked=true;
+        });
+        QTest::mouseClick(empty,Qt::LeftButton);QVERIFY(checked);QCOMPARE(generic.size(),1);
+        QCOMPARE(generic.first()[0].toString(),page);QCOMPARE(generic.first()[1].toInt(),11);
+        for(const auto& label:{QStringLiteral("启动软件"),QStringLiteral("打开文件"),QStringLiteral("打开文件夹"),
+             QStringLiteral("运行命令"),QStringLiteral("打开网址"),QStringLiteral("模拟按键"),QStringLiteral("发送文本"),
+             QStringLiteral("执行脚本"),QStringLiteral("加载动作页")})QVERIFY(slotClipboardMenu(empty,label));
+        using T=ap::StepType;
+        const QList<T> expected{T::OpenProgram,T::OpenFile,T::OpenFolder,T::OpenProgram,T::OpenUrl,T::SendKeys,T::PasteText,T::RunScript,T::LoadPage};
+        QVERIFY(requested==expected);QVERIFY(slotClipboardMenu(empty,QStringLiteral("新建组合动作")));QCOMPARE(workflow.size(),1);
+        QVERIFY(slotClipboardMenu(empty,QStringLiteral("发送文本"),[&]{panel.setBusy(true);}));
+        QVERIFY(requested==expected);panel.setBusy(false);
+        auto next=doc;ap::findPage(next,page)->actionIds[11]=doc.actions.first().id;
+        empty=slotWidget(panel,page,11,"emptySlot");
+        QVERIFY(slotClipboardMenu(empty,QStringLiteral("打开网址"),[&]{panel.setDocument(next);}));
+        QVERIFY(requested==expected);QVERIFY(edits.isEmpty());
+        QVERIFY(slotWidget(panel,page,11,"tile"));
+        while(doc.actions.size()<1000){ap::Action a;a.id=ap::newId();a.title="filler";doc.actions.append(a);}
+        panel.setDocument(doc);
+        QVERIFY(!slotClipboardMenu(slotWidget(panel,page,11,"emptySlot"),QStringLiteral("新建基础动作")));
+        QVERIFY(edits.isEmpty());
+    }
+
+    void superSearchBasicCreationDraft()
+    {
+        using T=ap::StepType;
+        const auto doc=ap::starterDocument();ap::BasicActionDialog d(doc,std::nullopt);
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_BASIC_PREVIEW");
+        ap::Action saved;int writes=0;
+        d.saveAction=[&](const ap::Action& action,QString& error){
+            if(++writes==1){error=QStringLiteral("写入失败");return false;}
+            saved=action;return true;
+        };
+        d.show();QVERIFY(QTest::qWaitForWindowExposed(&d));d.activateWindow();QVERIFY(QTest::qWaitForWindowActive(&d));
+        auto* type=d.findChild<QComboBox*>("draftType");auto* title=d.findChild<QLineEdit*>("draftTitle");
+        auto* target=d.findChild<QLineEdit*>("draftTarget");auto* args=d.findChild<QLineEdit*>("draftArguments");
+        auto* content=d.findChild<QPlainTextEdit*>("draftContent");
+        auto* script=d.findChild<QComboBox*>("draftLanguage");auto* page=d.findChild<QComboBox*>("draftPage");
+        auto* icon=d.findChild<ap::IconEditor*>("draftIconEditor");auto* save=d.findChild<QPushButton*>("draftSave");
+        auto* error=d.findChild<QLabel*>("draftError");auto* scroll=d.findChild<QScrollArea*>("draftScroll");
+        QVERIFY(type && title && target && args && content && script && page && icon && save && error && scroll);
+        QCOMPARE(type->count(),10);QCOMPARE(type->currentIndex(),-1);QVERIFY(!save->isEnabled());
+        const auto select=[&](T kind){type->setCurrentIndex(type->findData(int(kind)));QCoreApplication::processEvents();};
+        select(T::OpenProgram);QVERIFY(args->isVisible() && target->isVisible());QVERIFY(!page->isVisible());
+        target->setText("notepad.exe");args->setText("notes.txt");title->setText(QStringLiteral("记事本"));
+        d.findChild<QLineEdit*>("draftDescription")->setText(QStringLiteral("示例"));
+        auto* activate=d.findChild<QCheckBox*>("activateExisting");QVERIFY(activate);activate->setChecked(true);
+        d.findChild<QLineEdit*>("activationShortcut")->setText("^%w");
+        d.findChild<QLineEdit*>("draftDirectory")->setText("1");
+        d.findChild<QLineEdit*>("draftFallback")->setText("backup.exe");
+        icon->setIcon("fa:Light_Flag",{});
+        d.resize(800,470);QCoreApplication::processEvents();
+        QVERIFY(scroll->horizontalScrollBar()->maximum()==0);QVERIFY(scroll->geometry().right()<icon->mapTo(&d,QPoint()).x());
+        if(!preview.isEmpty())QVERIFY(d.grab().save(preview+".program.png"));
+        select(T::PasteText);QVERIFY(!target->isVisible() && content->isVisible());
+        content->setPlainText("first\nsecond");
+        select(T::RunScript);QVERIFY(script->isVisible());QCOMPARE(script->currentData().toString(),QString("powershell"));
+        QVERIFY(content->toPlainText().isEmpty());script->setCurrentIndex(script->findData("python"));content->setPlainText("print(1)");
+        select(T::LoadPage);QVERIFY(page->isVisible() && !content->isVisible());save->click();QCOMPARE(writes,0);
+        QVERIFY(error->isVisible());page->setCurrentIndex(1);
+        select(T::OpenUrl);QVERIFY(target->text().isEmpty() && !args->isVisible());QVERIFY(!activate->isVisible());
+        target->setText("bad");save->click();QVERIFY(d.isVisible());QCOMPARE(writes,0);QVERIFY(error->isVisible());
+        select(T::RunScript);QCOMPARE(script->currentData().toString(),QString("python"));QCOMPARE(content->toPlainText(),QString("print(1)"));
+        select(T::PasteText);QCOMPARE(content->toPlainText(),QString("first\nsecond"));
+        select(T::LoadPage);QCOMPARE(page->currentData().toString(),doc.pages.first().id);
+        select(T::Wait);QCOMPARE(target->text(),QString("500"));
+        select(T::OpenProgram);QCOMPARE(target->text(),QString("notepad.exe"));QCOMPARE(args->text(),QString("notes.txt"));
+        QVERIFY(activate->isChecked());title->clear();save->click();QVERIFY(d.isVisible());QCOMPARE(writes,0);
+        title->setText("Draft");d.setBusy(true);QVERIFY(!save->isEnabled());d.accept();QCOMPARE(writes,0);d.setBusy(false);
+        save->click();QCOMPARE(writes,1);QVERIFY(d.isVisible());QCOMPARE(error->text(),QStringLiteral("写入失败"));
+        QTest::keyClick(title,Qt::Key_S,Qt::ControlModifier);
+        QCOMPARE(writes,2);QVERIFY(!d.isVisible());QCOMPARE(saved.steps.size(),1);QCOMPARE(saved.title,QString("Draft"));
+        QCOMPARE(saved.description,QStringLiteral("示例"));QCOMPARE(saved.icon,QString("fa:Light_Flag"));
+        const auto step=saved.steps.first();QCOMPARE(step.type,T::OpenProgram);QCOMPARE(step.arguments,QString("notes.txt"));
+        QCOMPARE(step.workingDirectory,QString("1"));QCOMPARE(step.value,QString("notepad.exe"));
+        QCOMPARE(step.parameters.value("activationShortcut"),QString("^%w"));QCOMPARE(step.parameters.value("fallbackPath"),QString("backup.exe"));
+    }
+
+    void superSearchBasicCreationController()
+    {
+        QTemporaryDir temp;QVERIFY(temp.isValid());ap::ActionStore store(temp.filePath("actions.json"));QString error;
+        auto doc=ap::starterDocument();const auto page=ap::findProfile(doc,"global")->pageIds[0];
+        QVERIFY(store.save(doc,error));ap::Controller ctrl(store.filePath());QVERIFY(ctrl.initialize(false,true));
+        auto& panel=ctrl.palette();auto& editor=ctrl.editor();
+        const auto current=[&]()->ap::BasicActionDialog*{
+            for(auto* d:editor.findChildren<ap::BasicActionDialog*>("basicActionDialog"))if(d->isVisible())return d;
+            return nullptr;
+        };
+        panel.newBasicActionRequested(page,11,ap::StepType::If);QVERIFY(!current());
+        panel.newBasicChoiceRequested(page,11);auto* d=current();QVERIFY(d);
+        QCOMPARE(d->findChild<QComboBox*>("draftType")->currentIndex(),-1);
+        d->findChild<QPushButton*>("draftCancel")->click();QVERIFY(!current());
+        ap::Document loaded;QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc && editor.document()==doc);
+        panel.newBasicActionRequested(page,11,ap::StepType::OpenUrl);d=current();QVERIFY(d);
+        d->findChild<QLineEdit*>("draftTitle")->setText("discard");d->close();
+        QVERIFY(!current());QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc && editor.document()==doc);
+        panel.newBasicActionRequested(page,11,ap::StepType::OpenUrl);d=current();QVERIFY(d);
+        QVERIFY(QTest::qWaitForWindowExposed(d));
+        auto* url=d->findChild<QLineEdit*>("draftTarget");auto* title=d->findChild<QLineEdit*>("draftTitle");
+        auto* fetch=d->findChild<QPushButton*>("draftWebsiteIcon");auto* save=d->findChild<QPushButton*>("draftSave");
+        QVERIFY(url && title && fetch && save);QVERIFY(fetch->isVisible() && !fetch->isEnabled());
+        IconSite site;QVERIFY(site.open());url->setText(site.address("/start"));fetch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(title->text(),QStringLiteral("日程 & 计划"),4000);
+        QVERIFY(ap::embeddedActionIcon(d->findChild<ap::IconEditor*>("draftIconEditor")->file()));
+        const auto preview=qEnvironmentVariable("ACTIONPANEL_BASIC_PREVIEW");if(!preview.isEmpty())QVERIFY(d->grab().save(preview));
+        LibraryUrlCapture urls;d->findChild<QPushButton*>("draftHelp")->click();
+        QCOMPARE(urls.urls.size(),1);QCOMPARE(urls.urls.first(),QUrl("https://getquicker.net/KC/Manual/Doc/open-url"));
+        QVERIFY(store.load(loaded,error));QVERIFY(loaded==doc);QVERIFY(editor.document()==doc && !editor.isVisible());
+        panel.newBasicActionRequested(page,10,ap::StepType::RunScript);QCOMPARE(current(),d);
+        save->click();QVERIFY(!current());QVERIFY(store.load(loaded,error));QVERIFY(editor.document()==loaded);
+        QCOMPARE(loaded.actions.size(),doc.actions.size()+1);const auto a=loaded.actions.last();
+        QCOMPARE(a.steps.size(),1);QCOMPARE(a.steps.first().type,ap::StepType::OpenUrl);
+        QCOMPARE(a.steps.first().value,site.address("/start"));QCOMPARE(a.title,QStringLiteral("日程 & 计划"));
+        QCOMPARE(ap::findPage(loaded,page)->actionIds[11],a.id);QVERIFY(ap::embeddedActionIcon(a.iconFile));
+        panel.newBasicActionRequested(page,10,ap::StepType::SendKeys);d=current();QVERIFY(d);
+        d->findChild<QLineEdit*>("draftTarget")->setText("Ctrl+K");d->findChild<QLineEdit*>("draftTitle")->setText("Keys");
+        auto changed=loaded;ap::findPage(changed,page)->actionIds[10]=a.id;
+        editor.setDocument(changed);editor.documentEdited(changed);
+        d->findChild<QPushButton*>("draftSave")->click();QVERIFY(d->isVisible());
+        QVERIFY(d->findChild<QLabel*>("draftError")->text().contains(QStringLiteral("槽位")));
+        QVERIFY(editor.document()==changed);d->reject();ctrl.shutdown();
+        QVERIFY(store.load(loaded,error));QVERIFY(loaded==changed);
     }
 
     void superSearchStepRowTools()

@@ -5,18 +5,40 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
+#include <QPainter>
+#include <QStyleOptionButton>
 
 namespace ap {
+namespace {
+class LaunchCheckBox final : public QCheckBox {
+public:
+    explicit LaunchCheckBox(const QString& label):QCheckBox(label){}
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QCheckBox::paintEvent(event);
+        if(!isChecked())return;
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const auto box=style()->subElementRect(QStyle::SE_CheckBoxIndicator,&option,this);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(box.center());
+        painter.setPen(QPen(Qt::white,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF{{-4.5,0},{-1,3.25},{5,-3.5}});
+    }
+};
+}
 LaunchOptions::LaunchOptions(QWidget* parent) : QWidget(parent)
 {
     auto* form = new QFormLayout(this);
     form->setContentsMargins(0, 0, 0, 0);
     form->setHorizontalSpacing(8);
-    administrator_ = new QCheckBox(QStringLiteral("用管理员身份运行"));
+    administrator_ = new LaunchCheckBox(QStringLiteral("用管理员身份运行"));
     administrator_->setObjectName("runAsAdministrator");
     administrator_->setToolTip(QStringLiteral("使用 Windows 用户账户控制请求提升权限。取消 UAC 提示时，此动作会报告启动失败。"));
     form->addRow(administrator_);
-    activate_ = new QCheckBox(QStringLiteral("如果程序已在运行，则尝试激活已打开的窗口"));
+    activate_ = new LaunchCheckBox(QStringLiteral("如果程序已在运行，则尝试激活已打开的窗口"));
     activate_->setObjectName("activateExisting");
     activate_->setToolTip(QStringLiteral("匹配程序或快捷方式的目标路径。激活失败时不再打开新实例。"));
     form->addRow(activate_);

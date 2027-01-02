@@ -6,6 +6,8 @@ v1.13.0 补齐公开手册列出的页信息、复制 ID 和生成加载动作�
 
 # Quicker 功能与界面对照
 
+v1.201.0 依据[空槽位菜单](https://files.getquicker.net/_sitefiles/kc/yuque/0/2019/png/272392/1563077726628-fd6eee9a-86da-4409-90ec-6625e0222ba3.png)和[网址动作窗口](https://files.getquicker.net/_sitefiles/kc/yuque/0/2022/png/272392/1649300693697-4166c21b-d6ef-4ede-b135-f0249cf5be37.png)增加新建入口和双栏草稿窗口。运行命令复用程序启动，发送文本复用粘贴文本。复制文本和等待仍可从下拉框选择。新建组合动作、已有动作管理、粘贴和添加已有动作入口保留。浏览器选择和窗口风格待补，尺寸、草稿切换与冲突处理未与原版实机核对。
+
 v1.200.0 参考[图标库截图](https://files.getquicker.net/_sitefiles/kc/yuque/0/2021/png/272392/1617598309993-77bd073d-a208-44da-974c-5b2f0251e0fa.png)和[矢量图标手册](https://getquicker.net/KC/Manual/Doc/svg-icon)，补上“灰”和地球按钮。截图未展示点击效果，按预览色切换和手册中的图标网页实现。选择窗口与腰栏图标库共用工具条。字体来源、控件尺寸和原版有差异。
 
 v1.199.0 按[设置图标的操作演示](https://getquicker.net/KC/Manual/Doc/set-action-icon)保留粘贴图片后直接更新预览的行为。额外提供右键裁剪、方形选区、预览和重置。裁剪窗口为本地设计，原版是否有同一入口及其布局尚未确认。矢量图标不进入位图裁剪模式。

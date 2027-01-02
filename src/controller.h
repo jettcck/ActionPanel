@@ -38,6 +38,7 @@ class QProgressDialog;
 namespace ap {
 class TransferWindow;
 class PhoneConnectionDialog;
+class BasicActionDialog;
 class Controller : public QObject {
     Q_OBJECT
 public:
@@ -79,6 +80,7 @@ private:
     void prepareSearch(platform::Window foreground);
     bool controlApplication(const ApplicationControlRequest& request,ApplicationControlResult& result,QString& error);
     bool editAction(const QString& id);
+    void createBasicAction(const QString& pageId,int slot,std::optional<StepType> type);
     void showPalette();
     void refreshPaletteContext(const QString& surface = {});
     void showEditor();
@@ -170,6 +172,7 @@ private:
     std::function<bool(const QStringList&)> debugExplorerLauncher_;
     Document document_;
     EditorWindow editor_;
+    QPointer<BasicActionDialog> basicDraft_;
     PaletteWindow palette_;
     ProfileManager manager_;
     WorkflowWindow workflow_;

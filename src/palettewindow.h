@@ -79,6 +79,7 @@ signals:
     void actionDataRequested(const QString& id,bool openFile);
     void newActionRequested(const QString& pageId, int slot);
     void newBasicActionRequested(const QString& pageId, int slot, ap::StepType type);
+    void newBasicChoiceRequested(const QString& pageId, int slot);
     void manageRequested();
     void blockApplicationRequested();
     void settingsRequested();

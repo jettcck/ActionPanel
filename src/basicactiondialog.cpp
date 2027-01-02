@@ -1,0 +1,393 @@
+#include "basicactiondialog.h"
+#include "actionicon.h"
+#include "iconeditor.h"
+#include "launchoptions.h"
+#include "paneltools.h"
+#include "websiteicon.h"
+
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QHideEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QVBoxLayout>
+#include <algorithm>
+
+namespace ap {
+namespace {
+class DraftCombo final : public QComboBox {
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QComboBox::paintEvent(event);
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(isEnabled()?QColor("#485869"):QColor("#bcc2c9"),1.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.translate(width()-13,height()/2);
+        p.drawPolyline(QPolygonF{{-4,-2},{0,2},{4,-2}});
+    }
+};
+
+struct Kind {
+    StepType type;
+    QString title;
+    QString glyph;
+};
+
+const QList<Kind>& kinds()
+{
+    static const QList<Kind> entries{
+        {StepType::SendKeys,QStringLiteral("模拟按键"),"Keyboard"},
+        {StepType::OpenProgram,QStringLiteral("运行程序或打开文件"),"Rocket"},
+        {StepType::OpenFile,QStringLiteral("打开文件"),"FileCheck"},
+        {StepType::OpenFolder,QStringLiteral("打开文件夹"),"FolderOpen"},
+        {StepType::OpenUrl,QStringLiteral("打开网址"),"Link"},
+        {StepType::PasteText,QStringLiteral("发送文本"),"MessageSquare"},
+        {StepType::LoadPage,QStringLiteral("加载动作页"),"Layers"},
+        {StepType::RunScript,QStringLiteral("执行脚本"),"ScrollText"},
+        {StepType::CopyText,QStringLiteral("复制文本"),"ClipboardCopy"},
+        {StepType::Wait,QStringLiteral("等待"),"Clock"}
+    };
+    return entries;
+}
+
+QPushButton* button(const QString& label,const char* name)
+{
+    auto* item=new QPushButton(label);
+    item->setObjectName(name);item->setAutoDefault(false);
+    return item;
+}
+}
+
+bool BasicActionDialog::supports(StepType type)
+{
+    const auto& all=kinds();
+    return std::any_of(all.cbegin(),all.cend(),[type](const auto& e){return e.type==type;});
+}
+
+BasicActionDialog::BasicActionDialog(const Document& document,std::optional<StepType> type,QWidget* owner)
+    :QDialog(owner),snapshot_(document)
+{
+    setWindowTitle(QStringLiteral("新建基础动作"));setObjectName("basicActionDialog");
+    setMinimumSize(610,340);
+    setStyleSheet(QStringLiteral(
+        "QDialog#basicActionDialog{background:white;color:#121a26;font-size:13px;}"
+        "QWidget#draftFields,QWidget#draftBody,QScrollArea#draftScroll{background:white;border:none;}"
+        "QDialog#basicActionDialog QLabel{color:#202730;background:transparent;padding:0;font-size:13px;}"
+        "QDialog#basicActionDialog QLineEdit,QDialog#basicActionDialog QPlainTextEdit,QDialog#basicActionDialog QComboBox{"
+        "background:white;color:#16222f;border:1px solid #c5cfda;border-radius:4px;padding:4px 6px;font-size:13px;min-height:17px;}"
+        "QDialog#basicActionDialog QComboBox{background:#fafbfc;padding-right:22px;}"
+        "QDialog#basicActionDialog QComboBox::down-arrow{image:none;}"
+        "QDialog#basicActionDialog QCheckBox::indicator{width:15px;height:15px;border:1px solid #b9c5d2;border-radius:2px;}"
+        "QDialog#basicActionDialog QCheckBox::indicator:checked{border-color:#326af9;background:#326af9;}"
+        "QDialog#basicActionDialog QComboBox QAbstractItemView{background:white;color:#16222f;selection-background-color:#ddecfc;selection-color:#16222f;}"
+        "QDialog#basicActionDialog QLineEdit:focus,QDialog#basicActionDialog QPlainTextEdit:focus,QDialog#basicActionDialog QComboBox:focus{border-color:#428afa;}"
+        "QDialog#basicActionDialog QPushButton{background:white;color:#16222f;border:1px solid #c5cfda;border-radius:4px;padding:6px 10px;}"
+        "QDialog#basicActionDialog QPushButton:hover,QDialog#basicActionDialog QPushButton:focus{background:#edf6ff;border-color:#5696fc;}"
+        "QDialog#basicActionDialog QPushButton#draftSave{background:#326af9;color:white;border:1px solid #326af9;}"
+        "QDialog#basicActionDialog QPushButton#draftSave:hover{background:#2159e8;}"
+        "QDialog#basicActionDialog QPushButton#draftHelp{border:none;color:#1685ed;padding-left:0;}"
+        "QDialog#basicActionDialog QPushButton:disabled,QDialog#basicActionDialog QLineEdit:disabled,"
+        "QDialog#basicActionDialog QPushButton#draftSave:disabled{color:#929cac;background:#f6f7f8;border-color:#d9dfe6;}"
+        "QDialog#basicActionDialog QCheckBox{color:#18222e;font-size:13px;padding:1px;}"
+        "QDialog#basicActionDialog QLabel#draftError{color:#a03426;}"
+        "QFrame#draftSeparator{background:#d2d2d2;border:0;}"));
+    draft_.id=newId();draft_.icon.clear();
+    auto* outer=new QVBoxLayout(this);outer->setContentsMargins(12,12,12,14);outer->setSpacing(8);
+    body_=new QWidget;body_->setObjectName("draftBody");
+    auto* columns=new QHBoxLayout(body_);columns->setContentsMargins(0,0,0,0);columns->setSpacing(10);
+    outer->addWidget(body_,1);
+    area_=new QScrollArea;area_->setObjectName("draftScroll");area_->setWidgetResizable(true);
+    auto* fields=new QWidget;fields->setObjectName("draftFields");
+    form_=new QFormLayout(fields);form_->setLabelAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form_->setContentsMargins(5,1,3,1);form_->setVerticalSpacing(7);form_->setHorizontalSpacing(7);
+    form_->setFormAlignment(Qt::AlignTop);form_->setSizeConstraint(QLayout::SetMinimumSize);
+    area_->setWidget(fields);columns->addWidget(area_,1);
+    type_=new DraftCombo;type_->setObjectName("draftType");
+    type_->setPlaceholderText(QStringLiteral("选择动作类型"));
+    for(const auto& entry:kinds())
+        type_->addItem(actionIcon({},"fa:Light_"+entry.glyph+":#529fe9"),entry.title,int(entry.type));
+    type_->setCurrentIndex(type?type_->findData(int(*type)):-1);
+    auto* typeLabel=new QLabel(QStringLiteral("动作类型"));typeLabel->setMinimumWidth(100);
+    typeLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);typeLabel->setBuddy(type_);
+    form_->addRow(typeLabel,type_);
+    language_=new DraftCombo;language_->setObjectName("draftLanguage");
+    language_->addItem("PowerShell","powershell");language_->addItem("CMD","cmd");
+    language_->addItem("Python","python");language_->addItem("JavaScript (WSH)","javascript");
+    language_->addItem("VBScript","vbscript");
+    form_->addRow(QStringLiteral("脚本类型"),language_);
+    page_=new DraftCombo;page_->setObjectName("draftPage");page_->addItem(QStringLiteral("选择动作页"),QString());
+    for(const auto& p:snapshot_.pages)page_->addItem(p.title+" · "+p.id.left(8),p.id);
+    page_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    form_->addRow(QStringLiteral("动作页"),page_);
+    targetRow_=new QWidget;
+    auto* path=new QHBoxLayout(targetRow_);path->setSpacing(0);path->setContentsMargins(0,0,0,0);
+    target_=new QLineEdit;target_->setObjectName("draftTarget");target_->setClearButtonEnabled(true);
+    targetLabel_=new QLabel;targetLabel_->setBuddy(target_);
+    browse_=button(QStringLiteral("选择…"),"draftBrowse");
+    path->addWidget(target_,1);path->addWidget(browse_);
+    form_->addRow(targetLabel_,targetRow_);
+    content_=new QPlainTextEdit;content_->setObjectName("draftContent");content_->setTabChangesFocus(true);
+    content_->setMinimumHeight(130);contentLabel_=new QLabel;contentLabel_->setBuddy(content_);
+    form_->addRow(contentLabel_,content_);
+    getIcon_=button(QStringLiteral("获取网站图标"),"draftWebsiteIcon");
+    getIcon_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+    form_->addRow(new QLabel,getIcon_);
+    arguments_=new QLineEdit;arguments_->setObjectName("draftArguments");
+    form_->addRow(QStringLiteral("参数(可选)"),arguments_);
+    directory_=new QLineEdit;directory_->setObjectName("draftDirectory");
+    form_->addRow(QStringLiteral("工作目录"),directory_);
+    options_=new LaunchOptions;form_->addRow(QStringLiteral("选项"),options_);
+    fallback_=new QLineEdit;fallback_->setObjectName("draftFallback");
+    fallback_->setPlaceholderText(QStringLiteral("主路径不存在时尝试此路径"));
+    form_->addRow(QStringLiteral("备用路径"),fallback_);
+    const auto rule=[](bool vertical){
+        auto* frame=new QFrame;frame->setObjectName("draftSeparator");
+        if(vertical)frame->setFixedWidth(1);else frame->setFixedHeight(1);
+        return frame;
+    };
+    columns->addWidget(rule(true));
+    auto* right=new QWidget;right->setFixedWidth(210);right->setObjectName("draftAppearance");
+    auto* side=new QVBoxLayout(right);side->setSpacing(7);side->setContentsMargins(0,1,0,1);
+    icon_=new IconEditor("draft");icon_->setAppearance(document.panel.iconColor,{});
+    icon_->setIcon({},{});side->addWidget(icon_);side->addSpacing(1);
+    title_=new QLineEdit;title_->setObjectName("draftTitle");title_->setMaxLength(80);
+    description_=new QLineEdit;description_->setObjectName("draftDescription");description_->setMaxLength(180);
+    auto* heading=new QLabel(QStringLiteral("标题"));heading->setBuddy(title_);side->addWidget(heading);side->addWidget(title_);
+    auto* detail=new QLabel(QStringLiteral("功能/用途说明"));detail->setBuddy(description_);side->addWidget(detail);
+    side->addWidget(description_);side->addStretch();columns->addWidget(right);
+    error_=new QLabel;error_->setObjectName("draftError");error_->setWordWrap(true);
+    error_->setTextFormat(Qt::PlainText);error_->hide();outer->addWidget(error_);
+    outer->addWidget(rule(false));
+    auto* footer=new QGridLayout;footer->setContentsMargins(4,3,4,1);footer->setHorizontalSpacing(10);
+    auto* help=button(QStringLiteral("查看帮助"),"draftHelp");
+    help->setIcon(actionIcon({},"fa:Solid_CircleQuestion:#1685ed"));
+    save_=button(QStringLiteral("保存(&S)"),"draftSave");save_->setFixedSize(92,34);
+    auto* cancel=button(QStringLiteral("取消(&C)"),"draftCancel");cancel->setFixedSize(92,34);
+    footer->addWidget(help,0,0,Qt::AlignLeft);footer->addWidget(save_,0,1);footer->addWidget(cancel,0,2);
+    footer->setColumnStretch(0,1);footer->setColumnStretch(3,1);footer->setColumnMinimumWidth(3,help->sizeHint().width());
+    outer->addLayout(footer);
+    icon_->setDocumentReader([this]()->const Document&{return snapshot_;});
+    icon_->setPasteCheck([this](const QString& path,QString& message){
+        auto next=snapshot_;next.actions.append(draft_);return fitsActionIcon(next,draft_.id,path,message);
+    });
+    connect(icon_,&IconEditor::iconError,this,&BasicActionDialog::showError);
+    connect(icon_,&IconEditor::changed,this,&BasicActionDialog::edited);
+    connect(title_,&QLineEdit::textChanged,icon_,&IconEditor::setTitle);
+    for(auto* field:{title_,description_,target_,arguments_,directory_,fallback_})
+        connect(field,&QLineEdit::textChanged,this,&BasicActionDialog::edited);
+    connect(content_,&QPlainTextEdit::textChanged,this,&BasicActionDialog::edited);
+    connect(options_,&LaunchOptions::changed,this,&BasicActionDialog::edited);
+    for(auto* combo:{page_,language_})connect(combo,&QComboBox::currentIndexChanged,this,&BasicActionDialog::edited);
+    connect(type_,&QComboBox::currentIndexChanged,this,&BasicActionDialog::selectType);
+    connect(save_,&QPushButton::clicked,this,&BasicActionDialog::accept);
+    connect(cancel,&QPushButton::clicked,this,&QDialog::reject);
+    connect(new QShortcut(QKeySequence::Save,this),&QShortcut::activated,save_,&QPushButton::click);
+    connect(getIcon_,&QPushButton::clicked,this,&BasicActionDialog::fetchWebsite);
+    connect(help,&QPushButton::clicked,this,[this]{
+        const auto slug=current_==StepType::OpenUrl?"open-url":
+            current_==StepType::OpenProgram || current_==StepType::OpenFile || current_==StepType::OpenFolder?
+                "run-or-open":"simple-actions";
+        if(!QDesktopServices::openUrl(QUrl(QStringLiteral("https://getquicker.net/KC/Manual/Doc/")+slug)))
+            showError(QStringLiteral("无法打开帮助，请检查默认浏览器。"));
+    });
+    auto* paths=new QMenu(browse_);paths->setObjectName("draftPaths");
+    paths->addAction(QStringLiteral("已安装的软件…"),this,[this]{choosePath(true);})->setObjectName("draftInstalled");
+    paths->addAction(QStringLiteral("浏览…"),this,[this]{choosePath(false);})->setObjectName("draftBrowseFile");
+    connect(browse_,&QPushButton::clicked,this,[this,paths]{
+        if(current_==StepType::OpenFolder)choosePath(false);
+        else paths->popup(browse_->mapToGlobal(QPoint(0,browse_->height())));
+    });
+    selectType();
+    const auto space=screen()->availableGeometry().size();
+    resize(qMin(800,space.width()-46),qMin(type==StepType::OpenProgram?470:360,space.height()-60));
+    if(!current_)type_->setFocus();
+    else if(current_==StepType::LoadPage)page_->setFocus();
+    else if(!content_->isHidden())content_->setFocus();
+    else target_->setFocus();
+}
+
+Step BasicActionDialog::value() const
+{
+    if(!current_)return {};
+    const auto type=*current_;
+    Step step=steps_.value(type);step.type=type;
+    if(type==StepType::LoadPage)step.value=page_->currentData().toString();
+    else if(type==StepType::PasteText || type==StepType::CopyText || type==StepType::RunScript)
+        step.value=content_->toPlainText();
+    else step.value=target_->text().trimmed();
+    if(type==StepType::OpenProgram)step.arguments=arguments_->text();
+    if(type==StepType::RunScript)step.arguments=language_->currentData().toString();
+    if(type==StepType::OpenProgram || type==StepType::RunScript)step.workingDirectory=directory_->text().trimmed();
+    if(type==StepType::OpenProgram || type==StepType::OpenFile)options_->save(step);
+    if(type==StepType::OpenProgram || type==StepType::OpenFile || type==StepType::OpenFolder){
+        if(fallback_->text().trimmed().isEmpty())step.parameters.remove("fallbackPath");
+        else step.parameters.insert("fallbackPath",fallback_->text().trimmed());
+    }
+    return step;
+}
+
+void BasicActionDialog::selectType()
+{
+    if(loading_)return;
+    loading_=true;cancelWebsite();++revision_;
+    if(current_)steps_.insert(*current_,value());
+    current_.reset();
+    if(type_->currentIndex()>=0)current_=StepType(type_->currentData().toInt());
+    const auto type=current_.value_or(StepType::OpenProgram);
+    auto step=steps_.value(type);step.type=type;
+    if(type==StepType::Wait && !steps_.contains(type))step.value="500";
+    if(type==StepType::RunScript && step.arguments.isEmpty())step.arguments="powershell";
+    const bool program=current_==StepType::OpenProgram,file=current_==StepType::OpenFile,folder=current_==StepType::OpenFolder;
+    const bool script=current_==StepType::RunScript,page=current_==StepType::LoadPage,url=current_==StepType::OpenUrl;
+    const bool text=script || current_==StepType::PasteText || current_==StepType::CopyText;
+    const bool single=current_ && !text && !page;
+    form_->setRowVisible(targetRow_,single);form_->setRowVisible(page_,page);
+    form_->setRowVisible(content_,text);form_->setRowVisible(language_,script);
+    form_->setRowVisible(arguments_,program);form_->setRowVisible(directory_,program || script);
+    form_->setRowVisible(options_,program || file);form_->setRowVisible(fallback_,program || file || folder);
+    form_->setRowVisible(getIcon_,url);
+    browse_->setVisible(program || file || folder);browse_->setText(folder?QStringLiteral("浏览…"):QStringLiteral("选择…"));
+    const auto label=program?QStringLiteral("路径/命令"):file?QStringLiteral("文件"):folder?QStringLiteral("文件夹"):
+        url?QStringLiteral("网址"):current_==StepType::Wait?QStringLiteral("等待(毫秒)"):QStringLiteral("按键");
+    targetLabel_->setText(label);target_->setAccessibleName(label);
+    target_->setText(single?step.value:QString());
+    target_->setPlaceholderText(url?"https://":program?"notepad.exe":current_==StepType::SendKeys?"Ctrl+C":QString());
+    content_->setPlainText(text?step.value:QString());
+    contentLabel_->setText(script?QStringLiteral("脚本"):QStringLiteral("文本"));
+    content_->setAccessibleName(contentLabel_->text());
+    content_->setPlaceholderText(current_==StepType::PasteText?QStringLiteral("留空时粘贴剪贴板内容"):QString());
+    page_->setCurrentIndex(page?qMax(0,page_->findData(step.value)):0);
+    language_->setCurrentIndex(script?qMax(0,language_->findData(step.arguments)):0);
+    arguments_->setText(program?step.arguments:QString());
+    directory_->setText(step.workingDirectory);
+    directory_->setPlaceholderText(program?QStringLiteral("0 为资源管理器当前目录，1 为程序所在目录"):QStringLiteral("可选"));
+    options_->load(step);fallback_->setText(step.parameters.value("fallbackPath"));
+    loading_=false;
+    refreshIcon();
+    showError({});
+    save_->setEnabled(current_.has_value() && !busy_);
+}
+
+void BasicActionDialog::edited()
+{
+    if(loading_)return;
+    ++revision_;cancelWebsite();showError({});refreshIcon();
+}
+void BasicActionDialog::refreshIcon()
+{
+    const auto current=value();
+    icon_->setIconSource(nullptr,current_?&current:nullptr);
+    getIcon_->setEnabled(!busy_ && (site_ || (current_==StepType::OpenUrl && WebsiteIcon::accepts(target_->text()))));
+}
+void BasicActionDialog::showError(const QString& text)
+{
+    error_->setText(text.left(250));error_->setToolTip(text.toHtmlEscaped());error_->setVisible(!text.isEmpty());
+}
+void BasicActionDialog::setBusy(bool busy)
+{
+    ++revision_;busy_=busy;if(busy)cancelWebsite();
+    body_->setEnabled(!busy);save_->setEnabled(!busy && current_.has_value());
+    refreshIcon();
+}
+void BasicActionDialog::hideEvent(QHideEvent* event)
+{
+    ++revision_;cancelWebsite();QDialog::hideEvent(event);
+}
+void BasicActionDialog::cancelWebsite()
+{
+    if(!site_)return;
+    site_->cancel();site_->deleteLater();site_=nullptr;
+    getIcon_->setText(QStringLiteral("获取网站图标"));
+}
+void BasicActionDialog::fetchWebsite()
+{
+    if(site_){cancelWebsite();refreshIcon();return;}
+    if(!isVisible() || busy_ || current_!=StepType::OpenUrl || !WebsiteIcon::accepts(target_->text()))return;
+    auto* job=new WebsiteIcon(this);site_=job;
+    getIcon_->setText(QStringLiteral("取消获取"));showError({});
+    connect(job,&WebsiteIcon::finished,this,[this,job,revision=revision_](const QString& path,const QString& name,const QString& message){
+        if(site_!=job || revision_!=revision || !isVisible() || busy_)return;
+        cancelWebsite();refreshIcon();
+        if(path.isEmpty()){showError(message);return;}
+        auto next=snapshot_;next.actions.append(draft_);QString issue;
+        if(!fitsActionIcon(next,draft_.id,path,issue)){showError(issue);return;}
+        icon_->setIcon(icon_->symbol(),path);
+        if(!name.isEmpty() && (title_->text().trimmed().isEmpty() || title_->text()==target_->text() ||
+           title_->text()==stepTypeLabel(StepType::OpenUrl)))title_->setText(name);
+        edited();
+    });
+    job->fetch(target_->text());
+}
+void BasicActionDialog::choosePath(bool installed)
+{
+    if(!isVisible() || busy_ || (current_!=StepType::OpenProgram && current_!=StepType::OpenFolder && current_!=StepType::OpenFile))return;
+    const auto revision=revision_;
+    if(installed){
+        if(current_==StepType::OpenFolder)return;
+        auto* picker=new PanelToolsWindow(PanelToolsWindow::Source::Picker,this);
+        picker->setAttribute(Qt::WA_DeleteOnClose);
+        connect(picker,&QDialog::accepted,this,[this,picker,revision]{
+            if(revision!=revision_ || !isVisible() || busy_)return;
+            if(const auto selected=picker->selectedApplication())applyPath(selected->key,selected->type,true);
+        });
+        picker->open();return;
+    }
+    const bool folder=current_==StepType::OpenFolder;
+    const auto file=folder?QFileDialog::getExistingDirectory(this,QStringLiteral("选择文件夹"),target_->text()):
+        QFileDialog::getOpenFileName(this,QStringLiteral("选择文件"),target_->text(),
+            current_==StepType::OpenProgram?QStringLiteral("程序与快捷方式 (*.exe *.com *.lnk *.appref-ms *.url);;全部文件 (*)"):
+            QStringLiteral("全部文件 (*)"),nullptr,QFileDialog::DontResolveSymlinks);
+    if(file.isEmpty() || revision!=revision_ || !isVisible() || busy_)return;
+    const bool link=QStringList{"lnk","appref-ms","url"}.contains(QFileInfo(file).suffix().toLower());
+    applyPath(file,link && current_==StepType::OpenProgram?StepType::OpenFile:*current_,false);
+}
+
+void BasicActionDialog::applyPath(const QString& path,StepType type,bool fromPicker)
+{
+    const QFileInfo file(path);const bool folder=type==StepType::OpenFolder;
+    if((folder?!file.isDir():!file.isFile()) || !file.isReadable()){showError(QStringLiteral("文件或文件夹不可用。"));return;}
+    type_->setCurrentIndex(type_->findData(int(type)));
+    target_->setText(file.absoluteFilePath());
+    const auto name=folder?file.fileName():file.completeBaseName();
+    title_->setText(name.isEmpty()?file.fileName():name);
+    QString warning;
+    const auto selected=fromPicker || type==StepType::OpenProgram?file.absoluteFilePath():
+        fileActionIcon(file.absoluteFilePath(),folder,warning);
+    if(!selected.isEmpty())icon_->setIcon(icon_->symbol(),selected);
+    edited();showError(warning);
+}
+
+void BasicActionDialog::accept()
+{
+    if(!current_ || busy_ || !isVisible() || !saveAction)return;
+    auto action=draft_;
+    action.title=title_->text();action.description=description_->text();
+    action.icon=icon_->symbol();action.iconFile=icon_->file();
+    action.steps={value()};
+    auto error=validateAction(action);
+    if(!error.isEmpty()){
+        showError(error);
+        if(action.title.trimmed().isEmpty())title_->setFocus();
+        else if(current_==StepType::LoadPage)page_->setFocus();
+        else if(!targetRow_->isHidden())target_->setFocus();
+        else content_->setFocus();
+        return;
+    }
+    cancelWebsite();
+    if(!saveAction(action,error)){showError(error);return;}
+    QDialog::accept();
+}
+
+} // namespace ap

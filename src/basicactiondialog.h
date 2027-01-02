@@ -1,0 +1,59 @@
+#pragma once
+#include "model.h"
+#include <QDialog>
+#include <functional>
+#include <optional>
+
+class QComboBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QScrollArea;
+
+namespace ap {
+class IconEditor;
+class LaunchOptions;
+class WebsiteIcon;
+
+class BasicActionDialog final : public QDialog {
+    Q_OBJECT
+public:
+    BasicActionDialog(const Document& document,std::optional<StepType> type,QWidget* owner=nullptr);
+    static bool supports(StepType type);
+    std::function<bool(const Action&,QString&)> saveAction;
+    void setBusy(bool busy);
+    void accept() override;
+protected:
+    void hideEvent(QHideEvent* event) override;
+private:
+    Step value() const;
+    void selectType();
+    void edited();
+    void showError(const QString& text);
+    void refreshIcon();
+    void fetchWebsite();
+    void cancelWebsite();
+    void choosePath(bool installed);
+    void applyPath(const QString& path,StepType type,bool fromPicker);
+    Document snapshot_;
+    Action draft_;
+    QMap<StepType,Step> steps_;
+    std::optional<StepType> current_;
+    bool loading_=false,busy_=false;
+    quint64 revision_=0;
+    QScrollArea* area_;
+    QWidget* body_;
+    QFormLayout* form_;
+    QComboBox *type_,*language_,*page_;
+    QLineEdit *target_,*arguments_,*directory_,*fallback_,*title_,*description_;
+    QPlainTextEdit* content_;
+    QWidget* targetRow_;
+    QLabel *targetLabel_,*contentLabel_,*error_;
+    QPushButton *browse_,*getIcon_,*save_;
+    LaunchOptions* options_;
+    IconEditor* icon_;
+    WebsiteIcon* site_=nullptr;
+};
+} // namespace ap

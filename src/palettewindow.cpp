@@ -1222,8 +1222,11 @@ void PaletteWindow::buildRegion(bool global)
         }else{
             tile->setAccessibleName(QStringLiteral("%1空槽位 %2").arg(profile->title).arg(i+1));
             connect(tile,&QPushButton::clicked,this,[this,pageId=tile->pageId,i,global]{
-                if(!pageId.isEmpty() && (QApplication::keyboardModifiers()&Qt::ShiftModifier))
-                    emit newActionRequested(pageId,i);
+                if(!pageId.isEmpty() && (QApplication::keyboardModifiers()&Qt::ShiftModifier)){
+                    const auto* current=findPage(document_,pageId);
+                    if(!busy_ && current && current->actionIds.value(i).isEmpty() && document_.actions.size()<1000)
+                        emit newActionRequested(pageId,i);
+                }
                 else if(document_.panel.emptySlotMenu){
                     if(pageId.isEmpty())pageMenu(global,QCursor::pos());
                     else slotMenu(pageId,i,QCursor::pos());
@@ -1562,7 +1565,7 @@ void PaletteWindow::showActionMenu(const QString& id,const QPoint& position)
 }
 void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& position)
 {
-    const auto* page=findPage(document_,pageId); if(!page || slot<0 || slot>=PageSlots) return;
+    const auto* page=findPage(document_,pageId); if(!page || slot<0 || slot>=page->actionIds.size()) return;
     const auto id=page->actionIds[slot]; QMenu menu(this);
     if(!id.isEmpty()){
         actionMenu(menu,id);
@@ -1587,13 +1590,62 @@ void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& positi
         });
         menu.addAction(QStringLiteral("从此位置移除"),this,[this,pageId,slot]{findPage(document_,pageId)->actionIds[slot].clear();commit();}); menu.addSeparator();
     }
-    menu.addAction(QStringLiteral("新建组合动作"),this,[this,pageId,slot]{emit newActionRequested(pageId,slot);});
-    auto* basic=menu.addMenu(QStringLiteral("创建基础动作"));
-    for(const auto type:{StepType::OpenProgram,StepType::OpenFile,StepType::OpenFolder,StepType::SendKeys,StepType::OpenUrl,StepType::PasteText,StepType::RunScript,StepType::LoadPage})
-        basic->addAction(stepTypeLabel(type),this,[this,pageId,slot,type]{emit newBasicActionRequested(pageId,slot,type);});
-    menu.addAction(QStringLiteral("粘贴"),this,[this,pageId,slot]{clipboardAction(pageId,slot,2);})->setEnabled(!busy_&&ActionClipboard::available());
+    const auto targetValid=[this,pageId,slot,id]{
+        const auto* target=findPage(document_,pageId);
+        return !busy_ && target && slot<target->actionIds.size() && target->actionIds[slot]==id;
+    };
+    const auto canCreate=[this,targetValid]{return targetValid() && document_.actions.size()<1000;};
+    const auto createWorkflow=[this,pageId,slot,canCreate]{if(canCreate())emit newActionRequested(pageId,slot);};
+    const auto createBasic=[this,pageId,slot,canCreate](StepType type){
+        if(canCreate())emit newBasicActionRequested(pageId,slot,type);
+    };
+    if(id.isEmpty()){
+        menu.setObjectName("panelCreateMenu");
+        menu.setStyleSheet(QStringLiteral(
+            "QMenu#panelCreateMenu{background:#f6f6f6;color:#161616;border:1px solid #a5a5a5;padding:3px 0;font-size:13px;}"
+            "QMenu#panelCreateMenu::item{padding:3px 23px 3px 18px;min-width:123px;}"
+            "QMenu#panelCreateMenu::icon{padding-left:7px;}"
+            "QMenu#panelCreateMenu::separator{height:1px;background:#d1d1d1;margin:3px 4px 3px 32px;}"
+            "QMenu#panelCreateMenu::item:selected{background:#d5eafa;}"
+            "QMenu#panelCreateMenu::item:disabled{color:#8a8a8a;}"));
+        const auto add=[&](const QString& key,const QString& title,const QString& glyph,auto handler){
+            auto* entry=menu.addAction(actionIcon({},"fa:"+glyph+":#55a5f5"),title,this,handler);
+            entry->setObjectName("create"+key);
+            entry->setEnabled(canCreate());
+        };
+        add("Basic",QStringLiteral("新建基础动作"),"Light_Plus",[this,pageId,slot,canCreate]{
+            if(canCreate())emit newBasicChoiceRequested(pageId,slot);
+        });
+        add("Workflow",QStringLiteral("新建组合动作"),"Light_Zap",createWorkflow);
+        menu.addSeparator();
+        const auto basic=[&](const QString& key,const QString& label,const QString& glyph,StepType type){
+            add(key,label,glyph,[createBasic,type]{createBasic(type);});
+        };
+        basic("Program",QStringLiteral("启动软件"),"Brands_Windows",StepType::OpenProgram);
+        basic("File",QStringLiteral("打开文件"),"Light_FileCheck",StepType::OpenFile);
+        basic("Folder",QStringLiteral("打开文件夹"),"Light_FolderOpen",StepType::OpenFolder);
+        basic("Command",QStringLiteral("运行命令"),"Light_Send",StepType::OpenProgram);
+        menu.addSeparator();
+        basic("Url",QStringLiteral("打开网址"),"Light_Globe",StepType::OpenUrl);
+        basic("Keys",QStringLiteral("模拟按键"),"Light_Keyboard",StepType::SendKeys);
+        basic("Text",QStringLiteral("发送文本"),"Light_MessageSquare",StepType::PasteText);
+        basic("Script",QStringLiteral("执行脚本"),"Light_ScrollText",StepType::RunScript);
+        basic("Page",QStringLiteral("加载动作页"),"Light_Layers",StepType::LoadPage);
+        menu.addSeparator();
+    }else{
+        menu.addAction(QStringLiteral("新建组合动作"),this,createWorkflow)->setEnabled(canCreate());
+        auto* basic=menu.addMenu(QStringLiteral("创建基础动作"));
+        basic->setEnabled(canCreate());
+        for(const auto type:{StepType::OpenProgram,StepType::OpenFile,StepType::OpenFolder,StepType::SendKeys,StepType::OpenUrl,StepType::PasteText,StepType::RunScript,StepType::LoadPage})
+            basic->addAction(stepTypeLabel(type),this,[createBasic,type]{createBasic(type);});
+    }
+    menu.addAction(QStringLiteral("粘贴"),this,[this,pageId,slot,targetValid]{if(targetValid())clipboardAction(pageId,slot,2);})->setEnabled(targetValid()&&ActionClipboard::available());
     auto* existing=menu.addMenu(QStringLiteral("添加已有动作"));
-    for(const auto& action:document_.actions) existing->addAction(actionIcon(action.iconFile,action.icon,document_.panel.iconColor),action.title,this,[this,pageId,slot,id=action.id]{findPage(document_,pageId)->actionIds[slot]=id;commit();});
+    existing->setEnabled(targetValid() && !document_.actions.isEmpty());
+    for(const auto& action:document_.actions) existing->addAction(actionIcon(action.iconFile,action.icon,document_.panel.iconColor),action.title,this,[this,pageId,slot,targetValid,id=action.id]{
+        if(!targetValid() || !findAction(document_,id))return;
+        findPage(document_,pageId)->actionIds[slot]=id;commit();
+    });
     menu.addSeparator(); menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
 }
 void PaletteWindow::clipboardAction(const QString& pageId,int slot,int operation)
