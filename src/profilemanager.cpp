@@ -404,7 +404,7 @@ void ProfileManager::refreshSlots()
     for(int i=0;i<(profileId()=="global"?GlobalSlots:PageSlots);++i){
         auto* cell=new QWidget;auto* box=new QVBoxLayout(cell);box->setContentsMargins(1,1,1,1);box->setSpacing(2);
         auto* choices=new QComboBox;choices->setObjectName("slotAction");choices->setProperty("slot",i);choices->setProperty("pageId",id);choices->setMaximumWidth(132);
-        choices->addItem(QStringLiteral("%1 · 空槽位").arg(i+1),QString());for(const auto& action:document_.actions)choices->addItem(actionIcon(action.iconFile,action.icon),action.title,action.id);
+        choices->addItem(QStringLiteral("%1 · 空槽位").arg(i+1),QString());for(const auto& action:document_.actions)choices->addItem(actionIcon(action.iconFile,action.icon,document_.panel.iconColor),action.title,action.id);
         choices->setCurrentIndex(choices->findData(page->actionIds[i]));box->addWidget(choices);
         auto* edit=new QPushButton(QStringLiteral("编辑"));edit->setEnabled(!page->actionIds[i].isEmpty());box->addWidget(edit);
         edit->setObjectName("slotDragHandle");edit->setProperty("pageId",id);edit->setProperty("slot",i);edit->setToolTip(QStringLiteral("拖动交换位置；按住 Ctrl 拖动创建副本。"));
@@ -561,7 +561,7 @@ void ProfileManager::copyPage()
             auto* item=new QListWidgetItem(QStringLiteral("%1 · %2%3").arg(slot+1).arg(action?action->title:QStringLiteral("空槽位"),occupied?QStringLiteral(" · 目标已占用"):QString()),list);
             item->setData(Qt::UserRole,slot);
             if(action&&!occupied){item->setFlags(item->flags()|Qt::ItemIsUserCheckable);item->setCheckState(Qt::Checked);
-                item->setIcon(actionIcon(action->iconFile,action->icon));item->setToolTip(action->description);}
+                item->setIcon(actionIcon(action->iconFile,action->icon,snapshot.panel.iconColor));item->setToolTip(action->description);}
             else item->setFlags(Qt::NoItemFlags);
         }
     };

@@ -77,7 +77,7 @@ QComboBox* actionChoices(const Document& document)
 {
     auto* combo = new QComboBox;
     combo->addItem(QStringLiteral("- 无 -"), QString());
-    for (const auto& action : document.actions) combo->addItem(actionIcon(action.iconFile, action.icon), action.title, action.id);
+    for (const auto& action : document.actions) combo->addItem(actionIcon(action.iconFile,action.icon,document.panel.iconColor), action.title, action.id);
     return combo;
 }
 }

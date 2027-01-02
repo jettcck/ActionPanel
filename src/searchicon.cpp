@@ -220,7 +220,7 @@ QIcon searchSymbol(const QString& specification,const Document& document)
         const auto id=resolveActionSelector(document,name.mid(7).trimmed(),error);
         if (id.isEmpty()) return {};
         const auto* action=findAction(document,id);
-        return action ? actionIcon(action->iconFile,action->icon) : QIcon();
+        return action ? actionIcon(action->iconFile,action->icon,document.panel.iconColor) : QIcon();
     }
     if (name.startsWith("fa:",Qt::CaseInsensitive) && name.size()<=128)
         return vectorSymbol(name,document.panel);

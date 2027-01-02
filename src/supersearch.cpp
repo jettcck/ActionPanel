@@ -3177,7 +3177,7 @@ struct SearchRowSource {
             SearchFileDelegate::populate(*lw,item,{},number);
         } else if (item.kind == SearchResultKind::Action) {
             const auto* action=actions.value(item.payload);
-            auto icon=action ? actionIcon(action->iconFile,action->icon) : QIcon();
+            auto icon=action ? actionIcon(action->iconFile,action->icon,doc.panel.iconColor) : QIcon();
             if (icon.isNull()) icon=actionIcon({},QStringLiteral("✦"));
             lw->setIcon(icon);
             const auto labels=locations.value(item.payload);

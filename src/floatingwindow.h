@@ -52,7 +52,7 @@ public:
     const FloatingWidgetConfig& config() const { return config_; }
     void applyConfig(const FloatingWidgetConfig& config);
     void setTextContent(const QString& text);
-    void setActionTitles(const QMap<QString, QString>& titles);
+    void setActionTitles(const QMap<QString,QString>& titles,const QMap<QString,QImage>& images={});
     using TileFactory = std::function<QPushButton*(QWidget*,const QString&)>;
     void setPanelContent(const QString& title, const QStringList& ids, const TileFactory& createTile);
     void setActiveProcess(const QString& process);
@@ -101,7 +101,8 @@ private:
     QRectF gridCellRect(int index) const;
     int hitTestGridCell(const QPoint& localPos) const;
     FloatingWidgetConfig config_;
-    QMap<QString, QString> actionTitles_;
+    QMap<QString,QString> actionTitles_;
+    QMap<QString,QImage> actionImages_;
     QMap<QString,ActionAdornment> adornments_;
     QPointer<QMenu> openMenu_;
     bool actionsEnabled_=true;

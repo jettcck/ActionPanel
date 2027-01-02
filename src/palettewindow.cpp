@@ -241,7 +241,7 @@ Tile* pageActionButton(QWidget* parent,const Action* action,const PanelSettings&
     button->appearance.hoverZoom=false;
     button->caption=action->title;
     button->symbol=action->icon;
-    button->image=loadActionIcon(action->iconFile);
+    button->image=actionImage(action->iconFile,action->icon,appearance.iconColor);
     button->setAdornment(badge);
     button->setEnabled(!busy);
     return button;
@@ -1197,7 +1197,7 @@ void PaletteWindow::buildRegion(bool global)
             if(triggerShortcuts_.at(position)->isEnabled())
                 tile->triggerKey=document_.panel.panelTriggerKeys.value(position);
             tile->setProperty("triggerKey",tile->triggerKey);
-            tile->symbol=action->icon;tile->image=loadActionIcon(action->iconFile); tile->caption=action->title; tile->setProperty("actionId",action->id);
+            tile->symbol=action->icon;tile->image=actionImage(action->iconFile,action->icon,document_.panel.iconColor); tile->caption=action->title; tile->setProperty("actionId",action->id);
             tile->setAccessibleName(action->title); tile->setToolTip(action->title+'\n'+action->description);
             tile->setAdornment(adornments_.value(action->id));
             tile->setEnabled(!busy_); connect(tile,&QPushButton::clicked,this,[this,actionId=action->id]{activateAction(actionId);});
@@ -1327,7 +1327,7 @@ void PaletteWindow::rebuild()
         for(const auto* actionPtr:ranked){
             const auto& action=*actionPtr;
             const int searchWidth=std::min(document_.panel.tileWidth,std::max(1,(qobject_cast<QScrollArea*>(searchScroll_)->viewport()->width()-3*document_.panel.buttonSpacing)/4));
-            auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(searchWidth,document_.panel.tileHeight);tile->setObjectName("tile"); tile->symbol=action.icon;tile->image=loadActionIcon(action.iconFile); tile->caption=action.title;
+            auto* tile=new Tile;tile->appearance=document_.panel;tile->setFixedSize(searchWidth,document_.panel.tileHeight);tile->setObjectName("tile"); tile->symbol=action.icon;tile->image=actionImage(action.iconFile,action.icon,document_.panel.iconColor); tile->caption=action.title;
             tile->setProperty("actionId",action.id); tile->setAccessibleName(action.title); tile->setToolTip(action.description); tile->setEnabled(!busy_);
             tile->setAdornment(adornments_.value(action.id));
             tile->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1560,7 +1560,7 @@ void PaletteWindow::slotMenu(const QString& pageId,int slot,const QPoint& positi
         basic->addAction(stepTypeLabel(type),this,[this,pageId,slot,type]{emit newBasicActionRequested(pageId,slot,type);});
     menu.addAction(QStringLiteral("粘贴"),this,[this,pageId,slot]{clipboardAction(pageId,slot,2);})->setEnabled(!busy_&&ActionClipboard::available());
     auto* existing=menu.addMenu(QStringLiteral("添加已有动作"));
-    for(const auto& action:document_.actions) existing->addAction(actionIcon(action.iconFile,action.icon),action.title,this,[this,pageId,slot,id=action.id]{findPage(document_,pageId)->actionIds[slot]=id;commit();});
+    for(const auto& action:document_.actions) existing->addAction(actionIcon(action.iconFile,action.icon,document_.panel.iconColor),action.title,this,[this,pageId,slot,id=action.id]{findPage(document_,pageId)->actionIds[slot]=id;commit();});
     menu.addSeparator(); menu.addAction(QStringLiteral("场景与动作管理"),this,&PaletteWindow::manageRequested); menu.exec(position);
 }
 void PaletteWindow::clipboardAction(const QString& pageId,int slot,int operation)

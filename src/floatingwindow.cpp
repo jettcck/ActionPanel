@@ -424,9 +424,10 @@ void FloatingWindow::setTextContent(const QString& text)
     update();
 }
 
-void FloatingWindow::setActionTitles(const QMap<QString, QString>& titles)
+void FloatingWindow::setActionTitles(const QMap<QString,QString>& titles,const QMap<QString,QImage>& images)
 {
     actionTitles_ = titles;
+    actionImages_ = images;
     update();
 }
 
@@ -542,6 +543,23 @@ void FloatingWindow::paintEvent(QPaintEvent*)
     p.drawPath(path);
 
     p.setPen(fg);
+    const auto drawAction=[&](QRectF area,const QString& id,const QString& caption){
+        const auto image=actionImages_.value(id);
+        if(!image.isNull() && area.width()>=32 && area.height()>=26){
+            const bool above=area.height()>=46;
+            const int side=qMin(32,int(qMin(area.width()-4,area.height()-(above?21:4))));
+            const auto size=image.size().scaled(side,side,Qt::KeepAspectRatio);
+            const QPointF center=above?QPointF(area.center().x(),area.top()+(area.height()-18)/2)
+                :QPointF(area.left()+side/2.,area.center().y());
+            QRectF target(QPointF(),size);
+            target.moveCenter(center);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.drawImage(target,image);
+            if(above)area.setTop(area.bottom()-18);
+            else area.setLeft(area.left()+side+4);
+            p.drawText(area,Qt::AlignCenter,p.fontMetrics().elidedText(caption,Qt::ElideRight,qMax(0,int(area.width()))));
+        }else p.drawText(area,Qt::AlignCenter|Qt::TextWordWrap,caption);
+    };
     const QString label = !config_.text.isEmpty() ? config_.text
         : (!config_.title.isEmpty() ? config_.title : QStringLiteral("✦"));
     if (config_.kind == FloatingKind::ActionGrid) {
@@ -563,13 +581,14 @@ void FloatingWindow::paintEvent(QPaintEvent*)
             p.setPen(fg);
             const QString aid = config_.actionIds[i];
             const QString caption = actionTitles_.value(aid, aid.left(8));
-            p.drawText(cell.adjusted(4, 2, -4, -2), Qt::AlignCenter | Qt::TextWordWrap, caption);
+            drawAction(cell.adjusted(4,2,-4,-2),aid,caption);
             paintActionBadges(p,cell.toAlignedRect(),adornments_.value(aid));
         }
     } else if (config_.kind == FloatingKind::TextNote) {
         p.drawText(r.adjusted(10, 8, -10, -8), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, label);
     } else {
-        p.drawText(r.adjusted(6, 4, -6, -4), Qt::AlignCenter | Qt::TextWordWrap, label);
+        if(config_.kind==FloatingKind::ActionButton)drawAction(r.adjusted(6,4,-6,-4),config_.actionId,label);
+        else p.drawText(r.adjusted(6,4,-6,-4),Qt::AlignCenter|Qt::TextWordWrap,label);
         if(config_.kind==FloatingKind::ActionButton)
             paintActionBadges(p,rect(),adornments_.value(config_.actionId));
     }

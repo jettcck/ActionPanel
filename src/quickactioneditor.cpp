@@ -34,7 +34,7 @@ void QuickActionEditor::setDocument(const Document& document)
     QSignalBlocker blocker(action_);
     action_->clear();
     action_->addItem(QStringLiteral("- 无 -"),QString());
-    for(const auto& action:document.actions)action_->addItem(actionIcon(action.iconFile,action.icon),action.title,action.id);
+    for(const auto& action:document.actions)action_->addItem(actionIcon(action.iconFile,action.icon,document.panel.iconColor),action.title,action.id);
     if(current.type==QuickActionType::Action)action_->setCurrentIndex(action_->findData(current.content));
     refresh();
 }

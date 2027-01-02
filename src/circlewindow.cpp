@@ -276,10 +276,10 @@ void CircleWindow::paintEvent(QPaintEvent*)
         const int iconSize=qRound(std::clamp(r*(count==16 ? 0.105 : 0.14),18.0,34.0));
         if (hasIcon) {
             QRectF box(at.x()-iconSize/2.0,at.y()-iconSize/2.0-(label ? 9 : 0),iconSize,iconSize);
-            if (action.iconFile.isEmpty()) {
+            if (action.iconFile.isEmpty() && !isVectorIcon(action.icon)) {
                 auto font=painter.font(); font.setPixelSize(iconSize); painter.setFont(font); painter.setPen(QColor(s.iconColor));
                 painter.drawText(box,Qt::AlignCenter,action.icon);
-            } else actionIcon(action.iconFile,action.icon).paint(&painter,box.toRect());
+            } else actionIcon(action.iconFile,action.icon,document_.panel.iconColor).paint(&painter,box.toRect());
         }
         if (label) {
             auto font=painter.font(); font.setPixelSize(qRound(std::clamp(r/17,9.0,13.0))); painter.setFont(font); painter.setPen(QColor(s.labelColor));

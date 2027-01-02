@@ -4108,7 +4108,10 @@ WorkflowWindow::WorkflowWindow(QWidget* parent):QMainWindow(parent)
     properties->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Maximum);
     side->addWidget(properties);
     auto* form=new QFormLayout;title_=new QLineEdit;title_->setObjectName("workflowTitle");icon_=new IconEditor("workflow");description_=new QLineEdit;description_->setObjectName("workflowDescription");
-    form->addRow(QStringLiteral("名称"),title_);form->addRow(QStringLiteral("图标"),icon_);form->addRow(QStringLiteral("说明"),description_);
+    form->addRow(icon_);
+    form->addRow(QStringLiteral("标题"),title_);
+    form->addRow(QStringLiteral("功能/用途说明"),description_);
+    connect(title_,&QLineEdit::textChanged,icon_,&IconEditor::setTitle);
     realtimeSearch_=new QCheckBox(QStringLiteral("支持实时搜索（输入时传入 search: 查询词）"));
     realtimeSearch_->setObjectName("workflowRealtimeSearch");
     realtimeSearch_->setToolTip(QStringLiteral("动作需要返回多行结果或 CustomSearchResult JSON。"));
@@ -4754,6 +4757,7 @@ void WorkflowWindow::setDocument(const Document& document,const QString& id){
 void WorkflowWindow::refresh()
 {
     loading_=true;const auto selected=scope_->currentData().toString();scope_->clear();scope_->addItem(QStringLiteral("主程序"),QString());
+    icon_->setAppearance(document_.panel.iconColor,action()?action()->title:QString());
     if(const auto* a=action()){title_->setText(a->title);icon_->setIcon(a->icon,a->iconFile);QString program;for(const auto& step:a->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);description_->setText(a->description);for(const auto& sub:a->subprograms)scope_->addItem(sub.name,sub.name);}
     if(action())for(const auto& sub:std::as_const(document_.publicSubprograms)){
         const auto target=publicTarget(sub.name);

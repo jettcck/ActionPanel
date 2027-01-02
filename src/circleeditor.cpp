@@ -201,7 +201,7 @@ void CircleManager::editPosition(int position)
     auto* root=new QVBoxLayout(&dialog);
     const auto choices=[this](bool empty){
         auto* combo=new QComboBox;if(empty)combo->addItem(QStringLiteral("- 无 -"),QString());
-        for(const auto& action:document_.actions)combo->addItem(actionIcon(action.iconFile,action.icon),action.title,action.id);
+        for(const auto& action:document_.actions)combo->addItem(actionIcon(action.iconFile,action.icon,document_.panel.iconColor),action.title,action.id);
         return combo;
     };
     auto* direct=new QuickActionEditor(document_);direct->setObjectName("circleDirectOperation");

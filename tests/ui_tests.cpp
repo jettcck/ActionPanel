@@ -50,6 +50,7 @@
 #include <QApplication>
 #include <QScreen>
 #include <QComboBox>
+#include <QColorDialog>
 #include <QFontComboBox>
 #include <QGridLayout>
 #include <QLineEdit>
@@ -2144,6 +2145,166 @@ private slots:
         doc.panel.glass=true;palette.setDocument(doc);native=reinterpret_cast<HWND>(palette.property("glassWindowId").toULongLong());palette.hide();QVERIFY(!palette.property("glassActive").toBool());if(native)QVERIFY(!IsWindow(native));
         settings.findChild<QPushButton*>("settingsResetAppearance")->click();QVERIFY(settings.apply());QVERIFY(!doc.panel.glass);QVERIFY(doc.panel.hoverZoom);
     }
+    void superSearchActionVectorEditor()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions[0];action.title=QStringLiteral("网络状态");
+        doc.panel.iconColor="#0096ad";
+        action.iconFile="Z:/absent-icon.png";
+        const auto original=doc;
+        const auto path=qEnvironmentVariable("ACTIONPANEL_ACTION_VECTOR_PREVIEW");
+        ap::WorkflowWindow w;w.setDocument(doc,action.id);w.show();QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* tools=w.findChild<ap::IconEditor*>("workflowIconEditor");
+        auto* library=w.findChild<QPushButton*>("workflowVectorIcon");
+        auto* color=w.findChild<QPushButton*>("workflowIconColor");
+        auto* follow=w.findChild<QPushButton*>("workflowFollowIconColor");
+        auto* clear=w.findChild<QPushButton*>("workflowClearIcon");
+        auto* details=w.findChild<QPushButton*>("workflowIconDetails");
+        auto* icon=w.findChild<QLineEdit*>("workflowIcon");
+        auto* title=w.findChild<QLineEdit*>("workflowTitle");
+        auto* preview=w.findChild<QLabel*>("workflowIconPreview");
+        auto* caption=w.findChild<QLabel*>("workflowIconCaption");
+        auto* properties=w.findChild<QTabWidget*>("workflowActionProperties");
+        QVERIFY(tools && library && color && follow && clear && details && icon && title && preview && caption && properties);
+        QVERIFY(!color->isEnabled() && !follow->isEnabled());
+        QVERIFY(!icon->isVisible());QCOMPARE(caption->text(),action.title);
+        QVERIFY(!color->geometry().intersects(follow->geometry()));
+        QVERIFY(tools->rect().contains(clear->geometry()) && tools->rect().contains(details->geometry()));
+        QSignalSpy spy(tools,&ap::IconEditor::changed);
+        inspectModal(library,[](QDialog* d){
+            d->findChild<QLineEdit*>("vectorSearch")->setText("Light_CircleArrowRight");d->reject();
+        });
+        QCOMPARE(spy.size(),0);QVERIFY(w.document()==original);
+        inspectModal(library,[](QDialog* d){
+            d->findChild<QLineEdit*>("vectorSearch")->setText("Light_CircleArrowRight");
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QCOMPARE(spy.size(),1);
+        const auto symbol=QString("fa:Light_CircleArrowRight");
+        QCOMPARE(w.document().actions.first().icon,symbol);
+        QVERIFY(w.document().actions.first().iconFile.isEmpty());
+        QVERIFY(color->isEnabled() && follow->isEnabled() && follow->isChecked());
+        QVERIFY(!preview->pixmap().isNull());
+        if(!path.isEmpty())QVERIFY(properties->grab().save(path));
+        auto* undo=w.findChild<QPushButton*>("workflowUndo");
+        auto* redo=w.findChild<QPushButton*>("workflowRedo");
+        undo->click();QVERIFY(w.document()==original);
+        redo->click();QCOMPARE(tools->symbol(),symbol);QVERIFY(tools->file().isEmpty());
+        inspectModal(color,[](QDialog* d){
+            auto* picker=qobject_cast<QColorDialog*>(d);QVERIFY(picker);
+            QCOMPARE(picker->currentColor(),QColor("#0096ad"));picker->setCurrentColor(QColor("#cd315d"));picker->reject();
+        });
+        QCOMPARE(spy.size(),1);QCOMPARE(tools->symbol(),symbol);
+        inspectModal(color,[](QDialog* d){
+            auto* picker=qobject_cast<QColorDialog*>(d);QVERIFY(picker);
+            picker->setCurrentColor(QColor("#cd315d"));picker->accept();
+        });
+        QCOMPARE(tools->symbol(),symbol+":#cd315d");QVERIFY(!follow->isChecked());
+        QCOMPARE(spy.size(),2);
+        ap::Document saved;QString error;
+        QVERIFY2(ap::deserialize(ap::serialize(w.document()),saved,error),qPrintable(error));
+        QCOMPARE(saved.actions.first().icon,symbol+":#cd315d");
+        follow->click();QCOMPARE(tools->symbol(),symbol);QVERIFY(follow->isChecked());
+        follow->click();QCOMPARE(spy.size(),3);QVERIFY(follow->isChecked());
+        clear->click();QVERIFY(tools->symbol().isEmpty() && !color->isEnabled() && !follow->isEnabled());
+        undo->click();QCOMPARE(tools->symbol(),symbol);
+        details->click();QVERIFY(icon->isVisible());QCOMPARE(icon->text(),symbol);
+        QCoreApplication::processEvents();
+        auto* tile=w.findChild<QWidget*>("workflowIconTile");
+        auto* file=w.findChild<QLineEdit*>("workflowIconFile");
+        const auto bounds=[tools](QWidget* control){return QRect(control->mapTo(tools,QPoint()),control->size());};
+        QVERIFY(tile && file && file->isVisible());
+        QVERIFY(!bounds(tile).intersects(bounds(color)) && !bounds(tile).intersects(bounds(icon)));
+        QVERIFY(!bounds(file).intersects(bounds(details)) && !bounds(file).intersects(bounds(icon)));
+        QVERIFY(icon->height()>=icon->fontMetrics().height()+4 && file->height()>=file->fontMetrics().height()+4);
+        if(!path.isEmpty())QVERIFY(properties->grab().save(path+".fields.png"));
+        details->click();QVERIFY(!icon->isVisible());
+        w.setBusy(true);QVERIFY(!tools->isEnabled() && !library->isEnabled());w.setBusy(false);
+        inspectModal(library,[&](QDialog* d){
+            d->findChild<QLineEdit*>("vectorSearch")->setText("Solid_Pen");
+            w.setDocument(saved,saved.actions.first().id);
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QCOMPARE(w.document().actions.first().icon,symbol+":#cd315d");
+        w.close();
+
+        ap::EditorWindow basic;basic.setDocument(saved);basic.editAction(action.id);
+        basic.show();QVERIFY(QTest::qWaitForWindowExposed(&basic));
+        auto* basics=basic.findChild<ap::IconEditor*>("actionIconEditor");
+        QCOMPARE(basics->symbol(),symbol+":#cd315d");
+        basic.findChild<QLineEdit*>("actionTitle")->setText(QStringLiteral("连接状态"));
+        QCOMPARE(basic.findChild<QLabel*>("actionIconCaption")->text(),QStringLiteral("连接状态"));
+        QCOMPARE(basic.document().actions.first().icon,symbol+":#cd315d");
+        inspectModal(basic.findChild<QPushButton*>("actionVectorIcon"),[](QDialog* d){
+            QCOMPARE(d->findChild<QLineEdit*>("vectorColor")->text(),QString("#cd315d"));
+            d->findChild<QLineEdit*>("vectorSearch")->setText("Brands_Github");
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QCOMPARE(basic.document().actions.first().icon,QString("fa:Brands_Github:#cd315d"));
+        if(!path.isEmpty())QVERIFY(basics->grab().save(path+".basic.png"));
+    }
+
+    void superSearchActionVectorRendering()
+    {
+        auto doc=ap::starterDocument();
+        auto& action=doc.actions.first();action.title="zzVectorDemo";
+        doc.panel.iconColor="#18ac59";doc.panel.hoverZoom=false;doc.panel.buttonColor="#ffffff";
+        action.icon="fa:Solid_Circle";
+        const auto contains=[](const QImage& image,const QColor& desired){
+            for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+                const auto color=image.pixelColor(x,y);
+                if(qAbs(color.red()-desired.red())<=2 && qAbs(color.green()-desired.green())<=2 &&
+                   qAbs(color.blue()-desired.blue())<=2 && qAbs(color.alpha()-desired.alpha())<=2)return true;
+            }
+            return false;
+        };
+        const QColor green(doc.panel.iconColor),pink("#dd1166");
+        const auto custom=action.icon+":#dd1166";
+        const auto image=ap::actionImage({},action.icon,doc.panel.iconColor);
+        QVERIFY(contains(image,green));
+        QVERIFY(contains(ap::actionImage({},action.icon,"#8018ac59"),QColor("#8018ac59")));
+        QVERIFY(contains(ap::actionImage({},custom,doc.panel.iconColor),pink));
+        QVERIFY(contains(ap::actionImage({},action.icon,doc.panel.iconColor),green));
+        QString error;
+        QVERIFY(contains(ap::actionImage("Z:/missing-image.png",custom,doc.panel.iconColor,&error),pink));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(contains(ap::actionImage({},"fa:Light_NonexistentName",doc.panel.iconColor,&error),QColor("#808080")));
+        QVERIFY(!error.isEmpty());
+        QTemporaryDir dir;QImage file(32,32,QImage::Format_ARGB32);file.fill(QColor("#4260bc"));
+        const auto png=dir.filePath("icon.png");QVERIFY(file.save(png));
+        QVERIFY(contains(ap::actionImage(png,custom,doc.panel.iconColor,&error),QColor("#4260bc")));
+        QVERIFY(error.isEmpty());
+        QVERIFY(contains(ap::searchSymbol("action:"+action.id,doc).pixmap(32,32).toImage(),green));
+        ap::PaletteWindow panel;panel.setDocument(doc);panel.present();QCoreApplication::processEvents();
+        const auto tile=[&]()->QPushButton*{
+            for(auto* button:panel.findChildren<QPushButton*>("tile"))
+                if(button->property("actionId").toString()==action.id && button->isVisibleTo(&panel))return button;
+            return nullptr;
+        };
+        QVERIFY(tile());QVERIFY(contains(tile()->grab().toImage(),green));
+        auto* floating=panel.createTextFloatButton(&panel,action.id);
+        QVERIFY(floating);floating->resize(70,68);
+        QVERIFY(contains(floating->grab().toImage(),green));
+        panel.findChild<QPushButton*>("searchToggle")->click();
+        panel.findChild<QLineEdit*>("actionSearch")->setText(action.title);
+        QCoreApplication::processEvents();QVERIFY(tile());QVERIFY(contains(tile()->grab().toImage(),green));
+        panel.hide();
+        ap::SuperSearchWindow search;
+        search.setDocument(doc);search.findChild<QPushButton*>("superSearchPin")->setChecked(true);search.show();
+        auto* input=search.findChild<QLineEdit*>("superSearchInput");
+        auto* list=search.findChild<QListWidget*>("superSearchResults");
+        input->setText(action.title);QVERIFY(list->count()>0);
+        QVERIFY(contains(list->item(0)->icon().pixmap(32,32).toImage(),green));
+        action.icon=custom;
+        search.setDocument(doc);input->clear();input->setText(action.title);
+        QVERIFY(list->count()>0);QVERIFY(contains(list->item(0)->icon().pixmap(32,32).toImage(),pink));
+        ap::FloatingWidgetConfig cfg;cfg.kind=ap::FloatingKind::ActionGrid;cfg.actionIds={action.id};cfg.columns=1;cfg.size=QSize(150,110);
+        ap::FloatingWindow grid(cfg);grid.setActionTitles({{action.id,action.title}},{{action.id,image}});
+        QVERIFY(contains(grid.grab().toImage(),green));
+        grid.setActionTitles({{action.id,action.title}});
+        QVERIFY(!contains(grid.grab().toImage(),green));
+    }
+
     void actionImagesProgramsFallbackAndEditorHistory()
     {
         QTemporaryDir directory;QVERIFY(directory.isValid());const auto png=directory.filePath(QStringLiteral("透明图标测试.png"));

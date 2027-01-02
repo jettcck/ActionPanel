@@ -285,7 +285,7 @@ void PanelToolsWindow::addEntry(const PanelToolEntry& entry, const Document* doc
         item->setIcon(style()->standardIcon(QStyle::SP_FileIcon));
     } else if (entry.kind == PanelToolEntry::Existing && document) {
         const auto* action = findAction(*document, entry.key);
-        if (action) item->setIcon(actionIcon(action->iconFile, action->icon));
+        if (action) item->setIcon(actionIcon(action->iconFile,action->icon,document->panel.iconColor));
     } else {
         item->setIcon(style()->standardIcon(entry.kind == PanelToolEntry::Composite
                                           ? QStyle::SP_FileDialogListView : QStyle::SP_FileIcon));

@@ -3444,3 +3444,10 @@ ZIP 大小 **12,714,338 字节**，SHA256：
 
 - 远端 main 和标签解引用到提交 4c63538，发布页为 https://github.com/jettcck/ActionPanel/releases/tag/v1.191.0。
 - ZIP 和 SHA256SUMS.txt 经公开链接下载，与本地逐字节一致。包内 EXE 摘要及 CRC 通过。记录见外置 v1.191.0-remote-verification.json。
+
+## v1.192.0 为动作选择矢量图标和颜色
+
+- 完整 CTest 7/7 通过，耗时 199.50 秒。离屏搜索专项 217 项通过，含初始化与清理。外置日志为 v1.192.0-package.log 和 v1.192.0-search-offscreen.txt。
+- 完整 UI 测试 477 项通过、3 项跳过。动作图标专项 8 项、三档缩放各 46 项通过，覆盖基础和组合动作、预览卡片、展开路径、选色与外观色、透明度、文件回退、重新载入、撤销重做、面板、搜索、手动悬浮网格以及更换动作后拒绝旧选择。详见 v1.192.0-action-vector-focus.txt 和 v1.192.0-action-vector-ui-*.txt。跳过仅用于子进程的用例、交互式热键及真实资源管理器窗口。
+- 清除 Qt 环境后隐藏启动独立 ZIP，核对版本、PE 版本、配置创建、文档、CRC 与清单。通过跨卷文件移动、词库、手册、Node 模拟扩展和本机消息握手测试。浏览器前台联测与原版同屏比对未执行。未打包 Qt 翻译文件。
+- ActionPanel-1.192.0-win-x64.zip 共 33,899,823 字节，SHA-256 为 9833ed2d24c5954f150a0dfe001606384084af3235b17e9dbf8acfa237b3a234。EXE SHA-256 为 7f6ed371056318e62a40f28385bab26af356355cf5bc1c399ec4baf84c8e392c。

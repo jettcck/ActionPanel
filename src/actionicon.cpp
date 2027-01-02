@@ -1,4 +1,5 @@
 #include "actionicon.h"
+#include "actionadornment.h"
 #include <QFileInfo>
 #include <QDir>
 #include <QImageReader>
@@ -53,10 +54,44 @@ QImage loadActionIcon(const QString& path,QString* error)
     auto result=reader.read();if(result.isNull())return fail(QStringLiteral("读取图标失败：%1").arg(reader.errorString()));
     return success(result);
 }
-QIcon actionIcon(const QString& path,const QString& symbol)
+bool isVectorIcon(const QString& symbol)
 {
-    auto image=loadActionIcon(path);if(image.isNull()&&!symbol.isEmpty()){
-        image=QImage(40,40,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);QPainter painter(&image);painter.setPen(QColor("#696969"));painter.setFont(QFont("Segoe UI Symbol",23));painter.drawText(image.rect(),Qt::AlignCenter,symbol);
-    }return QIcon(QPixmap::fromImage(image));
+    return symbol.startsWith("fa:",Qt::CaseInsensitive);
+}
+
+QImage actionImage(const QString& path,const QString& symbol,const QString& defaultColor,QString* error)
+{
+    auto image=loadActionIcon(path,error);
+    if(!image.isNull() || !isVectorIcon(symbol))return image;
+    const bool follows=symbol.count(':')==1;
+    const auto color=follows?QColor(defaultColor):QColor(symbol.section(':',2,2));
+    const auto spec=symbol.size()<=128 && color.isValid() ?
+        "fa:"+symbol.mid(3)+(follows?":"+color.name():QString()) : QString();
+    const bool known=!spec.isEmpty() && validBadgeIcon(spec);
+    if(!known && error && error->isEmpty())*error=QStringLiteral("图标名称或颜色无效，请重新选择。");
+    const auto source=known?spec:QStringLiteral("fa:Solid_CircleQuestion:#808080");
+    const int alpha=known && follows?color.alpha():255;
+    const auto key=source+":"+QString::number(alpha);
+    static QCache<QString,QImage> cache(384);
+    if(const auto* cached=cache.object(key))return *cached;
+    image=badgeIcon(source,96);
+    if(!image.isNull() && alpha!=255){
+        QPainter tint(&image);
+        tint.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        tint.fillRect(image.rect(),QColor(0,0,0,alpha));
+    }
+    if(!image.isNull())cache.insert(key,new QImage(image));
+    return image;
+}
+
+QIcon actionIcon(const QString& path,const QString& symbol,const QString& defaultColor)
+{
+    auto image=actionImage(path,symbol,defaultColor);
+    if(image.isNull()&&!symbol.isEmpty()&&!isVectorIcon(symbol)){
+        image=QImage(40,40,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
+        QPainter painter(&image);painter.setPen(QColor(defaultColor));painter.setFont(QFont("Segoe UI Symbol",23));
+        painter.drawText(image.rect(),Qt::AlignCenter,symbol);
+    }
+    return QIcon(QPixmap::fromImage(image));
 }
 }

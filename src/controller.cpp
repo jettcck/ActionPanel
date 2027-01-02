@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "actionicon.h"
 #include "debuglocation.h"
 #include "definitionhistory.h"
 #include "workflowrefactor.h"
@@ -2817,7 +2818,21 @@ bool Controller::addFloating(FloatingWidgetConfig cfg,const QString& process,QSt
 void Controller::refreshFloatingContent(FloatingWindow* window)
 {
     const auto& cfg=window->config();
-    if(!cfg.panelButton && cfg.pageId.isEmpty())return;
+    if(!cfg.panelButton && cfg.pageId.isEmpty()){
+        if(cfg.kind!=FloatingKind::ActionGrid && cfg.kind!=FloatingKind::ActionButton)return;
+        const auto visible=cfg.kind==FloatingKind::ActionButton?QStringList{cfg.actionId}:cfg.actionIds;
+        QMap<QString,QString> names;
+        QMap<QString,QImage> images;
+        for(const auto& id:visible){
+            const auto* item=findAction(document_,id);
+            if(!item)continue;
+            names.insert(id,item->title);
+            const auto image=actionImage(item->iconFile,item->icon,document_.panel.iconColor);
+            if(!image.isNull())images.insert(id,image);
+        }
+        window->setActionTitles(names,images);
+        return;
+    }
     QString title;
     QStringList ids;
     if(cfg.panelButton){
@@ -2872,8 +2887,6 @@ void Controller::rebuildFloatingWindows()
     }
     floatingWindows_.clear();
     const QString activeProc=floatingProcess();
-    QMap<QString,QString> titles;
-    for(const auto& a:document_.actions)titles.insert(a.id,a.title);
     for (const auto& cfg : std::as_const(floatingConfigs_)) {
         if(dormantFloatingIds_.contains(cfg.id))continue;
         auto* win = new FloatingWindow(cfg);
@@ -2895,7 +2908,6 @@ void Controller::rebuildFloatingWindows()
             palette_.appendFloatingActionMenu(*menu,id,config.pageId.isEmpty()?config.sourcePageId:config.pageId,
                 win->geometry().center(),floatingProcess(),config.parameters,valid,choose);
         });
-        win->setActionTitles(titles);
         refreshFloatingContent(win);
         connect(win,&FloatingWindow::editRequested,this,[this](const QString& id){
             if(!quitting_ && !busy() && findAction(document_,id))editAction(id);

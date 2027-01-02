@@ -1104,7 +1104,7 @@ SettingsWindow::SettingsWindow(QWidget* parent):QDialog(parent)
         connect(choose,&QPushButton::clicked,this,[this,field]{const auto chosen=QColorDialog::getColor(QColor(field->text()),this,QStringLiteral("选择颜色"),QColorDialog::ShowAlphaChannel);if(chosen.isValid())field->setText(chosen.name(QColor::HexArgb));});return field;};
     background_=color("settingsBackground",QStringLiteral("面板背景颜色"));textColor_=color("settingsTextColor",QStringLiteral("动作名称颜色"));
     buttonColor_=color("settingsButtonColor",QStringLiteral("动作按钮颜色"));emptyButtonColor_=color("settingsEmptyButtonColor",QStringLiteral("空白按钮颜色"));toolbarColor_=color("settingsToolbarColor",QStringLiteral("工具栏颜色"));
-    iconColor_=color("settingsIconColor",QStringLiteral("默认图标颜色"));toolbarTextColor_=color("settingsToolbarTextColor",QStringLiteral("工具栏文字与图标颜色"));
+    iconColor_=color("settingsIconColor",QStringLiteral("矢量图标色"));toolbarTextColor_=color("settingsToolbarTextColor",QStringLiteral("工具栏文字与图标颜色"));
     hoverColor_=color("settingsHoverColor",QStringLiteral("动作悬停颜色"));emptyHoverColor_=color("settingsEmptyHoverColor",QStringLiteral("空槽悬停颜色"));
     auto* imageRow=new QWidget;auto* imageLayout=new QHBoxLayout(imageRow);imageLayout->setContentsMargins(0,0,0,0);
     backgroundImage_=new QLineEdit;backgroundImage_->setObjectName("settingsBackgroundImage");imageLayout->addWidget(backgroundImage_,1);
@@ -2759,7 +2759,7 @@ void SettingsWindow::setActions(const QVector<Action>& actions)
     searchAction_->clear();
     for (const auto& action : actions) {
         const auto label=action.title+"  ·  "+action.id.left(8);
-        const auto icon=actionIcon(action.iconFile,action.icon);
+        const auto icon=actionIcon(action.iconFile,action.icon,iconColor_->text());
         searchAction_->addItem(icon,label,action.id);
         searchAction_->setItemData(searchAction_->count()-1,action.id,Qt::ToolTipRole);
     }

@@ -253,9 +253,10 @@ EditorWindow::EditorWindow(QWidget* parent) : QMainWindow(parent)
         if (loading_) return;
         auto* action = currentAction(); if (!action) return;
         action->title = title_->text(); action->description = description_->text(); action->icon = icon_->symbol();action->iconFile=icon_->file();
-        if (auto* item = actions_->currentItem()){item->setText(QStringLiteral("%1\n%2").arg(action->title, action->description));item->setIcon(actionIcon(action->iconFile,action->icon));}
+        if (auto* item = actions_->currentItem()){item->setText(QStringLiteral("%1\n%2").arg(action->title, action->description));item->setIcon(actionIcon(action->iconFile,action->icon,document_.panel.iconColor));}
         commit();
     };
+    connect(title_, &QLineEdit::textChanged, icon_, &IconEditor::setTitle);
     connect(title_, &QLineEdit::textChanged, this, metadataChanged);
     connect(description_, &QLineEdit::textChanged, this, metadataChanged);
     connect(realtimeSearch_, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -369,7 +370,7 @@ void EditorWindow::refreshActions(const QString& selectedId)
     for (qsizetype i = 0; i < document_.actions.size(); ++i) {
         const auto& action = document_.actions[i];
         auto* item = new QListWidgetItem(QStringLiteral("%1\n%2").arg(action.title, action.description), actions_);
-        item->setIcon(actionIcon(action.iconFile,action.icon));
+        item->setIcon(actionIcon(action.iconFile,action.icon,document_.panel.iconColor));
         item->setData(Qt::UserRole, action.id);
         if (action.id == selectedId) selected = static_cast<int>(i);
     }
@@ -388,6 +389,7 @@ void EditorWindow::selectAction()
     description_->setText(action ? action->description : QString());
     realtimeSearch_->setChecked(action && action->supportsRealtimeSearch);
     actionHotkey_->setText(action ? action->hotkey : QString());
+    icon_->setAppearance(document_.panel.iconColor,title_->text());
     icon_->setIcon(action ? action->icon : QString(),action ? action->iconFile : QString());
     QString program;if(action)for(const auto& step:action->steps)if(step.type==StepType::OpenProgram){program=step.value;break;}icon_->setProgramFile(program);
     loading_ = false;
@@ -516,7 +518,7 @@ void EditorWindow::applyApplication(const Action& initial, int row, const QStrin
     icon_->setIcon(selected->icon, selected->iconFile);
     auto* item = actions_->currentItem();
     item->setText(QStringLiteral("%1\n%2").arg(selected->title, selected->description));
-    item->setIcon(actionIcon(selected->iconFile, selected->icon));
+    item->setIcon(actionIcon(selected->iconFile,selected->icon,document_.panel.iconColor));
     loading_ = false;
     refreshSteps(row);
     commit();
